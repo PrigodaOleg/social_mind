@@ -696,6 +696,48 @@ void main() {
       expect(r.onlyLastTransaction(), same(r));
     });
 
+    test('head is max index regardless of insertion order (Isar DESC)', () {
+      // Isar отдает строки реестра в DESC-порядке; fromJson сохраняет его
+      // в Map - «головой» обязан быть максимальный индекс, а не последний
+      // вставленный (регрессия 521b991).
+      final t0 = Transaction.zero('o', 'd', 'c', ['m1'], 'p');
+      final t1 = Transaction.fromPrev(t0, 'o', 'd', 'c', ['m2'], 'p');
+      final t2 = Transaction.fromPrev(t1, 'o', 'd', 'c', ['m3'], 'p');
+      final r = Registry(id: 'r1', parentId: 'p1', transactions: {2: t2, 1: t1, 0: t0});
+      expect(r.lastTransactionIndex, 2);
+      expect(r.lastTransaction, same(t2));
+      final added = r.addNewTransaction(Transaction.zero('o', 'd', 'c', ['m4'], 'p'));
+      expect(r.transactions[3], same(added));
+      expect(r.lastTransactionIndex, 3);
+      r.removeLastTransaction();
+      expect(r.lastTransactionIndex, 2);
+      expect(r.lastTransaction, same(t2));
+      final only = r.onlyLastTransaction();
+      expect(only.transactions.length, 1);
+      expect(only.transactions[2], same(t2));
+    });
+
+    test('head is max index regardless of insertion order (Isar DESC)', () {
+      // Isar отдает строки реестра в DESC-порядке; fromJson сохраняет его
+      // в Map - «головой» обязан быть максимальный индекс, а не последний
+      // вставленный (регрессия 521b991).
+      final t0 = Transaction.zero('o', 'd', 'c', ['m1'], 'p');
+      final t1 = Transaction.fromPrev(t0, 'o', 'd', 'c', ['m2'], 'p');
+      final t2 = Transaction.fromPrev(t1, 'o', 'd', 'c', ['m3'], 'p');
+      final r = Registry(id: 'r1', parentId: 'p1', transactions: {2: t2, 1: t1, 0: t0});
+      expect(r.lastTransactionIndex, 2);
+      expect(r.lastTransaction, same(t2));
+      final added = r.addNewTransaction(Transaction.zero('o', 'd', 'c', ['m4'], 'p'));
+      expect(r.transactions[3], same(added));
+      expect(r.lastTransactionIndex, 3);
+      r.removeLastTransaction();
+      expect(r.lastTransactionIndex, 2);
+      expect(r.lastTransaction, same(t2));
+      final only = r.onlyLastTransaction();
+      expect(only.transactions.length, 1);
+      expect(only.transactions[2], same(t2));
+    });
+
     test('copyWith keeps values when no args', () {
       final t = Transaction.zero('o', 'd', 'c', ['m1'], 'p');
       final r = Registry(id: 'r1', parentId: 'p1', transactions: {0: t});

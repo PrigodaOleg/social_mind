@@ -244,7 +244,8 @@ void main() {
     });
 
     test('rules reject transaction with wrong index', () async {
-      // lastIdx is 1, so index 5 must be rejected by the rules.
+      // lastIdx = head+1 (двинут предыдущим тестом), поэтому индекс 5
+      // отвергается правилами: 5 != lastIdx+1 и реестр не пуст.
       expect(
         () => db.ref('registries/r1/transactions/5/id').set('bad'),
         throwsA(anyOf(

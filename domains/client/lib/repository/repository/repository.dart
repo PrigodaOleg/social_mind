@@ -344,13 +344,20 @@ class Repository {
     // Следим за каждый удаленным хранилищем, все они должны быть проинициализированы, во всех должны быть аутентифицированы пользователи.
     // todo: сделать проверку на инициализацию и аутентификацию.
 
-    // Отправляем локальные удаления в удаленное хранилище
-    int deleted = await _deleteFromAllRemoteStorages(Map.fromEntries(outgoingDeletes.map((item) => MapEntry(item.id, item))));
+    // Отправляем локальные удаления в удаленное хранилище.
+    // Снапшот удалений снимается до отправки (тот же паттерн, что для
+    // outgoingChanges ниже): удаления, добавленные в очередь ПОСЛЕ снапшота
+    // (пока delete висит на медленном транспорте), в пачку не попадают и
+    // остаются в очереди. Иначе очистка "пока очередь не пуста" вычищала бы
+    // их молча: модель удалялась бы локально, но в remote не уезжала и
+    // «воскресала» при следующем чтении.
+    final deletesSnapshot = outgoingDeletes.toList();
+    int deleted = await _deleteFromAllRemoteStorages(Map.fromEntries(deletesSnapshot.map((item) => MapEntry(item.id, item))));
     // Если все прошло успешно, то вызываем событие, по которому произойдет удаление такого объекта.
-    while (outgoingDeletes.isNotEmpty) {
-      String id = outgoingDeletes.first.id;
-      _localStorage.deleteItem(id);
-      outgoingDeletes.removeFirst();
+    // Из очереди убираем только отправленные удаления.
+    for (final item in deletesSnapshot) {
+      _localStorage.deleteItem(item.id);
+      outgoingDeletes.remove(item);
     }
 
     // Отправляем локальные изменения в удаленное хранилище (реестровый
@@ -458,7 +465,14 @@ class Repository {
       }
     }
     for (final listenerId in involvedListenerIds) {
-      mergeConflictListeners[listenerId]?.call(localModelsByListeners[listenerId] ?? {}, remoteModelsByListeners[listenerId] ?? {});
+      // Вызов только слушателям, у которых есть хотя бы одна конфликтующая
+      // модель: подписчики вне конфликта (например, 'me') получают пустые
+      // map - такой вызов для них лишний шум.
+      final localForListener = localModelsByListeners[listenerId] ?? {};
+      final remoteForListener = remoteModelsByListeners[listenerId] ?? {};
+      if (localForListener.isNotEmpty || remoteForListener.isNotEmpty) {
+        mergeConflictListeners[listenerId]?.call(localForListener, remoteForListener);
+      }
     }
   }
 
