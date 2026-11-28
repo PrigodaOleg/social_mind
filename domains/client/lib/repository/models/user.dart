@@ -111,7 +111,10 @@ class User extends Model {
     String? description,
     String? storageKey,
   }) {
-    return User(
+    // Связи переносятся копией из Model.copyWithLinks: без них копия
+    // писалась в remote с пустыми parents/children/domainsIds-бэклинками
+    // доменов, и связки отвергались/терялись (см. комментарий в TaskList).
+    return copyWithLinks(User(
       id: id ?? this.id,
       name: name ?? this.name,
       registryId: registryId ?? this.registryId,
@@ -121,7 +124,7 @@ class User extends Model {
       lastName: lastName ?? this.lastName,
       description: description ?? this.description,
       storageKey: storageKey ?? this.storageKey,
-    );
+    ));
   }
 
   List<Map<String, dynamic>> propsList() {

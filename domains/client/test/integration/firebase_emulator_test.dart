@@ -272,6 +272,67 @@ void main() {
       expect(await storage.deleteItems({'u2': user}), 1);
       expect(await storage.getItem(id: 'u2'), isNull);
     });
+
+    test('deep model field edit (no parent change) is accepted', () async {
+      // Правка поля модели в глубине иерархии (Domain -> TaskList -> Task),
+      // без изменения парентов: запись идет одной пачкой с транзакцией
+      // реестра родителя-контейнера (Domain) - правило models/$mid для
+      // дочерней модели требует только parents.hasChildren(), сама транзакция
+      // продолжает цепочку реестра. Deep-правка НЕ отвергается.
+      final domain = Domain(id: 'd9', title: 'D9', originatorId: 'u1');
+      final taskList = TaskList(id: 'tl9', title: 'TL9');
+      final task = Task(id: 't9', title: 'T9', originatorId: 'u1');
+      // Цепочка связей: d9.children[tl9], tl9.parents[d9], tl9.children[t9],
+      // t9.parents[tl9].
+      domain.link(to: taskList);
+      taskList.link(from: domain);
+      taskList.link(to: task);
+      task.link(from: taskList);
+      final user = await storage.getItem(id: 'u1') as User;
+      // Контейнер иерархии - домен (реестр u1 по бизнес-правилу контейнеров:
+      // реестры есть у User/Domain; транзакции детей фиксируются в реестре
+      // домена-родителя, у домена свой реестр rd9).
+      final rd9 = Registry(id: 'rd9', parentId: 'd9');
+      domain.registryId = 'rd9';
+      rd9.transactions[0] = Transaction.zero(
+        'd9',
+        'test',
+        'create',
+        ['d9', 'tl9', 't9'],
+        '/',
+      );
+      expect(
+        await storage.saveItems({'d9': domain, 'tl9': taskList, 't9': task, 'rd9': rd9}),
+        4,
+      );
+      // Глубокая правка поля task без изменения парентов.
+      final head = await storage.readRegistry('rd9');
+      final nextIdx = head!.lastTransactionIndex! + 1;
+      final tx = Transaction.fromPrev(
+        head.lastTransaction!,
+        'u1',
+        'test',
+        'update',
+        ['t9'],
+        '/',
+      );
+      final updatedTask = task.copyWith(title: 'T9 edited');
+      final regHead = Registry(id: 'rd9', parentId: 'd9');
+      regHead.transactions[nextIdx] = tx;
+      expect(await storage.saveItems({'t9': updatedTask, 'rd9': regHead}), 2);
+      expect((await storage.getItem(id: 't9') as Task).title, 'T9 edited');
+    });
+
+    test('rules reject lastIdx jump over +1', () async {
+      // Инвариант lastIdx: строго +1 за запись (ревью PR #78). Голова после
+      // предыдущего теста >= 1: прыжок на +2 отвергается.
+      final head = await storage.readRegistry('rd9');
+      final jumped = head!.lastTransactionIndex! + 2;
+      expect(
+        () => db.ref('registries/rd9/lastIdx').set(jumped),
+        throwsA(isA<Exception>()),
+      );
+    });
   });
 
   group('Repository + FirebaseStorage integration', () {

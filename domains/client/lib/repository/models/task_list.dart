@@ -85,15 +85,14 @@ class TaskList extends Model {
     Map<String, String>? tasks,
     TaskListViewMode? viewMode,
   }) =>
-      TaskList(
+      // Связи переносятся копией из Model.copyWithLinks (см. там же, почему).
+      copyWithLinks(TaskList(
         id: id ?? this.id,
         title: title ?? this.title,
         description: description ?? this.description,
-        parents: Map.from(parents),
-        children: Map.from(children),
         tasks: tasks ?? Map.from(this.tasks),
         viewMode: viewMode ?? this.viewMode,
-      );
+      ));
 
   @override
   Map<String, dynamic> toJson() =>

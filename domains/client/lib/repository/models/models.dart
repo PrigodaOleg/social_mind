@@ -98,6 +98,21 @@ sealed class Model extends Equatable {
     if (from != null) parents.remove(from.id);
   }
 
+  /// Переносит связи (parents/children) в [copy] и возвращает её.
+  ///
+  /// Общая механика для всех Model.copyWith: копия, собранная конструктором
+  /// подкласса, не получает связи оригинала (конструктор создает пустые
+  /// map). Без переноса маршрутизация синхронизации
+  /// (Repository._getParent -> кластер родителя) идет по parents пустой
+  /// копии: модель писалась как сирота в хранилище юзера, а не домена -
+  /// вторая сторона никогда не видела изменение (e2e acquaintance).
+  /// Метод чинит это в одном месте, а не дублем addAll в каждом copyWith.
+  T copyWithLinks<T extends Model>(T copy) {
+    copy.parents.addAll(parents);
+    copy.children.addAll(children);
+    return copy;
+  }
+
   /// (from this as a parent)--->(to child)
   Future<Model> linkTo(Model to, [int? subscriberId]) async {
     link(to: to);

@@ -208,6 +208,17 @@ void main() {
       final task = Task(id: 't1', title: 'T', originatorId: 'u1');
       expect(task.copyWith(), task);
     });
+
+    test('copyWith keeps links (parents/children)', () {
+      // Регрессия e2e acquaintance: копия без связей писалась как сирота
+      // (см. Model.copyWithLinks).
+      final domain = Domain(id: 'd1', originatorId: 'u1');
+      final task = Task(id: 't1', title: 'T', originatorId: 'u1');
+      task.link(from: domain); // task.parents = {d1: Domain}
+      final updated = task.copyWith(isCompleted: true);
+      expect(updated.parents, {'d1': 'Domain'});
+      expect(updated.children, isEmpty);
+    });
   });
 
   group('User', () {
@@ -313,6 +324,20 @@ void main() {
       expect(updated.firstName, 'B');
       expect(updated.domainsIds, ['d9']);
       expect(updated.registryId, user.registryId);
+    });
+
+    test('copyWith keeps links (parents/children)', () {
+      // User.copyWith раньше терял связи (копия без parents писалась
+      // в remote как сирота, см. Model.copyWithLinks).
+      final contactList = ContactList(id: 'cl1', originatorId: 'u1');
+      final user = User(id: 'u1', name: 'alice');
+      // NB: User.link(to: Domain) кладёт связь в domainsIds, а не children -
+      // для проверки переноса берем ContactList и прямой parents.
+      user.link(to: contactList); // user.children = {cl1: ContactList}
+      user.parents['cl1'] = 'ContactList';
+      final updated = user.copyWith(name: 'bob');
+      expect(updated.parents, {'cl1': 'ContactList'});
+      expect(updated.children, {'cl1': 'ContactList'});
     });
 
     test('propsList returns editable flags', () {
@@ -446,6 +471,17 @@ void main() {
       expect(updated.isPersonal, true);
       expect(updated.participantsIds, ['u9']);
       expect(updated.originatorId, 'u1');
+    });
+
+    test('copyWith keeps links (parents/children)', () {
+      // Регрессия e2e acquaintance (см. Model.copyWithLinks).
+      final domain = Domain(id: 'd1', title: 'D', originatorId: 'u1');
+      final task = Task(id: 't1', originatorId: 'u1');
+      task.link(from: domain);
+      domain.link(to: task);
+      final updated = domain.copyWith(title: 'New');
+      expect(updated.children, {'t1': 'Task'});
+      expect(updated.parents, isEmpty);
     });
 
     test('equatable includes domain fields', () {

@@ -10,15 +10,15 @@
         // Голова цепочки транзакций. Инварианты:
         //   1. transactions/$tidx можно записать ТОЛЬКО при
         //      $tidx == lastIdx + 1 (append-only, без дыр и rewrite'ов);
-        //   2. lastIdx растет строго на +1 за одну запись и только вместе
-        //      с новой транзакцией.
+        //   2. lastIdx растет строго на +1 за одну запись (прыжок через
+        //      индекс отвергается) и только вместе с новой транзакцией.
         // Так устаревший клиент (не видевший чужих транзакций) не может
         // записать транзакцию поверх существующей истории.
         // NB: .write-правила в RTDB складываются по OR с родительскими, а
         // корневой .write широкий - поэтому ограничение только через
         // .validate (он обязателен независимо от .write).
         "lastIdx": {
-          ".validate": "newData.isNumber() && newData.val() >= 0 && (!data.exists() || newData.val() > data.val())"
+          ".validate": "newData.isNumber() && newData.val() >= 0 && (!data.exists() || newData.val() == data.val() + 1)"
         },
         "metadata": {
           ".validate": "
@@ -71,7 +71,7 @@
         // 2) Дочерняя модель (Task и т.п.): registryId не несёт. Её запись
         //    всегда идёт в одной атомарной пачке с транзакцией реестра
         //    родителя (контракт клиента); от перетирания истории защищают
-        //    правила транзакций (append-only цепочка, монотонный lastIdx):
+        //    правила транзакций (append-only цепочка, lastIdx строго +1):
         //    проигравшая гонку пачка отвергается целиком.
         ".validate": "
           newData.hasChildren(['id'])
@@ -88,7 +88,7 @@
                 || (
                   data.parent().parent().child('registries').child(newData.child('registryId').val()).child('lastIdx').exists()
                   && newData.parent().parent().child('registries').child(newData.child('registryId').val()).child('lastIdx').val()
-                     > data.parent().parent().child('registries').child(newData.child('registryId').val()).child('lastIdx').val()
+                     == data.parent().parent().child('registries').child(newData.child('registryId').val()).child('lastIdx').val() + 1
                 )
               )
               && newData.parent().parent().child('registries').child(newData.child('registryId').val())

@@ -34,13 +34,14 @@ class ContactList extends Model {
     String? originatorId,
     List<String>? contactList,
   }) {
-    return ContactList(
+    // Связи переносятся копией из Model.copyWithLinks (см. там же, почему).
+    return copyWithLinks(ContactList(
       id: id ?? this.id,
       title: title ?? this.title,
       description: description ?? this.description,
       originatorId: originatorId ?? this.originatorId,
       contactList: contactList ?? this.contactList,
-    );
+    ));
   }
 
   @override

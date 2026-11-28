@@ -37,12 +37,13 @@ class Contact extends Model {
     String? userId,
     String? name,
   }) {
-    return Contact(
+    // Связи переносятся копией из Model.copyWithLinks (см. там же, почему).
+    return copyWithLinks(Contact(
       id: id ?? this.id,
       title: title ?? this.title,
       userId: userId ?? this.userId,
       name: name ?? this.name,
-    );
+    ));
   }
 
   @override
