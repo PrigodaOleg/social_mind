@@ -152,6 +152,53 @@ void main() {
     });
   });
 
+  group('isPredicted: сериализация прогнозных состояний', () {
+    test('roundtrip: isPredicted=true сохраняется в JSON и читается', () {
+      final state = FatigueState(
+        id: 'f1',
+        ownerId: 'me',
+        intensity: 0.8,
+        isPredicted: true,
+        validRange: TimeRange(
+          start: DateTime(2026, 11, 30, 18),
+          end: DateTime(2026, 11, 30, 22),
+        ),
+      );
+      expect(state.isPredicted, isTrue);
+
+      final json = state.toJson();
+      expect(json['isPredicted'], isTrue);
+
+      final restored = FatigueState.fromJson(
+        Map<String, dynamic>.from(json),
+      );
+      expect(restored.isPredicted, isTrue);
+      expect(restored.intensity, 0.8);
+    });
+
+    test('по умолчанию isPredicted=false и в JSON не пишется как true', () {
+      final state = FatigueState(id: 'f2', ownerId: 'me', intensity: 0.3);
+      expect(state.isPredicted, isFalse);
+      final json = state.toJson();
+      expect(json['isPredicted'], isFalse);
+
+      final restored = FatigueState.fromJson(
+        Map<String, dynamic>.from(json),
+      );
+      expect(restored.isPredicted, isFalse);
+    });
+
+    test('старый JSON без поля isPredicted читается как false', () {
+      final restored = FatigueState.fromJson({
+        'id': 'f3',
+        'type': 'fatigue',
+        'ownerId': 'me',
+        'intensity': 0.5,
+      });
+      expect(restored.isPredicted, isFalse);
+    });
+  });
+
   test('GeoRouteEvaluator: 3 покупки у студии подхватываются буфером репетиции', () {
     final models = buildDemoGraph('me');
     final byId = {for (final m in models) m.id: m};

@@ -1,0 +1,268 @@
+/// Маппер координат таймлайна: честная шкала («Шкала») vs сжатие длинных
+/// интервалов («Сжатый»).
+///
+/// В сжатом режиме любой непрерывный интервал длиннее [compressThreshold]
+/// (сон, долгая работа, длинное пустое окно) занимает фиксированную высоту
+/// [compressedHeight] с бейджем реальной длительности; остальные отрезки дня
+/// масштабируются пропорционально. Сжатый блок по тапу локально разворачивается
+/// в реальный масштаб.
+///
+/// Маппер чистый (без Flutter-импортов) - переиспользуется личным, групповым
+/// и недельным режимами и тестируется юнит-тестами.
+library;
+
+import 'package:closers/repository/models/models.dart';
+
+/// Режим отображения шкалы времени.
+enum TimelineScaleMode {
+  /// Честная пропорциональная шкала: 1 час = pxPerHour.
+  scaled,
+
+  /// Длинные интервалы (> [TimelineCoordinateMapper.compressThreshold])
+  /// сжаты до фиксированной высоты.
+  compressed,
+}
+
+/// Происхождение сжимаемого интервала (для стабильных ключей разворота).
+enum CompressOrigin {
+  /// Интервал SleepState (сон).
+  sleep,
+
+  /// Событие/задача с timeRange.
+  event,
+
+  /// Длинное свободное окно.
+  freeGap,
+}
+
+/// Сегмент сжатого дня.
+sealed class MappedSegment {
+  MappedSegment({required this.start, required this.end});
+
+  final DateTime start;
+  final DateTime end;
+
+  Duration get duration => end.difference(start);
+
+  /// Высота сегмента в пикселях.
+  double get height;
+}
+
+/// Часовой (масштабируемый) сегмент: рисуется пропорционально времени.
+class HourSegment extends MappedSegment {
+  HourSegment({
+    required super.start,
+    required super.end,
+    required this.pxPerHour,
+  });
+
+  final double pxPerHour;
+
+  @override
+  double get height => duration.inMinutes / 60.0 * pxPerHour;
+}
+
+/// Сжатый блок: сон / долгое событие / длинное пустое окно.
+class CompressedSegment extends MappedSegment {
+  CompressedSegment({
+    required super.start,
+    required super.end,
+    required this.origin,
+    required this.label,
+    required this.expanded,
+    required this.pxPerHour,
+    required this.compressedHeight,
+  });
+
+  final CompressOrigin origin;
+
+  /// Человекочитаемая подпись («Сон», «Репетиция группы», «Окно фокуса»).
+  final String label;
+
+  /// Развёрнут ли блок (сжатые разворачиваются по тапу).
+  final bool expanded;
+
+  final double pxPerHour;
+  final double compressedHeight;
+
+  /// Развёрнутый блок рисуется в честном масштабе.
+  @override
+  double get height =>
+      expanded ? duration.inMinutes / 60.0 * pxPerHour : compressedHeight;
+
+  /// Ключ разворота (стабилен между пересборками маппера).
+  String get key => TimelineCoordinateMapper.keyFor(origin, start);
+}
+
+/// Пересчёт времени дня в Y-координаты канвы с учётом сжатия.
+class TimelineCoordinateMapper {
+  TimelineCoordinateMapper({
+    required this.mode,
+    required this.dayStart,
+    required this.pxPerHour,
+    List<TimeRange> compressible = const [],
+    Map<CompressOrigin, List<TimeRange>>? typed,
+    this.labelsByKey = const {},
+    this.expandedKeys = const {},
+    this.compressedHeight = 48,
+    this.compressThreshold = const Duration(minutes: 90),
+  })  : _typed = typed ??
+            {
+              for (final origin in CompressOrigin.values)
+                origin: [for (final r in compressible) r],
+            },
+        assert(
+          compressible.isEmpty || typed == null,
+          'Задайте либо compressible (origin freeGap), либо typed',
+        );
+
+  final TimelineScaleMode mode;
+  final DateTime dayStart;
+  final double pxPerHour;
+
+  /// Сжимаемые интервалы по происхождению.
+  final Map<CompressOrigin, List<TimeRange>> _typed;
+
+  /// Метки блоков по ключу разворота («Сон», «Репетиция группы»).
+  final Map<String, String> labelsByKey;
+
+  /// Ключи развёрнутых блоков.
+  final Set<String> expandedKeys;
+
+  /// Высота сжатого блока.
+  final double compressedHeight;
+
+  /// Порог сжатия.
+  final Duration compressThreshold;
+
+  /// Стабильный ключ блока: origin + минуты от фиксированной эпохи.
+  static String keyFor(CompressOrigin origin, DateTime start) {
+    final minutes = start.difference(_epoch).inMinutes;
+    return '${origin.name}-$minutes';
+  }
+
+  static final DateTime _epoch = DateTime(2020);
+
+  /// Высота сжатого блока по умолчанию (для виджетов поверх канвы).
+  static const double compressedHeightDefault = 48;
+
+  /// Все сжимаемые интервалы (порог уже применён при вызове).
+  List<(TimeRange, CompressOrigin)> get _candidates => [
+        for (final entry in _typed.entries)
+          for (final r in entry.value) (r, entry.key),
+      ];
+
+  /// Разбивает сутки [from]..[to] на сегменты: сжатые блоки на своих местах,
+  /// остальное - часовые сегменты.
+  List<MappedSegment> segments({DateTime? from, DateTime? to}) {
+    final start = from ?? dayStart;
+    final end = to ?? dayStart.add(const Duration(hours: 24));
+    if (mode == TimelineScaleMode.scaled) {
+      return [
+        HourSegment(start: start, end: end, pxPerHour: pxPerHour),
+      ];
+    }
+
+    final compressed = <(TimeRange, CompressOrigin)>[]
+      ..addAll(_candidates.where((c) =>
+          c.$1.duration > compressThreshold &&
+          !c.$1.end.isBefore(start) &&
+          !c.$1.start.isAfter(end)))
+      ..sort((a, b) => a.$1.start.compareTo(b.$1.start));
+
+    final result = <MappedSegment>[];
+    var cursor = start;
+    for (final (range, origin) in compressed) {
+      final segStart = range.start.isBefore(start) ? start : range.start;
+      final segEnd = range.end.isAfter(end) ? end : range.end;
+      if (!segEnd.isAfter(cursor)) {
+        // Полностью поглощён предыдущим блоком.
+        continue;
+      }
+      if (segStart.isAfter(cursor)) {
+        // Честный зазор до блока.
+        result.add(HourSegment(start: cursor, end: segStart, pxPerHour: pxPerHour));
+      }
+      result.add(CompressedSegment(
+        start: segStart,
+        end: segEnd,
+        origin: origin,
+        label: labelsByKey[keyFor(origin, range.start)] ??
+            switch (origin) {
+              CompressOrigin.sleep => 'Сон',
+              CompressOrigin.event => 'Событие',
+              CompressOrigin.freeGap => 'Свободно',
+            },
+        expanded: expandedKeys.contains(keyFor(origin, range.start)),
+        pxPerHour: pxPerHour,
+        compressedHeight: compressedHeight,
+      ));
+      cursor = segEnd;
+    }
+    if (cursor.isBefore(end)) {
+      result.add(HourSegment(start: cursor, end: end, pxPerHour: pxPerHour));
+    }
+    return result;
+  }
+
+  /// Полная высота диапазона дня в пикселях.
+  double heightForRange({DateTime? from, DateTime? to}) =>
+      segments(from: from, to: to).fold(0.0, (sum, s) => sum + s.height);
+
+  /// Y-координата момента [time] относительно начала дня.
+  double yFor(DateTime time) {
+    var y = 0.0;
+    for (final seg in segments()) {
+      if (!time.isAfter(seg.end)) {
+        if (time.isBefore(seg.start)) return y;
+        if (seg is CompressedSegment && !seg.expanded) {
+          final total = seg.duration.inMinutes.clamp(1, 1 << 31);
+          final frac = time.difference(seg.start).inMinutes / total;
+          return y + frac * seg.height;
+        }
+        return y + time.difference(seg.start).inMinutes / 60.0 * pxPerHour;
+      }
+      y += seg.height;
+    }
+    return y;
+  }
+
+  /// Обратный пересчёт: время по Y (для тапов/драга). Внутри сжатого блока
+  /// возвращает пропорциональное время, но движок драга его отбрасывает
+  /// (блок неразрывен).
+  DateTime timeFor(double y) {
+    var acc = 0.0;
+    final segs = segments();
+    for (var i = 0; i < segs.length; i++) {
+      final seg = segs[i];
+      final h = seg.height;
+      final isLast = i == segs.length - 1;
+      if (y < acc + h || isLast) {
+        final local = (y - acc).clamp(0.0, h);
+        if (seg is CompressedSegment && !seg.expanded) {
+          final frac = (local / h).clamp(0.0, 1.0);
+          return seg.start.add(Duration(
+            minutes: (frac * seg.duration.inMinutes).round(),
+          ));
+        }
+        final minutes = (local / pxPerHour * 60).round();
+        return seg.start.add(Duration(
+          minutes: minutes.clamp(0, seg.duration.inMinutes),
+        ));
+      }
+      acc += h;
+    }
+    return dayStart;
+  }
+
+  /// Сегмент, содержащий Y (для тапов по сжатым блокам).
+  MappedSegment? segmentAt(double y) {
+    var acc = 0.0;
+    for (final seg in segments()) {
+      final h = seg.height;
+      if (y < acc + h) return seg;
+      acc += h;
+    }
+    return segments().isEmpty ? null : segments().last;
+  }
+}

@@ -390,10 +390,12 @@ abstract class ContextStateNode extends Model {
     TimeRange? validRange,
     double? intensity,
     StateVisualHint? visualHint,
+    bool isPredicted = false,
   })  : ownerId = ownerId ?? '',
         validRange = validRange,
         intensity = (intensity ?? 0.5).clamp(0.0, 1.0).toDouble(),
-        visualHint = visualHint ?? fallbackHint;
+        visualHint = visualHint ?? fallbackHint,
+        isPredicted = isPredicted;
 
   /// Разбирает сериализованное состояние. `super.json` форвардит аргумент
   /// в `Model.fromJson` и остаётся доступным в инициализаторах подклассов.
@@ -403,6 +405,7 @@ abstract class ContextStateNode extends Model {
         intensity =
             (((json['intensity'] ?? 0.5) as num?) ?? 0.5).clamp(0.0, 1.0).toDouble(),
         visualHint = StateVisualHint.fromJson(json['visualHint']) ?? fallbackHint,
+        isPredicted = (json['isPredicted'] ?? false) as bool,
         super.fromJson();
 
   /// Владелец состояния (id модели User).
@@ -416,6 +419,11 @@ abstract class ContextStateNode extends Model {
 
   /// Цвет/паттерн/иконка для отрисовки на канве.
   StateVisualHint visualHint;
+
+  /// Факт (false) vs прогноз алгоритма (true). Прошедшие состояния -
+  /// наблюдаемые факты; будущие - гипотезы, рисуются пунктиром с пониженной
+  /// прозрачностью и раскрытием обоснования по тапу.
+  bool isPredicted;
 
   /// Подсказка по умолчанию конкретного класса состояний; используется,
   /// когда при разборе не задана.
@@ -444,6 +452,7 @@ abstract class ContextStateNode extends Model {
         'validRange': validRange?.toJson(),
         'intensity': intensity,
         'visualHint': visualHint.toJson(),
+        'isPredicted': isPredicted,
       };
 }
 
@@ -457,6 +466,7 @@ class FatigueState extends ContextStateNode {
     super.validRange,
     super.intensity,
     super.visualHint,
+    super.isPredicted,
   });
 
   FatigueState.fromJson(super.json) : super.stateFromJson();
@@ -490,6 +500,7 @@ class MoodState extends ContextStateNode {
     super.validRange,
     super.intensity,
     super.visualHint,
+    super.isPredicted,
   });
 
   MoodState.fromJson(super.json) : super.stateFromJson();
@@ -523,6 +534,7 @@ class SleepState extends ContextStateNode {
     super.validRange,
     super.intensity,
     super.visualHint,
+    super.isPredicted,
     this.minutesAsleep = 0,
     this.quality = 0.5,
   });
@@ -569,6 +581,7 @@ class HungerState extends ContextStateNode {
     super.validRange,
     super.intensity,
     super.visualHint,
+    super.isPredicted,
     this.lastMealAt,
   });
 
@@ -610,6 +623,7 @@ class LifePhaseState extends ContextStateNode {
     super.validRange,
     super.intensity,
     super.visualHint,
+    super.isPredicted,
   });
 
   LifePhaseState.fromJson(super.json) : super.stateFromJson();

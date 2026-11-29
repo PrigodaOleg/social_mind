@@ -15,6 +15,7 @@ import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
 
 import 'package:closers/repository/models/models.dart';
+import 'package:closers/timeline/coordinate_mapper.dart';
 import 'package:closers/timeline/graph_resolver.dart';
 import 'package:closers/timeline/schedule_engine.dart';
 
@@ -25,6 +26,16 @@ abstract final class TimelineGeometry {
 
   /// X вертикальной оси жизни.
   static const double axisX = 58;
+
+  /// Единая ширина оси времени: пустой отступ слева в шапке аватаров и
+  /// точка отсчёта колонок нитей (плашки «Все свободны» начинаются правее).
+  static const double timeAxisWidth = 54;
+
+  /// Ширина колонки одной нити участника (в режиме «День»).
+  static const double trackColumnWidth = 32;
+
+  /// Плотная ширина колонки нити в недельном режиме (пучок струн).
+  static const double trackColumnWidthWeek = 12;
 
   /// Левая граница фоновых слоёв (строго правее колонки времени).
   static const double bgLeft = 64;
@@ -61,12 +72,16 @@ class EnergyBackgroundPainter extends CustomPainter {
     required this.pxPerHour,
     required this.slots,
     required this.borderColor,
+    this.mapper,
   });
 
   final DateTime dayStart;
   final double pxPerHour;
   final List<TimelineSlot> slots;
   final Color borderColor;
+
+  /// Сжатая раскладка дня: Y-координаты через маппер.
+  final TimelineCoordinateMapper? mapper;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -78,7 +93,8 @@ class EnergyBackgroundPainter extends CustomPainter {
     final fill = Paint()..style = PaintingStyle.fill;
 
     for (final slot in slots) {
-      final top = timeToY(dayStart, slot.range.start, pxPerHour);
+      final top = mapper?.yFor(slot.range.start) ??
+          timeToY(dayStart, slot.range.start, pxPerHour);
       if (slot.busy) {
         // Занятые слоты не тонируем: карточки несут свой цвет.
         continue;
@@ -95,17 +111,28 @@ class EnergyBackgroundPainter extends CustomPainter {
   bool shouldRepaint(EnergyBackgroundPainter oldDelegate) =>
       dayStart != oldDelegate.dayStart ||
       pxPerHour != oldDelegate.pxPerHour ||
+      !identical(mapper, oldDelegate.mapper) ||
       !identical(slots, oldDelegate.slots);
 }
 
 /// Часовые линии (stroke от x = 64) и подписи колонки времени с табличными
-/// цифрами.
+/// цифрами. Поддерживает [TimelineCoordinateMapper]: в сжатом режиме часовые
+/// линии рисуются внутри часовых сегментов, а сжатые блоки (сон, долгие
+/// события) - компактным блоком с бейджем реальной длительности.
 class HoursPainter extends CustomPainter {
   HoursPainter({
     required this.dayStart,
     required this.pxPerHour,
     required this.lineColor,
     required this.labelColor,
+    this.mapper,
+    this.showLabels = true,
+    this.drawCompressed = const {
+      CompressOrigin.sleep,
+      CompressOrigin.event,
+      CompressOrigin.freeGap,
+    },
+    this.hatchColor,
   });
 
   final DateTime dayStart;
@@ -113,8 +140,127 @@ class HoursPainter extends CustomPainter {
   final Color lineColor;
   final Color labelColor;
 
+  /// Сжатая раскладка дня; null - линейная шкала 24 * pxPerHour.
+  final TimelineCoordinateMapper? mapper;
+  final bool showLabels;
+
+  /// Какие происхождения сжатых блоков рисовать (блоки freeGap в личном
+  /// режиме рисует сам _SmartGapBlock, чтобы не дублировать плашку).
+  final Set<CompressOrigin> drawCompressed;
+  final Color? hatchColor;
+
   @override
   void paint(Canvas canvas, Size size) {
+    final m = mapper;
+    if (m == null) {
+      _paintLinear(canvas, size);
+      return;
+    }
+    for (final seg in m.segments()) {
+      final top = m.yFor(seg.start);
+      final height = seg is CompressedSegment && !seg.expanded
+          ? seg.height
+          : m.heightForRange(from: seg.start, to: seg.end);
+      if (seg is CompressedSegment && !seg.expanded) {
+        if (drawCompressed.contains(seg.origin)) {
+          _paintCompressedBlock(canvas, size, seg, top, height);
+        }
+        continue;
+      }
+      _paintHourLines(canvas, size, seg.start, seg.end, top, height);
+    }
+  }
+
+  void _paintHourLines(
+    Canvas canvas,
+    Size size,
+    DateTime from,
+    DateTime to,
+    double segTop,
+    double segHeight,
+  ) {
+    final line = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1
+      ..color = lineColor;
+    final textPainter = TextPainter(textDirection: TextDirection.ltr);
+
+    var hour = DateTime(from.year, from.month, from.day, from.hour);
+    if (hour.isBefore(from)) hour = hour.add(const Duration(hours: 1));
+    while (hour.isBefore(to)) {
+      final y = segTop + hour.difference(from).inMinutes / 60.0 * pxPerHour;
+      if (hour.hour > 0) {
+        canvas.drawLine(Offset(TimelineGeometry.bgLeft, y), Offset(size.width, y), line);
+      }
+      if (showLabels) {
+        textPainter.text = TextSpan(
+          text: '${hour.hour.toString().padLeft(2, '0')}:00',
+          style: TextStyle(
+            fontSize: 11,
+            color: labelColor,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        );
+        textPainter.layout();
+        textPainter.paint(canvas, Offset(0, y - 7));
+      }
+      hour = hour.add(const Duration(hours: 1));
+    }
+  }
+
+  void _paintCompressedBlock(
+    Canvas canvas,
+    Size size,
+    CompressedSegment seg,
+    double top,
+    double height,
+  ) {
+    final rect = Rect.fromLTWH(
+      TimelineGeometry.bgLeft,
+      top + 2,
+      size.width - TimelineGeometry.bgLeft,
+      (height - 4).clamp(8.0, double.infinity),
+    );
+    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(12));
+    final fill = Paint()
+      ..style = PaintingStyle.fill
+      ..color = (hatchColor ?? labelColor).withValues(alpha: 0.06);
+    canvas.drawRRect(rrect, fill);
+    final line = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1
+      ..color = (hatchColor ?? labelColor).withValues(alpha: 0.28);
+    canvas.drawRRect(rrect, line);
+    DiagonalHatchPainter(
+      color: (hatchColor ?? labelColor).withValues(alpha: 0.10),
+      gap: 9,
+      radius: 12,
+    ).paint(canvas, rect.size);
+
+    final minutes = seg.duration.inMinutes;
+    final hours = minutes ~/ 60;
+    final mins = minutes % 60;
+    final durLabel = hours > 0
+        ? (mins > 0 ? '$hours ч $mins мин' : '$hours ч')
+        : '$mins мин';
+    final textPainter = TextPainter(textDirection: TextDirection.ltr)
+      ..text = TextSpan(
+        text: '${seg.label} · $durLabel',
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: labelColor,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      )
+      ..layout();
+    textPainter.paint(
+      canvas,
+      Offset(rect.left + 14, rect.top + 6),
+    );
+  }
+
+  void _paintLinear(Canvas canvas, Size size) {
     final line = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1
@@ -132,16 +278,18 @@ class HoursPainter extends CustomPainter {
         );
       }
       if (hour == 24) break;
-      textPainter.text = TextSpan(
-        text: '${hour.toString().padLeft(2, '0')}:00',
-        style: TextStyle(
-          fontSize: 11,
-          color: labelColor,
-          fontFeatures: const [FontFeature.tabularFigures()],
-        ),
-      );
-      textPainter.layout();
-      textPainter.paint(canvas, Offset(0, y - 7));
+      if (showLabels) {
+        textPainter.text = TextSpan(
+          text: '${hour.toString().padLeft(2, '0')}:00',
+          style: TextStyle(
+            fontSize: 11,
+            color: labelColor,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        );
+        textPainter.layout();
+        textPainter.paint(canvas, Offset(0, y - 7));
+      }
     }
   }
 
@@ -150,7 +298,10 @@ class HoursPainter extends CustomPainter {
       pxPerHour != oldDelegate.pxPerHour ||
       dayStart != oldDelegate.dayStart ||
       lineColor != oldDelegate.lineColor ||
-      labelColor != oldDelegate.labelColor;
+      labelColor != oldDelegate.labelColor ||
+      showLabels != oldDelegate.showLabels ||
+      mapper != oldDelegate.mapper ||
+      !identical(mapper, oldDelegate.mapper);
 }
 
 /// Вертикальная «ось жизни»: линия 2px на x = 58, цвет плавно меняется
@@ -160,17 +311,21 @@ class LifeAxisPainter extends CustomPainter {
     required this.dayStart,
     required this.pxPerHour,
     required this.slots,
+    this.mapper,
   });
 
   final DateTime dayStart;
   final double pxPerHour;
   final List<TimelineSlot> slots;
 
+  /// Сжатая раскладка дня: Y через маппер.
+  final TimelineCoordinateMapper? mapper;
+
   @override
   void paint(Canvas canvas, Size size) {
     if (slots.isEmpty) return;
     const x = TimelineGeometry.axisX - 1;
-    final height = 24 * pxPerHour;
+    final height = mapper?.heightForRange() ?? 24 * pxPerHour;
 
     // Цвет на каждый час: берём энергию первого слота часа.
     final colors = <Color>[];
@@ -210,6 +365,7 @@ class LifeAxisPainter extends CustomPainter {
   bool shouldRepaint(LifeAxisPainter oldDelegate) =>
       pxPerHour != oldDelegate.pxPerHour ||
       dayStart != oldDelegate.dayStart ||
+      !identical(mapper, oldDelegate.mapper) ||
       !identical(slots, oldDelegate.slots);
 }
 
@@ -323,6 +479,9 @@ class ThreadStop {
 /// Вертикальная нить участника: узкая колонка с `LinearGradient` по 24 часам
 /// (динамические stops из ContextStateNode), поверх - капсулы занятости
 /// (width 6px), у маскированных слотов капсула со штриховкой.
+///
+/// Граница «Факт/Прогноз»: до [nowMoment] нить сплошная (opacity 1.0),
+/// после - пунктир с opacity 0.55; в точке [nowMoment] - яркая точка-маячок.
 class ParticipantThreadPainter extends CustomPainter {
   ParticipantThreadPainter({
     required this.dayStart,
@@ -330,6 +489,9 @@ class ParticipantThreadPainter extends CustomPainter {
     required this.stops,
     required this.capsules,
     this.hatchColor,
+    this.nowMoment,
+    this.mapper,
+    this.columnCenterX = 0,
   });
 
   final DateTime dayStart;
@@ -343,39 +505,33 @@ class ParticipantThreadPainter extends CustomPainter {
   final List<(TimeRange, Color, bool masked)> capsules;
   final Color? hatchColor;
 
+  /// Момент «сейчас»: до него нить сплошная (факт), после - пунктир
+  /// (прогноз). null - рисуется целиком сплошной.
+  final DateTime? nowMoment;
+
+  /// Сжатая раскладка: нить рисуется по сегментам маппера.
+  final TimelineCoordinateMapper? mapper;
+
+  /// X центра колонки нити внутри зоны нитей (для синхронизации с шапкой).
+  final double columnCenterX;
+
   @override
   void paint(Canvas canvas, Size size) {
-    final height = 24 * pxPerHour;
-    if (stops.length >= 2) {
-      final colors = stops.map((s) => s.color).toList();
-      final span = stops.last.hour - stops.first.hour;
-      final gradientStops = <double>[
-        for (final s in stops)
-          span <= 0 ? 0.0 : ((s.hour - stops.first.hour) / span).clamp(0.0, 1.0),
-      ];
-      final paint = Paint()
-        ..style = PaintingStyle.fill
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: colors,
-          stops: gradientStops,
-        ).createShader(Rect.fromLTWH(0, 0, 3, height));
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(0, 0, 3, height),
-          const Radius.circular(2),
-        ),
-        paint,
-      );
+    final height = mapper?.heightForRange() ?? 24 * pxPerHour;
+    final x = columnCenterX;
+
+    if (mapper != null) {
+      _paintMapped(canvas, x, height);
+    } else {
+      _paintGradient(canvas, x, height, 0, height);
     }
 
     // Капсулы занятости поверх нити.
     final capsule = Paint()..style = PaintingStyle.fill;
     for (final (range, color, masked) in capsules) {
-      final top = timeToY(dayStart, range.start, pxPerHour);
-      final bottom = timeToY(dayStart, range.end, pxPerHour);
-      final rect = Rect.fromLTWH(-1.5, top, 6, (bottom - top).clamp(4.0, double.infinity));
+      final top = mapper?.yFor(range.start) ?? timeToY(dayStart, range.start, pxPerHour);
+      final bottom = mapper?.yFor(range.end) ?? timeToY(dayStart, range.end, pxPerHour);
+      final rect = Rect.fromLTWH(x - 3, top, 6, (bottom - top).clamp(4.0, double.infinity));
       capsule.color = masked ? color.withValues(alpha: 0.25) : color;
       canvas.drawRRect(
         RRect.fromRectAndRadius(rect, const Radius.circular(3)),
@@ -389,14 +545,97 @@ class ParticipantThreadPainter extends CustomPainter {
         ).paint(canvas, rect.size);
       }
     }
+
+    // Маячок «сейчас»: яркая точка на нити.
+    final now = nowMoment;
+    if (now != null) {
+      final y = mapper?.yFor(now) ?? timeToY(dayStart, now, pxPerHour);
+      if (y >= 0 && y <= height) {
+        final dot = Paint()..style = PaintingStyle.fill;
+        dot.color = const Color(0xFFFF375F);
+        canvas.drawCircle(Offset(x, y), 4, dot);
+        dot.color = Colors.white;
+        canvas.drawCircle(Offset(x, y), 1.8, dot);
+      }
+    }
+  }
+
+  void _paintMapped(Canvas canvas, double x, double totalHeight) {
+    final m = mapper!;
+    final nowY = nowMoment == null ? null : m.yFor(nowMoment!);
+    for (final seg in m.segments()) {
+      final top = m.yFor(seg.start);
+      final bottom = m.yFor(seg.end);
+      if (seg is CompressedSegment && !seg.expanded) {
+        final dashed = nowY != null && seg.start.isAfter(nowMoment!);
+        _paintGradient(canvas, x, bottom - top, top, bottom, dashed: dashed);
+      } else if (nowY != null && nowY > top && nowY < bottom) {
+        // Честный сегмент, разрезаемый линией «сейчас» на факт/прогноз.
+        _paintGradient(canvas, x, nowY - top, top, nowY, dashed: false);
+        _paintGradient(canvas, x, bottom - nowY, nowY, bottom, dashed: true);
+      } else {
+        final dashed = nowY != null && top >= nowY;
+        _paintGradient(canvas, x, bottom - top, top, bottom, dashed: dashed);
+      }
+    }
+  }
+
+  /// Рисует градиентную нить на участке [top]..[bottom]; [dashed] - пунктир
+  /// с пониженной прозрачностью (прогноз будущего).
+  void _paintGradient(
+    Canvas canvas,
+    double x,
+    double height,
+    double top,
+    double bottom, {
+    bool dashed = false,
+  }) {
+    if (height <= 0 || stops.length < 2) return;
+    final colors = stops.map((s) => s.color).toList();
+    // Градиент нормирован на участок: цвет верхней границы участка = цвет
+    // соответствующего часа (остановки равномерны по суткам 0..24).
+    final paint = Paint()
+      ..style = PaintingStyle.fill
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: colors,
+      ).createShader(Rect.fromLTWH(x - 1.5, top, 3, bottom - top));
+    final rect = Rect.fromLTWH(x - 1.5, top, 3, bottom - top);
+    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(2));
+
+    if (dashed) {
+      // Пунктир прогноза: полоски 5px с шагом 9px, прозрачность 0.55.
+      canvas.save();
+      canvas.clipRRect(rrect);
+      final faded = Paint()
+        ..style = PaintingStyle.fill
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [for (final c in colors) c.withValues(alpha: c.a * 0.55)],
+        ).createShader(rect);
+      var y = top;
+      while (y < bottom) {
+        final end = (y + 5).clamp(0.0, bottom);
+        canvas.drawRect(Rect.fromLTWH(x - 1.5, y, 3, end - y), faded);
+        y += 9;
+      }
+      canvas.restore();
+      return;
+    }
+    canvas.drawRRect(rrect, paint);
   }
 
   @override
   bool shouldRepaint(ParticipantThreadPainter oldDelegate) =>
       pxPerHour != oldDelegate.pxPerHour ||
       dayStart != oldDelegate.dayStart ||
+      nowMoment != oldDelegate.nowMoment ||
+      columnCenterX != oldDelegate.columnCenterX ||
       !identical(stops, oldDelegate.stops) ||
-      !identical(capsules, oldDelegate.capsules);
+      !identical(capsules, oldDelegate.capsules) ||
+      !identical(mapper, oldDelegate.mapper);
 }
 
 /// Ссылка на ноду для позиционирования карточек/бейджей.
@@ -454,4 +693,125 @@ IconData badgeIconFor(Model model) {
     return Icons.medical_services_outlined;
   }
   return Icons.event_outlined;
+}
+
+/// Одна колонка дня в недельном режиме: тонкая сетка слотов энергии, блоки
+/// событий. Личный режим - один поток карточек; групповой - пучок нитей
+/// участников ([threadWidth] px на участника), факт до «сейчас», пунктир после.
+class WeekDayPainter extends CustomPainter {
+  WeekDayPainter({
+    required this.dayStart,
+    required this.pxPerHour,
+    required this.slots,
+    required this.schedulables,
+    required this.participants,
+    this.threadWidth,
+    this.nowMoment,
+  });
+
+  final DateTime dayStart;
+  final double pxPerHour;
+  final List<TimelineSlot> slots;
+  final List<SchedulableRef> schedulables;
+
+  /// Групповой режим: участники и ширина нити; null - личный поток.
+  final List<User> participants;
+  final double? threadWidth;
+
+  /// Момент «сейчас» (для текущего дня): граница факт/прогноз.
+  final DateTime? nowMoment;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final axisLeft = TimelineGeometry.timeAxisWidth * 0.4;
+    final width = size.width - axisLeft - 4;
+
+    // Тонкая фоновая тонировка слотов энергии.
+    final fill = Paint()..style = PaintingStyle.fill;
+    for (final slot in slots) {
+      if (slot.busy) continue;
+      final energy = energyOf(slot);
+      fill.color = energyColor(energy).withValues(alpha: 0.05 + energy * 0.08);
+      canvas.drawRect(
+        Rect.fromLTWH(
+          axisLeft,
+          timeToY(dayStart, slot.range.start, pxPerHour),
+          width,
+          pxPerHour * 15 / 60,
+        ),
+        fill,
+      );
+    }
+
+    if (threadWidth != null && participants.isNotEmpty) {
+      // Групповой пучок: нить каждого участника - компактная вертикальная
+      // полоса занятости.
+      final thread = Paint()..style = PaintingStyle.fill;
+      for (var i = 0; i < participants.length; i++) {
+        final x = axisLeft + 4 + i * threadWidth!;
+        for (final ref in schedulables) {
+          final tr = ref.timeRange;
+          if (tr == null) continue;
+          final owner = ref.ownerUserId == participants[i].id ||
+              ref.model.parents[participants[i].id] != null;
+          if (!owner) continue;
+          thread.color = const Color(0xFF7C5CFF).withValues(alpha: 0.55);
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(
+              Rect.fromLTWH(
+                x,
+                timeToY(dayStart, tr.start, pxPerHour),
+                (threadWidth! - 3).clamp(2.0, double.infinity),
+                timeToY(dayStart, tr.end, pxPerHour) -
+                    timeToY(dayStart, tr.start, pxPerHour),
+              ),
+              const Radius.circular(2),
+            ),
+            thread,
+          );
+        }
+      }
+    } else {
+      // Личный режим: блоки событий на всю ширину колонки.
+      final block = Paint()..style = PaintingStyle.fill;
+      for (final ref in schedulables) {
+        final tr = ref.timeRange;
+        if (tr == null) continue;
+        block.color = const Color(0xFF7C5CFF).withValues(alpha: 0.28);
+        final top = timeToY(dayStart, tr.start, pxPerHour);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(
+              axisLeft + 2,
+              top,
+              width - 2,
+              (timeToY(dayStart, tr.end, pxPerHour) - top)
+                  .clamp(3.0, double.infinity),
+            ),
+            const Radius.circular(4),
+          ),
+          block,
+        );
+      }
+    }
+
+    // Линия «сейчас» для текущего дня.
+    final now = nowMoment;
+    if (now != null) {
+      final y = timeToY(dayStart, now, pxPerHour);
+      final line = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4
+        ..color = const Color(0xFFFF375F);
+      canvas.drawLine(Offset(axisLeft, y), Offset(size.width, y), line);
+    }
+  }
+
+  @override
+  bool shouldRepaint(WeekDayPainter oldDelegate) =>
+      pxPerHour != oldDelegate.pxPerHour ||
+      dayStart != oldDelegate.dayStart ||
+      nowMoment != oldDelegate.nowMoment ||
+      !identical(slots, oldDelegate.slots) ||
+      !identical(schedulables, oldDelegate.schedulables);
 }
