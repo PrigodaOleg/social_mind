@@ -614,6 +614,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView> {
     );
     for (final ref in backlog) {
       if (!busyIds.contains(ref.model.id) &&
+          ref.timeRange == null &&
           ref.occupiedRange.duration <= gap.duration) {
         return ref;
       }

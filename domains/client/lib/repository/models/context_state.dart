@@ -204,8 +204,16 @@ mixin Schedulable on Model {
   bool get inBacklog => timeRange == null;
 
   /// Полное занятое окно: событие + prepBuffer + восстановление.
+  ///
+  /// Для ноды без timeRange (бэклог) окно не определено - пустой интервал
+  /// в нуле, чтобы UI/движок могли безопасно читать occupiedRange без
+  /// null-check'ей (бэклог-задачи приходят из GraphResolver.collectBacklog).
   TimeRange get occupiedRange {
-    final base = timeRange!;
+    final base = timeRange;
+    if (base == null) {
+      final zero = DateTime.fromMillisecondsSinceEpoch(0);
+      return TimeRange(start: zero, end: zero);
+    }
     return TimeRange(
       start: base.start.subtract(prepBuffer?.duration ?? Duration.zero),
       end: base.end.add(recoveryDuration),
