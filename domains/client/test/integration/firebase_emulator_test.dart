@@ -222,8 +222,15 @@ void main() {
     });
 
     test('saveItems appends transactions sequentially (lastIdx)', () async {
+      // Правила допускают только продолжение цепочки: prevId новой
+      // транзакции обязан ссылаться на id текущей головы (см.
+      // database.rules.json, transactions/$tidx). Строим транзакцию
+      // от прочитанной головы, а не с нуля.
+      final head = await storage.readRegistry('r1');
+      final newIndex = head!.lastTransactionIndex! + 1;
       final registry = Registry(id: 'r1', parentId: 'u1');
-      registry.transactions[1] = Transaction.zero(
+      registry.transactions[newIndex] = Transaction.fromPrev(
+        head.lastTransaction!,
         'u1',
         'test',
         'update',
@@ -233,11 +240,12 @@ void main() {
       expect(await storage.saveItems({'r1': registry}), 1);
 
       final snapshot = await db.ref('registries/r1/lastIdx').get();
-      expect(snapshot.value, 1);
+      expect(snapshot.value, newIndex);
     });
 
     test('rules reject transaction with wrong index', () async {
-      // lastIdx is 1, so index 5 must be rejected by the rules.
+      // lastIdx = head+1 (двинут предыдущим тестом), поэтому индекс 5
+      // отвергается правилами: 5 != lastIdx+1 и реестр не пуст.
       expect(
         () => db.ref('registries/r1/transactions/5/id').set('bad'),
         throwsA(anyOf(
@@ -263,6 +271,67 @@ void main() {
       expect(await storage.getItem(id: 'u2'), isNotNull);
       expect(await storage.deleteItems({'u2': user}), 1);
       expect(await storage.getItem(id: 'u2'), isNull);
+    });
+
+    test('deep model field edit (no parent change) is accepted', () async {
+      // Правка поля модели в глубине иерархии (Domain -> TaskList -> Task),
+      // без изменения парентов: запись идет одной пачкой с транзакцией
+      // реестра родителя-контейнера (Domain) - правило models/$mid для
+      // дочерней модели требует только parents.hasChildren(), сама транзакция
+      // продолжает цепочку реестра. Deep-правка НЕ отвергается.
+      final domain = Domain(id: 'd9', title: 'D9', originatorId: 'u1');
+      final taskList = TaskList(id: 'tl9', title: 'TL9');
+      final task = Task(id: 't9', title: 'T9', originatorId: 'u1');
+      // Цепочка связей: d9.children[tl9], tl9.parents[d9], tl9.children[t9],
+      // t9.parents[tl9].
+      domain.link(to: taskList);
+      taskList.link(from: domain);
+      taskList.link(to: task);
+      task.link(from: taskList);
+      final user = await storage.getItem(id: 'u1') as User;
+      // Контейнер иерархии - домен (реестр u1 по бизнес-правилу контейнеров:
+      // реестры есть у User/Domain; транзакции детей фиксируются в реестре
+      // домена-родителя, у домена свой реестр rd9).
+      final rd9 = Registry(id: 'rd9', parentId: 'd9');
+      domain.registryId = 'rd9';
+      rd9.transactions[0] = Transaction.zero(
+        'd9',
+        'test',
+        'create',
+        ['d9', 'tl9', 't9'],
+        '/',
+      );
+      expect(
+        await storage.saveItems({'d9': domain, 'tl9': taskList, 't9': task, 'rd9': rd9}),
+        4,
+      );
+      // Глубокая правка поля task без изменения парентов.
+      final head = await storage.readRegistry('rd9');
+      final nextIdx = head!.lastTransactionIndex! + 1;
+      final tx = Transaction.fromPrev(
+        head.lastTransaction!,
+        'u1',
+        'test',
+        'update',
+        ['t9'],
+        '/',
+      );
+      final updatedTask = task.copyWith(title: 'T9 edited');
+      final regHead = Registry(id: 'rd9', parentId: 'd9');
+      regHead.transactions[nextIdx] = tx;
+      expect(await storage.saveItems({'t9': updatedTask, 'rd9': regHead}), 2);
+      expect((await storage.getItem(id: 't9') as Task).title, 'T9 edited');
+    });
+
+    test('rules reject lastIdx jump over +1', () async {
+      // Инвариант lastIdx: строго +1 за запись (ревью PR #78). Голова после
+      // предыдущего теста >= 1: прыжок на +2 отвергается.
+      final head = await storage.readRegistry('rd9');
+      final jumped = head!.lastTransactionIndex! + 2;
+      expect(
+        () => db.ref('registries/rd9/lastIdx').set(jumped),
+        throwsA(isA<Exception>()),
+      );
     });
   });
 

@@ -58,7 +58,11 @@ class Domain extends Model {
     Map<String, String>? models,
     String? storageKey,
   }) {
-    return Domain(
+    // Связи переносятся копией из родительского Model.copyWithLinks: без них
+    // копия писалась в remote без parents -> правило models/$mid требовало
+    // registryId-ветку, а записи детей (domainsIds на этот домен) отвергались
+    // - rename домена не доезжал до второй стороны (e2e acquaintance).
+    return copyWithLinks(Domain(
       id: id ?? this.id,
       title: title ?? this.title,
       description: description ?? this.description,
@@ -69,7 +73,7 @@ class Domain extends Model {
       observersIds: observersIds ?? this.observersIds,
       models: models ?? this.models,
       storageKey: storageKey ?? this.storageKey,
-    );
+    ));
   }
 
   @override

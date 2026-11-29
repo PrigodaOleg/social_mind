@@ -24,7 +24,7 @@ class User extends Model {
       : name = json['name'] as String,
         domainsIds = List<String>.from(json['domainsIds'] is List
             ? json['domainsIds']
-            : json['domainsIds']?.keys ?? []),
+            : (json['domainsIds'] as Map?)?.keys ?? []),
         registryId = (json['registryId'] ?? '') as String,
         avatarUrl = (json['avatarUrl'] ?? '') as String,
         firstName = (json['firstName'] ?? '') as String,
@@ -126,7 +126,10 @@ class User extends Model {
     String? description,
     String? storageKey,
   }) {
-    return User(
+    // Связи переносятся копией из Model.copyWithLinks: без них копия
+    // писалась в remote с пустыми parents/children/domainsIds-бэклинками
+    // доменов, и связки отвергались/терялись (см. комментарий в TaskList).
+    return copyWithLinks(User(
       id: id ?? this.id,
       name: name ?? this.name,
       registryId: registryId ?? this.registryId,
@@ -136,7 +139,7 @@ class User extends Model {
       lastName: lastName ?? this.lastName,
       description: description ?? this.description,
       storageKey: storageKey ?? this.storageKey,
-    );
+    ));
   }
 
   List<Map<String, dynamic>> propsList() {
