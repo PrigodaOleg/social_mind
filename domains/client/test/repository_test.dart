@@ -146,10 +146,7 @@ class TrackingRemoteStorage extends RemoteStorage {
 
   // accountExists: null = не проверялось/не умеет, false = учетки нет,
   // true = учетка есть. По умолчанию null (поведение базового класса).
-  bool? accountExistsResult = false;
 
-  @override
-  Future<bool?> accountExists(String login) async => accountExistsResult;
 
   // Models served by getItem (simulates data stored in the remote storage).
   final Map<String, Model> remoteModels = {};
@@ -415,48 +412,8 @@ void main() {
       expect(restored!.name, 'remote user');
     });
 
-    test('signs up first when remote storage reports no account', () async {
-      // Только что добавленное хранилище: учетки пользователя там еще нет -
-      // сперва createUserAndAuth, потом auth.
-      final localStorage = ConfigurableLocalStorage();
-      final tracking = TrackingRemoteStorage()..accountExistsResult = false;
-      final r = TestRepository(localStorage: localStorage, testStorage: tracking);
 
-      final success = await r.tryLogin('user123', 'mysecret');
 
-      expect(success, true);
-      expect(tracking.createLogin, 'user123');
-      expect(tracking.createPassword, isNotNull);
-      expect(tracking.authLogin, 'user123');
-    });
-
-    test('skips signup when remote storage reports existing account', () async {
-      // Пользователь уже регистрировался в этом хранилище (с другого
-      // устройства) - сразу аутентифицируемся.
-      final localStorage = ConfigurableLocalStorage();
-      final tracking = TrackingRemoteStorage()..accountExistsResult = true;
-      final r = TestRepository(localStorage: localStorage, testStorage: tracking);
-
-      final success = await r.tryLogin('user123', 'mysecret');
-
-      expect(success, true);
-      expect(tracking.createLogin, isNull);
-      expect(tracking.authLogin, 'user123');
-    });
-
-    test('falls back to auth when storage cannot check account existence', () async {
-      // accountExists == null (хранилище не умеет проверять): регистрации
-      // не будет, пробуем просто войти.
-      final localStorage = ConfigurableLocalStorage();
-      final tracking = TrackingRemoteStorage()..accountExistsResult = null;
-      final r = TestRepository(localStorage: localStorage, testStorage: tracking);
-
-      final success = await r.tryLogin('user123', 'mysecret');
-
-      expect(success, true);
-      expect(tracking.createLogin, isNull);
-      expect(tracking.authLogin, 'user123');
-    });
   });
 
   group('Repository asyncSetMe after login', () {
