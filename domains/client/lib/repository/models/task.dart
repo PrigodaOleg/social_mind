@@ -56,7 +56,13 @@ class Task extends Model {
     DateTime? dueAt,
     DateTime? completedAt
   }) {
-    return Task(
+    // Связи переносятся копией из родительского Model.copyWithLinks:
+    // маршрутизация синхронизации (Repository._getParent -> кластер домена)
+    // идет по parents, и копия без связей писалась как сирота в хранилище
+    // юзера, а не домена - вторая сторона никогда не видела завершение
+    // задачи (e2e acquaintance). copyWith используется продуктом
+    // (TaskListBloc._onComplete), поэтому чинится здесь, а не в месте вызова.
+    return copyWithLinks(Task(
       id: id ?? this.id,
       title: title ?? this.title,
       description: description ?? this.description,
@@ -66,7 +72,7 @@ class Task extends Model {
       createdAt: createdAt ?? this.createdAt,
       dueAt: dueAt ?? this.dueAt,
       completedAt: completedAt ?? this.completedAt,
-    );
+    ));
   }
 
   @override

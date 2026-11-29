@@ -111,7 +111,8 @@ class Invitation extends Model {
     String? storageInstance,
     Map<String, bool>? approvals,
   }) {
-    return Invitation(
+    // Связи переносятся копией из Model.copyWithLinks (см. там же, почему).
+    return copyWithLinks(Invitation(
       id: id ?? this.id,
       title: title ?? this.title,
       description: description ?? this.description,
@@ -124,7 +125,7 @@ class Invitation extends Model {
       storageKey: storageKey ?? this.storageKey,
       storageInstance: storageInstance ?? this.storageInstance,
       approvals: approvals ?? Map.from(this.approvals),
-    );
+    ));
   }
 
   @override
