@@ -3,8 +3,10 @@ import 'dart:typed_data';
 import 'package:closers/local_storage/local_storage.dart';
 import 'package:closers/repository/models/models.dart';
 import 'package:closers/repository/repository.dart';
+import 'package:closers/timeline/context_evaluators.dart';
+import 'package:closers/timeline/graph_resolver.dart';
+import 'package:closers/timeline/schedule_engine.dart';
 import 'package:closers/ui/timeline/life_timeline_screen.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Фейковый Repository: таймлайн-экран в демо работает на моковом графе,
@@ -51,31 +53,23 @@ class _EmptyLocalStorage extends LocalStorage {
   Model? getItem({required String id}) => null;
 
   @override
-  Future<void> storeItem(dynamic item) async {}
+  Future<void> storeItem(dynamic item) => super.storeItem(item);
 
   @override
-  Future<void> deleteItem(String id) async {}
-
-  @override
-  List<Model> getAllModels() => [];
-
-  @override
-  List<Model> getItemsByType(String type) => [];
-
-  @override
-  Map<String, List<Model>> getAllLists() => {};
+  Future<void> deleteItem(String id) => super.deleteItem(id);
 }
 
 void main() {
   test('мок-граф строится и содержит семью, группу и состояния', () {
-    final models = buildMockGraph('me');
+    final models = buildDemoGraph('me');
     final ids = models.map((m) => m.id).toSet();
     expect(ids, containsAll([
       'domain-family',
-      'domain-team',
+      'domain-music',
       'event-gym',
+      'event-rehearsal',
       'task-bread',
-      'state-sleep',
+      'state-sleep-me',
       'state-mood-me',
     ]));
     final me = models.firstWhere((m) => m.id == 'me') as User;
@@ -90,5 +84,88 @@ void main() {
     expect(snap(7), 0);
     expect(snap(22), 15);
     expect(snap(38), 45);
+  });
+
+  group('smartGaps: слияние соседних слотов', () {
+    TimelinePlan planFor(List<SchedulableRef> events) {
+      final engine = PluggableScheduleEngine(evaluators: const []);
+      return engine.evaluateDay(day: DateTime(2026, 11, 29), activeNodes: events, states: const []);
+    }
+
+    test('одно событие - ровно 3 интервала (до, событие, после), не 96', () {
+      final start = DateTime(2026, 11, 29, 10);
+      final event = DomainEvent(
+        id: 'e1',
+        title: 'Встреча',
+        originatorId: 'me',
+        timeRange: TimeRange(start: start, end: start.add(const Duration(hours: 2))),
+      );
+      final plan = planFor([SchedulableRef.of(event, ownerUserId: 'me')]);
+      final gaps = plan.smartGaps;
+      // 0:00-10:00 free, 10:00-12:00 busy, 12:00-24:00 free.
+      expect(gaps.length, 3);
+      expect(gaps.every((g) => g.duration.inMinutes % 15 == 0), isTrue);
+      expect(gaps[1].kind, SmartGapKind.busy);
+      expect(gaps[0].end, start);
+      expect(gaps[2].start, start.add(const Duration(hours: 2)));
+    });
+
+    test('busy-интервал не дробится на 8 пятнадцатиминуток', () {
+      final start = DateTime(2026, 11, 29, 19);
+      final event = DomainEvent(
+        id: 'e2',
+        title: 'Репетиция',
+        originatorId: 'me',
+        timeRange: TimeRange(start: start, end: start.add(const Duration(minutes: 120))),
+      );
+      final plan = planFor([SchedulableRef.of(event, ownerUserId: 'me')]);
+      final busy = plan.smartGaps.where((g) => g.kind == SmartGapKind.busy).toList();
+      expect(busy.length, 1);
+      expect(busy.single.duration, const Duration(hours: 2));
+    });
+  });
+
+  group('stateLabel: человекочитаемые подписи вместо runtimeType', () {
+    test('усталость 75% -> «Устал (75%)»', () {
+      expect(
+        stateLabel(FatigueState(id: 'f', ownerId: 'me', intensity: 0.75)),
+        'Устал (75%)',
+      );
+    });
+
+    test('хорошее настроение -> «Отличное настроение»', () {
+      expect(
+        stateLabel(MoodState(id: 'm', ownerId: 'me', intensity: 0.9)),
+        'Отличное настроение',
+      );
+    });
+
+    test('сон указывает часы и качество', () {
+      final label = stateLabel(SleepState(
+        id: 's',
+        ownerId: 'me',
+        minutesAsleep: 480,
+        quality: 0.85,
+      ));
+      expect(label, contains('8ч'));
+      expect(label, contains('отличный'));
+    });
+  });
+
+  test('GeoRouteEvaluator: 3 покупки у студии подхватываются буфером репетиции', () {
+    final models = buildDemoGraph('me');
+    final byId = {for (final m in models) m.id: m};
+    final rehearsal = byId['event-rehearsal'] as DomainEvent;
+    final evaluator = const GeoRouteEvaluator();
+    final geoNodes = [
+      GeoNodeRef(byId['task-bread'] as Task, ownerUserId: 'me'),
+      GeoNodeRef(byId['task-milk'] as Task, ownerUserId: 'me'),
+      GeoNodeRef(byId['task-cheese'] as Task, ownerUserId: 'me'),
+      GeoNodeRef(byId['task-grandma'] as Task, ownerUserId: 'me'),
+    ];
+    final found = evaluator.geoTasksForBuffer(rehearsal.prepBuffer!, geoNodes);
+    // Хлеб/молоко/сыр лежат у студии, «Позвонить бабушке» - без гео.
+    expect(found.map((n) => n.model.id), containsAll(['task-bread', 'task-milk', 'task-cheese']));
+    expect(found.map((n) => n.model.id), isNot(contains('task-grandma')));
   });
 }

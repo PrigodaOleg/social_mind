@@ -139,6 +139,43 @@ class TimelinePlan {
     return counts;
   }
 
+  /// Слияние соседних слотов с одинаковым вердиктом в непрерывные интервалы.
+  ///
+  /// UI не должен получать 96 одинаковых 15-минутных подсказок: подряд
+  /// идущие занятые слоты схлопываются в один busy-интервал, свободные -
+  /// в [SmartGap] с вердиктом («Окно высокой энергии», «Окно фокуса»...).
+  List<SmartGap> get smartGaps {
+    final gaps = <SmartGap>[];
+    SmartGap? current;
+    for (final slot in slots) {
+      final (kind, title) = _verdictOf(slot);
+      final endsAtSlotEnd = current != null &&
+          current.kind == kind &&
+          current.title == title &&
+          current.end == slot.range.start;
+      if (endsAtSlotEnd) {
+        current = SmartGap(
+          start: current.start,
+          end: slot.range.end,
+          kind: kind,
+          title: title,
+          scoreDelta: current.scoreDelta + slot.scoreDelta,
+        );
+      } else {
+        if (current != null) gaps.add(current);
+        current = SmartGap(
+          start: slot.range.start,
+          end: slot.range.end,
+          kind: kind,
+          title: title,
+          scoreDelta: slot.scoreDelta,
+        );
+      }
+    }
+    if (current != null) gaps.add(current);
+    return gaps;
+  }
+
   /// Свободные окна длиной >= [minLength], пригодные для вставки задач.
   List<TimeRange> freeGaps({
     Duration minLength = const Duration(minutes: 30),
@@ -164,4 +201,61 @@ class TimelinePlan {
     }
     return gaps;
   }
+
+  /// Вердикт слота: занят / вердикт плагинов.
+  static (SmartGapKind, String) _verdictOf(TimelineSlot slot) {
+    if (slot.busy) return (SmartGapKind.busy, '');
+    for (final tag in slot.tags) {
+      if (tag == 'Окно для перекуса') {
+        return (SmartGapKind.meal, tag);
+      }
+    }
+    if (slot.scoreDelta >= 0.05) {
+      return (SmartGapKind.highEnergy, 'Окно высокой энергии');
+    }
+    if (slot.isHeavy) return (SmartGapKind.rest, 'Окно отдыха');
+    return (SmartGapKind.focus, 'Окно фокуса');
+  }
+}
+
+/// Слитый интервал слотов с одинаковым вердиктом (см. [TimelinePlan.smartGaps]).
+class SmartGap {
+  const SmartGap({
+    required this.start,
+    required this.end,
+    required this.kind,
+    required this.title,
+    this.scoreDelta = 0,
+  });
+
+  final DateTime start;
+  final DateTime end;
+  final SmartGapKind kind;
+  final String title;
+
+  /// Средний scoreDelta интервала (сумма на слот / длина в слотах не хранится,
+  /// поэтому число может превышать единичный слот - для UI хватает знака).
+  final double scoreDelta;
+
+  Duration get duration => end.difference(start);
+
+  bool get isFree => kind != SmartGapKind.busy;
+}
+
+/// Вердикт движка по интервалу дня.
+enum SmartGapKind {
+  /// Занято событием/задачей.
+  busy,
+
+  /// Свободно, высокая энергия - сложные задачи.
+  highEnergy,
+
+  /// Свободно, обычный уровень - рутинные задачи.
+  focus,
+
+  /// Свободно, но окно для перекуса.
+  meal,
+
+  /// Свободно, но накоплена усталость - отдых.
+  rest,
 }

@@ -253,21 +253,29 @@ class GeoRouteEvaluator implements ContextEvaluator {
     );
   }
 
-  /// Гео-задачи, попадающие в маршрут буфера [buffer] (по радиусу точек).
+  /// Гео-задачи, попадающие в маршрут буфера [buffer]: задача считается «по
+  /// пути», если её точка лежит в [radiusMeters] от старта, конца или середины
+  /// маршрута буфера.
   List<GeoNodeRef> geoTasksForBuffer(
     TimeBuffer buffer,
-    Iterable<GeoNodeRef> geoNodes,
-  ) {
+    Iterable<GeoNodeRef> geoNodes, {
+    double radiusMeters = 800,
+  }) {
+    final points = <GeoPoint>[
+      if (buffer.startGeo != null) buffer.startGeo!,
+      if (buffer.endGeo != null) buffer.endGeo!,
+      if (buffer.hasRoute)
+        GeoPoint(
+          lat: (buffer.startGeo!.lat + buffer.endGeo!.lat) / 2,
+          lng: (buffer.startGeo!.lng + buffer.endGeo!.lng) / 2,
+        ),
+    ];
     final result = <GeoNodeRef>[];
     for (final node in geoNodes) {
-      for (final point in [buffer.startGeo, buffer.endGeo]) {
-        if (point == null) continue;
-        final nodePoint = node.point;
-        if (nodePoint == null) continue;
-        // Совпадение по городу/району - считаем близостью координат.
-        final isClose = (nodePoint.lat - point.lat).abs() < 0.02 &&
-            (nodePoint.lng - point.lng).abs() < 0.02;
-        if (isClose) {
+      final nodePoint = node.point;
+      if (nodePoint == null) continue;
+      for (final point in points) {
+        if (nodePoint.distanceTo(point) <= radiusMeters) {
           result.add(node);
           break;
         }
