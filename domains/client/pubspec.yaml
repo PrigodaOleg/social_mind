@@ -79,6 +79,10 @@ dependencies:
   mobile_scanner: ^7.5.0
   app_links: ^7.0.0
 
+  # local_storage
+  # isar_generator: ^3.1.0
+  isar_plus_flutter_libs: ^1.2.6 # Includes native binaries
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -94,10 +98,6 @@ dev_dependencies:
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
-
-  # local_storage
-  # isar_generator: ^3.1.0
-  isar_plus_flutter_libs: ^1.2.6 # Includes native binaries
 
   # repository
   build_runner: ^2.4.9
