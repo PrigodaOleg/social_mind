@@ -73,6 +73,10 @@
         //    родителя (контракт клиента); от перетирания истории защищают
         //    правила транзакций (append-only цепочка, lastIdx строго +1):
         //    проигравшая гонку пачка отвергается целиком.
+        //    ЛЕГАСИ-ОСЛАБЛЕНИЕ: старые клиенты писали модели без registryId
+        //    и без связей (205 шт. в проде) и с пустым registryId, поэтому
+        //    отсутствие/пустота registryId пропускается; связи модели
+        //    по-прежнему проверяются правилом parents/$pid.
         ".validate": "
           newData.hasChildren(['id'])
           && newData.child('id').val() == $mid
@@ -99,7 +103,7 @@
             )
             || (
               !newData.child('registryId').exists()
-              && newData.child('parents').hasChildren()
+              || newData.child('registryId').val() == ''
             )
           )
         ",
@@ -120,8 +124,18 @@
             // проверка бэклинка/таблицы типов на null всегда ложна (ребёнок
             // уже не ссылается на родителя в итоговом дереве). Для записи
             // значения (не null) проверка полная.
+            // data.val() == newData.val(): ЛЕГАСИ-ПРОПУСК. Прода содержит
+            // связи, не проходящие таблицу/бэклинк (Task->User, ссылки на
+            // несуществующих родителей, ссылки без обратной). Клиент
+            // переписывает модель целиком, значение связи при этом не
+            // меняется - неизменённые легаси-связи проходят как есть,
+            // новые/изменённые значения проверяются строго.
+            // beginsWith('minified:'): легаси-модели старой web-сборки
+            // несут типы, минифицированные бандлером (minified:fK/fW/it);
+            // их значения типов не сверяются с таблицей.
             ".validate": "
               !newData.exists()
+              || data.val() == newData.val()
               || (
                 newData.parent().parent().parent().hasChild($pid)
                 && (
@@ -147,6 +161,8 @@
                    && newData.parent().parent().child('type').val() == 'TaskList')
                   || (newData.val() == 'TaskList'
                    && newData.parent().parent().child('type').val() == 'Task')
+                  || newData.val().beginsWith('minified:')
+                  || newData.parent().parent().child('type').val().beginsWith('minified:')
                 )
               )
             "

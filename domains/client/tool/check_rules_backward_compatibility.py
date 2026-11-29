@@ -77,7 +77,40 @@ OPERATIONS = [
           'changes': {'m2': ''}},
       'models/m2/field1': 'value1'}),
     ('delete_model', 'PATCH', '', {'models/m2': None}),
+    # --- Легаси-данные прода (старые клиенты) -------------------------------
+    # Сидируются в БД в обход правил (seed_legacy); операции ниже проверяют,
+    # что новые правила позволяют клиенту работать с этими данными.
+    ('create_legacy_bare_model', 'PATCH', '',
+     {'models/legacy2': {'id': 'legacy2', 'type': 'Task', 'title': 'x'}}),
+    ('create_legacy_empty_registry_id', 'PATCH', '',
+     {'models/legacy3': {'id': 'legacy3', 'type': 'Domain',
+                         'registryId': ''}}),
+    ('update_legacy_bare_model_field', 'PATCH', '',
+     {'models/legacy1/title': 'new'}),
+    ('create_legacy_minified_pair', 'PATCH', '',
+     {'models/minU': {'id': 'minU', 'type': 'minified:it',
+                      'children': {'minT': 'minified:fK'}},
+      'models/minT': {'id': 'minT', 'type': 'minified:fK',
+                      'parents': {'minU': 'minified:it'}}}),
+    ('rewrite_legacy_task_user_link_unchanged', 'PATCH', '',
+     {'models/legacyT/parents/legacyU': 'User'}),
+    ('rewrite_legacy_model_wholesale', 'PATCH', '',
+     {'models/legacyU': {'id': 'legacyU', 'type': 'User',
+                         'children': {'legacyT': 'Task'},
+                         'name': 'renamed'}}),
 ]
+
+
+# Легаси-состояние прода, которое должно существовать в БД ДО прогона
+# операций (старые клиенты записали его под старыми правилами). Сидируется
+# с админскими правами (Bearer owner), правила не проверяются.
+LEGACY_SEED = {
+    'models/legacyU': {'id': 'legacyU', 'type': 'User',
+                       'children': {'legacyT': 'Task'}},
+    'models/legacyT': {'id': 'legacyT', 'type': 'Task',
+                       'parents': {'legacyU': 'User'}},
+    'models/legacy1': {'id': 'legacy1', 'type': 'Task', 'title': 'old'},
+}
 
 
 def b64url(data: bytes) -> str:
@@ -187,6 +220,14 @@ def run_operation(port: int, method: str, path: str, body, token: str) -> bool:
         raise
 
 
+def seed_legacy_state(port: int) -> None:
+    body = json.dumps(LEGACY_SEED).encode()
+    req = urllib.request.Request(
+        f'http://127.0.0.1:{port}/.json?ns=rules-compat-test', data=body,
+        method='PATCH', headers={'Authorization': 'Bearer owner'})
+    urllib.request.urlopen(req, timeout=10).read()
+
+
 def evaluate_rules(port: int, rules_src: str, token: str):
     put_rules(port, rules_src)
     # fresh database state per rules version
@@ -194,6 +235,7 @@ def evaluate_rules(port: int, rules_src: str, token: str):
         f'http://127.0.0.1:{port}/.json?ns=rules-compat-test', data=b'',
         method='DELETE', headers={'Authorization': 'Bearer owner'})
     urllib.request.urlopen(req, timeout=10).read()
+    seed_legacy_state(port)
     results = {}
     for name, method, path, body in OPERATIONS:
         results[name] = run_operation(port, method, path, body, token)
