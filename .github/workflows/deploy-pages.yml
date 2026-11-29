@@ -7,6 +7,14 @@
 #      того рана — это уже замерженный PR, скачивает артефакт именно из того
 #      рана (без пересборки) и деплоит его через actions/deploy-pages@v4.
 #
+#   3. Проверка «замержен?» делается НА МОМЕНТ Pages-рана, а не прекоммита.
+#      Race «CI завершился до нажатия Merge» (типовой для workflow_run):
+#      check-merged видел PR открытым и деплой навсегда пропускался. Поэтому
+#      push-ран «Closers Flutter» в main тоже триггерит этот workflow:
+#      push-коммит main — это merge-коммит замерженного PR, для него
+#      commits/{sha}/pulls отдает PR с merged=true, и деплой берет артефакт
+#      последнего успешного PR-рана того же head-коммита (cross-run download).
+#
 # Прямые push в main больше НЕ запускают сборки/тесты повторно: остаётся только
 # deploy-rules (в dart.yml) и этот деплой собранного ранее.
 
@@ -33,29 +41,64 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Деплоим только если ран был PR-раном и этот PR уже замержен в main.
+  # Деплоим если:
+  #   a) ран был PR-раном и этот PR уже замержен в main; или
+  #   b) ран был push-раном в main (merge-коммит замерженного PR): деплой
+  #      артефакта последнего успешного PR-рана того же head-коммита.
   check-merged:
     runs-on: ubuntu-latest
     outputs:
       merged: ${{ steps.check.outputs.merged }}
+      run-id: ${{ steps.check.outputs.run-id }}
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'pull_request'
+      (github.event.workflow_run.event == 'pull_request' ||
+       (github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main'))
     steps:
       - name: Check that the PR of the triggering run is merged
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          TRIGGER_RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           merged=false
+          run_id="$TRIGGER_RUN_ID"
+          merged_pr=""
+
+          # PR(-ы) head-коммита рана. Для push-рана в main это merge-коммит PR.
           prs=$(gh api "repos/${{ github.repository }}/commits/${HEAD_SHA}/pulls" --jq '.[].number' || true)
+          echo "prs: $prs"
+
           for pr in $prs; do
             if [ "$(gh api "repos/${{ github.repository }}/pulls/${pr}" --jq '.merged')" = "true" ]; then
               merged=true
+              merged_pr="$pr"
             fi
           done
+
+          if [ "$merged" = "true" ] && [ "${{ github.event.workflow_run.event }}" = "push" ]; then
+            # Артефакт github-pages собирается только в PR-ранах (build в
+            # dart.yml: if github.event_name != 'push'), и head_sha у них -
+            # коммит ветки PR, а не merge-коммит в main. Разрешаем PR ->
+            # head.sha и ищем последний успешный PR-ран по нему.
+            pr_head_sha=$(gh api "repos/${{ github.repository }}/pulls/${merged_pr}" --jq '.head.sha')
+            echo "merged PR #${merged_pr} head: ${pr_head_sha}"
+            pr_run_id=$(gh api \
+              "repos/${{ github.repository }}/actions/runs?event=pull_request&head_sha=${pr_head_sha}&status=success&per_page=100" \
+              --jq '[.workflow_runs[] | select(.name == "Closers Flutter")][0].id // empty')
+            if [ -n "$pr_run_id" ]; then
+              run_id="$pr_run_id"
+            else
+              # Нет успешного PR-рана с артефактом - деплоить нечего.
+              echo "no successful pull_request run for ${pr_head_sha}, skip deploy"
+              merged=false
+            fi
+          fi
+
           echo "merged=$merged" >> "$GITHUB_OUTPUT"
+          echo "run-id=$run_id" >> "$GITHUB_OUTPUT"
 
   deploy:
     needs: check-merged
@@ -71,7 +114,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: github-pages
-          run-id: ${{ github.event.workflow_run.id }}
+          run-id: ${{ needs.check-merged.outputs.run-id }}
           github-token: ${{ github.token }}
           path: ./site
 
