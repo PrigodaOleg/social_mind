@@ -184,6 +184,101 @@ class StateVisualHint {
 // существующего кода ядра (Open/Closed).
 // ---------------------------------------------------------------------------
 
+/// Политика оповещений слота/домена: фильтрует входящие пуши по текущему
+/// срезу таймлайна. Прикрепляется к `Schedulable` (событию, сну) или к
+/// `Domain` (базовые правила по часам). Чистый value-объект без связи
+/// с Flutter - вердикт доставки считает [NotificationRouterEngine].
+enum NotificationMode {
+  /// Все уведомления доставляются как обычно.
+  allowAll,
+
+  /// Доставляются только уведомления из [allowedDomainIds]/[allowedUserIds].
+  whitelistOnly,
+
+  /// Доставляются только «срочные» (при allowUrgentBreakthrough).
+  criticalOnly,
+
+  /// Всё в тишину; срочные проходят только при allowUrgentBreakthrough.
+  muteAll,
+}
+
+class NotificationPolicy {
+  const NotificationPolicy({
+    this.mode = NotificationMode.allowAll,
+    this.allowedDomainIds = const <String>{},
+    this.allowedUserIds = const <String>{},
+    this.allowUrgentBreakthrough = true,
+    this.digestOnFinish = true,
+  });
+
+  static NotificationPolicy? fromJson(dynamic json) {
+    if (json is! Map) return null;
+    NotificationMode mode = NotificationMode.allowAll;
+    for (final m in NotificationMode.values) {
+      if (m.name == json['mode']) mode = m;
+    }
+    return NotificationPolicy(
+      mode: mode,
+      allowedDomainIds: Set<String>.from(json['allowedDomainIds'] ?? const <String>[]),
+      allowedUserIds: Set<String>.from(json['allowedUserIds'] ?? const <String>[]),
+      allowUrgentBreakthrough: (json['allowUrgentBreakthrough'] ?? true) as bool,
+      digestOnFinish: (json['digestOnFinish'] ?? true) as bool,
+    );
+  }
+
+  final NotificationMode mode;
+
+  /// Домены, чьи уведомления доставляются в режиме whitelistOnly.
+  final Set<String> allowedDomainIds;
+
+  /// Люди, чьи уведомления доставляются в режиме whitelistOnly.
+  final Set<String> allowedUserIds;
+
+  /// Пропускать ли сообщения с пометкой «Срочно/Важно».
+  final bool allowUrgentBreakthrough;
+
+  /// Показать сводку пропущенных тихих уведомлений по окончании слота.
+  final bool digestOnFinish;
+
+  Map<String, dynamic> toJson() => {
+        'mode': mode.name,
+        'allowedDomainIds': allowedDomainIds.toList(),
+        'allowedUserIds': allowedUserIds.toList(),
+        'allowUrgentBreakthrough': allowUrgentBreakthrough,
+        'digestOnFinish': digestOnFinish,
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      other is NotificationPolicy &&
+      other.mode == mode &&
+      {for (final v in other.allowedDomainIds) v}.length == allowedDomainIds.length &&
+      allowedDomainIds.every(other.allowedDomainIds.contains) &&
+      {for (final v in other.allowedUserIds) v}.length == allowedUserIds.length &&
+      allowedUserIds.every(other.allowedUserIds.contains) &&
+      other.allowUrgentBreakthrough == allowUrgentBreakthrough &&
+      other.digestOnFinish == digestOnFinish;
+
+  @override
+  int get hashCode => Object.hash(
+        mode,
+        Object.hashAllUnordered(allowedDomainIds),
+        Object.hashAllUnordered(allowedUserIds),
+        allowUrgentBreakthrough,
+        digestOnFinish,
+      );
+
+  /// Короткая подпись бейджа на карточке (UI).
+  String get shortLabel => switch (mode) {
+        NotificationMode.muteAll => 'Без уведомлений',
+        NotificationMode.criticalOnly => 'Только срочные',
+        NotificationMode.whitelistOnly => allowedDomainIds.isEmpty
+            ? 'Белый список'
+            : 'Белый список (${allowedDomainIds.length})',
+        NotificationMode.allowAll => 'Все уведомления',
+      };
+}
+
 /// Всё, что может отображаться на шкале времени.
 ///
 /// `timeRange == null` - нода в бэклоге (например, нераспределённая `Task`
@@ -200,6 +295,14 @@ mixin Schedulable on Model {
 
   /// Участники (ids моделей User/projections).
   List<String> participantIds = <String>[];
+
+  /// Метка категории для приватности: событие из другого домена в групповом
+  /// виде показывается как «Занят • <categoryLabel>» вместо деталей.
+  /// Пустая строка - полная приватность («Занят • Личное время»).
+  String categoryLabel = '';
+
+  /// Политика оповещений слота; null - действует политика домена/по умолчанию.
+  NotificationPolicy? notificationPolicy;
 
   bool get inBacklog => timeRange == null;
 
@@ -225,6 +328,8 @@ mixin Schedulable on Model {
         'prepBuffer': prepBuffer?.toJson(),
         'recoveryMinutes': recoveryDuration.inMinutes,
         'participantIds': participantIds,
+        'categoryLabel': categoryLabel,
+        'notificationPolicy': notificationPolicy?.toJson(),
       };
 
   void readSchedulableFromJson(Map<String, dynamic> json) {
@@ -234,6 +339,8 @@ mixin Schedulable on Model {
         Duration(minutes: ((json['recoveryMinutes'] ?? 0) as num?)?.toInt() ?? 0);
     participantIds =
         List<String>.from(json['participantIds'] ?? const <String>[]);
+    categoryLabel = json['categoryLabel']?.toString() ?? '';
+    notificationPolicy = NotificationPolicy.fromJson(json['notificationPolicy']);
   }
 }
 

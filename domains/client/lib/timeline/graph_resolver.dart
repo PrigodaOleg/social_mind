@@ -139,9 +139,26 @@ class GraphResolver {
       }
     }
 
+    // Дедупликация: одна и та же нода может лежать и в children пользователя,
+    // и в children домена (штатная связка «событие домена») - в выборке
+    // остаётся первое вхождение.
+    String idOf(Object? ref) => switch (ref) {
+          SchedulableRef r => r.model.id,
+          GeoNodeRef r => r.model.id,
+          ContextStateNode r => r.id,
+          _ => '',
+        };
     final schedulables = <SchedulableRef>[];
     final geoNodes = <GeoNodeRef>[];
     final states = <ContextStateNode>[];
+    void dedup(List list) {
+      final seen = <String>{};
+      list.retainWhere((item) {
+        final id = idOf(item);
+        if (id.isEmpty) return true;
+        return seen.add(id);
+      });
+    }
 
     // Свои ноды: children пользователя.
     _collectFromChildren(
@@ -154,6 +171,26 @@ class GraphResolver {
       domains: domains,
       window: window,
     );
+
+    // В личном режиме события могут лежать в children доменов (без прямой
+    // ссылки на пользователя) - «сводный день» собирает расписание из ВСЕХ
+    // своих доменов, а не только из нод, прилинкованных к User.children.
+    if (mode == TimelineMode.personalFocus) {
+      for (final domainId in domainIds) {
+        final domain = domains[domainId];
+        if (domain == null) continue;
+        _collectFromChildren(
+          domain.children,
+          ownerUserId: focusUserId,
+          schedulables: schedulables,
+          geoNodes: geoNodes,
+          states: states,
+          users: users,
+          domains: domains,
+          window: window,
+        );
+      }
+    }
 
     // В режиме overview: ноды участников домена и расшаренные состояния.
     if (mode == TimelineMode.domainOverview) {
@@ -172,6 +209,10 @@ class GraphResolver {
         );
       }
     }
+
+    dedup(schedulables);
+    dedup(geoNodes);
+    dedup(states);
 
     return ResolvedContext(
       mode: mode,

@@ -249,6 +249,156 @@ class DashedBorderPainter extends CustomPainter {
       color != oldDelegate.color || radius != oldDelegate.radius;
 }
 
+/// Диагональная штриховка: зона сна и замаскированные (приватные) слоты.
+/// Тонкие линии 45°, альфа задаётся цветом.
+class DiagonalHatchPainter extends CustomPainter {
+  DiagonalHatchPainter({required this.color, this.gap = 7, this.radius = 16});
+
+  final Color color;
+  final double gap;
+  final double radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rrect = RRect.fromRectAndRadius(
+      Offset.zero & size,
+      Radius.circular(radius),
+    );
+    canvas.save();
+    canvas.clipRRect(rrect);
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.1
+      ..color = color;
+    // Линии 45°: смещаемся по горизонтали, рисуем диагональ через весь rect
+    // с запасом по высоте.
+    final maxY = size.height + size.width;
+    for (var x = -size.height; x < size.width; x += gap) {
+      canvas.drawLine(Offset(x, 0), Offset(x + maxY, maxY), paint);
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(DiagonalHatchPainter oldDelegate) =>
+      color != oldDelegate.color || gap != oldDelegate.gap || radius != oldDelegate.radius;
+}
+
+/// Зона сна: мягкая диагональная штриховка индиго на всю ширину контента.
+class SleepZonePainter extends CustomPainter {
+  SleepZonePainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    DiagonalHatchPainter(
+      color: color,
+      gap: 10,
+      radius: 18,
+    ).paint(canvas, size);
+    final line = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1
+      ..color = color.withValues(alpha: 0.35);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(18)),
+      line,
+    );
+  }
+
+  @override
+  bool shouldRepaint(SleepZonePainter oldDelegate) => color != oldDelegate.color;
+}
+
+/// Один сегмент градиента нити участника: час -> цвет.
+class ThreadStop {
+  const ThreadStop(this.hour, this.color);
+
+  /// Час дня 0..24 (верхняя граница сегмента).
+  final int hour;
+  final Color color;
+}
+
+/// Вертикальная нить участника: узкая колонка с `LinearGradient` по 24 часам
+/// (динамические stops из ContextStateNode), поверх - капсулы занятости
+/// (width 6px), у маскированных слотов капсула со штриховкой.
+class ParticipantThreadPainter extends CustomPainter {
+  ParticipantThreadPainter({
+    required this.dayStart,
+    required this.pxPerHour,
+    required this.stops,
+    required this.capsules,
+    this.hatchColor,
+  });
+
+  final DateTime dayStart;
+  final double pxPerHour;
+
+  /// Остановки градиента по часам; последний hour=24 завершает сутки.
+  final List<ThreadStop> stops;
+
+  /// Капсулы занятости: интервал + цвет; маскированные рисуются штриховкой,
+  /// если задан [hatchColor].
+  final List<(TimeRange, Color, bool masked)> capsules;
+  final Color? hatchColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final height = 24 * pxPerHour;
+    if (stops.length >= 2) {
+      final colors = stops.map((s) => s.color).toList();
+      final span = stops.last.hour - stops.first.hour;
+      final gradientStops = <double>[
+        for (final s in stops)
+          span <= 0 ? 0.0 : ((s.hour - stops.first.hour) / span).clamp(0.0, 1.0),
+      ];
+      final paint = Paint()
+        ..style = PaintingStyle.fill
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: colors,
+          stops: gradientStops,
+        ).createShader(Rect.fromLTWH(0, 0, 3, height));
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(0, 0, 3, height),
+          const Radius.circular(2),
+        ),
+        paint,
+      );
+    }
+
+    // Капсулы занятости поверх нити.
+    final capsule = Paint()..style = PaintingStyle.fill;
+    for (final (range, color, masked) in capsules) {
+      final top = timeToY(dayStart, range.start, pxPerHour);
+      final bottom = timeToY(dayStart, range.end, pxPerHour);
+      final rect = Rect.fromLTWH(-1.5, top, 6, (bottom - top).clamp(4.0, double.infinity));
+      capsule.color = masked ? color.withValues(alpha: 0.25) : color;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(3)),
+        capsule,
+      );
+      if (masked && hatchColor != null) {
+        DiagonalHatchPainter(
+          color: hatchColor!,
+          gap: 5,
+          radius: 3,
+        ).paint(canvas, rect.size);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(ParticipantThreadPainter oldDelegate) =>
+      pxPerHour != oldDelegate.pxPerHour ||
+      dayStart != oldDelegate.dayStart ||
+      !identical(stops, oldDelegate.stops) ||
+      !identical(capsules, oldDelegate.capsules);
+}
+
 /// Ссылка на ноду для позиционирования карточек/бейджей.
 class TimelineEntry {
   TimelineEntry({required this.node, required this.domainColor});

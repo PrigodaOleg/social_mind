@@ -102,12 +102,21 @@ class SleepAndFatigueEvaluator implements ContextEvaluator {
     // База энергии от сна: выспался - полная энергия, не спал - почти ноль.
     double energy = 0.7;
     SleepState? sleep;
+    bool sleepingNow = false;
     for (final state in states) {
       if (state is! SleepState) continue;
       final active = state.validRange == null ||
           state.validRange!.start.day == slot.start.day;
       if (!active) continue;
       sleep = state;
+      // Интервал сна (validRange): слот внутри него - спит, задачи не
+      // предлагаются, движок вердиктом sleep исключает окно из SmartGap.
+      final range = state.validRange;
+      if (range != null &&
+          !slot.start.isBefore(range.start) &&
+          slot.start.isBefore(range.end)) {
+        sleepingNow = true;
+      }
     }
     if (sleep != null) {
       // Качество сна 0..1 -> энергия 0.3..0.9 базы.
@@ -138,6 +147,7 @@ class SleepAndFatigueEvaluator implements ContextEvaluator {
         (1.0 - energy) * 0.2;
 
     final tags = <String>[];
+    if (sleepingNow) tags.add('Сон');
     if (explicitFatigue >= 0.7) tags.add('Сильно устал: отдых без уведомлений');
     if (fatigueAccumulated > 0.5) tags.add('Много событий подряд');
 

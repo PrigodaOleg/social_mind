@@ -13,12 +13,20 @@ import 'package:closers/repository/models/models.dart';
 import 'package:closers/repository/repository.dart';
 import 'package:closers/timeline/context_evaluators.dart';
 import 'package:closers/timeline/graph_resolver.dart';
+import 'package:closers/timeline/notification_router.dart';
 import 'package:closers/timeline/schedule_engine.dart';
 import 'package:closers/ui/ui.dart';
 import 'timeline_painters.dart';
 
 const double _defaultPxPerHour = 76;
+const double _minPxPerHour = 50;
+const double _maxPxPerHour = 160;
 const int _snapMinutes = 15;
+
+/// Геометрия групповых нитей.
+const double _threadSlotWidth = 36;
+const double _threadsTopInset = 40;
+const double _threadFirstX = 10;
 
 /// Реалистичные демо-данные: пользователь в двух доменах («Семья»,
 /// «Музыкальная группа»), 3 участника со статусами, спортзал с дорогой,
@@ -137,6 +145,26 @@ List<Model> buildDemoGraph(String myId) {
     t.parents[groceries.id] = groceries.type;
   }
 
+  // --- События участников для группового вида ---
+  // Аня: приватная йога (busyOnly - «Занят • Личное время»).
+  final yoga = DomainEvent(
+    id: 'event-yoga-anya',
+    title: 'Йога',
+    originatorId: wife.id,
+    timeRange: TimeRange(start: today(6, 30), end: today(7, 30)),
+  );
+  wife.children[yoga.id] = yoga.type;
+  // Оля: сведение трека в другом домене с разрешённой меткой
+  // (categoryOnly - «Занят • На репетиции»).
+  final mastering = DomainEvent(
+    id: 'event-mastering-olya',
+    title: 'Сведение трека',
+    originatorId: drummer.id,
+    timeRange: TimeRange(start: today(15), end: today(16, 30)),
+  )
+    ..categoryLabel = 'На репетиции';
+  drummer.children[mastering.id] = mastering.type;
+
   // --- Состояния участников ---
   final sleepMe = SleepState(
     id: 'state-sleep-me',
@@ -145,6 +173,9 @@ List<Model> buildDemoGraph(String myId) {
     minutesAsleep: 480,
     quality: 0.85,
   );
+  // Интервал сна: движок вердиктом sleep исключает окно из SmartGap,
+  // painters рисуют штриховку вместо «Окна отдыха».
+  sleepMe.validRange = TimeRange(start: today(0), end: today(7, 30));
   final moodMe = MoodState(
     id: 'state-mood-me',
     ownerId: myId,
@@ -163,6 +194,17 @@ List<Model> buildDemoGraph(String myId) {
   );
   moodWife.parents[family.id] = 'Domain';
   family.children[moodWife.id] = moodWife.type;
+  // Сон Ани: общий в семье (для сквозных окон синхронизации).
+  final sleepWife = SleepState(
+    id: 'state-sleep-anya',
+    ownerId: wife.id,
+    intensity: 0.2,
+    minutesAsleep: 450,
+    quality: 0.8,
+  );
+  sleepWife.validRange = TimeRange(start: today(0), end: today(7, 30));
+  sleepWife.parents[family.id] = 'Domain';
+  family.children[sleepWife.id] = sleepWife.type;
   final fatigueDrummer = FatigueState(
     id: 'state-fatigue-olya',
     ownerId: drummer.id,
@@ -170,6 +212,27 @@ List<Model> buildDemoGraph(String myId) {
   );
   fatigueDrummer.parents[band.id] = 'Domain';
   band.children[fatigueDrummer.id] = fatigueDrummer.type;
+  // Сны участников группы: тоже интервалы, расшарены в домен.
+  final sleepDrummer = SleepState(
+    id: 'state-sleep-olya',
+    ownerId: drummer.id,
+    intensity: 0.2,
+    minutesAsleep: 420,
+    quality: 0.7,
+  );
+  sleepDrummer.validRange = TimeRange(start: today(0), end: today(7));
+  sleepDrummer.parents[band.id] = 'Domain';
+  band.children[sleepDrummer.id] = sleepDrummer.type;
+  final sleepGuitarist = SleepState(
+    id: 'state-sleep-lev',
+    ownerId: guitarist.id,
+    intensity: 0.2,
+    minutesAsleep: 480,
+    quality: 0.75,
+  );
+  sleepGuitarist.validRange = TimeRange(start: today(0), end: today(8));
+  sleepGuitarist.parents[band.id] = 'Domain';
+  band.children[sleepGuitarist.id] = sleepGuitarist.type;
   final moodGuitarist = MoodState(
     id: 'state-mood-lev',
     ownerId: guitarist.id,
@@ -177,6 +240,29 @@ List<Model> buildDemoGraph(String myId) {
   );
   moodGuitarist.parents[band.id] = 'Domain';
   band.children[moodGuitarist.id] = moodGuitarist.type;
+
+  // --- Политики оповещений ---
+  // Репетиция: тишина, пуши только от «Семьи», срочные сквозь, сводка по
+  // окончании («🔕 Только Семья» на карточке).
+  shop.notificationPolicy = NotificationPolicy(
+    mode: NotificationMode.whitelistOnly,
+    allowedDomainIds: {family.id},
+    allowUrgentBreakthrough: true,
+    digestOnFinish: true,
+  );
+  // Базовые правила доменов: у группы всё открыто.
+  band.notificationPolicy = const NotificationPolicy(mode: NotificationMode.allowAll);
+
+  // --- Привязка событий к доменам (цвета + видимость) ---
+  family.children[dinner.id] = dinner.type;
+  dinner.parents[family.id] = 'Domain';
+  dinner.categoryLabel = 'Семейные дела';
+  band.children[shop.id] = shop.type;
+  shop.parents[band.id] = 'Domain';
+
+  // Сон «меня» виден и в группе (нить синхронизации бенда).
+  sleepMe.parents[band.id] = 'Domain';
+  band.children[sleepMe.id] = sleepMe.type;
 
   for (final e in [gym, shop, dinner, deepWork]) {
     me.children[e.id] = e.type;
@@ -201,11 +287,16 @@ List<Model> buildDemoGraph(String myId) {
     shop,
     dinner,
     deepWork,
+    yoga,
+    mastering,
     sleepMe,
     moodMe,
     hungerMe,
     moodWife,
+    sleepWife,
     fatigueDrummer,
+    sleepDrummer,
+    sleepGuitarist,
     moodGuitarist,
   ];
 }
@@ -308,10 +399,27 @@ class _LifeTimelineViewState extends State<LifeTimelineView> {
   TimelineMode _mode = TimelineMode.personalFocus;
   bool _mockSeeded = false;
 
-  /// Нода, которую тащат.
+  /// Активный домен в режиме «Группа» (переключатель в шапке).
+  String? _activeDomainId;
+
+  /// Выбранный участник в режиме «Группа»: карточки справа - только его.
+  String? _selectedUserId;
+
+  /// Нода, которую тащат (long-press + move).
   SchedulableRef? _dragging;
+  double _longPressPrevDy = 0;
   int _dragOffsetMinutes = 0;
   int? _dragNewStartMinutes;
+
+  /// Нода, у которой тянут нижний ресайз-хэндл (длительность, шаг 15 мин).
+  SchedulableRef? _resizing;
+  int _resizeOffsetMinutes = 0;
+  int? _resizeNewEndMinutes;
+
+  /// Пинч-zoom двумя пальцами: пока _pinching, вертикальный скролл заблокирован.
+  bool _pinching = false;
+  double? _pinchStartSpan;
+  double? _pinchStartPxPerHour;
 
   /// Мок-хранилище нод: id -> модель. В проде источником будет Repository.
   final Map<String, Model> _mockStore = {};
@@ -335,6 +443,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView> {
     for (final m in models) {
       _mockStore[m.id] = m;
     }
+    _activeDomainId = 'domain-music';
+    _selectedUserId = widget.repository.me.id;
   }
 
   DateTime _dayStart() {
@@ -347,7 +457,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView> {
     return _resolver.resolve(
       mode: _mode,
       focusUserId: widget.repository.me.id,
-      domainId: _mode == TimelineMode.domainOverview ? 'domain-music' : null,
+      domainId: _mode == TimelineMode.domainOverview ? _activeDomainId : null,
       window: TimeRange(
         start: _dayStart().subtract(const Duration(hours: 4)),
         end: _dayStart().add(const Duration(hours: 28)),
@@ -355,9 +465,67 @@ class _LifeTimelineViewState extends State<LifeTimelineView> {
     );
   }
 
-  void _handleDragUpdate(DragUpdateDetails details) {
+  // --- Пинч-zoom: два пальца меняют hourHeight (50..160) ---
+
+  void _handlePinchPointerDown(PointerDownEvent event) {
+    _pinching = true;
+    _pinchStartSpan ??= null; // span копится в Move по мере прихода указателей
+  }
+
+  void _handlePinchPointerMove(PointerMoveEvent event) {
+    if (!_pinching) return;
+    // Собираем текущие позиции указателей из аппаратных событий через
+    // Renderer: проще всего хранить позиции в Listener.onPointerDown/Move
+    // и считать span на каждом move.
+    _trackPointer(event);
+  }
+
+  final Map<int, Offset> _activePointers = {};
+
+  void _trackPointer(PointerMoveEvent event) {
+    _activePointers[event.pointer] = event.position;
+    if (_activePointers.length < 2) return;
+    final pts = _activePointers.values.toList();
+    final span = (pts[0] - pts[1]).distance;
+    if (span <= 0) return;
+    setState(() {
+      if (_pinchStartSpan == null || _pinchStartPxPerHour == null) {
+        _pinchStartSpan = span;
+        _pinchStartPxPerHour = _pxPerHour;
+        return;
+      }
+      final scale = span / _pinchStartSpan!;
+      _pxPerHour = (_pinchStartPxPerHour! * scale)
+          .clamp(_minPxPerHour, _maxPxPerHour);
+    });
+  }
+
+  void _handlePinchPointerUp(PointerEvent event) {
+    _activePointers.remove(event.pointer);
+    if (_activePointers.length < 2) {
+      _pinching = false;
+      _pinchStartSpan = null;
+      _pinchStartPxPerHour = null;
+    }
+  }
+
+  // --- Перетаскивание начала события (long-press + move) ---
+
+  void _handleDragStart(SchedulableRef ref) {
+    if (ref.timeRange == null) return;
+    setState(() {
+      _dragging = ref;
+      _longPressPrevDy = 0;
+      _dragOffsetMinutes = 0;
+      _dragNewStartMinutes = null;
+    });
+  }
+
+  void _handleDragUpdate(LongPressMoveUpdateDetails details) {
     if (_dragging == null) return;
-    final deltaMinutes = (details.delta.dy / _pxPerHour * 60).round();
+    final deltaDy = details.offsetFromOrigin.dy - _longPressPrevDy;
+    _longPressPrevDy = details.offsetFromOrigin.dy;
+    final deltaMinutes = (deltaDy / _pxPerHour * 60).round();
     setState(() {
       _dragOffsetMinutes += deltaMinutes;
       final tr = _dragging!.timeRange!;
@@ -367,10 +535,14 @@ class _LifeTimelineViewState extends State<LifeTimelineView> {
     });
   }
 
-  void _handleDragEnd(DragEndDetails details) {
+  void _handleDragEnd([LongPressEndDetails? details]) {
+    _commitDrag();
+  }
+  void _commitDrag() {
     final node = _dragging;
     final newStart = _dragNewStartMinutes;
     _dragging = null;
+    _longPressPrevDy = 0;
     _dragOffsetMinutes = 0;
     _dragNewStartMinutes = null;
     if (node == null || newStart == null) return;
@@ -392,6 +564,70 @@ class _LifeTimelineViewState extends State<LifeTimelineView> {
     });
   }
 
+  // --- Ресайз длительности за нижний хэндл (шаг 15 мин) ---
+
+  void _handleResizeStart(SchedulableRef ref) {
+    if (ref.timeRange == null) return;
+    setState(() {
+      _resizing = ref;
+      _resizeOffsetMinutes = 0;
+      _resizeNewEndMinutes = null;
+    });
+  }
+
+  void _handleResizeUpdate(DragUpdateDetails details) {
+    if (_resizing == null) return;
+    final deltaDy = details.delta.dy;
+    final deltaMinutes = (deltaDy / _pxPerHour * 60).round();
+    setState(() {
+      _resizeOffsetMinutes += deltaMinutes;
+      final tr = _resizing!.timeRange!;
+      final origEndMinutes = tr.end.difference(_dayStart()).inMinutes;
+      final raw = origEndMinutes + _resizeOffsetMinutes;
+      final startMinutes = tr.start.difference(_dayStart()).inMinutes;
+      final snapped =
+          ((raw / _snapMinutes).round() * _snapMinutes).clamp(
+        startMinutes + _snapMinutes,
+        24 * 60,
+      );
+      _resizeNewEndMinutes = snapped;
+    });
+  }
+
+  void _handleResizeEnd(DragEndDetails details) {
+    final node = _resizing;
+    final newEnd = _resizeNewEndMinutes;
+    _resizing = null;
+    _resizeOffsetMinutes = 0;
+    _resizeNewEndMinutes = null;
+    if (node == null || newEnd == null) return;
+    final tr = node.timeRange!;
+    final newRange = TimeRange(
+      start: tr.start,
+      end: _dayStart().add(Duration(minutes: newEnd)),
+    );
+    setState(() {
+      final model = node.model;
+      if (model is DomainEvent) {
+        _mockStore[model.id] = model..timeRange = newRange;
+      } else if (model is Task) {
+        _mockStore[model.id] = model..timeRange = newRange;
+      }
+    });
+  }
+
+  double _dragShiftPx(SchedulableRef ref) {
+    final tr = ref.timeRange!;
+    final orig = tr.start.difference(_dayStart()).inMinutes;
+    return ((_dragNewStartMinutes ?? orig) - orig) / 60.0 * _pxPerHour;
+  }
+
+  double _resizeShiftPx(SchedulableRef ref) {
+    final tr = ref.timeRange!;
+    final orig = tr.end.difference(_dayStart()).inMinutes;
+    return ((_resizeNewEndMinutes ?? orig) - orig) / 60.0 * _pxPerHour;
+  }
+
   @override
   Widget build(BuildContext context) {
     final resolved = _resolve();
@@ -406,6 +642,10 @@ class _LifeTimelineViewState extends State<LifeTimelineView> {
     final brightness = Theme.of(context).brightness;
     final palette = TimelinePalette.of(brightness);
 
+    final activeDomain = _mode == TimelineMode.domainOverview
+        ? resolved.domainsById[_activeDomainId]
+        : null;
+
     return Scaffold(
       backgroundColor: palette.background,
       appBar: AppBar(
@@ -416,7 +656,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView> {
         title: Text(
           _mode == TimelineMode.personalFocus
               ? l.lifeTimelineTitle
-              : '${l.lifeTimelineTitle} · ${l.lifeTimelineModeGroup}',
+              : '${l.lifeTimelineTitle} · ${activeDomain?.title ?? l.lifeTimelineModeGroup}',
           style: TextStyle(
             color: palette.textPrimary,
             fontWeight: FontWeight.w600,
@@ -430,35 +670,58 @@ class _LifeTimelineViewState extends State<LifeTimelineView> {
             personalLabel: l.lifeTimelineModePersonal,
             groupLabel: l.lifeTimelineModeGroup,
             onPersonal: () => setState(() => _mode = TimelineMode.personalFocus),
-            onGroup: () => setState(() => _mode = TimelineMode.domainOverview),
+            onGroup: () => setState(() {
+              _mode = TimelineMode.domainOverview;
+              // Сбрасываем выбор участника на себя при смене домена.
+              _selectedUserId = widget.repository.me.id;
+            }),
           ),
           const SizedBox(width: 8),
         ],
       ),
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          final isWide = constraints.maxWidth >= 760;
-          final timeline = _buildTimeline(resolved, plan, palette, brightness);
-          if (isWide) {
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(flex: 7, child: timeline),
-                Container(width: 1, color: palette.border),
-                Expanded(
-                  flex: 3,
-                  child: _SidePanel(
-                    plan: plan,
-                    states: resolved.states,
-                    usersById: resolved.usersById,
-                    palette: palette,
-                  ),
-                ),
-              ],
-            );
-          }
-          return timeline;
-        },
+      body: Column(
+        children: [
+          // Компактный переключатель домена в режиме «Группа».
+          if (_mode == TimelineMode.domainOverview &&
+              resolved.domainsById.length > 1)
+            _DomainSwitcher(
+              palette: palette,
+              domains: resolved.domainsById.values.toList(),
+              activeDomainId: _activeDomainId,
+              onSelect: (id) => setState(() {
+                _activeDomainId = id;
+                _selectedUserId = widget.repository.me.id;
+              }),
+            ),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final isWide = constraints.maxWidth >= 760;
+                final timeline =
+                    _buildTimeline(resolved, plan, palette, brightness);
+                if (isWide) {
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(flex: 7, child: timeline),
+                      Container(width: 1, color: palette.border),
+                      Expanded(
+                        flex: 3,
+                        child: _SidePanel(
+                          plan: plan,
+                          states: resolved.states,
+                          usersById: resolved.usersById,
+                          palette: palette,
+                        ),
+                      ),
+                    ],
+                  );
+                }
+                return timeline;
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -471,138 +734,530 @@ class _LifeTimelineViewState extends State<LifeTimelineView> {
   ) {
     final now = DateTime.now();
     final dayStart = _dayStart();
-    final canvasHeight = 24 * _pxPerHour + 80;
+    final canvasHeight = _threadsTopInset + 24 * _pxPerHour + 80;
 
-    final gaps = plan.smartGaps.where((g) => g.isFree).toList();
+    final gaps = plan.smartGaps
+        .where((g) => g.isFree && g.duration >= const Duration(minutes: 45))
+        .toList();
+    final sleepGaps =
+        plan.smartGaps.where((g) => g.kind == SmartGapKind.sleep).toList();
 
-    return SingleChildScrollView(
-      child: Padding(
-        padding: const EdgeInsets.only(top: 8, bottom: 120),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _DayHeader(
-              palette: palette,
-              states: resolved.states
-                  .where((s) => s.ownerId == widget.repository.me.id)
-                  .toList(),
-              usersById: resolved.usersById,
-              onStateTap: (state) => _showStateEditor(state),
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              height: canvasHeight,
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  // Слой 1: часовые линии + колонка времени.
-                  Positioned.fill(
-                    child: CustomPaint(
-                      painter: HoursPainter(
-                        dayStart: dayStart,
-                        pxPerHour: _pxPerHour,
-                        lineColor: palette.border,
-                        labelColor: palette.textSecondary,
-                      ),
-                    ),
-                  ),
-                  // Слой 2: фоновая подложка энергии (от x = 64).
-                  Positioned.fill(
-                    child: CustomPaint(
-                      painter: EnergyBackgroundPainter(
-                        dayStart: dayStart,
-                        pxPerHour: _pxPerHour,
-                        slots: plan.slots,
-                        borderColor: palette.border,
-                      ),
-                    ),
-                  ),
-                  // Слой 3: ось жизни на x = 58.
-                  Positioned.fill(
-                    child: CustomPaint(
-                      painter: LifeAxisPainter(
-                        dayStart: dayStart,
-                        pxPerHour: _pxPerHour,
-                        slots: plan.slots,
-                      ),
-                    ),
-                  ),
-                  // Слой 4: умные окна (плашки между карточками).
-                  for (final gap in gaps)
-                    if (gap.duration >= const Duration(minutes: 45))
-                      _SmartGapBlock(
-                        gap: gap,
-                        dayStart: dayStart,
-                        pxPerHour: _pxPerHour,
-                        palette: palette,
-                        suggestedTask: _suggestTaskFor(gap, resolved),
-                        onAddTask: (_) => _showTaskPicker(gap),
-                      ),
-                  // Слой 5: prep-буферы + карточки событий + бейджи на оси.
-                  for (final ref in resolved.schedulables)
-                    if (ref.timeRange != null)
-                      _EventBlock(
-                        node: ref,
-                        dayStart: dayStart,
-                        pxPerHour: _pxPerHour,
-                        palette: palette,
-                        usersById: resolved.usersById,
-                        domainsById: resolved.domainsById,
-                        geoTasks: _geoTasksFor(resolved, ref),
-                        dragging: _dragging != null && identical(_dragging, ref),
-                        dragShiftPx: _dragging != null && identical(_dragging, ref)
-                            ? _dragShiftPx(ref)
-                            : 0.0,
-                        onDragStart: () {
-                          setState(() {
-                            _dragging = ref;
-                            _dragOffsetMinutes = 0;
-                            _dragNewStartMinutes = null;
-                          });
-                        },
-                        onDragUpdate: _handleDragUpdate,
-                        onDragEnd: _handleDragEnd,
-                      ),
-                  // Линия «сейчас» (только в пределах дня).
-                  if (now.isAfter(dayStart) &&
-                      now.isBefore(dayStart.add(const Duration(days: 1))))
-                    Positioned(
-                      left: TimelineGeometry.bgLeft,
-                      right: 0,
-                      top: timeToY(dayStart, now, _pxPerHour),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 8,
-                            height: 8,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFF375F),
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: palette.background,
-                                width: 1.5,
-                              ),
-                            ),
-                          ),
-                          Expanded(
-                            child: Container(height: 1.5, color: const Color(0xFFFF375F)),
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
+    final Widget canvas;
+    if (_mode == TimelineMode.domainOverview) {
+      canvas = _buildGroupCanvas(resolved, plan, palette, canvasHeight);
+    } else {
+      canvas = _buildPersonalCanvas(
+        resolved: resolved,
+        plan: plan,
+        palette: palette,
+        canvasHeight: canvasHeight,
+        gaps: gaps,
+        sleepGaps: sleepGaps,
+        now: now,
+        dayStart: dayStart,
+      );
+    }
+
+    return Listener(
+      onPointerDown: _handlePinchPointerDown,
+      onPointerMove: _handlePinchPointerMove,
+      onPointerUp: _handlePinchPointerUp,
+      onPointerCancel: _handlePinchPointerUp,
+      child: SingleChildScrollView(
+        // Пока пинч двумя пальцами - скролл не перехватывает жест.
+        physics: _pinching
+            ? const NeverScrollableScrollPhysics()
+            : const ClampingScrollPhysics(),
+        child: Padding(
+          padding: const EdgeInsets.only(top: 8, bottom: 120),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _DayHeader(
+                palette: palette,
+                states: resolved.states
+                    .where((s) => s.ownerId == widget.repository.me.id)
+                    .toList(),
+                usersById: resolved.usersById,
+                onStateTap: (state) => _showStateEditor(state),
               ),
-            ),
-          ],
+              const SizedBox(height: 8),
+              SizedBox(
+                height: canvasHeight,
+                child: canvas,
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  double _dragShiftPx(SchedulableRef ref) {
-    final tr = ref.timeRange!;
-    final orig = tr.start.difference(_dayStart()).inMinutes;
-    return ((_dragNewStartMinutes ?? orig) - orig) / 60.0 * _pxPerHour;
+  /// Личный режим: одна ось жизни, окно энергии, карточки всех доменов.
+  Widget _buildPersonalCanvas({
+    required ResolvedContext resolved,
+    required TimelinePlan plan,
+    required TimelinePalette palette,
+    required double canvasHeight,
+    required List<SmartGap> gaps,
+    required List<SmartGap> sleepGaps,
+    required DateTime now,
+    required DateTime dayStart,
+  }) {
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        // Слой 1: часовые линии + колонка времени.
+        Positioned.fill(
+          child: CustomPaint(
+            painter: HoursPainter(
+              dayStart: dayStart,
+              pxPerHour: _pxPerHour,
+              lineColor: palette.border,
+              labelColor: palette.textSecondary,
+            ),
+          ),
+        ),
+        // Слой 2: фоновая подложка энергии (от x = 64).
+        Positioned.fill(
+          child: CustomPaint(
+            painter: EnergyBackgroundPainter(
+              dayStart: dayStart,
+              pxPerHour: _pxPerHour,
+              slots: plan.slots,
+              borderColor: palette.border,
+            ),
+          ),
+        ),
+        // Слой 2.5: зоны сна (диагональная штриховка, без подсказок задач).
+        for (final gap in sleepGaps)
+          Positioned(
+            left: TimelineGeometry.bgLeft,
+            right: TimelineGeometry.contentRight,
+            top: timeToY(dayStart, gap.start, _pxPerHour),
+            height: gap.duration.inMinutes / 60.0 * _pxPerHour,
+            child: CustomPaint(
+              painter: SleepZonePainter(
+                color: const Color(0xFF5C6BC0).withValues(alpha: 0.14),
+              ),
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                  child: Text(
+                    '😴 Сон (${_hm(gap.start)} – ${_hm(gap.end)})',
+                    style: TextStyle(
+                      color: const Color(0xFF5C6BC0),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        // Слой 3: ось жизни на x = 58.
+        Positioned.fill(
+          child: CustomPaint(
+            painter: LifeAxisPainter(
+              dayStart: dayStart,
+              pxPerHour: _pxPerHour,
+              slots: plan.slots,
+            ),
+          ),
+        ),
+        // Слой 4: умные окна (плашки между карточками).
+        for (final gap in gaps)
+          _SmartGapBlock(
+            gap: gap,
+            dayStart: dayStart,
+            pxPerHour: _pxPerHour,
+            palette: palette,
+            suggestedTask: _suggestTaskFor(gap, resolved),
+            onAddTask: (_) => _showTaskPicker(gap),
+          ),
+        // Слой 5: prep-буферы + карточки событий + бейджи на оси.
+        for (final ref in resolved.schedulables)
+          if (ref.timeRange != null)
+            _EventBlock(
+              node: ref,
+              dayStart: dayStart,
+              pxPerHour: _pxPerHour,
+              palette: palette,
+              usersById: resolved.usersById,
+              domainsById: resolved.domainsById,
+              geoTasks: _geoTasksFor(resolved, ref),
+              dragging: _dragging != null && identical(_dragging, ref),
+              dragShiftPx: _dragging != null && identical(_dragging, ref)
+                  ? _dragShiftPx(ref)
+                  : 0.0,
+              resizing: _resizing != null && identical(_resizing, ref),
+              resizeShiftPx: _resizing != null && identical(_resizing, ref)
+                  ? _resizeShiftPx(ref)
+                  : 0.0,
+              visibility: null,
+              onTap: () => _showEventDetails(ref, resolved),
+              onDragStart: () => _handleDragStart(ref),
+              onDragUpdate: _handleDragUpdate,
+              onDragEnd: _handleDragEnd,
+              onResizeStart: () => _handleResizeStart(ref),
+              onResizeUpdate: _handleResizeUpdate,
+              onResizeEnd: _handleResizeEnd,
+              onNotificationTap: () => _showPolicyEditor(ref),
+            ),
+        // Линия «сейчас» (только в пределах дня).
+        if (now.isAfter(dayStart) &&
+            now.isBefore(dayStart.add(const Duration(days: 1))))
+          Positioned(
+            left: TimelineGeometry.bgLeft,
+            right: 0,
+            top: _threadsTopInset + timeToY(dayStart, now, _pxPerHour),
+            child: Row(
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFF375F),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: palette.background,
+                      width: 1.5,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: Container(height: 1.5, color: const Color(0xFFFF375F)),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// Групповой режим: параллельные градиентные нити всех участников + сквозные
+  /// окна синхронизации + карточки только выбранного участника.
+  Widget _buildGroupCanvas(
+    ResolvedContext resolved,
+    TimelinePlan plan,
+    TimelinePalette palette,
+    double canvasHeight,
+  ) {
+    final dayStart = _dayStart();
+    final now = DateTime.now();
+    final domain = resolved.domainsById[_activeDomainId];
+    final participants = <User>[
+      if (resolved.usersById[widget.repository.me.id] != null)
+        resolved.usersById[widget.repository.me.id]!,
+      for (final id in domain?.participantsIds ?? const <String>[])
+        if (id != widget.repository.me.id && resolved.usersById[id] != null)
+          resolved.usersById[id]!,
+    ];
+
+    // Данные нитей: занятость/сон каждого участника для сквозных окон.
+    final busyByUser = <String, List<TimeRange>>{};
+    final capsByUser = <String, List<(TimeRange, Color, bool)>>{};
+    final sleepByUser = <String, TimeRange?>{};
+    for (final user in participants) {
+      final busy = <TimeRange>[];
+      final caps = <(TimeRange, Color, bool)>[];
+      for (final ref in resolved.schedulables) {
+        if (ref.ownerUserId != user.id && ref.model.parents[user.id] == null) {
+          if (ref.ownerUserId != user.id) continue;
+        }
+        final tr = ref.timeRange;
+        if (tr == null) continue;
+        busy.add(ref.occupiedRange);
+        final color = domainColorFor(ref.model, resolved.domainsById, const Color(0xFF7C5CFF));
+        final masked =
+            slotVisibilityFor(ref, domainId: _activeDomainId ?? '') != SlotVisibility.full;
+        caps.add((tr, color, masked));
+      }
+      // Сон: интервалы SleepState участника.
+      for (final state in resolved.states) {
+        if (state.ownerId != user.id || state is! SleepState) continue;
+        final range = state.validRange;
+        if (range == null) continue;
+        busy.add(range);
+        sleepByUser[user.id] = range;
+      }
+      busyByUser[user.id] = busy;
+      capsByUser[user.id] = caps;
+    }
+
+    final syncWindows = groupSyncWindows(
+      busyByUser,
+      window: TimeRange(start: dayStart, end: dayStart.add(const Duration(hours: 24))),
+    );
+
+    final threadsWidth =
+        participants.length * _threadSlotWidth + _threadFirstX * 2;
+
+    Widget threadsZone = Stack(
+      clipBehavior: Clip.none,
+      children: [
+        // Часовые линии + подписи.
+        Positioned.fill(
+          child: CustomPaint(
+            painter: HoursPainter(
+              dayStart: dayStart,
+              pxPerHour: _pxPerHour,
+              lineColor: palette.border,
+              labelColor: palette.textSecondary,
+            ),
+          ),
+        ),
+        // Нити участников: градиент по состояниям + капсулы занятости.
+        for (var i = 0; i < participants.length; i++)
+          Positioned(
+            left: _threadFirstX + i * _threadSlotWidth + _threadSlotWidth / 2 - 3,
+            top: 0,
+            width: 6,
+            height: 24 * _pxPerHour,
+            child: CustomPaint(
+              painter: ParticipantThreadPainter(
+                dayStart: dayStart,
+                pxPerHour: _pxPerHour,
+                stops: _threadStops(participants[i], sleepByUser[participants[i].id]),
+                capsules: capsByUser[participants[i].id] ?? const [],
+                hatchColor: palette.textSecondary.withValues(alpha: 0.35),
+              ),
+            ),
+          ),
+        // Сквозные окна синхронизации: зелёная полоса поперёк всех нитей.
+        for (final window in syncWindows)
+          Positioned(
+            left: _threadFirstX - 4,
+            width: participants.length * _threadSlotWidth + 8,
+            top: timeToY(dayStart, window.start, _pxPerHour),
+            height: window.duration.inMinutes / 60.0 * _pxPerHour,
+            child: _SyncWindowBand(
+              start: window.start,
+              end: window.end,
+              palette: palette,
+            ),
+          ),
+        // Линия «сейчас» в зоне нитей.
+        if (now.isAfter(dayStart) &&
+            now.isBefore(dayStart.add(const Duration(days: 1))))
+          Positioned(
+            left: 0,
+            right: 0,
+            top: timeToY(dayStart, now, _pxPerHour),
+            child: Container(height: 1, color: const Color(0xFFFF375F)),
+          ),
+      ],
+    );
+
+    // Много участников (> 4): горизонтальный скролл зоны нитей.
+    final availableThreadsWidth =
+        MediaQuery.of(context).size.width - TimelineGeometry.contentLeft - 120;
+    final needsHScroll = threadsWidth > availableThreadsWidth && participants.length > 4;
+    if (needsHScroll) {
+      threadsZone = SizedBox(
+        width: threadsWidth,
+        child: threadsZone,
+      );
+    }
+
+    // Карточки выбранного участника (справа от нитей).
+    final selectedId = _selectedUserId ?? widget.repository.me.id;
+
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        // Аватары поверх нитей (в зоне inset сверху).
+        for (var i = 0; i < participants.length; i++)
+          Positioned(
+            left: _threadFirstX + i * _threadSlotWidth + _threadSlotWidth / 2 - 11,
+            top: 4,
+            child: GestureDetector(
+              onTap: () => setState(() => _selectedUserId = participants[i].id),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _Avatar(
+                    user: participants[i],
+                    palette: palette,
+                    selected: participants[i].id == selectedId,
+                  ),
+                  const SizedBox(height: 2),
+                  _AvailabilityDot(
+                    policy: _effectivePolicyFor(
+                      resolved,
+                      participants[i].id,
+                      now: now,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        // Зона нитей со сдвигом под строку аватаров.
+        Positioned(
+          left: TimelineGeometry.bgLeft,
+          top: _threadsTopInset,
+          height: 24 * _pxPerHour,
+          child: needsHScroll
+              ? SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  physics: _pinching ? const NeverScrollableScrollPhysics() : null,
+                  child: threadsZone,
+                )
+              : SizedBox(
+                  width: threadsWidth.clamp(0.0, double.infinity),
+                  child: threadsZone,
+                ),
+        ),
+        // Карточки выбранного участника - правее зоны нитей.
+        ..._groupCards(
+          resolved: resolved,
+          plan: plan,
+          palette: palette,
+          selectedId: selectedId,
+          dayStart: dayStart,
+          threadsLeft: TimelineGeometry.bgLeft +
+              (needsHScroll ? availableThreadsWidth : threadsWidth) +
+              12,
+          sleepGaps: plan.smartGaps.where((g) => g.kind == SmartGapKind.sleep),
+        ),
+      ],
+    );
+  }
+
+  /// Градиент нити участника: indigo (сон) / изумруд (бодрость) / янтарь
+  /// (усталость) / коралл (голод) - остановки на каждый час суток.
+  List<ThreadStop> _threadStops(User user, TimeRange? sleepRange) {
+    final states = _resolve()
+        .states
+        .where((s) => s.ownerId == user.id)
+        .toList();
+    double fatigue = 0;
+    DateTime? lastMeal;
+    for (final s in states) {
+      if (s is FatigueState) fatigue = s.intensity;
+      if (s is HungerState) lastMeal = s.lastMealAt;
+    }
+    const indigo = Color(0xFF5C6BC0);
+    const emerald = Color(0xFF30D158);
+    const amber = Color(0xFFFF9F0A);
+    const coral = Color(0xFFFF7043);
+
+    Color hourColor(DateTime hour) {
+      if (sleepRange != null && sleepRange.contains(hour)) return indigo;
+      final hoursSinceMeal = lastMeal == null
+          ? null
+          : hour.difference(lastMeal).inMinutes / 60.0;
+      if (fatigue >= 0.5 && hour.hour >= 14) return coral;
+      if (hoursSinceMeal != null && hoursSinceMeal >= 4) return amber;
+      return emerald;
+    }
+
+    return [
+      for (var h = 0; h <= 24; h++)
+        ThreadStop(h, hourColor(_dayStart().add(Duration(hours: h)))),
+    ];
+  }
+
+  /// Карточки группового режима: только события выбранного участника, с
+  /// маскировкой чужих доменов.
+  List<Widget> _groupCards({
+    required ResolvedContext resolved,
+    required TimelinePlan plan,
+    required TimelinePalette palette,
+    required String selectedId,
+    required DateTime dayStart,
+    required double threadsLeft,
+    required Iterable<SmartGap> sleepGaps,
+  }) {
+    final cards = <Widget>[];
+    for (final ref in resolved.schedulables) {
+      final tr = ref.timeRange;
+      if (tr == null) continue;
+      final isOwned = ref.ownerUserId == selectedId;
+      // Чужие события выбранного участника не рисуем: нить уже показала
+      // маскированную занятость.
+      if (!isOwned) continue;
+      final visibility = slotVisibilityFor(
+        ref,
+        domainId: _activeDomainId ?? '',
+      );
+      final top = timeToY(dayStart, tr.start, _pxPerHour);
+      final height =
+          (timeToY(dayStart, tr.end, _pxPerHour) - top).clamp(30.0, double.infinity);
+      cards.add(
+        Positioned(
+          left: threadsLeft + TimelineGeometry.axisX,
+          right: TimelineGeometry.contentRight,
+          top: top,
+          height: height,
+          child: _GroupEventCard(
+            node: ref,
+            palette: palette,
+            usersById: resolved.usersById,
+            visibility: visibility,
+            onTap: visibility == SlotVisibility.full
+                ? () => _showEventDetails(ref, resolved)
+                : null,
+            onNotificationTap: () => _showPolicyEditor(ref),
+          ),
+        ),
+      );
+    }
+    // Сон выбранного участника в групповом виде: приглушённые зоны.
+    for (final gap in sleepGaps) {
+      cards.add(
+        Positioned(
+          left: threadsLeft + TimelineGeometry.axisX,
+          right: TimelineGeometry.contentRight,
+          top: timeToY(dayStart, gap.start, _pxPerHour),
+          height: gap.duration.inMinutes / 60.0 * _pxPerHour,
+          child: CustomPaint(
+            painter: SleepZonePainter(
+              color: const Color(0xFF5C6BC0).withValues(alpha: 0.10),
+            ),
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                child: Text(
+                  '😴 Сон (${_hm(gap.start)} – ${_hm(gap.end)})',
+                  style: TextStyle(
+                    color: const Color(0xFF5C6BC0).withValues(alpha: 0.8),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    return cards;
+  }
+
+  /// Эффективная политика участника «прямо сейчас»: политика события,
+  /// накрывающего момент, иначе политика активного домена.
+  NotificationPolicy? _effectivePolicyFor(
+    ResolvedContext resolved,
+    String userId, {
+    required DateTime now,
+  }) {
+    for (final ref in resolved.schedulables) {
+      if (ref.ownerUserId != userId) continue;
+      final tr = ref.timeRange;
+      if (tr == null) continue;
+      if (tr.contains(now)) {
+        return effectivePolicy(
+          ref.asSchedulable.notificationPolicy,
+          resolved.domainsById[_activeDomainId]?.notificationPolicy,
+        );
+      }
+    }
+    return resolved.domainsById[_activeDomainId]?.notificationPolicy;
   }
 
   /// Задача-кандидат для умного окна: первая незанятая из бэклога.
@@ -628,6 +1283,165 @@ class _LifeTimelineViewState extends State<LifeTimelineView> {
     return const GeoRouteEvaluator().geoTasksForBuffer(
       buffer,
       resolved.geoNodes.where((n) => n.model.id != ref.model.id),
+    );
+  }
+
+  /// Детали события/задачи: тап по карточке (вместо перетаскивания,
+  /// которое теперь на long-press).
+  void _showEventDetails(SchedulableRef ref, ResolvedContext resolved) {
+    final tr = ref.timeRange;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        final palette = TimelinePalette.of(Theme.of(sheetContext).brightness);
+        final owner = resolved.usersById[ref.ownerUserId];
+        return Container(
+          margin: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: palette.card,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: palette.border),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(badgeIconFor(ref.model),
+                      size: 18, color: palette.textSecondary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      ref.model.title,
+                      style: TextStyle(
+                        color: palette.textPrimary,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (tr != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  '${_hm(tr.start)} – ${_hm(tr.end)} · ${ref.timeRange!.duration.inMinutes} мин',
+                  style: TextStyle(
+                    color: palette.textSecondary,
+                    fontSize: 13,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+              if (owner != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Ответственный: ${owner.name}',
+                  style: TextStyle(color: palette.textSecondary, fontSize: 13),
+                ),
+              ],
+              if (ref.prepBuffer != null &&
+                  ref.prepBuffer!.duration > Duration.zero) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Дорога/сборы: ${ref.prepBuffer!.duration.inMinutes} мин',
+                  style: TextStyle(color: palette.textSecondary, fontSize: 13),
+                ),
+              ],
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: TextButton(
+                  onPressed: () => Navigator.of(sheetContext).pop(),
+                  child: const Text('Закрыть'),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// Шторка выбора политики оповещений слота.
+  void _showPolicyEditor(SchedulableRef ref) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        final palette = TimelinePalette.of(Theme.of(sheetContext).brightness);
+        final current = ref.asSchedulable.notificationPolicy;
+        return Container(
+          margin: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: palette.card,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: palette.border),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Уведомления · ${ref.model.title}',
+                style: TextStyle(
+                  color: palette.textPrimary,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 12),
+              for (final mode in NotificationMode.values)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: TextButton(
+                      onPressed: () {
+                        setState(() {
+                          ref.asSchedulable.notificationPolicy =
+                              NotificationPolicy(
+                            mode: mode,
+                            allowedDomainIds: current?.allowedDomainIds ??
+                                const <String>{},
+                            allowedUserIds:
+                                current?.allowedUserIds ?? const <String>{},
+                            allowUrgentBreakthrough:
+                                current?.allowUrgentBreakthrough ?? true,
+                            digestOnFinish: current?.digestOnFinish ?? true,
+                          );
+                        });
+                        Navigator.of(sheetContext).pop();
+                      },
+                      style: TextButton.styleFrom(
+                        backgroundColor:
+                            current?.mode == mode ? palette.chipBg : null,
+                        alignment: Alignment.centerLeft,
+                      ),
+                      child: Text(
+                        switch (mode) {
+                          NotificationMode.allowAll => 'Все уведомления',
+                          NotificationMode.whitelistOnly => 'Только выбранные',
+                          NotificationMode.criticalOnly => 'Только срочные',
+                          NotificationMode.muteAll => 'Не беспокоить',
+                        },
+                        style: TextStyle(
+                          color: palette.textPrimary,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -1146,6 +1960,14 @@ class _EventBlock extends StatelessWidget {
     required this.onDragStart,
     required this.onDragUpdate,
     required this.onDragEnd,
+    this.resizing = false,
+    this.resizeShiftPx = 0.0,
+    this.onResizeStart,
+    this.onResizeUpdate,
+    this.onResizeEnd,
+    this.visibility,
+    this.onTap,
+    this.onNotificationTap,
   });
 
   final SchedulableRef node;
@@ -1158,14 +1980,26 @@ class _EventBlock extends StatelessWidget {
   final bool dragging;
   final double dragShiftPx;
   final VoidCallback onDragStart;
-  final void Function(DragUpdateDetails) onDragUpdate;
-  final void Function(DragEndDetails) onDragEnd;
+  final void Function(LongPressMoveUpdateDetails) onDragUpdate;
+  final VoidCallback onDragEnd;
+
+  /// Ресайз длительности за нижний хэндл.
+  final bool resizing;
+  final double resizeShiftPx;
+  final VoidCallback? onResizeStart;
+  final void Function(DragUpdateDetails)? onResizeUpdate;
+  final void Function(DragEndDetails)? onResizeEnd;
+
+  /// Приватность показа (групповой вид): null - полный показ (личный режим).
+  final SlotVisibility? visibility;
+  final VoidCallback? onTap;
+  final VoidCallback? onNotificationTap;
 
   @override
   Widget build(BuildContext context) {
     final tr = node.timeRange!;
     final top = timeToY(dayStart, tr.start, pxPerHour) + dragShiftPx;
-    final bottom = timeToY(dayStart, tr.end, pxPerHour) + dragShiftPx;
+    final bottom = timeToY(dayStart, tr.end, pxPerHour) + dragShiftPx + resizeShiftPx;
     final height = (bottom - top).clamp(30.0, double.infinity);
     final prep = node.prepBuffer;
     final hasPrep = prep != null && prep.duration > Duration.zero;
@@ -1175,6 +2009,7 @@ class _EventBlock extends StatelessWidget {
 
     final domainColor = domainColorFor(node.model, domainsById, const Color(0xFF7C5CFF));
     final accent = dragging ? const Color(0xFF64D2FF) : domainColor;
+    final masked = visibility != null && visibility != SlotVisibility.full;
 
     return Positioned(
       left: TimelineGeometry.axisX - TimelineGeometry.badgeSize / 2 + 1,
@@ -1222,17 +2057,120 @@ class _EventBlock extends StatelessWidget {
               width: MediaQuery.of(context).size.width -
                   TimelineGeometry.contentLeft -
                   TimelineGeometry.contentRight,
-              child: _EventCard(
-                node: node,
-                color: accent,
-                palette: palette,
-                usersById: usersById,
-                dragging: dragging,
-                showTime: height >= 44,
-                onDragStart: onDragStart,
-                onDragUpdate: onDragUpdate,
-                onDragEnd: onDragEnd,
+              child: masked
+                  ? _MaskedEventCard(
+                      node: node,
+                      color: accent,
+                      palette: palette,
+                      visibility: visibility!,
+                    )
+                  : _EventCard(
+                      node: node,
+                      color: accent,
+                      palette: palette,
+                      usersById: usersById,
+                      dragging: dragging,
+                      showTime: height >= 44,
+                      onDragStart: onDragStart,
+                      onDragUpdate: onDragUpdate,
+                      onDragEnd: onDragEnd,
+                      onTap: onTap,
+                      policy: node.asSchedulable.notificationPolicy,
+                      onPolicyTap: onNotificationTap,
+                    ),
+            ),
+          ),
+          // Нижний хэндл ресайза: интерактивная зона 16px, визуальная пилюля.
+          if (!masked && onResizeStart != null)
+            Positioned(
+              left: TimelineGeometry.contentLeft - TimelineGeometry.axisX + 12,
+              top: bottom - prepTop - 16,
+              height: 16,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onVerticalDragStart: (_) => onResizeStart!(),
+                onVerticalDragUpdate: onResizeUpdate,
+                onVerticalDragEnd: onResizeEnd,
+                child: Center(
+                  child: Container(
+                    width: 36,
+                    height: 5,
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+                ),
               ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Карточка замаскированного события (categoryOnly / busyOnly): штриховка,
+/// без деталей, не кликается.
+class _MaskedEventCard extends StatelessWidget {
+  const _MaskedEventCard({
+    required this.node,
+    required this.color,
+    required this.palette,
+    required this.visibility,
+  });
+
+  final SchedulableRef node;
+  final Color color;
+  final TimelinePalette palette;
+  final SlotVisibility visibility;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = busyMaskLabel(node);
+    final body = palette.card.withValues(alpha: 0.6);
+    return Container(
+      margin: const EdgeInsets.only(left: 12, right: 4, bottom: 3),
+      decoration: BoxDecoration(
+        color: body,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: palette.border),
+      ),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: CustomPaint(
+                painter: DiagonalHatchPainter(
+                  color: palette.textSecondary.withValues(alpha: 0.12),
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              children: [
+                Icon(
+                  visibility == SlotVisibility.categoryOnly
+                      ? Icons.label_outline
+                      : Icons.lock_outline,
+                  size: 13,
+                  color: palette.textSecondary,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: palette.textSecondary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -1285,6 +2223,9 @@ class _EventCard extends StatelessWidget {
     required this.onDragStart,
     required this.onDragUpdate,
     required this.onDragEnd,
+    this.onTap,
+    this.policy,
+    this.onPolicyTap,
   });
 
   final SchedulableRef node;
@@ -1294,8 +2235,11 @@ class _EventCard extends StatelessWidget {
   final bool dragging;
   final bool showTime;
   final VoidCallback onDragStart;
-  final void Function(DragUpdateDetails) onDragUpdate;
-  final void Function(DragEndDetails) onDragEnd;
+  final void Function(LongPressMoveUpdateDetails) onDragUpdate;
+  final VoidCallback onDragEnd;
+  final VoidCallback? onTap;
+  final NotificationPolicy? policy;
+  final VoidCallback? onPolicyTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1306,71 +2250,131 @@ class _EventCard extends StatelessWidget {
         .whereType<User>()
         .toList();
 
-    return GestureDetector(
-      onVerticalDragStart: (_) => onDragStart(),
-      onVerticalDragUpdate: onDragUpdate,
-      onVerticalDragEnd: onDragEnd,
-      child: Opacity(
-        opacity: dragging ? 0.85 : 1,
-        child: Container(
-          margin: const EdgeInsets.only(left: 12, right: 4, bottom: 3),
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(
-            color: palette.card,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: dragging
-                  ? const Color(0xFF64D2FF)
-                  : palette.border,
-              width: dragging ? 1.5 : 1,
-            ),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 3,
-                height: double.infinity,
-                margin: const EdgeInsets.symmetric(vertical: 10),
-                decoration: BoxDecoration(
-                  color: color,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      model.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: palette.textPrimary,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    if (showTime)
-                      Text(
-                        '${_hm(tr.start)}–${_hm(tr.end)}',
-                        style: TextStyle(
-                          color: palette.textSecondary,
-                          fontSize: 12,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              if (participants.isNotEmpty) ...[
-                const SizedBox(width: 8),
-                _AvatarStack(users: participants, palette: palette),
-              ],
-            ],
+    final card = Opacity(
+      opacity: dragging ? 0.85 : 1,
+      child: Container(
+        margin: const EdgeInsets.only(left: 12, right: 4, bottom: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(
+          color: palette.card,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: dragging
+                ? const Color(0xFF64D2FF)
+                : palette.border,
+            width: dragging ? 1.5 : 1,
           ),
         ),
+        child: Row(
+          children: [
+            Container(
+              width: 3,
+              height: double.infinity,
+              margin: const EdgeInsets.symmetric(vertical: 10),
+              decoration: BoxDecoration(
+                color: color,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    model.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: palette.textPrimary,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (showTime)
+                    Text(
+                      '${_hm(tr.start)}–${_hm(tr.end)}',
+                      style: TextStyle(
+                        color: palette.textSecondary,
+                        fontSize: 12,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (policy != null && policy!.mode != NotificationMode.allowAll)
+              GestureDetector(
+                onTap: onPolicyTap,
+                child: _PolicyBadge(policy: policy!, palette: palette),
+              ),
+            if (participants.isNotEmpty) ...[
+              const SizedBox(width: 8),
+              _AvatarStack(users: participants, palette: palette),
+            ],
+          ],
+        ),
+      ),
+    );
+
+    // Long-press + move - перенос; короткий тап - детали/чеклист.
+    return GestureDetector(
+      onTap: onTap,
+      child: LongPressDraggable<SchedulableRef>(
+        data: node,
+        delay: const Duration(milliseconds: 350),
+        onDragStarted: onDragStart,
+        onDragUpdate: (details) => onDragUpdate(
+          LongPressMoveUpdateDetails(
+            offsetFromOrigin: details.globalPosition,
+            globalPosition: details.globalPosition,
+          ),
+        ),
+        onDragEnd: (_) => onDragEnd(),
+        feedback: card,
+        childWhenDragging: const SizedBox.shrink(),
+        child: card,
+      ),
+    );
+  }
+}
+
+/// Компактный бейдж политики на карточке («🔕 Только Семья»).
+class _PolicyBadge extends StatelessWidget {
+  const _PolicyBadge({required this.policy, required this.palette});
+
+  final NotificationPolicy policy;
+  final TimelinePalette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = switch (policy.mode) {
+      NotificationMode.muteAll => Icons.notifications_off_outlined,
+      NotificationMode.criticalOnly => Icons.notifications_paused_outlined,
+      _ => Icons.notifications_paused_outlined,
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      decoration: BoxDecoration(
+        color: palette.background,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: palette.border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 11, color: palette.textSecondary),
+          const SizedBox(width: 3),
+          Text(
+            policy.shortLabel,
+            style: TextStyle(
+              color: palette.textSecondary,
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1403,10 +2407,11 @@ class _AvatarStack extends StatelessWidget {
 
 /// Аватарка: кружок с инициалом (или url-картинка, если есть).
 class _Avatar extends StatelessWidget {
-  const _Avatar({required this.user, required this.palette});
+  const _Avatar({required this.user, required this.palette, this.selected = false});
 
   final User user;
   final TimelinePalette palette;
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
@@ -1417,8 +2422,11 @@ class _Avatar extends StatelessWidget {
       height: 22,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: color.withValues(alpha: 0.25),
-        border: Border.all(color: palette.card, width: 1.5),
+        color: color.withValues(alpha: selected ? 0.55 : 0.25),
+        border: Border.all(
+          color: selected ? color : palette.card,
+          width: selected ? 2 : 1.5,
+        ),
       ),
       alignment: Alignment.center,
       child: Text(
@@ -1673,5 +2681,211 @@ class _ParticipantRow extends StatelessWidget {
   }
 }
 
+/// Сквозная зелёная полоса окна «все свободны» через нити группы.
+class _SyncWindowBand extends StatelessWidget {
+  const _SyncWindowBand({
+    required this.start,
+    required this.end,
+    required this.palette,
+  });
+
+  final DateTime start;
+  final DateTime end;
+  final TimelinePalette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    final minutes = end.difference(start).inMinutes;
+    final hours = minutes ~/ 60;
+    final mins = minutes % 60;
+    return IgnorePointer(
+      child: Container(
+        decoration: BoxDecoration(
+          color: const Color(0xFF30D158).withValues(alpha: 0.10),
+          border: Border(
+            top: BorderSide(
+              color: const Color(0xFF30D158).withValues(alpha: 0.5),
+              width: 1,
+            ),
+            bottom: BorderSide(
+              color: const Color(0xFF30D158).withValues(alpha: 0.5),
+              width: 1,
+            ),
+          ),
+        ),
+        alignment: Alignment.topLeft,
+        padding: const EdgeInsets.fromLTRB(8, 2, 8, 0),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+            color: const Color(0xFF30D158).withValues(alpha: 0.18),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Text(
+            'Все свободны • ${hours}ч ${mins.toString().padLeft(2, '0')}м',
+            style: const TextStyle(
+              color: Color(0xFF30D158),
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 String _hm(DateTime t) =>
     '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+/// Переключатель домена в режиме «Группа» (появляется в шапке).
+class _DomainSwitcher extends StatelessWidget {
+  const _DomainSwitcher({
+    required this.palette,
+    required this.domains,
+    required this.activeDomainId,
+    required this.onSelect,
+  });
+
+  final TimelinePalette palette;
+  final List<Domain> domains;
+  final String? activeDomainId;
+  final void Function(String) onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 42,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: palette.border)),
+      ),
+      child: Row(
+        children: [
+          for (final domain in domains)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: GestureDetector(
+                onTap: () => onSelect(domain.id),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: domain.id == activeDomainId
+                        ? palette.card
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(
+                      color: domain.id == activeDomainId
+                          ? domainColorFor(domain, const {}, const Color(0xFF7C5CFF))
+                          : palette.border,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: domainColorFor(
+                              domain, const {}, const Color(0xFF7C5CFF)),
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        domain.title,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: domain.id == activeDomainId
+                              ? palette.textPrimary
+                              : palette.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Индикатор доступности рядом с аватаром: зелёная точка = «на связи»,
+/// перечёркнутый колокольчик = «не беспокоить, доступны только срочные».
+class _AvailabilityDot extends StatelessWidget {
+  const _AvailabilityDot({required this.policy});
+
+  final NotificationPolicy? policy;
+
+  @override
+  Widget build(BuildContext context) {
+    final mode = policy?.mode ?? NotificationMode.allowAll;
+    final dnd = mode == NotificationMode.muteAll ||
+        mode == NotificationMode.criticalOnly;
+    return Container(
+      width: 14,
+      height: 14,
+      decoration: BoxDecoration(
+        color: dnd ? const Color(0xFF1C1C1E) : const Color(0xFF30D158),
+        shape: BoxShape.circle,
+        border: Border.all(color: Colors.white, width: 1.2),
+      ),
+      alignment: Alignment.center,
+      child: dnd
+          ? const Icon(Icons.notifications_off,
+              size: 8, color: Color(0xFFFF9F0A))
+          : null,
+    );
+  }
+}
+
+/// Карточка события выбранного участника в групповом режиме.
+class _GroupEventCard extends StatelessWidget {
+  const _GroupEventCard({
+    required this.node,
+    required this.palette,
+    required this.usersById,
+    required this.visibility,
+    required this.onTap,
+    required this.onNotificationTap,
+  });
+
+  final SchedulableRef node;
+  final TimelinePalette palette;
+  final Map<String, User> usersById;
+  final SlotVisibility visibility;
+  final VoidCallback? onTap;
+  final VoidCallback? onNotificationTap;
+
+  @override
+  Widget build(BuildContext context) {
+    if (visibility != SlotVisibility.full) {
+      return _MaskedEventCard(
+        node: node,
+        color: palette.textSecondary,
+        palette: palette,
+        visibility: visibility,
+      );
+    }
+    final policy = node.asSchedulable.notificationPolicy;
+    return _EventCard(
+      node: node,
+      color: domainColor(node.model.id),
+      palette: palette,
+      usersById: usersById,
+      dragging: false,
+      showTime: true,
+      onDragStart: () {},
+      onDragUpdate: (_) {},
+      onDragEnd: () {},
+      onTap: onTap,
+      policy: policy,
+      onPolicyTap: onNotificationTap,
+    );
+  }
+}

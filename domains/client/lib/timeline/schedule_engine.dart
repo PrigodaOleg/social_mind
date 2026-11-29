@@ -206,6 +206,9 @@ class TimelinePlan {
   static (SmartGapKind, String) _verdictOf(TimelineSlot slot) {
     if (slot.busy) return (SmartGapKind.busy, '');
     for (final tag in slot.tags) {
+      if (tag == 'Сон') {
+        return (SmartGapKind.sleep, 'Сон');
+      }
       if (tag == 'Окно для перекуса') {
         return (SmartGapKind.meal, tag);
       }
@@ -239,13 +242,19 @@ class SmartGap {
 
   Duration get duration => end.difference(start);
 
-  bool get isFree => kind != SmartGapKind.busy;
+  /// Свободно и пригодно для вставки задач: сон (sleep) так же недоступен,
+  /// как busy - в окна сна задачи не предлагаются и бейдж «+ Задача» не
+  /// рисуется.
+  bool get isFree => kind != SmartGapKind.busy && kind != SmartGapKind.sleep;
 }
 
 /// Вердикт движка по интервалу дня.
 enum SmartGapKind {
   /// Занято событием/задачей.
   busy,
+
+  /// Сон (интервал SleepState): приглушённая штриховка, без подсказок задач.
+  sleep,
 
   /// Свободно, высокая энергия - сложные задачи.
   highEnergy,
@@ -258,4 +267,88 @@ enum SmartGapKind {
 
   /// Свободно, но накоплена усталость - отдых.
   rest,
+}
+
+// ---------------------------------------------------------------------------
+// Приватность слотов (групповой вид) и сквозные окна синхронизации.
+// ---------------------------------------------------------------------------
+
+/// Видимость слота участника в групповом виде выбранного домена.
+enum SlotVisibility {
+  /// Событие текущего домена: показываем всё.
+  full,
+
+  /// Событие из другого домена с разрешённой меткой: «Занят • <категория>».
+  categoryOnly,
+
+  /// Полная приватность: «Занят • Личное время».
+  busyOnly,
+}
+
+/// Вычисляет видимость [ref] для зрителя в контексте домена [domainId].
+///
+/// Полный показ - если событие прилинковано к выбранному домену (по
+/// parents-ссылке события или children домена). Иначе: не пустая
+/// [Schedulable.categoryLabel] - маскируем с категорией, пустая - busyOnly.
+SlotVisibility slotVisibilityFor(
+  SchedulableRef ref, {
+  required String domainId,
+}) {
+  final model = ref.model;
+  if (model.parents.containsKey(domainId)) return SlotVisibility.full;
+  if (model.parents[domainId] != null) return SlotVisibility.full;
+  final label = ref.asSchedulable.categoryLabel;
+  return label.isEmpty ? SlotVisibility.busyOnly : SlotVisibility.categoryOnly;
+}
+
+/// Человекочитаемая маска занятости (бейдж на карточке/капсуле нити).
+String busyMaskLabel(SchedulableRef ref) {
+  final label = ref.asSchedulable.categoryLabel;
+  return label.isEmpty ? 'Занят • Личное время' : 'Занят • $label';
+}
+
+/// Сквозные общие окна группы: интервалы, где у **всех** участников нет ни
+/// занятости, ни сна. [busyByUser] - занятые/сонные интервалы каждого
+/// участника; пересечение свободных остатков и даёт sync-окна.
+List<TimeRange> groupSyncWindows(
+  Map<String, List<TimeRange>> busyByUser, {
+  required TimeRange window,
+  Duration minDuration = const Duration(minutes: 30),
+}) {
+  if (busyByUser.isEmpty) return const [];
+  var shared = <TimeRange>[window];
+  for (final busy in busyByUser.values) {
+    final next = <TimeRange>[];
+    for (final free in shared) {
+      next.addAll(_subtract(free, busy));
+    }
+    shared = next;
+    if (shared.isEmpty) break;
+  }
+  return [
+    for (final r in shared)
+      if (r.duration >= minDuration) r,
+  ];
+}
+
+/// Вычитает [busy] интервалы из [free].
+List<TimeRange> _subtract(TimeRange free, List<TimeRange> busy) {
+  var pieces = <TimeRange>[free];
+  for (final b in busy) {
+    final next = <TimeRange>[];
+    for (final piece in pieces) {
+      if (!piece.overlaps(b)) {
+        next.add(piece);
+        continue;
+      }
+      if (b.start.isAfter(piece.start)) {
+        next.add(TimeRange(start: piece.start, end: b.start));
+      }
+      if (piece.end.isAfter(b.end)) {
+        next.add(TimeRange(start: b.end, end: piece.end));
+      }
+    }
+    pieces = next;
+  }
+  return pieces;
 }
