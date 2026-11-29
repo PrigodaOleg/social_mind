@@ -1271,6 +1271,11 @@ class _LifeTimelineViewState extends State<LifeTimelineView> {
       if (!busyIds.contains(ref.model.id) &&
           ref.timeRange == null &&
           ref.occupiedRange.duration <= gap.duration) {
+        // Гео-задачи привязываются ТОЛЬКО к дорожным буферам (prep) рядом с
+        // локацией - в обычных умных окнах их не предлагаем.
+        if (ref.model is GeoTagged && (ref.model as GeoTagged).hasGeo) {
+          continue;
+        }
         return ref;
       }
     }
