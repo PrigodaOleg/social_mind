@@ -38,6 +38,12 @@ abstract class RemoteStorage {  // todo: abstract?
     'ContactList': (json) => ContactList.fromJson(json),
     'Contact': (json) => Contact.fromJson(json),
     'Invitation': (json) => Invitation.fromJson(json),
+    'DomainEvent': (json) => DomainEvent.fromJson(json),
+    'FatigueState': (json) => FatigueState.fromJson(json),
+    'MoodState': (json) => MoodState.fromJson(json),
+    'SleepState': (json) => SleepState.fromJson(json),
+    'HungerState': (json) => HungerState.fromJson(json),
+    'LifePhaseState': (json) => LifePhaseState.fromJson(json),
   };
 
   Future<bool> init(String instance, {String? anonKey}) async {return false;}

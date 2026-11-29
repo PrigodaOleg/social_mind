@@ -113,5 +113,13 @@
                 "type": "String"
             }
         }
-    }
+    },
+    "lifeTimelineTitle": "Life & Energy",
+    "lifeTimelineModePersonal": "Лично",
+    "lifeTimelineModeGroup": "Группа",
+    "lifeTimelineHints": "Подсказки контекста",
+    "lifeTimelineParticipants": "Участники",
+    "lifeTimelineNoHints": "Движок не нашёл подсказок",
+    "lifeTimelineEnergy": "Энергия",
+    "lifeTimelineMood": "Настроение"
 }

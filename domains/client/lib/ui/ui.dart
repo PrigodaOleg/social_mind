@@ -16,3 +16,4 @@ export 'widgets/contact_picker_dialog.dart';
 export 'pages/invitation.dart';
 export 'pages/notifications.dart';
 export 'pages/qr_scanner.dart';
+export 'timeline/life_timeline_screen.dart';

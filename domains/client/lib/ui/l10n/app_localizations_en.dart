@@ -267,4 +267,28 @@ class AppLocalizationsEn extends AppLocalizations {
   String notificationsFrom(String actor) {
     return 'from $actor';
   }
+
+  @override
+  String get lifeTimelineTitle => 'Life & Energy';
+
+  @override
+  String get lifeTimelineModePersonal => 'Personal';
+
+  @override
+  String get lifeTimelineModeGroup => 'Group';
+
+  @override
+  String get lifeTimelineHints => 'Context hints';
+
+  @override
+  String get lifeTimelineParticipants => 'Participants';
+
+  @override
+  String get lifeTimelineNoHints => 'No hints from the engine';
+
+  @override
+  String get lifeTimelineEnergy => 'Energy';
+
+  @override
+  String get lifeTimelineMood => 'Mood';
 }

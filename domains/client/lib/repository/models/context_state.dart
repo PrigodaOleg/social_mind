@@ -1,0 +1,519 @@
+part of 'models.dart';
+
+// ---------------------------------------------------------------------------
+// Value-объекты графовой модели таймлайна.
+//
+// Специально не зависят от Flutter (models.dart - чистый Dart-слой):
+// вместо material DateTimeRange используется собственный TimeRange,
+// а визуальные подсказки состояний хранят ARGB-целое, а не Color.
+// ---------------------------------------------------------------------------
+
+/// Интервал времени [start, end). `null`-интервалы означают «вне времени»
+/// (например, задача в бэклоге).
+class TimeRange {
+  TimeRange({required this.start, required this.end});
+
+  static TimeRange? fromJson(dynamic json) {
+    if (json is! Map) return null;
+    final start = DateTime.tryParse(json['start']?.toString() ?? '');
+    final end = DateTime.tryParse(json['end']?.toString() ?? '');
+    if (start == null || end == null || !end.isAfter(start)) return null;
+    return TimeRange(start: start, end: end);
+  }
+
+  final DateTime start;
+  final DateTime end;
+
+  Duration get duration => end.difference(start);
+
+  bool overlaps(TimeRange other) =>
+      start.isBefore(other.end) && other.start.isBefore(end);
+
+  bool contains(DateTime moment) =>
+      !moment.isBefore(start) && moment.isBefore(end);
+
+  Map<String, dynamic> toJson() => {
+        'start': start.toIso8601String(),
+        'end': end.toIso8601String(),
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      other is TimeRange && other.start == start && other.end == end;
+
+  @override
+  int get hashCode => Object.hash(start, end);
+
+  @override
+  String toString() => 'TimeRange($start -> $end)';
+}
+
+/// Точка на карте (гео-привязка задач, маршрутов prep-буферов).
+class GeoPoint {
+  const GeoPoint({required this.lat, required this.lng, this.label = ''});
+
+  static GeoPoint? fromJson(dynamic json) {
+    if (json is! Map) return null;
+    final lat = double.tryParse(json['lat']?.toString() ?? '');
+    final lng = double.tryParse(json['lng']?.toString() ?? '');
+    if (lat == null || lng == null) return null;
+    return GeoPoint(lat: lat, lng: lng, label: json['label']?.toString() ?? '');
+  }
+
+  final double lat;
+  final double lng;
+  final String label;
+
+  /// Расстояние по гаверсинусу, метры. Достаточно для радиусов ~500м.
+  double distanceTo(GeoPoint other) {
+    const earthRadiusM = 6371000.0;
+    final dLat = _rad(other.lat - lat);
+    final dLng = _rad(other.lng - lng);
+    final a = 0.5 -
+        0.5 * math.cos(dLat) +
+        0.5 * math.cos(_rad(lat)) * math.cos(_rad(other.lat)) * (1 - math.cos(dLng));
+    return earthRadiusM * 2 * math.asin(math.sqrt(a.clamp(0.0, 1.0)));
+  }
+
+  static double _rad(double deg) => deg * math.pi / 180.0;
+
+  Map<String, dynamic> toJson() => {'lat': lat, 'lng': lng, 'label': label};
+
+  @override
+  bool operator ==(Object other) =>
+      other is GeoPoint && other.lat == lat && other.lng == lng;
+
+  @override
+  int get hashCode => Object.hash(lat, lng);
+}
+
+/// Подготовка перед событием: дорога/сборы. Опционально несёт маршрут
+/// `startGeo -> endGeo` (например, «Дорога домой»), к которому движок
+/// прикрепляет гео-задачи по пути.
+class TimeBuffer {
+  const TimeBuffer({
+    required this.duration,
+    this.startGeo,
+    this.endGeo,
+    this.routeLabel = '',
+  });
+
+  static TimeBuffer? fromJson(dynamic json) {
+    if (json is! Map) return null;
+    final minutes = ((json['durationMinutes'] ?? 0) as num?)?.toInt() ?? 0;
+    if (minutes <= 0) return null;
+    return TimeBuffer(
+      duration: Duration(minutes: minutes),
+      startGeo: GeoPoint.fromJson(json['startGeo']),
+      endGeo: GeoPoint.fromJson(json['endGeo']),
+      routeLabel: json['routeLabel']?.toString() ?? '',
+    );
+  }
+
+  final Duration duration;
+  final GeoPoint? startGeo;
+  final GeoPoint? endGeo;
+  final String routeLabel;
+
+  bool get hasRoute => startGeo != null && endGeo != null;
+
+  Map<String, dynamic> toJson() => {
+        'durationMinutes': duration.inMinutes,
+        'startGeo': startGeo?.toJson(),
+        'endGeo': endGeo?.toJson(),
+        'routeLabel': routeLabel,
+      };
+}
+
+/// Как painters рисуют фон состояния: сплошным пятном, штриховкой, точками
+/// или полосами.
+enum StateVisualPattern { solid, hatch, dots, stripes }
+
+/// Визуальная подсказка состояния для слоёв CustomPainter. Цвет хранится
+/// как ARGB-целое, чтобы слой моделей оставался чистым Dart.
+class StateVisualHint {
+  const StateVisualHint({
+    required this.argb,
+    required this.pattern,
+    this.iconCodePoint = 0,
+  });
+
+  static StateVisualHint? fromJson(dynamic json) {
+    if (json is! Map) return null;
+    final argb = ((json['argb'] ?? 0) as num?)?.toInt() ?? 0;
+    if (argb == 0) return null;
+    final patternName = json['pattern']?.toString() ?? 'solid';
+    StateVisualPattern pattern = StateVisualPattern.solid;
+    for (final p in StateVisualPattern.values) {
+      if (p.name == patternName) pattern = p;
+    }
+    return StateVisualHint(
+      argb: argb,
+      pattern: pattern,
+      iconCodePoint: ((json['iconCodePoint'] ?? 0) as num?)?.toInt() ?? 0,
+    );
+  }
+
+  final int argb;
+  final StateVisualPattern pattern;
+
+  /// CodePoint иконки MaterialIcons; 0 - рисуется цветная точка без иконки.
+  final int iconCodePoint;
+
+  Map<String, dynamic> toJson() => {
+        'argb': argb,
+        'pattern': pattern.name,
+        'iconCodePoint': iconCodePoint,
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      other is StateVisualHint &&
+      other.argb == argb &&
+      other.pattern == pattern &&
+      other.iconCodePoint == iconCodePoint;
+
+  @override
+  int get hashCode => Object.hash(argb, pattern, iconCodePoint);
+}
+
+// ---------------------------------------------------------------------------
+// Capability-интерфейсы (traits) поверх Model. Ядро движка календаря и
+// painters знают только типы миксинов, а не конкретные классы моделей:
+// новая модель добавляется наложением нужного миксина без изменения
+// существующего кода ядра (Open/Closed).
+// ---------------------------------------------------------------------------
+
+/// Всё, что может отображаться на шкале времени.
+///
+/// `timeRange == null` - нода в бэклоге (например, нераспределённая `Task`
+/// внутри `TaskList`); на канве рисуется только `timeRange != null`.
+mixin Schedulable on Model {
+  /// null - элемент находится в бэклоге.
+  TimeRange? timeRange;
+
+  /// Дорога/сборы перед началом, с опциональным маршрутом.
+  TimeBuffer? prepBuffer;
+
+  /// Время восстановления после события.
+  Duration recoveryDuration = Duration.zero;
+
+  /// Участники (ids моделей User/projections).
+  List<String> participantIds = <String>[];
+
+  bool get inBacklog => timeRange == null;
+
+  /// Полное занятое окно: событие + prepBuffer + восстановление.
+  TimeRange get occupiedRange {
+    final base = timeRange!;
+    return TimeRange(
+      start: base.start.subtract(prepBuffer?.duration ?? Duration.zero),
+      end: base.end.add(recoveryDuration),
+    );
+  }
+
+  Map<String, dynamic> schedulableToJson() => {
+        'timeRange': timeRange?.toJson(),
+        'prepBuffer': prepBuffer?.toJson(),
+        'recoveryMinutes': recoveryDuration.inMinutes,
+        'participantIds': participantIds,
+      };
+
+  void readSchedulableFromJson(Map<String, dynamic> json) {
+    timeRange = TimeRange.fromJson(json['timeRange']);
+    prepBuffer = TimeBuffer.fromJson(json['prepBuffer']);
+    recoveryDuration =
+        Duration(minutes: ((json['recoveryMinutes'] ?? 0) as num?)?.toInt() ?? 0);
+    participantIds =
+        List<String>.from(json['participantIds'] ?? const <String>[]);
+  }
+}
+
+/// Гео-привязка: задача срабатывает в точке или по пути.
+mixin GeoTagged on Model {
+  GeoPoint? geoPoint;
+
+  /// Радиус срабатывания в метрах.
+  double geoRadiusMeters = 500;
+
+  bool get hasGeo => geoPoint != null;
+
+  bool isNear(GeoPoint point, {double extraMeters = 0}) =>
+      geoPoint != null &&
+      geoPoint!.distanceTo(point) <= geoRadiusMeters + extraMeters;
+
+  Map<String, dynamic> geoToJson() => {
+        'geo': geoPoint?.toJson(),
+        'geoRadiusMeters': geoRadiusMeters,
+      };
+
+  void readGeoFromJson(Map<String, dynamic> json) {
+    geoPoint = GeoPoint.fromJson(json['geo']);
+    geoRadiusMeters = ((json['geoRadiusMeters'] ?? 500) as num?)?.toDouble() ?? 500;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Модели состояний и контекста. Это самостоятельные дочерние ноды, которые
+// пользователь линкует в свой User.children и (по желанию) в Domain.children,
+// чтобы группа видела его состояние. Видимость выводится из parents-ссылок
+// на Domain - расшаривание использует штатный механизм связи и синхронизации.
+// ---------------------------------------------------------------------------
+
+// ignore: must_be_immutable
+abstract class ContextStateNode extends Model {
+  static const fallbackHint = StateVisualHint(
+    argb: 0xFF8E8E93,
+    pattern: StateVisualPattern.solid,
+  );
+
+  ContextStateNode({
+    super.id,
+    super.title,
+    super.description,
+    String? ownerId,
+    TimeRange? validRange,
+    double? intensity,
+    StateVisualHint? visualHint,
+  })  : ownerId = ownerId ?? '',
+        validRange = validRange,
+        intensity = (intensity ?? 0.5).clamp(0.0, 1.0).toDouble(),
+        visualHint = visualHint ?? fallbackHint;
+
+  /// Разбирает сериализованное состояние. `super.json` форвардит аргумент
+  /// в `Model.fromJson` и остаётся доступным в инициализаторах подклассов.
+  ContextStateNode.stateFromJson(super.json)
+      : ownerId = json['ownerId']?.toString() ?? '',
+        validRange = TimeRange.fromJson(json['validRange']),
+        intensity =
+            (((json['intensity'] ?? 0.5) as num?) ?? 0.5).clamp(0.0, 1.0).toDouble(),
+        visualHint = StateVisualHint.fromJson(json['visualHint']) ?? fallbackHint,
+        super.fromJson();
+
+  /// Владелец состояния (id модели User).
+  String ownerId;
+
+  /// Когда состояние действительно.
+  TimeRange? validRange;
+
+  /// Сила состояния 0.0..1.0.
+  double intensity;
+
+  /// Цвет/паттерн/иконка для отрисовки на канве.
+  StateVisualHint visualHint;
+
+  /// Подсказка по умолчанию конкретного класса состояний; используется,
+  /// когда при разборе не задана.
+  StateVisualHint get defaultHint => fallbackHint;
+
+  /// Домены, в которые состояние расшарено (parents-ссылки на Domain).
+  List<String> get sharedWithDomainIds => [
+        for (final entry in parents.entries)
+          if (entry.value == 'Domain') entry.key,
+      ];
+
+  bool get isPersonal => sharedWithDomainIds.isEmpty;
+
+  bool isValidAt(DateTime moment) =>
+      validRange == null || validRange!.contains(moment);
+
+  /// Видно ли состояние [viewerId]: владельцу - всегда, остальным - только
+  /// если расшарено в домен из [viewerDomainIds].
+  bool isVisibleFor(String viewerId, Set<String> viewerDomainIds) {
+    if (ownerId == viewerId) return true;
+    return sharedWithDomainIds.any(viewerDomainIds.contains);
+  }
+
+  Map<String, dynamic> contextStateToJson() => {
+        'ownerId': ownerId,
+        'validRange': validRange?.toJson(),
+        'intensity': intensity,
+        'visualHint': visualHint.toJson(),
+      };
+}
+
+/// Усталость/энергия.
+class FatigueState extends ContextStateNode {
+  FatigueState({
+    super.id,
+    super.title,
+    super.description,
+    super.ownerId,
+    super.validRange,
+    super.intensity,
+    super.visualHint,
+  });
+
+  FatigueState.fromJson(super.json) : super.stateFromJson();
+
+  static const _hint = StateVisualHint(
+    argb: 0xFFFF7043,
+    pattern: StateVisualPattern.stripes,
+  );
+
+  @override
+  StateVisualHint get defaultHint => _hint;
+
+  @override
+  // ignore: overridden_fields
+  final String type = 'FatigueState';
+
+  @override
+  Map<String, dynamic> toJson() => super.toJson()..addAll(contextStateToJson());
+
+  @override
+  List<Object> get props => super.props + [ownerId, intensity, visualHint];
+}
+
+/// Настроение (в т.ч. абстрактные статусы вроде «влюблен» - через title).
+class MoodState extends ContextStateNode {
+  MoodState({
+    super.id,
+    super.title,
+    super.description,
+    super.ownerId,
+    super.validRange,
+    super.intensity,
+    super.visualHint,
+  });
+
+  MoodState.fromJson(super.json) : super.stateFromJson();
+
+  static const _hint = StateVisualHint(
+    argb: 0xFFEC407A,
+    pattern: StateVisualPattern.solid,
+  );
+
+  @override
+  StateVisualHint get defaultHint => _hint;
+
+  @override
+  // ignore: overridden_fields
+  final String type = 'MoodState';
+
+  @override
+  Map<String, dynamic> toJson() => super.toJson()..addAll(contextStateToJson());
+
+  @override
+  List<Object> get props => super.props + [ownerId, intensity, visualHint];
+}
+
+/// Сон: сколько спал и как качественно (влияет на базу энергии).
+class SleepState extends ContextStateNode {
+  SleepState({
+    super.id,
+    super.title,
+    super.description,
+    super.ownerId,
+    super.validRange,
+    super.intensity,
+    super.visualHint,
+    this.minutesAsleep = 0,
+    this.quality = 0.5,
+  });
+
+  SleepState.fromJson(super.json)
+      : minutesAsleep = ((json['minutesAsleep'] ?? 0) as num?)?.toInt() ?? 0,
+        quality = ((json['quality'] ?? 0.5) as num?)?.toDouble() ?? 0.5,
+        super.stateFromJson();
+
+  static const _hint = StateVisualHint(
+    argb: 0xFF5C6BC0,
+    pattern: StateVisualPattern.hatch,
+  );
+
+  @override
+  StateVisualHint get defaultHint => _hint;
+
+  @override
+  // ignore: overridden_fields
+  final String type = 'SleepState';
+
+  final int minutesAsleep;
+
+  /// 0.0 - совсем плохо, 1.0 - отлично выспался.
+  final double quality;
+
+  @override
+  Map<String, dynamic> toJson() => super.toJson()
+    ..addAll(contextStateToJson())
+    ..addAll({'minutesAsleep': minutesAsleep, 'quality': quality});
+
+  @override
+  List<Object> get props =>
+      super.props + [ownerId, intensity, visualHint, minutesAsleep, quality];
+}
+
+/// Голод/сытость: движок смотрит, сколько прошло с последнего приёма пищи.
+class HungerState extends ContextStateNode {
+  HungerState({
+    super.id,
+    super.title,
+    super.description,
+    super.ownerId,
+    super.validRange,
+    super.intensity,
+    super.visualHint,
+    this.lastMealAt,
+  });
+
+  HungerState.fromJson(super.json)
+      : lastMealAt = DateTime.tryParse(json['lastMealAt']?.toString() ?? ''),
+        super.stateFromJson();
+
+  static const _hint = StateVisualHint(
+    argb: 0xFFFFB300,
+    pattern: StateVisualPattern.dots,
+  );
+
+  @override
+  StateVisualHint get defaultHint => _hint;
+
+  @override
+  // ignore: overridden_fields
+  final String type = 'HungerState';
+
+  final DateTime? lastMealAt;
+
+  @override
+  Map<String, dynamic> toJson() => super.toJson()
+    ..addAll(contextStateToJson())
+    ..addAll({'lastMealAt': lastMealAt?.toIso8601String()});
+
+  @override
+  List<Object> get props =>
+      super.props + [ownerId, intensity, visualHint, lastMealAt ?? ''];
+}
+
+/// Абстрактный жизненный период («сессия», «отпуск», «проект X»).
+class LifePhaseState extends ContextStateNode {
+  LifePhaseState({
+    super.id,
+    super.title,
+    super.description,
+    super.ownerId,
+    super.validRange,
+    super.intensity,
+    super.visualHint,
+  });
+
+  LifePhaseState.fromJson(super.json) : super.stateFromJson();
+
+  static const _hint = StateVisualHint(
+    argb: 0xFF26A69A,
+    pattern: StateVisualPattern.solid,
+  );
+
+  @override
+  StateVisualHint get defaultHint => _hint;
+
+  @override
+  // ignore: overridden_fields
+  final String type = 'LifePhaseState';
+
+  @override
+  Map<String, dynamic> toJson() => super.toJson()..addAll(contextStateToJson());
+
+  @override
+  List<Object> get props => super.props + [ownerId, intensity, visualHint];
+}

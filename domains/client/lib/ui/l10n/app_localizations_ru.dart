@@ -265,4 +265,28 @@ class AppLocalizationsRu extends AppLocalizations {
   String notificationsFrom(String actor) {
     return 'от $actor';
   }
+
+  @override
+  String get lifeTimelineTitle => 'Life & Energy';
+
+  @override
+  String get lifeTimelineModePersonal => 'Лично';
+
+  @override
+  String get lifeTimelineModeGroup => 'Группа';
+
+  @override
+  String get lifeTimelineHints => 'Подсказки контекста';
+
+  @override
+  String get lifeTimelineParticipants => 'Участники';
+
+  @override
+  String get lifeTimelineNoHints => 'Движок не нашёл подсказок';
+
+  @override
+  String get lifeTimelineEnergy => 'Энергия';
+
+  @override
+  String get lifeTimelineMood => 'Настроение';
 }

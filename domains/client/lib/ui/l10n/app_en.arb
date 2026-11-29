@@ -85,5 +85,13 @@
     "notificationsActorsCount": "from {count} users",
     "notificationsAllDomains": "all domains",
     "notificationsDomainsCount": "{count} domains",
-    "notificationsFrom": "from {actor}"
+    "notificationsFrom": "from {actor}",
+    "lifeTimelineTitle": "Life & Energy",
+    "lifeTimelineModePersonal": "Personal",
+    "lifeTimelineModeGroup": "Group",
+    "lifeTimelineHints": "Context hints",
+    "lifeTimelineParticipants": "Participants",
+    "lifeTimelineNoHints": "No hints from the engine",
+    "lifeTimelineEnergy": "Energy",
+    "lifeTimelineMood": "Mood"
 }

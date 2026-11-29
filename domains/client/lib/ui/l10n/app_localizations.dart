@@ -577,6 +577,54 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'от {actor}'**
   String notificationsFrom(String actor);
+
+  /// No description provided for @lifeTimelineTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Life & Energy'**
+  String get lifeTimelineTitle;
+
+  /// No description provided for @lifeTimelineModePersonal.
+  ///
+  /// In ru, this message translates to:
+  /// **'Лично'**
+  String get lifeTimelineModePersonal;
+
+  /// No description provided for @lifeTimelineModeGroup.
+  ///
+  /// In ru, this message translates to:
+  /// **'Группа'**
+  String get lifeTimelineModeGroup;
+
+  /// No description provided for @lifeTimelineHints.
+  ///
+  /// In ru, this message translates to:
+  /// **'Подсказки контекста'**
+  String get lifeTimelineHints;
+
+  /// No description provided for @lifeTimelineParticipants.
+  ///
+  /// In ru, this message translates to:
+  /// **'Участники'**
+  String get lifeTimelineParticipants;
+
+  /// No description provided for @lifeTimelineNoHints.
+  ///
+  /// In ru, this message translates to:
+  /// **'Движок не нашёл подсказок'**
+  String get lifeTimelineNoHints;
+
+  /// No description provided for @lifeTimelineEnergy.
+  ///
+  /// In ru, this message translates to:
+  /// **'Энергия'**
+  String get lifeTimelineEnergy;
+
+  /// No description provided for @lifeTimelineMood.
+  ///
+  /// In ru, this message translates to:
+  /// **'Настроение'**
+  String get lifeTimelineMood;
 }
 
 class _AppLocalizationsDelegate
