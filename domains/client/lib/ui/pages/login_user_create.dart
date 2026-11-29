@@ -3,6 +3,12 @@ import 'package:flutter/material.dart';
 
 import '../l10n/app_localizations.dart';
 
+/// Экран создания нового пользователя.
+///
+/// Кроме имени и секрета пользователь выбирает, какие удаленные хранилища
+/// (из [Repository.knownRemoteStorageTypes]) использовать: выбранные
+/// хранилища и их креды записываются в settings нового пользователя
+/// и персистятся в его локальный per-user box при логине (asyncSetMe).
 class CreateUserPage extends StatefulWidget {
   static const routeName = '/create_user';
   final Repository repository;
@@ -20,75 +26,154 @@ class CreateUserPageState extends State<StatefulWidget> {
   User? user;
   String? secret;
 
+  // Форма добавления своего хранилища.
+  String? newStorageType;
+  final instanceController = TextEditingController();
+  final anonKeyController = TextEditingController();
+
+  Map<String, dynamic> get _storagesSettings =>
+      user == null
+          ? {}
+          : Map<String, dynamic>.from(
+              user!.settings.getDeep('remote_storages', defaultValue: {}) as Map,
+            );
+
+  @override
+  void dispose() {
+    instanceController.dispose();
+    anonKeyController.dispose();
+    super.dispose();
+  }
+
+  void _ensureUser(String name) {
+    setState(() {
+      user = name.isEmpty ? null : User(name: name);
+    });
+  }
+
+  void _addStorage() {
+    if (user == null) return;
+    final type = newStorageType;
+    if (type == null) return;
+    // Подключать можно только известные хранилища.
+    if (!repository.knownRemoteStorageTypes.contains(type)) return;
+    setState(() {
+      user!.settings.setDeep('remote_storages.$type', {
+        if (instanceController.text.isNotEmpty) 'instance': instanceController.text,
+        if (anonKeyController.text.isNotEmpty) 'anon_key': anonKeyController.text,
+      });
+      newStorageType = null;
+      instanceController.clear();
+      anonKeyController.clear();
+    });
+  }
+
+  void _removeStorage(String storageKey) {
+    if (user == null) return;
+    setState(() {
+      final storages = user!.settings.getDeep('remote_storages');
+      if (storages is Map) storages.remove(storageKey);
+    });
+  }
+
+  void _tryFinish() {
+    if (user == null) return;
+    if (secret == null) return;
+    user!.secret = secret;
+    Navigator.of(context).pop(user);
+  }
+
   @override
   Widget build(BuildContext context) {
     final n = Navigator.of(context);
     final l = AppLocalizations.of(context);
+    final knownTypes = repository.knownRemoteStorageTypes;
     return Scaffold(
       body: Center(
-        child: Column(
-          children: [
-            Text(user?.id ?? '-'),
-            TextField(
-              autofocus: true,
-              decoration: const InputDecoration(
-                border: InputBorder.none,
-                hintText: 'Please input your name',
-                labelText: 'Name'
+        child: SingleChildScrollView(
+          child: Column(
+            children: [
+              Text(user?.id ?? '-'),
+              TextField(
+                autofocus: true,
+                decoration: const InputDecoration(
+                  border: InputBorder.none,
+                  hintText: 'Please input your name',
+                  labelText: 'Name'
+                ),
+                onSubmitted: (value) {
+                  _ensureUser(value);
+                  if (user != null && secret != null) _tryFinish();
+                },
+                onChanged: _ensureUser,
               ),
-              onSubmitted: (value) {
-                setState(() {
-                  user = value.isEmpty ? null : User(name: value);
-                });
-                if (user == null) {return;}
-                if (secret == null) {return;}
-                user!.secret = secret;
-                n.pop(user);
-              },
-              onChanged: (value) {
-                setState(() {
-                  user = value.isEmpty ? null : User(name: value);
-                });
-              },
-            ),
-            TextField(
-              decoration: const InputDecoration(
-                border: InputBorder.none,
-                hintText: 'Please input your secret',
-                labelText: 'Secret'
+              TextField(
+                decoration: const InputDecoration(
+                  border: InputBorder.none,
+                  hintText: 'Please input your secret',
+                  labelText: 'Secret'
+                ),
+                onSubmitted: (value) {
+                  setState(() {
+                    secret = value;
+                  });
+                  if (user != null && secret != null) _tryFinish();
+                },
+                onChanged: (value) {
+                  setState(() {
+                    secret = value;
+                  });
+                },
               ),
-              onSubmitted: (value) {
-                setState(() {
-                  secret = value;
-                });
-                if (user == null) {return;}
-                if (secret == null) {return;}
-                user!.secret = secret;
-                n.pop(user);
-              },
-              onChanged: (value) {
-                setState(() {
-                  secret = value;
-                });
-              },
-            ),
-            Row(
-              children: [
-                BackButton(
-                  onPressed: () => n.pop(),
+              // Выбор удаленных хранилищ нового пользователя (можно несколько).
+              const Divider(),
+              for (final entry in _storagesSettings.entries)
+                ListTile(
+                  title: Text(entry.key),
+                  subtitle: Text(
+                    (entry.value is Map ? entry.value['instance'] : null)?.toString() ?? '-',
+                  ),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: () => _removeStorage(entry.key as String),
+                  ),
+                ),
+              DropdownButton<String>(
+                hint: Text(l.loginAddStorageHintText),
+                value: newStorageType,
+                items: knownTypes
+                    .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                    .toList(),
+                onChanged: (value) => setState(() => newStorageType = value),
+              ),
+              if (newStorageType != null) ...[
+                TextField(
+                  controller: instanceController,
+                  decoration: const InputDecoration(labelText: 'Instance'),
+                ),
+                TextField(
+                  controller: anonKeyController,
+                  decoration: const InputDecoration(labelText: 'Anon key'),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.check),
-                  onPressed: () {
-                    if (user == null) {return;}
-                    if (secret == null) {return;}
-                    user!.secret = secret;
-                    n.pop(user);
-                  },
+                  icon: const Icon(Icons.add),
+                  onPressed: _addStorage,
                 ),
               ],
-            )
-          ],
+              const Divider(),
+              Row(
+                children: [
+                  BackButton(
+                    onPressed: () => n.pop(),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.check),
+                    onPressed: _tryFinish,
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       )
     );

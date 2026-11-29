@@ -144,6 +144,10 @@ class TrackingRemoteStorage extends RemoteStorage {
   String? createPassword;
   bool throwOnCreate = false;
 
+  // accountExists: null = не проверялось/не умеет, false = учетки нет,
+  // true = учетка есть. По умолчанию null (поведение базового класса).
+
+
   // Models served by getItem (simulates data stored in the remote storage).
   final Map<String, Model> remoteModels = {};
 
@@ -407,6 +411,9 @@ void main() {
       expect(restored, isNotNull);
       expect(restored!.name, 'remote user');
     });
+
+
+
   });
 
   group('Repository asyncSetMe after login', () {

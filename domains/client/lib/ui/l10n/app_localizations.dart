@@ -170,6 +170,12 @@ abstract class AppLocalizations {
   /// **'Существующий пользователь'**
   String get loginExistingUserButtonText;
 
+  /// No description provided for @loginAddStorageHintText.
+  ///
+  /// In ru, this message translates to:
+  /// **'Добавить удаленное хранилище'**
+  String get loginAddStorageHintText;
+
   /// No description provided for @loginExistingUserActionLabel.
   ///
   /// In ru, this message translates to:

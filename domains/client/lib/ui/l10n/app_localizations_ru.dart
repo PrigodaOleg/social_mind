@@ -45,6 +45,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get loginExistingUserButtonText => 'Существующий пользователь';
 
   @override
+  String get loginAddStorageHintText => 'Добавить удаленное хранилище';
+
+  @override
   String get loginExistingUserActionLabel => 'Введите ваш ID';
 
   @override
