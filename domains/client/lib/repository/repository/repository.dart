@@ -1095,9 +1095,13 @@ class Repository {
       String? instance = me.settings.getDeep(instanceFieldName);
       if (password == null) {
         if (secret == null) throw Exception('User secret for remote storage ${storage.key} is not specified');
-        String password = scrypt(utf8.encode(secret), utf8.encode('${storage.key}$instance')).toString();
+        String password = scrypt(utf8.encode(secret), utf8.encode('${storage.key}$instance'),dklen: 32).toString();
         await storage.value.createUserAndAuth(me.id, password);
         me.secrets.setDeep(passwordFieldName, password);
+        // Персистим выведенный пароль в локальный per-user box секретов.
+        final localSecrets = _localStorage.getUserSecrets(me.id) ?? me.secrets;
+        localSecrets.setDeep(passwordFieldName, password);
+        await _localStorage.setUserSecrets(me.id, localSecrets);
       } else {
         try {
           await storage.value.createUserAndAuth(me.id, password);
@@ -1116,26 +1120,137 @@ class Repository {
   // authRemoteStorages берет пароль отсюда - см. [asyncSetMe].
   final Map<String, String> derivedLoginPasswords = {};
 
+  // # Пользовательские настройки хранилищ (local-first).
+  //
+  // Настройки и секреты каждого пользователя хранятся в локальном хранилище
+  // отдельно (LocalPersistenceBox per-user) - данные разных пользователей не
+  // смешиваются. На экране логина настройки подтягиваются из локального
+  // хранилища по введенному ID еще до нажатия кнопки логина, и пользователь
+  // может дополнить/поправить их (в т.ч. добавить свои креды удаленного
+  // хранилища - но только из [knownRemoteStorages]).
+
+  // Редактируемая копия настроек пользователя, вводящего ID на экране логина.
+  // null - настройки для текущего ID еще не загружались.
+  Map<String, dynamic>? _loginSettings;
+  Map<String, dynamic>? _loginSecrets;
+  String? _loginSettingsUserId;
+
+  // Доступные для подключения типы удаленных хранилищ (для UI).
+  List<String> get knownRemoteStorageTypes => knownRemoteStorages.keys.toList();
+
+  // Настройки/секреты, подготовленные на экране логина для userId.
+  Map<String, dynamic>? get loginSettings => _loginSettings;
+  Map<String, dynamic>? get loginSecrets => _loginSecrets;
+
+  /// Загрузить настройки пользователя [userId] из локального хранилища.
+  /// Вызывается на экране логина при вводе ID - до нажатия кнопки логина.
+  /// Возвращает редактируемую копию; при первом заходе - дефолтную заготовку.
+  Map<String, dynamic> loadUserSettings(String userId) {
+    final stored = _localStorage.getUserSettings(userId);
+    final storedSecrets = _localStorage.getUserSecrets(userId);
+    _loginSettingsUserId = userId;
+    _loginSettings = stored ?? User.defaultSettings();
+    _loginSecrets = storedSecrets ?? User.defaultSecrets();
+    return _loginSettings!;
+  }
+
+  /// Выгрузить подготовленные на экране логина настройки для [userId] в
+  /// локальное хранилище (персистентность между сессиями и устройствами нет -
+  /// настройки локальные, local-first).
+  Future<void> saveLoginSettings(String userId) async {
+    final settings = _loginSettings;
+    final secrets = _loginSecrets;
+    if (settings == null || _loginSettingsUserId != userId) return;
+    await _localStorage.setUserSettings(userId, settings);
+    if (secrets != null) await _localStorage.setUserSecrets(userId, secrets);
+  }
+
+  /// Сбросить несохраненные настройки экрана логина (например, при отмене).
+  void discardLoginSettings() {
+    _loginSettings = null;
+    _loginSecrets = null;
+    _loginSettingsUserId = null;
+  }
+
+  /// Подключить (выбрать) удаленное хранилище [storageType] из
+  /// [knownRemoteStorages] для пользователя [userId]. Неизвестный тип -
+  /// ошибка: подключать можно только известные хранилища.
+  /// [instance], [anonKey] - креды хранилища, сохраняются в настройках
+  /// пользователя и применяются к текущей сессии логина немедленно.
+  Future<bool> addLoginRemoteStorage(
+    String userId,
+    String storageType, {
+    String? instance,
+    String? anonKey,
+  }) async {
+    final factory = knownRemoteStorages[storageType];
+    if (factory == null) {
+      print('Unknown remote storage $storageType is rejected');
+      return false;
+    }
+    if (userId != _loginSettingsUserId || _loginSettings == null) {
+      loadUserSettings(userId);
+    }
+    _loginSettings!.setDeep('remote_storages.$storageType', {
+      ...?_loginSettings!.getDeep('remote_storages.$storageType') is Map
+          ? (_loginSettings!.getDeep('remote_storages.$storageType') as Map).cast<String, dynamic>()
+          : null,
+      if (instance != null) 'instance': instance,
+      if (anonKey != null) 'anon_key': anonKey,
+    });
+    // Хранилище сразу доступно в текущей сессии логина (init - в tryLogin).
+    if (!_remoteStorages.containsKey(storageType)) {
+      _remoteStorages[storageType] = factory();
+    }
+    return true;
+  }
+
+  /// Отключить удаленное хранилище [storageType] у пользователя [userId]
+  /// (из настроек экрана логина; физическое хранилище не затрагивается).
+  Future<bool> removeLoginRemoteStorage(String userId, String storageType) async {
+    if (userId != _loginSettingsUserId || _loginSettings == null) {
+      loadUserSettings(userId);
+    }
+    final storages = _loginSettings!.getDeep('remote_storages');
+    if (storages is Map && storages.containsKey(storageType)) {
+      storages.remove(storageType);
+    }
+    return true;
+  }
+
   Future<bool> tryLogin(String userId, String secret) async {
     bool success = true;
     derivedLoginPasswords.clear();
-    final dummyUser = User(name: ''); // todo: некрасиво, настройки по-умолчанию должны где-то храниться и быть доступны для ввода до попытки логина
-    for (var storage in dummyUser.settings.getDeep('remote_storages', defaultValue: {}).entries) {
-      final storageFactory = knownRemoteStorages[storage.key];
-      if (storageFactory == null) {
-        print('Unknown remote storage ${storage.key} is skipped');
-        success = false;
-        continue;
+    // Настройки подключаемых удаленных хранилищ берутся из локального
+    // хранилища по введенному ID (подтягиваются на экране логина при вводе ID,
+    // еще до кнопки логина) - вместо фиктивного пользователя-заглушки.
+    if (_loginSettingsUserId != userId || _loginSettings == null) {
+      loadUserSettings(userId);
+    }
+    final loginSettings = _loginSettings!;
+    // Пересобираем подключенные хранилища строго по настройкам этого
+    // пользователя: данные и хранилища разных пользователей не смешиваются.
+    _remoteStorages.clear();
+    final settingsStorages = loginSettings.getDeep('remote_storages', defaultValue: {});
+    if (settingsStorages is Map) {
+      for (var storage in settingsStorages.entries) {
+        final storageKey = storage.key as String;
+        final storageFactory = knownRemoteStorages[storageKey];
+        if (storageFactory == null) {
+          print('Unknown remote storage $storageKey is skipped');
+          success = false;
+          continue;
+        }
+        _remoteStorages[storageKey] = storageFactory();
       }
-      _remoteStorages[storage.key] = storageFactory();
     }
     for (var storage in _remoteStorages.entries) {
       var instanceFieldName = 'remote_storages.${storage.key}.instance';
-      String? instance = dummyUser.settings.getDeep(instanceFieldName);
+      String? instance = loginSettings.getDeep(instanceFieldName);
       if (instance != null) {
         // todo: show error message to user
         try {
-          if (!await storage.value.init(instance)) success = false;
+          if (!await storage.value.init(instance, anonKey: loginSettings.getDeep('remote_storages.${storage.key}.anon_key'))) success = false;
         } catch (e) {
           // Неавторизованное исключение здесь не давало модальному окну логина
           // закрыться (переход на /home не происходил). Неинициализированное
@@ -1144,7 +1259,8 @@ class Repository {
           success = false;
           continue;
         }
-        String password = scrypt(utf8.encode(secret), utf8.encode('${storage.key}$instance')).toString();
+        String password = scrypt(utf8.encode(secret), utf8.encode('${storage.key}$instance'),dklen: 32).toString();
+        // var passwordFieldName = 'remote_storages.${storage.key}.hashed_password';
         // todo: wrap in try-catch and show error message to user
         if (await storage.value.auth(userId, password)) {
           derivedLoginPasswords[storage.key] = password;
@@ -1273,6 +1389,13 @@ Uint8List? getImage(String name) {
     if (me == null) {
       throw StateError('No such user in local storage: $myId');
     }
+    // Настройки/секреты не сериализуются с моделью - гидрируем их из
+    // локального per-user box (источник истины - локальное хранилище).
+    final storedSettings = _localStorage.getUserSettings(me.id);
+    if (storedSettings != null) me.settings = storedSettings;
+    final storedSecrets = _localStorage.getUserSecrets(me.id);
+    if (storedSecrets != null) me.secrets = storedSecrets;
+    _cachedMe = me;
     return me;
   }
   // Call once at startup
@@ -1286,19 +1409,39 @@ Uint8List? getImage(String name) {
 
   Future<Model> asyncSetMe(Model me) async {
     await _localStorage.storeItem(me);
-    if (me is User) _cachedMe = me;
-    myId = me.id;
-    // Пароли, выведенные tryLogin из введенного секрета, позволяют
-    // переавторизовать хранилища после логина существующего пользователя:
-    // его secrets приезжают из удаленного хранилища без hashed_password.
     if (me is User) {
+      _cachedMe = me;
+      // Настройки, подготовленные на экране логина (подтянутые из локального
+      // хранилища по введенному ID и отредактированные пользователем),
+      // применяются к модели и персистятся per-user. Данные разных
+      // пользователей не смешиваются - у каждого свой box настроек.
+      if (_loginSettings != null && _loginSettingsUserId == me.id) {
+        me.settings = _loginSettings!;
+        me.secrets = _loginSecrets ?? me.secrets;
+        await saveLoginSettings(me.id);
+        discardLoginSettings();
+      } else if (_localStorage.getUserSettings(me.id) == null) {
+        // Новый пользователь: персистим его стартовые настройки (в т.ч. выбор
+        // хранилищ с экрана создания пользователя) в локальный per-user box.
+        await _localStorage.setUserSettings(me.id, me.settings);
+        await _localStorage.setUserSecrets(me.id, me.secrets);
+      }
+      // Пароли, выведенные tryLogin из введенного секрета, позволяют
+      // переавторизовать хранилища после логина существующего пользователя:
+      // его secrets приезжают из удаленного хранилища без hashed_password.
       for (final entry in derivedLoginPasswords.entries) {
         final fieldName = 'remote_storages.${entry.key}.hashed_password';
         if (me.secrets.getDeep(fieldName) == null) {
           me.secrets.setDeep(fieldName, entry.value);
         }
+        // Дублируем выведенные пароли в локальный per-user box секретов,
+        // чтобы переавторизация работала и без сетевого обмена.
+        final localSecrets = _localStorage.getUserSecrets(me.id) ?? me.secrets;
+        localSecrets.setDeep(fieldName, entry.value);
+        await _localStorage.setUserSecrets(me.id, localSecrets);
       }
     }
+    myId = me.id;
     await initRemoteStorages();
     await authRemoteStorages();
     return me;

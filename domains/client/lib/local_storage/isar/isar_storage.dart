@@ -167,7 +167,45 @@ class IsarStorage extends LocalStorage {
     });
   }
 
-@override
+  // # Per-user settings/secrets (OperationalBox, local-only).
+  Map<String, dynamic>? _getSettingsBox(String name) {
+    final serialized = isar.operationalBoxs.where().nameEqualTo(name).findFirst()?.data;
+    if (serialized == null) return null;
+    final json = jsonDecode(serialized);
+    return json is Map<String, dynamic> ? json : null;
+  }
+
+  @override
+  Map<String, dynamic>? getUserSettings(String userId) => _getSettingsBox('settings.$userId');
+
+  @override
+  Future<void> setUserSettings(String userId, Map<String, dynamic> settings) async {
+    isar.write((isar) {
+      isar.operationalBoxs.put(
+        OperationalBox()
+        ..id = isar.operationalBoxs.autoIncrement()
+        ..name = 'settings.$userId'
+        ..data = jsonEncode(settings)
+      );
+    });
+  }
+
+  @override
+  Map<String, dynamic>? getUserSecrets(String userId) => _getSettingsBox('secrets.$userId');
+
+  @override
+  Future<void> setUserSecrets(String userId, Map<String, dynamic> secrets) async {
+    isar.write((isar) {
+      isar.operationalBoxs.put(
+        OperationalBox()
+        ..id = isar.operationalBoxs.autoIncrement()
+        ..name = 'secrets.$userId'
+        ..data = jsonEncode(secrets)
+      );
+    });
+  }
+
+  @override
   Uint8List? getImage(String id) {
    List<byte>? imageBytes = isar.imageBoxs.where().nameEqualTo(id).findFirst()?.imageBytes;
    if(imageBytes == null){

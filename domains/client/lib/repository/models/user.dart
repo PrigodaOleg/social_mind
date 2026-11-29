@@ -16,7 +16,9 @@ class User extends Model {
         avatarUrl = avatarUrl ?? '',
         firstName = firstName ?? '',
         lastName = lastName ?? '',
-        description = description ?? '';
+        description = description ?? '',
+        settings = defaultSettings(),
+        secrets = defaultSecrets();
 
   User.fromJson(super.json)
       : name = json['name'] as String,
@@ -29,6 +31,12 @@ class User extends Model {
         lastName = (json['lastName'] ?? '') as String,
         description = (json['description'] ?? '') as String,
         storageKey = (json['storageKey'] ?? '') as String,
+        settings = json['settings'] is Map
+            ? Map<String, dynamic>.from(json['settings'] as Map)
+            : User.defaultSettings(),
+        secrets = json['secrets'] is Map
+            ? Map<String, dynamic>.from(json['secrets'] as Map)
+            : User.defaultSecrets(),
         super.fromJson();
 
   @override
@@ -48,13 +56,20 @@ class User extends Model {
   String lastName;
   String description;
 
-  Map<String, dynamic> settings = {
+  Map<String, dynamic> settings;
+
+  Map<String, dynamic> secrets;
+
+  // Дефолтные настройки remote_storages. Используются только как стартовая
+  // заготовка для нового пользователя - теперь они перезаписываются настройками
+  // из локального хранилища (getUserSettings) и выбором на экране логина.
+  static Map<String, dynamic> defaultSettings() => {
     'remote_storages': <String, dynamic>{
       'FirebaseRealtimeDatabase': <String, dynamic>{'instance': 'closers-cd24f'}
     }
   };
 
-  Map<String, dynamic> secrets = {
+  static Map<String, dynamic> defaultSecrets() => {
     'remote_storages': <String, dynamic>{
       'FirebaseRealtimeDatabase': <String, dynamic>{'hashed_password': null}
     }

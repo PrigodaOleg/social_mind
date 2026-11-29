@@ -37,6 +37,18 @@ abstract class LocalStorage {
 
   Future<void> storeOpItem(String id, dynamic item) async {}
 
+  // # Per-user settings/secrets (OperationalBox-based, local-only).
+  // Настройки каждого пользователя хранятся отдельно, чтобы данные разных
+  // пользователей не смешивались: при вводе ID на экране логина настройки
+  // подтягиваются из локального хранилища до нажатия кнопки логина.
+  Map<String, dynamic>? getUserSettings(String userId) {}
+
+  Future<void> setUserSettings(String userId, Map<String, dynamic> settings) async {}
+
+  Map<String, dynamic>? getUserSecrets(String userId) {}
+
+  Future<void> setUserSecrets(String userId, Map<String, dynamic> secrets) async {}
+
   dynamic getItem({required String id}) async {}
 
   // Get items by list of IDs

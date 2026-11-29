@@ -11,6 +11,7 @@
     "loginActionLabel": "Login as:",
     "loginPutIdHintText": "Put user ID to authenticate",
     "loginExistingUserButtonText": "Existing user",
+    "loginAddStorageHintText": "Add remote storage",
     "loginExistingUserActionLabel": "Please input your ID",
     "loginNewUserButtonText": "New user",
     "loginBlankUserButtonText": "Blank user",
