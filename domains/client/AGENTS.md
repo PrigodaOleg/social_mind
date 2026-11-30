@@ -51,6 +51,18 @@
 - Стиль: `flutter_test`, `group('...', () { test('...', () async {...}); });`.
 - Новый тест — файл `test/<name>_test.dart`, импорт кода через `package:closers/...`.
 
+### Web-e2e флоу руками (playwright-core)
+
+Сборка: `flutter build web --release --base-href /social_mind/ --dart-define ...` (флаги —
+в memory «Прод-Firebase e2e рецепт»). Локальная раздача с base href: каталог
+`build/webroot/social_mind` — симлинк на `build/web`, сервер из `build/webroot`.
+Драйвер: playwright-core (`npm i playwright-core --no-save` в `/tmp/web-e2e`),
+`chromium.launch({channel: 'chrome'})`, клики по координатам bounding box
+семантических узлов (`flt-semantics`, включаются кликом по `flt-semantics-placeholder`;
+CanvasKit-текст в DOM не попадает). IconButton в семантике без подписи — искать по
+позиции/размеру. Крашдерево: `[pageerror] DartError: ...` в консоли playwright.
+Так же работает и против прод-Pages (URL `https://prigodaoleg.github.io/social_mind/`).
+
 ## 4. Правила правки кода
 
 - Модели данных → `lib/repository/models/` (новый файл — `part of 'models.dart'`, см. `user.dart`, `task.dart`).
