@@ -103,6 +103,13 @@ class IsarStorage extends LocalStorage {
 
   late Isar isar;
 
+  // init() может упасть до присвоения isar (битые wasm-блобы, ошибка
+  // открытия БД). locateUser ловит исключение init() и продолжает работу,
+  // после чего читает getUserId() - чтение неинициализированного late-поля
+  // роняло сплэш с LateInitializationError. Готовые к работе геттеры
+  // возвращают null, как будто данных еще нет.
+  bool _ready = false;
+
   @override
   Future<void> init() async {
     // open storage
@@ -114,10 +121,12 @@ class IsarStorage extends LocalStorage {
       ? IsarEngine.sqlite 
       : IsarEngine.isar;
     if (kIsWeb) {
-      // isar.js / isar.wasm в репозиторий НЕ коммитим (блобы в git — плохая
-      // практика): Isar.initialize() без аргументов грузит их в рантайме
-      // с CDN (unpkg.com/isar_plus@<version>/isar.wasm).
-      await Isar.initialize();
+      // isar.js / isar.wasm вендорены в web/ (раньше грузились с CDN
+      // unpkg.com, что вешало repository.init() при недоступном CDN:
+      // сплэш держался до 30-секундного таймаута, хранилище оставалось
+      // мертвым). Относительный путь резолвится от <base href>,
+      // т.е. /social_mind/isar.wasm на GitHub Pages.
+      await Isar.initialize('isar.wasm');
     }
     isar = Isar.open(
       schemas: [
@@ -130,11 +139,13 @@ class IsarStorage extends LocalStorage {
       directory: dir,
       engine: engine
     );
+    _ready = true;
   }
 
   // todo: Нужно уменьшить количество интерфейсов для operational box
   @override
   String? getUserId() {
+    if (!_ready) return null;
     return isar.operationalBoxs.where().nameEqualTo('userId').findFirst()?.data.toString();
   }
 
@@ -152,6 +163,7 @@ class IsarStorage extends LocalStorage {
 
   @override
   String? getOperational(String key) {
+    if (!_ready) return null;
     return isar.operationalBoxs.where().nameEqualTo(key).findFirst()?.data.toString();
   }
 

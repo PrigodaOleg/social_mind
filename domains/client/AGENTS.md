@@ -14,6 +14,17 @@
 - Сборка web: `flutter build web --release --base-href /social_mind/ --dart-define ...` — `.github/workflows/dart.yml:77-82`
 - Настройка Firebase/FlutterFire (разово, локально): `firebase_setup.ps1`
 
+## CI/мерж (памятка)
+
+- Maven Central троттлит GitHub Actions-раннеры (HTTP 429 на kotlin-*.pom):
+  тяжёлые Gradle-джобы (e2e-android и т.п.) нуждаются в прогреве кеша Gradle
+  (`flutter build apk --debug` с ретраями) и кешировании `~/.gradle` между
+  запусками — см. шаги «Warm up Gradle dependencies» и «Cache Gradle» в
+  `.github/workflows/dart.yml`.
+- Мерж PR с branch protection: CI зелёный ещё не значит «мержится» — protection
+  может требовать approving review (автор сам себе апрув оставить не может).
+  Решение о мерже с `--admin` или ожидание ревью — согласуется с пользователем.
+
 Кодогенерация: команда запуска `build_runner` в репозитории не найдена (пакет есть в
 `pubspec.yaml:89`, но скрипта вызова нет). Существующий `lib/local_storage/isar/isar_storage.g.dart`
 сгенерирован ранее, `build.yaml` отсутствует.
