@@ -63,6 +63,17 @@ CanvasKit-текст в DOM не попадает). IconButton в семанти
 позиции/размеру. Крашдерево: `[pageerror] DartError: ...` в консоли playwright.
 Так же работает и против прод-Pages (URL `https://prigodaoleg.github.io/social_mind/`).
 
+### Миграция Isar-схемы на web
+
+Isar НЕ мигрирует старые БД: `Isar.open` падает (`no such index: ...`), если схема
+изменилась (напр., добавился индекс `ModelBox_historyIdx`). Ловить исключение
+снаружи недостаточно: коннект упавшего open остаётся жить, и `deleteDatabase`
+из той же сессии блокируется (onblocked) — пересоздать БД в том же запуске нельзя.
+Рабочий путь (isar_storage.dart init): флаг в sessionStorage → `deleteDatabase` →
+`window.location.reload()`; на свежей загрузке open проходит. Вне web — guard'ы
+`_ready` (деградация в офлайн). Утилиты — `web_idb_web.dart`/`web_idb_stub.dart`
+(условный импорт: `package:web` ломает VM-тесты через dart:js_interop).
+
 ## 4. Правила правки кода
 
 - Модели данных → `lib/repository/models/` (новый файл — `part of 'models.dart'`, см. `user.dart`, `task.dart`).

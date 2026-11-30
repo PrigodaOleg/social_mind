@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:closers/repository/navigation/navigation_stack.dart';
@@ -9,6 +10,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:closers/repository/models/models.dart';
 
 import '../local_storage.dart';
+
+import 'web_idb_stub.dart' if (dart.library.html) 'web_idb_web.dart';
 
 part 'isar_storage.g.dart';
 
@@ -128,19 +131,69 @@ class IsarStorage extends LocalStorage {
       // т.е. /social_mind/isar.wasm на GitHub Pages.
       await Isar.initialize('isar.wasm');
     }
-    isar = Isar.open(
-      schemas: [
-        OperationalBoxSchema,
-        ModelBoxSchema,
-        ImageBoxSchema,
-        RegistryBoxSchema,
-        HistoryQueueHeadIdxSchema,
-        HistoryQueueTailIdxSchema],
-      directory: dir,
-      engine: engine
-    );
-    _ready = true;
+    try {
+      isar = Isar.open(
+        schemas: [
+          OperationalBoxSchema,
+          ModelBoxSchema,
+          ImageBoxSchema,
+          RegistryBoxSchema,
+          HistoryQueueHeadIdxSchema,
+          HistoryQueueTailIdxSchema],
+        directory: dir,
+        engine: engine
+      );
+      _ready = true;
+    } catch (error) {
+      // Несовместимая схема старой версии (или битая БД): на web можно
+      // пересоздать - данные дорастут синком с remote. На нативе удалять
+      // файлы документа вслепую опасно, оставляем как было (guard'ы _ready
+      // деградируют до офлайн-режима).
+      print('IsarStorage: open failed: $error');
+      if (!kIsWeb) return;
+      // deleteDatabase блокируется открытыми соединениями, а упавший
+      // Isar.open оставляет свой коннект жить в этой сессии - удалить БД
+      // и переоткрыть её в том же запуске нельзя. Перезагружаем страницу:
+      // на свежей загрузке коннектов нет, удаление завершается, open
+      // проходит. Флаг в sessionStorage защищает от цикла перезагрузок:
+      // если и после пересоздания open падает - деградируем в офлайн.
+      if (webRecreateAttempted()) {
+        print('IsarStorage: recreate already attempted, continue offline');
+        return;
+      }
+      markWebRecreateAttempted();
+      print('IsarStorage: recreating web database ($_webIdbName), reloading...');
+      await _deleteWebDatabase();
+      reloadWebPage();
+      // Страница перезагружается; сюда не доходим.
+      await Future<void>.delayed(const Duration(seconds: 5));
+      return;
+    }
   }
+
+  // Web-специфика (sessionStorage/reload) - через условный импорт, чтобы
+  // package:web не попадал в нативные сборки и VM-тесты (dart:js_interop
+  // там недоступен и ломает компиляцию тестов).
+  static bool webRecreateAttempted() => recreateAttempted();
+
+  static void markWebRecreateAttempted() => markRecreateAttempted();
+
+  static void reloadWebPage() => reloadPage();
+
+  // БД, созданная старой версией приложения, не содержит новых индексов
+  // (IsarError: "no such index: ModelBox_historyIdx" - история изменений
+  // добавила составной индекс (modelId, historyIdx)). Isar при открытии
+  // такие схемы НЕ мигрирует: open падает, init() у репозитория ловит
+  // исключение и работает дальше с мёртвым хранилищем, а первый же запрос
+  // к нему в рантайме (например getItem при открытии домена) кидает
+  // LateInitializationError - в release это серый экран.
+  // БД нечитаема при каждом следующем запуске, единственный путь
+  // восстановить работу - пересоздать её: локальные данные - кеш remote
+  // (доедут синком), теряются только несинхронизированные правки прошлых
+  // сессий, которые и так были недоступны.
+  static const _webIdbName = 'isar-relaxed-idb';
+
+  Future<void> _deleteWebDatabase() => deleteIdbDatabase(_webIdbName);
 
   // todo: Нужно уменьшить количество интерфейсов для operational box
   @override
@@ -151,6 +204,7 @@ class IsarStorage extends LocalStorage {
 
   @override
   Future<void> setUserId(String userId) async {
+    if (!_ready) return;
     isar.write((isar) {
       isar.operationalBoxs.put(
         OperationalBox()
@@ -169,6 +223,7 @@ class IsarStorage extends LocalStorage {
 
   @override
   Future<void> setOperational(String key, String value) async {
+    if (!_ready) return;
     isar.write((isar) {
       isar.operationalBoxs.put(
         OperationalBox()
@@ -181,6 +236,7 @@ class IsarStorage extends LocalStorage {
 
   // # Per-user settings/secrets (OperationalBox, local-only).
   Map<String, dynamic>? _getSettingsBox(String name) {
+    if (!_ready) return null;
     final serialized = isar.operationalBoxs.where().nameEqualTo(name).findFirst()?.data;
     if (serialized == null) return null;
     final json = jsonDecode(serialized);
@@ -192,6 +248,7 @@ class IsarStorage extends LocalStorage {
 
   @override
   Future<void> setUserSettings(String userId, Map<String, dynamic> settings) async {
+    if (!_ready) return;
     isar.write((isar) {
       isar.operationalBoxs.put(
         OperationalBox()
@@ -207,6 +264,7 @@ class IsarStorage extends LocalStorage {
 
   @override
   Future<void> setUserSecrets(String userId, Map<String, dynamic> secrets) async {
+    if (!_ready) return;
     isar.write((isar) {
       isar.operationalBoxs.put(
         OperationalBox()
@@ -219,6 +277,7 @@ class IsarStorage extends LocalStorage {
 
   @override
   Uint8List? getImage(String id) {
+   if (!_ready) return null;
    List<byte>? imageBytes = isar.imageBoxs.where().nameEqualTo(id).findFirst()?.imageBytes;
    if(imageBytes == null){
    return null;
@@ -228,6 +287,7 @@ class IsarStorage extends LocalStorage {
 
 @override
   Future<void> storeImage(String id, List<byte> imageBytes) async{
+    if (!_ready) return;
     isar.write((isar) {
       isar.imageBoxs.put(
         ImageBox()
@@ -239,6 +299,7 @@ class IsarStorage extends LocalStorage {
   }
   @override
   dynamic getOpItem(String id) {
+    if (!_ready) return null;
     String? serializedItem = isar.operationalBoxs.where().nameEqualTo(id).findFirst()?.data;
     if (serializedItem != null) {
       final json = jsonDecode(serializedItem);
@@ -255,6 +316,7 @@ class IsarStorage extends LocalStorage {
 
   @override
   Future<void> storeOpItem(String id, dynamic item) async {
+    if (!_ready) return;
     isar.write((isar) {
       if (item is Model || item is NavStackEntry || item is List<NavStackEntry>) {
         String? serializedItem = jsonEncode(item);
@@ -271,6 +333,7 @@ class IsarStorage extends LocalStorage {
   @override
   dynamic getItem({required String id}) {
     // Get item by ID
+    if (!_ready) return null;
     String? serializedItem = isar.modelBoxs.where().modelIdEqualTo(id).historyIdxEqualTo(0).findFirst()?.modelData;
     if (serializedItem != null) {
       final json = jsonDecode(serializedItem);
@@ -282,6 +345,7 @@ class IsarStorage extends LocalStorage {
   Map<String, T> getItems<T>(List<String> ids) {
     // Get item by ID
     Map<String, T> items = {};
+    if (!_ready) return items;
     if (ids.isEmpty) return items;
     final List<ModelBox> rawModels = isar
       .modelBoxs
@@ -303,6 +367,7 @@ class IsarStorage extends LocalStorage {
 
    @override
   Future<void> storeItem(dynamic item) async {
+    if (!_ready) return;
     if (item is Model) {
       String? serializedItem = jsonEncode(item);
       isar.write((isar) {
@@ -380,6 +445,7 @@ class IsarStorage extends LocalStorage {
 
   @override
   Future<int> storeItems(Map<String, dynamic> items) async {
+    if (!_ready) return 0;
     final rawModels = items
       .entries
       .where((entry) => entry.value is Model)
@@ -454,6 +520,7 @@ class IsarStorage extends LocalStorage {
 
   @override
   Future<void> deleteItem(String id) async {
+    if (!_ready) return;
     isar.write((isar) => isar.modelBoxs.where().modelIdEqualTo(id).historyIdxEqualTo(0).deleteFirst());
   }
 
@@ -461,6 +528,7 @@ class IsarStorage extends LocalStorage {
   @override
   Registry? getRegistry({String? id, String? parentId, int count = 5}) {
     // Get item by parent ID
+    if (!_ready) return null;
     String? registryId;
     String? registryParentId;
     Map<String, dynamic> transactions = Map.fromEntries(isar
@@ -488,6 +556,7 @@ class IsarStorage extends LocalStorage {
   Map<String, dynamic> getNextItemsFromHistoryQueue() {
 
     Map<String, dynamic> items = {};
+    if (!_ready) return items;
 
     isar.write((isar) {
       var headIdx = isar.historyQueueHeadIdxs.get(0) ?? HistoryQueueHeadIdx();
@@ -522,6 +591,7 @@ class IsarStorage extends LocalStorage {
   // детерминированный ложный конфликт -> rollback -> потеря правок.
   @override
   void clearHistoryQueueHead() {
+    if (!_ready) return;
     isar.write((isar) {
       var headIdx = isar.historyQueueHeadIdxs.get(0) ?? HistoryQueueHeadIdx();
       var tailIdx = isar.historyQueueTailIdxs.get(0) ?? HistoryQueueTailIdx();
