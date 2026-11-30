@@ -1292,26 +1292,35 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
 
     final Widget timeline = Column(
       children: [
-        if (group) ...[
-          _GroupAvatarHeader(
-            participants: participants,
-            palette: palette,
-            selectedId: _selectedUserId ?? widget.repository.me.id,
-            effectivePolicy: (userId) => _effectivePolicyFor(
-              resolved,
-              userId,
-              now: DateTime.now(),
-            ),
-            onSelect: (id) => setState(() => _selectedUserId = id),
+        if (group)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              _GroupAvatarHeader(
+                participants: participants,
+                palette: palette,
+                selectedId: _selectedUserId ?? widget.repository.me.id,
+                effectivePolicy: (userId) => _effectivePolicyFor(
+                  resolved,
+                  userId,
+                  now: DateTime.now(),
+                ),
+                onSelect: (id) => setState(() => _selectedUserId = id),
+              ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 12, bottom: 5),
+                  child: _SelectedUserHeader(
+                    user: selectedUser,
+                    palette: palette,
+                    status: selectedUser == null
+                        ? 'Нет статуса'
+                        : _currentStatusLabel(resolved, selectedUser.id),
+                  ),
+                ),
+              ),
+            ],
           ),
-          _SelectedUserHeader(
-            user: selectedUser,
-            palette: palette,
-            threadsWidth: TimelineGeometry.timeAxisWidth +
-                participants.length * TimelineGeometry.trackColumnWidth,
-          ),
-          const SizedBox(height: 4),
-        ],
         Expanded(
           child: Listener(
             onPointerDown: _handlePinchPointerDown,
@@ -1433,8 +1442,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 lineColor: palette.border,
                 labelColor: palette.textSecondary,
                 mapper: mapper,
+                // Сон в личном сжатом режиме рисует только _SleepZoneBlock:
+                // блок пейнтера с серой подписью дублировал его текст.
                 drawCompressed: const {
-                  CompressOrigin.sleep,
                   CompressOrigin.event,
                 },
                 // Умный сжатый режим: без регулярной сетки, только
@@ -1491,7 +1501,44 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 slots: plan.slots,
                 mapper: mapper,
                 widthFree: 5.0,
-                widthBusy: 9.0,
+                widthBusy: 5.0,
+                // Мягкие подсветки занятых интервалов.
+                highlights: [
+                  for (final ref in resolved.schedulables)
+                    if (ref.timeRange != null)
+                      (
+                        ref.occupiedRange,
+                        domainColorFor(ref.model, resolved.domainsById,
+                            const Color(0xFF7C5CFF)),
+                      ),
+                ],
+                // Пилюли событий на оси (Pill Nodes) с иконками в головке.
+                pills: [
+                  for (final ref in resolved.schedulables)
+                    if (ref.timeRange != null)
+                      (
+                        ref.timeRange!,
+                        domainColorFor(ref.model, resolved.domainsById,
+                            const Color(0xFF7C5CFF)),
+                        badgeIconFor(ref.model),
+                      ),
+                ],
+                // Мини-капсулы prep-буферов на оси.
+                prepPills: [
+                  for (final ref in resolved.schedulables)
+                    if (ref.timeRange != null &&
+                        ref.prepBuffer != null &&
+                        ref.prepBuffer!.duration > Duration.zero)
+                      (
+                        TimeRange(
+                          start: ref.timeRange!.start
+                              .subtract(ref.prepBuffer!.duration),
+                          end: ref.timeRange!.start,
+                        ),
+                        domainColorFor(ref.model, resolved.domainsById,
+                            const Color(0xFF7C5CFF)),
+                      ),
+                ],
               ),
             ),
           ),
@@ -1630,10 +1677,12 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     // Данные нитей: занятость/сон каждого участника для сквозных окон.
     final busyByUser = <String, List<TimeRange>>{};
     final capsByUser = <String, List<(TimeRange, Color, bool)>>{};
+    final prepByUser = <String, List<(TimeRange, Color)>>{};
     final sleepByUser = <String, TimeRange?>{};
     for (final user in participants) {
       final busy = <TimeRange>[];
       final caps = <(TimeRange, Color, bool)>[];
+      final preps = <(TimeRange, Color)>[];
       for (final ref in resolved.schedulables) {
         if (ref.ownerUserId != user.id && ref.model.parents[user.id] == null) {
           if (ref.ownerUserId != user.id) continue;
@@ -1645,6 +1694,13 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         final masked =
             slotVisibilityFor(ref, domainId: _activeDomainId ?? '') != SlotVisibility.full;
         caps.add((tr, color, masked));
+        final prep = ref.prepBuffer;
+        if (prep != null && prep.duration > Duration.zero) {
+          preps.add((
+            TimeRange(start: tr.start.subtract(prep.duration), end: tr.start),
+            color,
+          ));
+        }
       }
       // Сон: интервалы SleepState участника.
       for (final state in resolved.states) {
@@ -1656,6 +1712,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       }
       busyByUser[user.id] = busy;
       capsByUser[user.id] = caps;
+      prepByUser[user.id] = preps;
     }
 
     final syncWindows = groupSyncWindows(
@@ -1730,6 +1787,22 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                   // остальные - тонкие 2.5 / 5.
                   widthFree: participants[i].id == _selectedUserId ? 5.0 : 2.5,
                   widthBusy: participants[i].id == _selectedUserId ? 9.0 : 5.0,
+                  // Пилюли только на выделенной нити: невыделенные остаются
+                  // узкими полосами (Radius 4).
+                  pillWidth: participants[i].id == _selectedUserId
+                      ? TimelineGeometry.pillWidth
+                      : 0.0,
+                  // Иконки событий пилюлям: параллельно capsByUser.
+                  icons: [
+                    for (final ref in resolved.schedulables)
+                      if (ref.ownerUserId == participants[i].id ||
+                          ref.model.parents[participants[i].id] != null)
+                        if (ref.timeRange != null) badgeIconFor(ref.model),
+                  ],
+                  // Мини-капсулы prep-буферов выделенной нити.
+                  prepCapsules: participants[i].id == _selectedUserId
+                      ? prepByUser[participants[i].id] ?? const []
+                      : const [],
                 ),
               ),
             ),
@@ -1806,6 +1879,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           cardsLeft: cardsLeft,
           cardWidth: 240,
           sleepGaps: plan.smartGaps.where((g) => g.kind == SmartGapKind.sleep),
+          syncWindows: syncWindows,
         ),
       ],
     );
@@ -1858,9 +1932,40 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     required double cardsLeft,
     required double cardWidth,
     required Iterable<SmartGap> sleepGaps,
+    required List<TimeRange> syncWindows,
   }) {
     final compressed = _scaleMode == TimelineScaleMode.compressed;
     final cards = <Widget>[];
+    // Плашки «Все свободны • 1ч 10м»: в правой колонке, где достаточно
+    // места (на нитях остаётся только зелёная подсветка).
+    for (final window in syncWindows) {
+      final minutes = window.duration.inMinutes;
+      final hours = minutes ~/ 60;
+      final mins = minutes % 60;
+      cards.add(
+        Positioned(
+          left: cardsLeft,
+          top: mapper.yFor(window.start) + 2,
+          height: 20,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(
+              color: const Color(0xFF30D158).withValues(alpha: 0.18),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              'Все свободны • ${hours}ч ${mins.toString().padLeft(2, '0')}м',
+              style: const TextStyle(
+                color: Color(0xFF30D158),
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     for (final ref in resolved.schedulables) {
       final tr = ref.timeRange;
       if (tr == null) continue;
@@ -1933,6 +2038,19 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       );
     }
     return cards;
+  }
+
+  /// Подпись текущего состояния участника: «Бодрый (82%)», настроение и т.п.
+  /// Приоритет: усталость → настроение → любое активное состояние.
+  String _currentStatusLabel(ResolvedContext resolved, String userId) {
+    final now = DateTime.now();
+    ContextStateNode? best;
+    for (final s in resolved.states) {
+      if (s.ownerId != userId || !s.isValidAt(now)) continue;
+      if (s is FatigueState && best is! FatigueState) best = s;
+      best ??= s;
+    }
+    return best == null ? 'Нет статуса' : stateLabel(best);
   }
 
   /// Эффективная политика участника «прямо сейчас»: политика события,
@@ -2839,8 +2957,10 @@ class _GroupAvatarHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Высота = аватар 22 + 2 + точка 14 = 38: без лишнего воздуха снизу,
+    // зелёные точки прилегают к верхнему краю полотна нитей.
     return SizedBox(
-      height: 52,
+      height: 38,
       child: Row(
         children: [
           const SizedBox(width: TimelineGeometry.timeAxisWidth),
@@ -3012,17 +3132,8 @@ class _EventBlock extends StatelessWidget {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          // Бейдж события на оси.
-          Positioned(
-            left: 0,
-            top: top - prepTop,
-            child: _AxisBadge(
-              size: TimelineGeometry.badgeSize,
-              color: accent,
-              icon: badgeIconFor(node.model),
-              palette: palette,
-            ),
-          ),
+          // Бейдж события на оси заменён пилюлей Pill Nodes (LifeAxisPainter):
+          // капсула с иконкой рисуется на оси пейнтером.
           // Prep-буфер (пунктирная карточка над событием) - тап открывает
           // гео-чипы/задачи prep.
           if (hasPrep)
@@ -3173,38 +3284,6 @@ class _MaskedEventCard extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-/// Круглый бейдж события поверх оси жизни (32x32).
-class _AxisBadge extends StatelessWidget {
-  const _AxisBadge({
-    required this.size,
-    required this.color,
-    required this.icon,
-    required this.palette,
-  });
-
-  final double size;
-  final Color color;
-  final IconData icon;
-  final TimelinePalette palette;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: color,
-        border: Border.all(
-          color: palette.background,
-          width: 2.5,
-        ),
-      ),
-      child: Icon(icon, size: 16, color: Colors.white),
     );
   }
 }
@@ -3475,8 +3554,9 @@ class _PrepCard extends StatelessWidget {
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Container(
-        margin: const EdgeInsets.only(left: 12, right: 4, bottom: 2),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        // Без нижнего margin: prepBottom == eventTop, буфер прилегает к
+        // карточке события вплотную как единая капсула.
+        margin: const EdgeInsets.only(left: 12, right: 4),
         decoration: BoxDecoration(
           // Непрозрачный фон: prep визуально «пристёгнут» к своему событию
           // и не смешивается с карточками под ним.
@@ -3488,12 +3568,13 @@ class _PrepCard extends StatelessWidget {
             color: accent.withValues(alpha: 0.45),
           ),
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             decoration: BoxDecoration(
               color: accent.withValues(alpha: 0.05),
               borderRadius: BorderRadius.circular(14),
             ),
             child: Row(
+              // Компактная строка: центр по вертикали без вертикального
+              // padding'а — карточка занимает минимальную высоту ~30px.
               children: [
                 Icon(Icons.route_outlined, size: 14, color: accent),
                 const SizedBox(width: 6),
@@ -3504,7 +3585,7 @@ class _PrepCard extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: palette.textSecondary,
-                      fontSize: 12,
+                      fontSize: 11,
                     ),
                   ),
                 ),
@@ -3522,7 +3603,7 @@ class _PrepCard extends StatelessWidget {
                         '📍 По пути: ${geoTasks.length} ${_plural(geoTasks.length)}',
                         style: TextStyle(
                           color: palette.textPrimary,
-                          fontSize: 11,
+                          fontSize: 10,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -3716,9 +3797,6 @@ class _SyncWindowBand extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final minutes = end.difference(start).inMinutes;
-    final hours = minutes ~/ 60;
-    final mins = minutes % 60;
     return IgnorePointer(
       child: Container(
         decoration: BoxDecoration(
@@ -3734,24 +3812,8 @@ class _SyncWindowBand extends StatelessWidget {
             ),
           ),
         ),
-        alignment: Alignment.topLeft,
-        padding: const EdgeInsets.fromLTRB(8, 2, 8, 0),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-          decoration: BoxDecoration(
-            color: const Color(0xFF30D158).withValues(alpha: 0.18),
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: Text(
-            'Все свободны • ${hours}ч ${mins.toString().padLeft(2, '0')}м',
-            style: const TextStyle(
-              color: Color(0xFF30D158),
-              fontSize: 10,
-              fontWeight: FontWeight.w700,
-              fontFeatures: [FontFeature.tabularFigures()],
-            ),
-          ),
-        ),
+        // Только подсветка синхронизации: текст «Все свободны • 1ч 10м»
+        // выводится в правой колонке карточек, где достаточно места.
       ),
     );
   }
@@ -3882,36 +3944,31 @@ class _GroupEventCard extends StatelessWidget {
 
 
 /// Заголовок выбранного участника в групповом режиме: компактная строка
-/// «Дима • События и окна», закреплена над колонкой карточек.
+/// «Дима • Бодрый (82%)» — имя и текущий статус, над колонкой карточек.
 class _SelectedUserHeader extends StatelessWidget {
   const _SelectedUserHeader({
     required this.user,
     required this.palette,
-    required this.threadsWidth,
+    required this.status,
   });
 
   final User? user;
   final TimelinePalette palette;
 
-  /// Ширина зоны нитей: заголовок не наезжает на аватары.
-  final double threadsWidth;
+  /// Подпись текущего состояния участника.
+  final String status;
 
   @override
   Widget build(BuildContext context) {
     final name = user == null || user!.name.isEmpty ? 'Я' : user!.name;
-    return Container(
-      alignment: Alignment.centerLeft,
-      width: threadsWidth,
-      padding: const EdgeInsets.only(left: 4),
-      child: Text(
-        '$name • События и окна',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          color: palette.textPrimary,
-          fontSize: 12,
-          fontWeight: FontWeight.w700,
-        ),
+    return Text(
+      '$name • $status',
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: palette.textPrimary,
+        fontSize: 12,
+        fontWeight: FontWeight.w700,
       ),
     );
   }
@@ -4018,26 +4075,33 @@ class _BottomControlDockState extends State<_BottomControlDock> {
           mainAxisSize: MainAxisSize.min,
           children: [
             const SizedBox(height: 6),
-            // Строка быстрых действий и состояний: чипы Энергия/Настроение/
-            // Сон (скроллятся) + переключатели День/Неделя, Шкала/Сжатый.
+            // Чипы состояний (Энергия/Настроение/Сон) в собственной тонкой
+            // скроллящейся строке: не обрезаются переключателями справа.
+            SizedBox(
+              height: 32,
+              child: ScrollConfiguration(
+                behavior:
+                    ScrollConfiguration.of(context).copyWith(scrollbars: false),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Row(children: widget.stateChips),
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            // Переключатели горизонта и шкалы - отдельным рядом под чипами.
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Row(
                 children: [
-                  Expanded(
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(children: widget.stateChips),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
                   _ScopeSwitch(
                     palette: p,
                     week: widget.weekMode,
                     onDay: widget.onDay,
                     onWeek: widget.onWeek,
                   ),
-                  const SizedBox(width: 8),
+                  const Spacer(),
                   _ScaleSwitch(
                     palette: p,
                     mode: widget.scaleMode,

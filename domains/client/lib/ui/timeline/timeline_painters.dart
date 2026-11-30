@@ -33,7 +33,19 @@ abstract final class TimelineGeometry {
   static const double trackColumnWidth = 32;
 
   /// Плотная ширина колонки нити в недельном режиме (пучок струн).
-  static const double trackColumnWidthWeek = 14;
+  static const double trackColumnWidthWeek = 12;
+
+  /// Ширина вытянутой капсулы-«пилюли» события на оси (стиль Structured).
+  static const double pillWidth = 30;
+
+  /// Скругление капсулы-пилюли (полный stadium).
+  static const double pillRadius = 16;
+
+  /// Минимальная высота капсулы-пилюли события.
+  static const double pillMinHeight = 30;
+
+  /// Ширина мини-капсулы prep-буфера на оси.
+  static const double prepPillWidth = 24;
 
   /// Левая граница фоновых слоёв (строго правее колонки времени).
   static const double bgLeft = 64;
@@ -340,6 +352,21 @@ class HoursPainter extends CustomPainter {
 /// Вертикальная «ось жизни»: линия 2px на x = 58, цвет плавно меняется
 /// от уровня энергии в течение суток (шейдер с часовыми стопами).
 class LifeAxisPainter extends CustomPainter {
+  LifeAxisPainter({
+    required this.dayStart,
+    required this.pxPerHour,
+    required this.slots,
+    this.mapper,
+    // Ровная нить: одинаковая толщина по всей высоте дня (см. AGENTS.md
+    // «ровная линия в личном режиме»), занятость подчёркивается отдельными
+    // мягкими капсулами-подсветками [highlights], а не утолщением.
+    this.widthFree = 5.0,
+    this.widthBusy = 5.0,
+    this.highlights = const [],
+    this.pills = const [],
+    this.prepPills = const [],
+  });
+
   final DateTime dayStart;
   final double pxPerHour;
   final List<TimelineSlot> slots;
@@ -351,14 +378,15 @@ class LifeAxisPainter extends CustomPainter {
   final double widthFree;
   final double widthBusy;
 
-  LifeAxisPainter({
-    required this.dayStart,
-    required this.pxPerHour,
-    required this.slots,
-    this.mapper,
-    this.widthFree = 5.0,
-    this.widthBusy = 9.0,
-  });
+  /// Капсулы-подсветки занятых интервалов: диапазон + цвет события.
+  final List<(TimeRange, Color)> highlights;
+
+  /// Пилюли событий на оси (Pill Nodes, стиль Structured): диапазон, цвет
+  /// и иконка события — рисуется в верхней «головке» капсулы.
+  final List<(TimeRange, Color, IconData?)> pills;
+
+  /// Мини-капсулы prep-буферов на оси (ширина 24, обводка без заливки).
+  final List<(TimeRange, Color)> prepPills;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -366,19 +394,18 @@ class LifeAxisPainter extends CustomPainter {
     const x = TimelineGeometry.axisX;
     final height = mapper?.heightForRange() ?? 24 * pxPerHour;
 
-    // Градиент по уровню энергии; толщина зависит от занятости слота:
-    // свободно - widthFree, занято - widthBusy.
+    // Градиент по уровню энергии; толщина постоянна (widthFree).
     final shaderColors = <Color>[
       for (final slot in slots) energyColor(energyOf(slot)),
     ];
     final paint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.butt
+      ..strokeCap = StrokeCap.round
       ..shader = LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
         colors: shaderColors,
-      ).createShader(Rect.fromLTWH(x, 0, widthBusy, height));
+      ).createShader(Rect.fromLTWH(x, 0, widthFree, height));
 
     for (final slot in slots) {
       final top = mapper?.yFor(slot.range.start) ??
@@ -386,8 +413,102 @@ class LifeAxisPainter extends CustomPainter {
       final bottom = mapper?.yFor(slot.range.end) ??
           timeToY(dayStart, slot.range.end, pxPerHour);
       if (bottom - top <= 0) continue;
-      paint.strokeWidth = slot.busy ? widthBusy : widthFree;
+      paint.strokeWidth = widthFree;
       canvas.drawLine(Offset(x, top), Offset(x, bottom), paint);
+    }
+
+    // Мягкие капсулы-подсветки на занятых интервалах: цвет события,
+    // alpha 0.22, ширина 11px, скругление 6 - «свечение» вокруг нити.
+    final glow = Paint()..style = PaintingStyle.fill;
+    for (final (range, color) in highlights) {
+      final top = mapper?.yFor(range.start) ??
+          timeToY(dayStart, range.start, pxPerHour);
+      final bottom = mapper?.yFor(range.end) ??
+          timeToY(dayStart, range.end, pxPerHour);
+      if (bottom - top <= 0) continue;
+      final rect = Rect.fromLTWH(x - 5.5, top, 11.0, bottom - top);
+      glow.color = color.withValues(alpha: 0.22);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(6)),
+        glow,
+      );
+    }
+
+    // Мини-капсулы prep-буферов: узкая обводка без заливки над пилюлей.
+    final prepStroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.1;
+    for (final (range, color) in prepPills) {
+      final top = mapper?.yFor(range.start) ??
+          timeToY(dayStart, range.start, pxPerHour);
+      final bottom = mapper?.yFor(range.end) ??
+          timeToY(dayStart, range.end, pxPerHour);
+      if (bottom - top < 10) continue;
+      final rect = Rect.fromLTWH(
+        x - TimelineGeometry.prepPillWidth / 2,
+        top + 1,
+        TimelineGeometry.prepPillWidth,
+        bottom - top - 2,
+      );
+      prepStroke.color = color.withValues(alpha: 0.5);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          rect,
+          const Radius.circular(TimelineGeometry.prepPillWidth / 2),
+        ),
+        prepStroke,
+      );
+    }
+
+    // Пилюли событий (Pill Nodes): капсула 30px с полным скруглением,
+    // полупрозрачная заливка + обводка 1.5px, иконка в верхней «головке»
+    // (eventTop + 15px, по центру оси).
+    final pillFill = Paint()..style = PaintingStyle.fill;
+    final pillStroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+    final iconPainter = TextPainter(textDirection: TextDirection.ltr);
+    for (final (range, color, icon) in pills) {
+      final top = mapper?.yFor(range.start) ??
+          timeToY(dayStart, range.start, pxPerHour);
+      final bottom = mapper?.yFor(range.end) ??
+          timeToY(dayStart, range.end, pxPerHour);
+      if (bottom - top <= 0) continue;
+      final pillH =
+          (bottom - top).clamp(TimelineGeometry.pillMinHeight, double.infinity);
+      final rect = Rect.fromLTWH(
+        x - TimelineGeometry.pillWidth / 2,
+        top,
+        TimelineGeometry.pillWidth,
+        pillH,
+      );
+      final rrect = RRect.fromRectAndRadius(
+        rect,
+        const Radius.circular(TimelineGeometry.pillRadius),
+      );
+      pillFill.color = color.withValues(alpha: 0.22);
+      canvas.drawRRect(rrect, pillFill);
+      pillStroke.color = color.withValues(alpha: 0.85);
+      canvas.drawRRect(rrect, pillStroke);
+      if (icon != null) {
+        iconPainter.text = TextSpan(
+          text: String.fromCharCode(icon.codePoint),
+          style: TextStyle(
+            fontSize: 16,
+            fontFamily: icon.fontFamily,
+            package: icon.fontPackage,
+            color: color,
+          ),
+        );
+        iconPainter.layout();
+        iconPainter.paint(
+          canvas,
+          Offset(
+            x - iconPainter.width / 2,
+            top + TimelineGeometry.pillMinHeight / 2 - iconPainter.height / 2,
+          ),
+        );
+      }
     }
   }
 
@@ -397,6 +518,9 @@ class LifeAxisPainter extends CustomPainter {
       dayStart != oldDelegate.dayStart ||
       widthFree != oldDelegate.widthFree ||
       widthBusy != oldDelegate.widthBusy ||
+      !identical(highlights, oldDelegate.highlights) ||
+      !identical(pills, oldDelegate.pills) ||
+      !identical(prepPills, oldDelegate.prepPills) ||
       !identical(mapper, oldDelegate.mapper) ||
       !identical(slots, oldDelegate.slots);
 }
@@ -529,6 +653,9 @@ class ParticipantThreadPainter extends CustomPainter {
     this.columnCenterX = 0,
     this.widthFree = 3.0,
     this.widthBusy = 6.0,
+    this.pillWidth = 0.0,
+    this.icons = const <IconData?>[],
+    this.prepCapsules = const <(TimeRange, Color)>[],
   });
 
   final DateTime dayStart;
@@ -558,6 +685,16 @@ class ParticipantThreadPainter extends CustomPainter {
   /// Толщина капсулы занятости.
   final double widthBusy;
 
+  /// Ширина «пилюли» события (Pill Nodes, стиль Structured): 0 - пилюли
+  /// не рисуются (невыделенная нить: только узкие капсулы widthBusy).
+  final double pillWidth;
+
+  /// Иконки событий, параллельно [capsules]: null - капсула без иконки.
+  final List<IconData?> icons;
+
+  /// Mini-капсулы prep-буферов: диапазон + цвет (пунктирная зона дороги).
+  final List<(TimeRange, Color)> prepCapsules;
+
   @override
   void paint(Canvas canvas, Size size) {
     final height = mapper?.heightForRange() ?? 24 * pxPerHour;
@@ -569,28 +706,102 @@ class ParticipantThreadPainter extends CustomPainter {
       _paintGradient(canvas, x, height, 0, height);
     }
 
-    // Капсулы занятости поверх нити.
+    // Mini-капсулы prep-буферов: пунктирный контур, ширина prepPillWidth.
+    if (pillWidth > 0 && prepCapsules.isNotEmpty) {
+      final prepPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.1;
+      for (final (range, color) in prepCapsules) {
+        final top = mapper?.yFor(range.start) ??
+            timeToY(dayStart, range.start, pxPerHour);
+        final bottom = mapper?.yFor(range.end) ??
+            timeToY(dayStart, range.end, pxPerHour);
+        if (bottom - top < 10) continue;
+        final rect = Rect.fromLTWH(
+          x - TimelineGeometry.prepPillWidth / 2,
+          top + 1,
+          TimelineGeometry.prepPillWidth,
+          bottom - top - 2,
+        );
+        prepPaint.color = color.withValues(alpha: 0.5);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            rect,
+            const Radius.circular(TimelineGeometry.prepPillWidth / 2),
+          ),
+          prepPaint,
+        );
+      }
+    }
+
+    // Капсулы занятости поверх нити. На выделенной нити (pillWidth > 0) -
+    // вытянутые вертикальные «пилюли» с иконкой в голове; на невыделенных -
+    // узкие капсулы Radius 4 без иконок.
     final capsule = Paint()..style = PaintingStyle.fill;
-    for (final (range, color, masked) in capsules) {
+    for (var i = 0; i < capsules.length; i++) {
+      final (range, color, masked) = capsules[i];
       final top = mapper?.yFor(range.start) ?? timeToY(dayStart, range.start, pxPerHour);
       final bottom = mapper?.yFor(range.end) ?? timeToY(dayStart, range.end, pxPerHour);
-      final rect = Rect.fromLTWH(
-      x - widthBusy / 2,
-      top,
-      widthBusy,
-      (bottom - top).clamp(4.0, double.infinity),
-    );
-      capsule.color = masked ? color.withValues(alpha: 0.25) : color;
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(rect, const Radius.circular(3)),
-        capsule,
-      );
-      if (masked && hatchColor != null) {
-        DiagonalHatchPainter(
-          color: hatchColor!,
-          gap: 5,
-          radius: 3,
-        ).paint(canvas, rect.size, offset: rect.topLeft);
+      final rawHeight = bottom - top;
+      final h = rawHeight.clamp(4.0, double.infinity);
+
+      if (pillWidth > 0 && !masked) {
+        // Пилюля: Radius 16, ширина pillWidth, минимум pillMinHeight,
+        // полупрозрачная заливка + обводка 1.5px цвета события.
+        final pillH = h.clamp(TimelineGeometry.pillMinHeight, double.infinity);
+        final rect = Rect.fromLTWH(
+          x - pillWidth / 2,
+          top,
+          pillWidth,
+          pillH,
+        );
+        final rrect = RRect.fromRectAndRadius(
+          rect,
+          const Radius.circular(TimelineGeometry.pillRadius),
+        );
+        capsule.color = color.withValues(alpha: 0.22);
+        canvas.drawRRect(rrect, capsule);
+        capsule.style = PaintingStyle.stroke;
+        capsule.strokeWidth = 1.5;
+        capsule.color = color.withValues(alpha: 0.85);
+        canvas.drawRRect(rrect, capsule);
+        capsule.style = PaintingStyle.fill;
+        // Иконка активности в верхней «головке» пилюли.
+        final icon = i < icons.length ? icons[i] : null;
+        if (icon != null) {
+          final painter = TextPainter(textDirection: TextDirection.ltr)
+            ..text = TextSpan(
+              text: String.fromCharCode(icon.codePoint),
+              style: TextStyle(
+                fontSize: 16,
+                fontFamily: icon.fontFamily,
+                package: icon.fontPackage,
+                color: color,
+              ),
+            )
+            ..layout();
+          painter.paint(
+            canvas,
+            Offset(
+              x - painter.width / 2,
+              top + TimelineGeometry.pillMinHeight / 2 - painter.height / 2,
+            ),
+          );
+        }
+      } else {
+        final rect = Rect.fromLTWH(x - widthBusy / 2, top, widthBusy, h);
+        capsule.color = masked ? color.withValues(alpha: 0.25) : color;
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(rect, const Radius.circular(4)),
+          capsule,
+        );
+        if (masked && hatchColor != null) {
+          DiagonalHatchPainter(
+            color: hatchColor!,
+            gap: 5,
+            radius: 4,
+          ).paint(canvas, rect.size, offset: rect.topLeft);
+        }
       }
     }
 
@@ -684,6 +895,9 @@ class ParticipantThreadPainter extends CustomPainter {
       columnCenterX != oldDelegate.columnCenterX ||
       widthFree != oldDelegate.widthFree ||
       widthBusy != oldDelegate.widthBusy ||
+      pillWidth != oldDelegate.pillWidth ||
+      !identical(icons, oldDelegate.icons) ||
+      !identical(prepCapsules, oldDelegate.prepCapsules) ||
       !identical(stops, oldDelegate.stops) ||
       !identical(capsules, oldDelegate.capsules) ||
       !identical(mapper, oldDelegate.mapper);
@@ -746,9 +960,10 @@ IconData badgeIconFor(Model model) {
   return Icons.event_outlined;
 }
 
-/// Одна колонка дня в недельном режиме: тонкая сетка слотов энергии, блоки
-/// событий. Личный режим - один поток карточек; групповой - пучок нитей
-/// участников ([threadWidth] px на участника), факт до «сейчас», пунктир после.
+/// Одна колонка дня в недельном режиме. Личный режим: слева тонкая нить
+/// энергии (3px), цветные блоки событий с названием и временем. Групповой:
+/// плотный пучок многоцветных нитей участников, факт до «сейчас», пунктир
+/// после.
 class WeekDayPainter extends CustomPainter {
   WeekDayPainter({
     required this.dayStart,
@@ -758,6 +973,7 @@ class WeekDayPainter extends CustomPainter {
     required this.participants,
     this.threadWidth,
     this.nowMoment,
+    this.labelColor,
   });
 
   final DateTime dayStart;
@@ -772,41 +988,132 @@ class WeekDayPainter extends CustomPainter {
   /// Момент «сейчас» (для текущего дня): граница факт/прогноз.
   final DateTime? nowMoment;
 
+  /// Цвет вторичного текста подписей в блоках событий.
+  final Color? labelColor;
+
   @override
   void paint(Canvas canvas, Size size) {
     final axisLeft = TimelineGeometry.timeAxisWidth * 0.4;
-    final width = size.width - axisLeft - 4;
-
-    // Тонкая фоновая тонировка слотов энергии.
-    final fill = Paint()..style = PaintingStyle.fill;
-    for (final slot in slots) {
-      if (slot.busy) continue;
-      final energy = energyOf(slot);
-      fill.color = energyColor(energy).withValues(alpha: 0.05 + energy * 0.08);
-      canvas.drawRect(
-        Rect.fromLTWH(
-          axisLeft,
-          timeToY(dayStart, slot.range.start, pxPerHour),
-          width,
-          pxPerHour * 15 / 60,
-        ),
-        fill,
-      );
-    }
 
     if (threadWidth != null && participants.isNotEmpty) {
+      // Общие окна «все свободны»: инверсия объединённой занятости всех
+      // участников — зелёные зоны синхронизации поперёк колонки дня.
+      final busy = <TimeRange>[];
+      for (final ref in schedulables) {
+        if (ref.timeRange == null) continue;
+        final involved = participants.any(
+          (u) =>
+              ref.ownerUserId == u.id || ref.model.parents[u.id] != null,
+        );
+        if (involved) busy.add(ref.timeRange!);
+      }
+      busy.sort((a, b) => a.start.compareTo(b.start));
+      final merged = <TimeRange>[];
+      for (final range in busy) {
+        if (merged.isNotEmpty &&
+            !range.start.isAfter(merged.last.end)) {
+          final last = merged.removeLast();
+          merged.add(TimeRange(
+            start: last.start,
+            end: range.end.isAfter(last.end) ? range.end : last.end,
+          ));
+        } else {
+          merged.add(range);
+        }
+      }
+      final dayEnd = dayStart.add(const Duration(hours: 24));
+      final green = Paint()..style = PaintingStyle.fill;
+      var cursor = dayStart;
+      for (final range in merged) {
+        if (range.start.isAfter(cursor)) {
+          green.color = const Color(0xFF30D158).withValues(alpha: 0.14);
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(
+              Rect.fromLTWH(
+                axisLeft,
+                timeToY(dayStart, cursor, pxPerHour),
+                threadWidth! * participants.length,
+                timeToY(dayStart, range.start, pxPerHour) -
+                    timeToY(dayStart, cursor, pxPerHour),
+              ),
+              const Radius.circular(2),
+            ),
+            green,
+          );
+        }
+        if (range.end.isAfter(cursor)) cursor = range.end;
+      }
+      if (cursor.isBefore(dayEnd)) {
+        green.color = const Color(0xFF30D158).withValues(alpha: 0.14);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(
+              axisLeft,
+              timeToY(dayStart, cursor, pxPerHour),
+              threadWidth! * participants.length,
+              timeToY(dayStart, dayEnd, pxPerHour) -
+                  timeToY(dayStart, cursor, pxPerHour),
+            ),
+            const Radius.circular(2),
+          ),
+          green,
+        );
+      }
+
+      // Бейдж количества общих событий дня (задействованы все участники).
+      final commonCount = schedulables.where((ref) {
+        final tr = ref.timeRange;
+        if (tr == null) return false;
+        return participants.every(
+          (u) =>
+              ref.ownerUserId == u.id || ref.model.parents[u.id] != null,
+        );
+      }).length;
+      if (commonCount > 0) {
+        final badgePainter = TextPainter(textDirection: TextDirection.ltr)
+          ..text = TextSpan(
+            text: '$commonCount',
+            style: const TextStyle(
+              color: Color(0xFF30D158),
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          )
+          ..layout();
+        final badgeRect = Rect.fromLTWH(
+          axisLeft + threadWidth! * participants.length / 2 - 9,
+          2,
+          18,
+          14,
+        );
+        green.color = const Color(0xFF30D158).withValues(alpha: 0.2);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(badgeRect, const Radius.circular(7)),
+          green,
+        );
+        badgePainter.paint(
+          canvas,
+          Offset(
+            badgeRect.center.dx - badgePainter.width / 2,
+            badgeRect.center.dy - badgePainter.height / 2,
+          ),
+        );
+      }
+
       // Групповой пучок: нить каждого участника - компактная вертикальная
-      // полоса занятости.
+      // полоса занятости, цвет по участнику.
       final thread = Paint()..style = PaintingStyle.fill;
       for (var i = 0; i < participants.length; i++) {
         final x = axisLeft + 4 + i * threadWidth!;
+        final userColor = domainColor(participants[i].id);
         for (final ref in schedulables) {
           final tr = ref.timeRange;
           if (tr == null) continue;
           final owner = ref.ownerUserId == participants[i].id ||
               ref.model.parents[participants[i].id] != null;
           if (!owner) continue;
-          thread.color = const Color(0xFF7C5CFF).withValues(alpha: 0.55);
+          thread.color = userColor.withValues(alpha: 0.55);
           canvas.drawRRect(
             RRect.fromRectAndRadius(
               Rect.fromLTWH(
@@ -823,26 +1130,73 @@ class WeekDayPainter extends CustomPainter {
         }
       }
     } else {
-      // Личный режим: блоки событий на всю ширину колонки.
-      final block = Paint()..style = PaintingStyle.fill;
-      for (final ref in schedulables) {
-        final tr = ref.timeRange;
-        if (tr == null) continue;
-        block.color = const Color(0xFF7C5CFF).withValues(alpha: 0.28);
-        final top = timeToY(dayStart, tr.start, pxPerHour);
+      // Личный режим: слева нить энергии дня (3px) + блоки событий с
+      // названием и временем внутри.
+      final threadPaint = Paint()..style = PaintingStyle.fill;
+      for (final slot in slots) {
+        final energy = energyOf(slot);
+        threadPaint.color = energyColor(energy);
         canvas.drawRRect(
           RRect.fromRectAndRadius(
             Rect.fromLTWH(
-              axisLeft + 2,
-              top,
-              width - 2,
-              (timeToY(dayStart, tr.end, pxPerHour) - top)
-                  .clamp(3.0, double.infinity),
+              axisLeft,
+              timeToY(dayStart, slot.range.start, pxPerHour),
+              3,
+              pxPerHour * 15 / 60 + 0.5,
             ),
+            const Radius.circular(1.5),
+          ),
+          threadPaint,
+        );
+      }
+
+      final block = Paint()..style = PaintingStyle.fill;
+      final textPainter = TextPainter(textDirection: TextDirection.ltr);
+      final blocksLeft = axisLeft + 8;
+      final blocksWidth = size.width - blocksLeft - 2;
+      for (final ref in schedulables) {
+        final tr = ref.timeRange;
+        if (tr == null) continue;
+        final top = timeToY(dayStart, tr.start, pxPerHour);
+        final h = (timeToY(dayStart, tr.end, pxPerHour) - top)
+            .clamp(3.0, double.infinity);
+        final color = domainColor(ref.model.id);
+        block.color = color.withValues(alpha: 0.30);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(blocksLeft, top, blocksWidth, h),
             const Radius.circular(4),
           ),
           block,
         );
+        // Подписи внутри блока: название (2 строки) + время, если влезает.
+        if (h >= 26 && blocksWidth > 60) {
+          textPainter.text = TextSpan(
+            children: [
+              TextSpan(
+                text: ref.model.title,
+                style: TextStyle(
+                  color: (labelColor ?? const Color(0xFFF5F5F7)),
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              TextSpan(
+                text: '\n${_hhmm(tr.start)}',
+                style: TextStyle(
+                  color: labelColor ??
+                      const Color(0xFFF5F5F7).withValues(alpha: 0.7),
+                  fontSize: 10,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          );
+          textPainter.layout(maxWidth: blocksWidth - 6);
+          if (textPainter.height <= h - 4) {
+            textPainter.paint(canvas, Offset(blocksLeft + 4, top + 3));
+          }
+        }
       }
     }
 
@@ -863,6 +1217,12 @@ class WeekDayPainter extends CustomPainter {
       pxPerHour != oldDelegate.pxPerHour ||
       dayStart != oldDelegate.dayStart ||
       nowMoment != oldDelegate.nowMoment ||
+      threadWidth != oldDelegate.threadWidth ||
+      labelColor != oldDelegate.labelColor ||
       !identical(slots, oldDelegate.slots) ||
-      !identical(schedulables, oldDelegate.schedulables);
+      !identical(schedulables, oldDelegate.schedulables) ||
+      !identical(participants, oldDelegate.participants);
 }
+
+String _hhmm(DateTime t) =>
+    '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
