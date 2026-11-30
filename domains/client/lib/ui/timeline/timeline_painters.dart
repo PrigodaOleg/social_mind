@@ -235,7 +235,7 @@ class HoursPainter extends CustomPainter {
       color: (hatchColor ?? labelColor).withValues(alpha: 0.10),
       gap: 9,
       radius: 12,
-    ).paint(canvas, rect.size);
+    ).paint(canvas, rect.size, offset: rect.topLeft);
 
     final minutes = seg.duration.inMinutes;
     final hours = minutes ~/ 60;
@@ -414,13 +414,16 @@ class DiagonalHatchPainter extends CustomPainter {
   final double gap;
   final double radius;
 
+  /// [offset] — смещение прямоугольника в координатах канвы: пейнтер рисует
+  /// от (0,0), поэтому без него штриховка уезжает в левый верхний угол.
   @override
-  void paint(Canvas canvas, Size size) {
+  void paint(Canvas canvas, Size size, {Offset offset = Offset.zero}) {
+    canvas.save();
+    canvas.translate(offset.dx, offset.dy);
     final rrect = RRect.fromRectAndRadius(
       Offset.zero & size,
       Radius.circular(radius),
     );
-    canvas.save();
     canvas.clipRRect(rrect);
     final paint = Paint()
       ..style = PaintingStyle.stroke
@@ -542,7 +545,7 @@ class ParticipantThreadPainter extends CustomPainter {
           color: hatchColor!,
           gap: 5,
           radius: 3,
-        ).paint(canvas, rect.size);
+        ).paint(canvas, rect.size, offset: rect.topLeft);
       }
     }
 
