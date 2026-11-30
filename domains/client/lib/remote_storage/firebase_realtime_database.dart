@@ -11,6 +11,11 @@ class FirebaseStorage extends RemoteStorage {
   FirebaseStorage();
 
   static const emailSuffix = '@a.aa';
+  // Инициализация может не состояться (init() вернул false: нет Firebase-приложения
+  // или битый instance). Все методы доступа к БД обязаны проверять флаг: чтение
+  // `late database` без него кидает LateInitializationError, которое в release
+  // роняет дерево виджетов (серый экран) вместо тихой деградации до офлайн-режима.
+  bool _ready = false;
   late DatabaseReference database;
   late FirebaseApp app;
 
@@ -47,6 +52,7 @@ class FirebaseStorage extends RemoteStorage {
       return false;
     }
     database = FirebaseDatabase.instanceFor(app: app).ref();
+    _ready = true;
     return true;
   }
 
@@ -54,6 +60,10 @@ class FirebaseStorage extends RemoteStorage {
 
   @override
   Future<bool> createUserAndAuth(String login, String password, {String? claim}) async {
+    if (!_ready) {
+      print('FirebaseStorage: not initialized, createUserAndAuth skipped');
+      return false;
+    }
     final auth = FirebaseAuth.instanceFor(app: app);
     UserCredential userCredential = await auth.createUserWithEmailAndPassword(email: '$login$emailSuffix', password: password);
     if (claim != null) {
@@ -65,6 +75,10 @@ class FirebaseStorage extends RemoteStorage {
 
   @override
   Future<bool> auth(String login, String password) async {
+    if (!_ready) {
+      print('FirebaseStorage: not initialized, auth skipped');
+      return false;
+    }
     final auth = FirebaseAuth.instanceFor(app: app);
     UserCredential userCredential = await auth.signInWithEmailAndPassword(email: '$login$emailSuffix', password: password);
     return true;
@@ -72,6 +86,10 @@ class FirebaseStorage extends RemoteStorage {
 
   @override
   Future<bool> updateUserPassword(String login, String oldPassword, String newPassword) async {
+    if (!_ready) {
+      print('FirebaseStorage: not initialized, updateUserPassword skipped');
+      return false;
+    }
     final auth = FirebaseAuth.instanceFor(app: app);
     // Переавторизуемся со старым паролем и меняем его на новый
     final credential = EmailAuthProvider.credential(email: '$login$emailSuffix', password: oldPassword);
@@ -85,6 +103,10 @@ class FirebaseStorage extends RemoteStorage {
   @override
   Future<dynamic> getItem({required String id}) async {
     // Get item by ID
+    if (!_ready) {
+      print('FirebaseStorage: not initialized, getItem($id) skipped');
+      return;
+    }
     try {
       final snapshot = await database.child('models/$id').get();
       if (snapshot.exists) {
@@ -120,6 +142,10 @@ class FirebaseStorage extends RemoteStorage {
   Future<Map<String, Model>> getItems(List ids) async {
     // Get items by list of IDs
     Map<String, Model> items = {};
+    if (!_ready) {
+      print('FirebaseStorage: not initialized, getItems(${ids.length}) skipped');
+      return items;
+    }
     if (ids.isNotEmpty) {
       database.child('models/${ids[0]}').onChildChanged.listen((event) {
         if (event.snapshot.key!.isNotEmpty) {
@@ -166,6 +192,10 @@ class FirebaseStorage extends RemoteStorage {
     // Попробуем писать простые поля и списки по отдельности
 
     try {
+      if (!_ready) {
+        print('FirebaseStorage: not initialized, saveItems skipped');
+        return 0;
+      }
       final Map<String, Object?> updates = {};
       for (dynamic item in items.values) {
         if (item is Model) {
@@ -269,6 +299,10 @@ class FirebaseStorage extends RemoteStorage {
     // for (dynamic item in items.values) {
     //   database.child('models/${item.id}').remove();
     // }
+    if (!_ready) {
+      print('FirebaseStorage: not initialized, deleteItems skipped');
+      return 0;
+    }
     Map<String, Object?> updates = {};
     for (dynamic item in items.values) {
       updates['models/${item.id}'] = null;
@@ -279,6 +313,10 @@ class FirebaseStorage extends RemoteStorage {
 
   @override
   Future<Registry?> readRegistry(String id, {int count = 1}) async {
+    if (!_ready) {
+      print('FirebaseStorage: not initialized, readRegistry($id) skipped');
+      return null;
+    }
     final ref = database.child('registries/$id/transactions');
     final takeQuery = ref.limitToLast(count);
     final metaRef = database.child('registries/$id/metadata');
@@ -317,6 +355,12 @@ class FirebaseStorage extends RemoteStorage {
   @override
   Stream<RegistryChangeEvent> watchRegistries(List<String> ids) {
     final controller = StreamController<RegistryChangeEvent>();
+    if (!_ready) {
+      print('FirebaseStorage: not initialized, watchRegistries skipped');
+      // Закрытый stream: подписчики не повиснут в ожидании событий.
+      controller.close();
+      return controller.stream;
+    }
     final subscriptions = <StreamSubscription>[];
     for (final id in ids) {
       // Подписываемся на метаданные реестра и на lastIdx - минимальный набор путей,
@@ -340,6 +384,10 @@ class FirebaseStorage extends RemoteStorage {
 
   @override
   Future<bool> saveRaw(String path, Map<String, dynamic> json) async {
+    if (!_ready) {
+      print('FirebaseStorage: not initialized, saveRaw($path) skipped');
+      return false;
+    }
     try {
       await database.child(path).set(json);
       return true;
@@ -351,6 +399,10 @@ class FirebaseStorage extends RemoteStorage {
 
   @override
   Future<bool> saveRawChild(String path, Object? value) async {
+    if (!_ready) {
+      print('FirebaseStorage: not initialized, saveRawChild($path) skipped');
+      return false;
+    }
     try {
       // set() с примитивом: RTDB хранит его как значение листа
       // (правила проверяют newData.isBoolean()/val() на этом узле).
@@ -364,6 +416,10 @@ class FirebaseStorage extends RemoteStorage {
 
   @override
   Future<Map<String, dynamic>?> readRaw(String path) async {
+    if (!_ready) {
+      print('FirebaseStorage: not initialized, readRaw($path) skipped');
+      return null;
+    }
     try {
       final snapshot = await database.child(path).get();
       if (snapshot.exists) {
@@ -377,6 +433,10 @@ class FirebaseStorage extends RemoteStorage {
 
   @override
   Future<List<Map<String, dynamic>>> readRawPrefix(String pathPrefix) async {
+    if (!_ready) {
+      print('FirebaseStorage: not initialized, readRawPrefix($pathPrefix) skipped');
+      return const [];
+    }
     final result = <Map<String, dynamic>>[];
     try {
       final snapshot = await database.child(pathPrefix).get();
