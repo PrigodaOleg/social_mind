@@ -257,8 +257,17 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
         await tester.pump(const Duration(seconds: 1));
 
-        // Блок сна в сжатом режиме отрисован и тапабелен.
-        expect(find.textContaining('Сон ·'), findsWidgets);
+        // Блок сна в сжатом режиме отрисован и тапабелен: тап разворачивает
+        // сжатый блок (контент дня уезжает вниз).
+        final sleepBlock = find.textContaining('Сон ·');
+        expect(sleepBlock, findsWidgets);
+        final gymBefore = tester.getTopRight(find.text('Спортзал')).dy;
+        await tester.tap(sleepBlock.first);
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump(const Duration(seconds: 1));
+        final gymAfter = tester.getTopRight(find.text('Спортзал')).dy;
+        expect(gymAfter, greaterThan(gymBefore),
+            reason: 'тап по сжатому блоку сна должен разворачивать его');
 
         // Обратно в «Шкалу» - тоже без исключений.
         final scaled = find.text('Шкала').first;

@@ -1269,30 +1269,36 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       clipBehavior: Clip.none,
       children: [
         // Слой 1: часовые линии + колонка времени (с сжатыми блоками).
+        // IgnorePointer: фоновые пейнтеры не должны глотать тапы у блоков
+        // под ними (default hitTest у CustomPainter возвращает true).
         Positioned.fill(
-          child: CustomPaint(
-            painter: HoursPainter(
-              dayStart: dayStart,
-              pxPerHour: _pxPerHour,
-              lineColor: palette.border,
-              labelColor: palette.textSecondary,
-              mapper: mapper,
-              drawCompressed: const {
-                CompressOrigin.sleep,
-                CompressOrigin.event,
-              },
+          child: IgnorePointer(
+            child: CustomPaint(
+              painter: HoursPainter(
+                dayStart: dayStart,
+                pxPerHour: _pxPerHour,
+                lineColor: palette.border,
+                labelColor: palette.textSecondary,
+                mapper: mapper,
+                drawCompressed: const {
+                  CompressOrigin.sleep,
+                  CompressOrigin.event,
+                },
+              ),
             ),
           ),
         ),
         // Слой 2: фоновая подложка энергии (от x = 64).
         Positioned.fill(
-          child: CustomPaint(
-            painter: EnergyBackgroundPainter(
-              dayStart: dayStart,
-              pxPerHour: _pxPerHour,
-              slots: plan.slots,
-              borderColor: palette.border,
-              mapper: mapper,
+          child: IgnorePointer(
+            child: CustomPaint(
+              painter: EnergyBackgroundPainter(
+                dayStart: dayStart,
+                pxPerHour: _pxPerHour,
+                slots: plan.slots,
+                borderColor: palette.border,
+                mapper: mapper,
+              ),
             ),
           ),
         ),
@@ -1319,12 +1325,14 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           ),
         // Слой 3: ось жизни на x = 58.
         Positioned.fill(
-          child: CustomPaint(
-            painter: LifeAxisPainter(
-              dayStart: dayStart,
-              pxPerHour: _pxPerHour,
-              slots: plan.slots,
-              mapper: mapper,
+          child: IgnorePointer(
+            child: CustomPaint(
+              painter: LifeAxisPainter(
+                dayStart: dayStart,
+                pxPerHour: _pxPerHour,
+                slots: plan.slots,
+                mapper: mapper,
+              ),
             ),
           ),
         ),
@@ -1508,18 +1516,20 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       children: [
         // Часовые линии + подписи (с сжатыми блоками).
         Positioned.fill(
-          child: CustomPaint(
-            painter: HoursPainter(
-              dayStart: dayStart,
-              pxPerHour: _pxPerHour,
-              lineColor: palette.border,
-              labelColor: palette.textSecondary,
-              mapper: mapper,
-              drawCompressed: const {
-                CompressOrigin.sleep,
-                CompressOrigin.event,
-                CompressOrigin.freeGap,
-              },
+          child: IgnorePointer(
+            child: CustomPaint(
+              painter: HoursPainter(
+                dayStart: dayStart,
+                pxPerHour: _pxPerHour,
+                lineColor: palette.border,
+                labelColor: palette.textSecondary,
+                mapper: mapper,
+                drawCompressed: const {
+                  CompressOrigin.sleep,
+                  CompressOrigin.event,
+                  CompressOrigin.freeGap,
+                },
+              ),
             ),
           ),
         ),
