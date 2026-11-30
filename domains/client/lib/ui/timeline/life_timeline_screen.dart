@@ -444,7 +444,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     };
   }
 
-  /// Нода, которую тащат (long-press + move).
+  /// Нода, которую тащат (за drag-хэндл на карточке).
   SchedulableRef? _dragging;
   double _longPressPrevDy = 0;
   int _dragOffsetMinutes = 0;
@@ -643,7 +643,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     }
   }
 
-  // --- Перетаскивание начала события (long-press + move) ---
+  // --- Перетаскивание события за drag-хэндл (шаг 15 мин) ---
 
   void _handleDragStart(SchedulableRef ref) {
     if (ref.timeRange == null) return;
@@ -2097,8 +2097,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     );
   }
 
-  /// Детали события/задачи: тап по карточке (вместо перетаскивания,
-  /// которое теперь на long-press).
+  /// Детали события/задачи: тап по карточке (перенос - за drag-хэндл).
   void _showEventDetails(SchedulableRef ref, ResolvedContext resolved) {
     final tr = ref.timeRange;
     showModalBottomSheet<void>(
