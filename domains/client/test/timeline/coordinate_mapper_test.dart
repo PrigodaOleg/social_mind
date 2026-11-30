@@ -220,4 +220,53 @@ void main() {
       expect(a, isNot(c));
     });
   });
+  group('segmentGap: зазор 6px между сегментами (умный сжатый)', () {
+    List<TimeRange> sleepFor(DateTime day) => [
+          TimeRange(start: day, end: day.add(const Duration(hours: 7, minutes: 30))),
+        ];
+
+    TimelineCoordinateMapper mapperFor(TimelineScaleMode mode, double gap) {
+      final day = _day(0);
+      return TimelineCoordinateMapper(
+        mode: mode,
+        dayStart: day,
+        pxPerHour: 76,
+        typed: {
+          CompressOrigin.sleep: sleepFor(day),
+          CompressOrigin.event: const <TimeRange>[],
+          CompressOrigin.freeGap: const <TimeRange>[],
+        },
+        segmentGap: gap,
+      );
+    }
+
+    test('высота дня = сумма сегментов + зазоры', () {
+      final m = mapperFor(TimelineScaleMode.compressed, 6.0);
+      // 2 сегмента: сжатый 48px + честный (16.5ч); зазор один - между ними.
+      final sleep = 48.0, rest = 16.5 * 76;
+      expect(m.heightForRange(), closeTo(sleep + 6.0 + rest, 0.01));
+    });
+
+    test('без зазора высота прежняя', () {
+      final m0 = mapperFor(TimelineScaleMode.compressed, 0.0);
+      final m6 = mapperFor(TimelineScaleMode.compressed, 6.0);
+      expect(m6.heightForRange(), m0.heightForRange() + 6.0);
+    });
+
+    test('yFor стыкует сегменты с зазором (без наложений)', () {
+      final m = mapperFor(TimelineScaleMode.compressed, 6.0);
+      final sleepEnd = _day(7, 30);
+      // Первый сегмент начинается с 0 (зазоры - только между сегментами).
+      expect(m.yFor(sleepEnd), closeTo(48.0, 0.01));
+      // Внутри честного сегмента время идёт с pxPerHour; скачок через
+      // границу включает межсегментный зазор (6px).
+      expect(m.yFor(_day(8, 30)) - m.yFor(sleepEnd), closeTo(6.0 + 76.0, 0.01));
+    });
+
+    test('линейный режим зазор не применяет', () {
+      final m = mapperFor(TimelineScaleMode.scaled, 6.0);
+      expect(m.heightForRange(), 24 * 76.0);
+      expect(m.yFor(_day(12)), closeTo(12 * 76.0, 0.01));
+    });
+  });
 }

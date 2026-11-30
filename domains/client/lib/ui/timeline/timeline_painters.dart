@@ -10,8 +10,6 @@
 /// заливок - никаких дефолтных блобов.
 library;
 
-import 'dart:ui' show FontFeature;
-
 import 'package:flutter/material.dart';
 
 import 'package:closers/repository/models/models.dart';
@@ -35,7 +33,7 @@ abstract final class TimelineGeometry {
   static const double trackColumnWidth = 32;
 
   /// Плотная ширина колонки нити в недельном режиме (пучок струн).
-  static const double trackColumnWidthWeek = 12;
+  static const double trackColumnWidthWeek = 14;
 
   /// Левая граница фоновых слоёв (строго правее колонки времени).
   static const double bgLeft = 64;
@@ -133,6 +131,8 @@ class HoursPainter extends CustomPainter {
       CompressOrigin.freeGap,
     },
     this.hatchColor,
+    this.showHourLines = true,
+    this.boundaryLabels = const <DateTime>[],
   });
 
   final DateTime dayStart;
@@ -148,6 +148,14 @@ class HoursPainter extends CustomPainter {
   /// режиме рисует сам _SmartGapBlock, чтобы не дублировать плашку).
   final Set<CompressOrigin> drawCompressed;
   final Color? hatchColor;
+
+  /// Скрыть регулярную часовую сетку (умный сжатый режим: транзиентные
+  /// метки вместо сетки).
+  final bool showHourLines;
+
+  /// Моменты границ блоков: слева от нити рисуется мелкая метка времени
+  /// (транзиентные метки вместо регулярной сетки часов).
+  final List<DateTime> boundaryLabels;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -167,7 +175,32 @@ class HoursPainter extends CustomPainter {
         }
         continue;
       }
-      _paintHourLines(canvas, size, seg.start, seg.end, top, height);
+      if (showHourLines) {
+        _paintHourLines(canvas, size, seg.start, seg.end, top, height);
+      }
+    }
+    _paintBoundaryLabels(canvas, size, m);
+  }
+
+  /// Транзитные метки времени: мелкие (10px, табличные цифры) подписи слева
+  /// от нити только на границах блоков (начало/конец сжатых интервалов).
+  void _paintBoundaryLabels(Canvas canvas, Size size, TimelineCoordinateMapper m) {
+    if (boundaryLabels.isEmpty) return;
+    final textPainter = TextPainter(textDirection: TextDirection.ltr);
+    for (final moment in boundaryLabels) {
+      final y = m.yFor(moment);
+      if (y < -4 || y > size.height + 4) continue;
+      textPainter.text = TextSpan(
+        text: '${moment.hour.toString().padLeft(2, '0')}:'
+            '${moment.minute.toString().padLeft(2, '0')}',
+        style: TextStyle(
+          fontSize: 10,
+          color: labelColor,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      );
+      textPainter.layout(maxWidth: TimelineGeometry.timeColWidth - 2);
+      textPainter.paint(canvas, Offset(0, y - 6));
     }
   }
 
@@ -307,13 +340,6 @@ class HoursPainter extends CustomPainter {
 /// Вертикальная «ось жизни»: линия 2px на x = 58, цвет плавно меняется
 /// от уровня энергии в течение суток (шейдер с часовыми стопами).
 class LifeAxisPainter extends CustomPainter {
-  LifeAxisPainter({
-    required this.dayStart,
-    required this.pxPerHour,
-    required this.slots,
-    this.mapper,
-  });
-
   final DateTime dayStart;
   final double pxPerHour;
   final List<TimelineSlot> slots;
@@ -321,50 +347,56 @@ class LifeAxisPainter extends CustomPainter {
   /// Сжатая раскладка дня: Y через маппер.
   final TimelineCoordinateMapper? mapper;
 
+  /// Толщина нити: свободное состояние / слот занятости.
+  final double widthFree;
+  final double widthBusy;
+
+  LifeAxisPainter({
+    required this.dayStart,
+    required this.pxPerHour,
+    required this.slots,
+    this.mapper,
+    this.widthFree = 5.0,
+    this.widthBusy = 9.0,
+  });
+
   @override
   void paint(Canvas canvas, Size size) {
     if (slots.isEmpty) return;
-    const x = TimelineGeometry.axisX - 1;
+    const x = TimelineGeometry.axisX;
     final height = mapper?.heightForRange() ?? 24 * pxPerHour;
 
-    // Цвет на каждый час: берём энергию первого слота часа.
-    final colors = <Color>[];
-    for (var hour = 0; hour < 24; hour++) {
-      final slotIndex = hour * 4;
-      final slot = slotIndex < slots.length ? slots[slotIndex] : null;
-      colors.add(
-        slot == null
-            ? const Color(0xFF8E8E93)
-            : energyColor(energyOf(slot)),
-      );
-    }
-
+    // Градиент по уровню энергии; толщина зависит от занятости слота:
+    // свободно - widthFree, занято - widthBusy.
+    final shaderColors = <Color>[
+      for (final slot in slots) energyColor(energyOf(slot)),
+    ];
     final paint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2
-      ..strokeCap = StrokeCap.round
+      ..strokeCap = StrokeCap.butt
       ..shader = LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
-        colors: [colors.first, ...colors, colors.first],
-        stops: [
-          0.0,
-          for (var i = 0; i < colors.length; i++) (i + 0.5) / 24,
-          1.0,
-        ],
-      ).createShader(Rect.fromLTWH(x, 0, 2, height));
+        colors: shaderColors,
+      ).createShader(Rect.fromLTWH(x, 0, widthBusy, height));
 
-    canvas.drawLine(
-      Offset(TimelineGeometry.axisX, 0),
-      Offset(TimelineGeometry.axisX, height),
-      paint,
-    );
+    for (final slot in slots) {
+      final top = mapper?.yFor(slot.range.start) ??
+          timeToY(dayStart, slot.range.start, pxPerHour);
+      final bottom = mapper?.yFor(slot.range.end) ??
+          timeToY(dayStart, slot.range.end, pxPerHour);
+      if (bottom - top <= 0) continue;
+      paint.strokeWidth = slot.busy ? widthBusy : widthFree;
+      canvas.drawLine(Offset(x, top), Offset(x, bottom), paint);
+    }
   }
 
   @override
   bool shouldRepaint(LifeAxisPainter oldDelegate) =>
       pxPerHour != oldDelegate.pxPerHour ||
       dayStart != oldDelegate.dayStart ||
+      widthFree != oldDelegate.widthFree ||
+      widthBusy != oldDelegate.widthBusy ||
       !identical(mapper, oldDelegate.mapper) ||
       !identical(slots, oldDelegate.slots);
 }
@@ -495,6 +527,8 @@ class ParticipantThreadPainter extends CustomPainter {
     this.nowMoment,
     this.mapper,
     this.columnCenterX = 0,
+    this.widthFree = 3.0,
+    this.widthBusy = 6.0,
   });
 
   final DateTime dayStart;
@@ -518,6 +552,12 @@ class ParticipantThreadPainter extends CustomPainter {
   /// X центра колонки нити внутри зоны нитей (для синхронизации с шапкой).
   final double columnCenterX;
 
+  /// Толщина нити в свободном состоянии (градиент).
+  final double widthFree;
+
+  /// Толщина капсулы занятости.
+  final double widthBusy;
+
   @override
   void paint(Canvas canvas, Size size) {
     final height = mapper?.heightForRange() ?? 24 * pxPerHour;
@@ -534,7 +574,12 @@ class ParticipantThreadPainter extends CustomPainter {
     for (final (range, color, masked) in capsules) {
       final top = mapper?.yFor(range.start) ?? timeToY(dayStart, range.start, pxPerHour);
       final bottom = mapper?.yFor(range.end) ?? timeToY(dayStart, range.end, pxPerHour);
-      final rect = Rect.fromLTWH(x - 3, top, 6, (bottom - top).clamp(4.0, double.infinity));
+      final rect = Rect.fromLTWH(
+      x - widthBusy / 2,
+      top,
+      widthBusy,
+      (bottom - top).clamp(4.0, double.infinity),
+    );
       capsule.color = masked ? color.withValues(alpha: 0.25) : color;
       canvas.drawRRect(
         RRect.fromRectAndRadius(rect, const Radius.circular(3)),
@@ -597,15 +642,16 @@ class ParticipantThreadPainter extends CustomPainter {
     final colors = stops.map((s) => s.color).toList();
     // Градиент нормирован на участок: цвет верхней границы участка = цвет
     // соответствующего часа (остановки равномерны по суткам 0..24).
+    final w = widthFree;
     final paint = Paint()
       ..style = PaintingStyle.fill
       ..shader = LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
         colors: colors,
-      ).createShader(Rect.fromLTWH(x - 1.5, top, 3, bottom - top));
-    final rect = Rect.fromLTWH(x - 1.5, top, 3, bottom - top);
-    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(2));
+      ).createShader(Rect.fromLTWH(x - w / 2, top, w, bottom - top));
+    final rect = Rect.fromLTWH(x - w / 2, top, w, bottom - top);
+    final rrect = RRect.fromRectAndRadius(rect, Radius.circular(w / 2));
 
     if (dashed) {
       // Пунктир прогноза: полоски 5px с шагом 9px, прозрачность 0.55.
@@ -621,7 +667,7 @@ class ParticipantThreadPainter extends CustomPainter {
       var y = top;
       while (y < bottom) {
         final end = (y + 5).clamp(0.0, bottom);
-        canvas.drawRect(Rect.fromLTWH(x - 1.5, y, 3, end - y), faded);
+        canvas.drawRect(Rect.fromLTWH(x - w / 2, y, w, end - y), faded);
         y += 9;
       }
       canvas.restore();
@@ -636,6 +682,8 @@ class ParticipantThreadPainter extends CustomPainter {
       dayStart != oldDelegate.dayStart ||
       nowMoment != oldDelegate.nowMoment ||
       columnCenterX != oldDelegate.columnCenterX ||
+      widthFree != oldDelegate.widthFree ||
+      widthBusy != oldDelegate.widthBusy ||
       !identical(stops, oldDelegate.stops) ||
       !identical(capsules, oldDelegate.capsules) ||
       !identical(mapper, oldDelegate.mapper);

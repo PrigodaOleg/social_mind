@@ -30,6 +30,9 @@ const double _threadsTopInset = 40;
 /// Реалистичные демо-данные: пользователь в двух доменах («Семья»,
 /// «Музыкальная группа»), 3 участника со статусами, спортзал с дорогой,
 /// репетиция с буфером мимо магазина, список покупок семьи.
+///
+/// События заполняют всю текущую неделю (Пн..Вс): сегодня - базовые ноды
+/// с исходными id, остальные дни - копии с суффиксом `_d<N>`.
 List<Model> buildDemoGraph(String myId) {
   final me = User(id: myId, name: 'Дима');
   final wife = User(id: 'user-anya', name: 'Аня');
@@ -51,54 +54,215 @@ List<Model> buildDemoGraph(String myId) {
   me.children[family.id] = family.type;
   me.children[band.id] = band.type;
 
-  DateTime today(int hour, [int minute = 0]) {
-    final now = DateTime.now();
-    return DateTime(now.year, now.month, now.day, hour, minute);
+  final realNow = DateTime.now();
+  final today = DateTime(realNow.year, realNow.month, realNow.day);
+  final monday = today.subtract(Duration(days: today.weekday - 1));
+
+  final models = <Model>[
+    me, wife, drummer, guitarist, family, band,
+  ];
+
+  DateTime at(DateTime day, int hour, [int minute = 0]) =>
+      DateTime(day.year, day.month, day.day, hour, minute);
+
+  /// Сон участника на конкретную ночь.
+  SleepState sleepFor(User owner, DateTime day, DateTime end, String idSuffix) {
+    final s = SleepState(
+      id: 'state-sleep-${owner.id}$idSuffix',
+      ownerId: owner.id,
+      intensity: 0.2,
+      minutesAsleep: end.difference(at(day, 0)).inMinutes,
+      quality: 0.8,
+    );
+    s.validRange = TimeRange(start: at(day, 0), end: end);
+    return s;
   }
 
-  // --- События дня ---
-  final gym = DomainEvent(
-    id: 'event-gym',
-    title: 'Спортзал',
-    originatorId: myId,
-    timeRange: TimeRange(start: today(8), end: today(9, 30)),
-    prepBuffer: TimeBuffer(
-      duration: const Duration(minutes: 30),
-      startGeo: const GeoPoint(lat: 55.7558, lng: 37.6173, label: 'Дом'),
-      endGeo: const GeoPoint(lat: 55.7522, lng: 37.6156, label: 'Зал'),
-      routeLabel: 'Дорога в зал',
-    ),
-    recoveryDuration: const Duration(minutes: 20),
-  );
+  void registerUserNode(User owner, Model node) {
+    owner.children[node.id] = node.type;
+  }
 
-  final shop = DomainEvent(
-    id: 'event-rehearsal',
-    title: 'Репетиция группы',
-    originatorId: myId,
-    timeRange: TimeRange(start: today(19), end: today(21, 30)),
-    prepBuffer: TimeBuffer(
-      duration: const Duration(minutes: 40),
-      startGeo: const GeoPoint(lat: 55.7558, lng: 37.6173, label: 'Дом'),
-      endGeo: const GeoPoint(lat: 55.7601, lng: 37.6181, label: 'Студия'),
-      routeLabel: 'Дорога в студию',
-    ),
-    participantIds: [drummer.id, guitarist.id],
-  );
+  // --- События недели ---
+  for (var d = 0; d < 7; d++) {
+    final day = monday.add(Duration(days: d));
+    final isToday = day == today;
+    final sfx = isToday ? '' : '_d$d';
+    final isWeekend = d >= 5;
 
-  final dinner = DomainEvent(
-    id: 'event-dinner',
-    title: 'Семейный ужин',
-    originatorId: myId,
-    timeRange: TimeRange(start: today(17, 30), end: today(18, 45)),
-    participantIds: [wife.id],
-  );
+    // Сон всех участников: каждый день недели.
+    final sleepMe = sleepFor(me, day, at(day, 7, 30), sfx);
+    final sleepWife = sleepFor(wife, day, at(day, 7, 30), sfx);
+    final sleepDrummer = sleepFor(drummer, day, at(day, 7), sfx);
+    final sleepGuitarist = sleepFor(guitarist, day, at(day, 8), sfx);
+    for (final (owner, sleep) in [
+      (me, sleepMe), (wife, sleepWife),
+      (drummer, sleepDrummer), (guitarist, sleepGuitarist),
+    ]) {
+      registerUserNode(owner, sleep);
+      models.add(sleep);
+    }
+    // Сон «меня» и Ани виден в семье, участников группы - в группе.
+    family.children[sleepMe.id] = sleepMe.type;
+    sleepMe.parents[family.id] = 'Domain';
+    family.children[sleepWife.id] = sleepWife.type;
+    sleepWife.parents[family.id] = 'Domain';
+    band.children[sleepMe.id] = sleepMe.type;
+    sleepMe.parents[band.id] = 'Domain';
+    band.children[sleepDrummer.id] = sleepDrummer.type;
+    sleepDrummer.parents[band.id] = 'Domain';
+    band.children[sleepGuitarist.id] = sleepGuitarist.type;
+    sleepGuitarist.parents[band.id] = 'Domain';
 
-  final deepWork = DomainEvent(
-    id: 'event-deep-work',
-    title: 'Фокус-блок: демо трека',
-    originatorId: myId,
-    timeRange: TimeRange(start: today(11), end: today(13)),
-  );
+    // Спортзал: Пн/Ср/Пт (или сегодня - базовые ноды).
+    if (isToday || d == 0 || d == 2 || d == 4) {
+      final gym = DomainEvent(
+        id: 'event-gym$sfx',
+        title: 'Спортзал',
+        originatorId: myId,
+        timeRange: TimeRange(start: at(day, 8), end: at(day, 9, 30)),
+        prepBuffer: TimeBuffer(
+          duration: const Duration(minutes: 30),
+          startGeo: const GeoPoint(lat: 55.7558, lng: 37.6173, label: 'Дом'),
+          endGeo: const GeoPoint(lat: 55.7522, lng: 37.6156, label: 'Зал'),
+          routeLabel: 'Дорога в зал',
+        ),
+        recoveryDuration: const Duration(minutes: 20),
+      );
+      registerUserNode(me, gym);
+      models.add(gym);
+    }
+
+    // Фокус-блок: будни 11:00-13:00.
+    if (isToday || !isWeekend) {
+      final deepWork = DomainEvent(
+        id: 'event-deep-work$sfx',
+        title: 'Фокус-блок: демо трека',
+        originatorId: myId,
+        timeRange: TimeRange(start: at(day, 11), end: at(day, 13)),
+      );
+      registerUserNode(me, deepWork);
+      models.add(deepWork);
+    }
+
+    // Семейный ужин: ежедневно 17:30-18:45.
+    final dinner = DomainEvent(
+      id: 'event-dinner$sfx',
+      title: 'Семейный ужин',
+      originatorId: myId,
+      timeRange: TimeRange(start: at(day, 17, 30), end: at(day, 18, 45)),
+      participantIds: [wife.id],
+    );
+    family.children[dinner.id] = dinner.type;
+    dinner.parents[family.id] = 'Domain';
+    dinner.categoryLabel = 'Семейные дела';
+    registerUserNode(me, dinner);
+    models.add(dinner);
+
+    // Репетиция: Пн и Чт 19:00-21:30 (сегодня - базовая нода с буфером).
+    if (isToday || d == 0 || d == 3) {
+      final rehearsal = DomainEvent(
+        id: 'event-rehearsal$sfx',
+        title: 'Репетиция группы',
+        originatorId: myId,
+        timeRange: TimeRange(start: at(day, 19), end: at(day, 21, 30)),
+        prepBuffer: isToday
+            ? TimeBuffer(
+                duration: const Duration(minutes: 40),
+                startGeo:
+                    const GeoPoint(lat: 55.7558, lng: 37.6173, label: 'Дом'),
+                endGeo:
+                    const GeoPoint(lat: 55.7601, lng: 37.6181, label: 'Студия'),
+                routeLabel: 'Дорога в студию',
+              )
+            : null,
+        participantIds: [drummer.id, guitarist.id],
+      );
+      if (isToday) {
+        rehearsal.notificationPolicy = NotificationPolicy(
+          mode: NotificationMode.whitelistOnly,
+          allowedDomainIds: {family.id},
+          allowUrgentBreakthrough: true,
+          digestOnFinish: true,
+        );
+      }
+      band.children[rehearsal.id] = rehearsal.type;
+      rehearsal.parents[band.id] = 'Domain';
+      registerUserNode(me, rehearsal);
+      models.add(rehearsal);
+    }
+
+    // Прогноз усталости на вечер (только сегодня): isPredicted=true.
+    if (isToday) {
+      final predictedFatigue = FatigueState(
+        id: 'state-fatigue-me-predicted',
+        ownerId: myId,
+        intensity: 0.8,
+        isPredicted: true,
+        description: 'Прогноз: 2 встречи и дорога днём, репетиция вечером',
+      )..validRange = TimeRange(start: at(day, 21, 30), end: at(day, 23, 59));
+      registerUserNode(me, predictedFatigue);
+      models.add(predictedFatigue);
+
+      // Базовые состояния на сегодня (чипы «Энергия/Настроение/Сон»).
+      final moodMe = MoodState(
+        id: 'state-mood-me',
+        ownerId: myId,
+        intensity: 0.75,
+      );
+      final hungerMe = HungerState(
+        id: 'state-hunger-me',
+        ownerId: myId,
+        intensity: 0.35,
+        lastMealAt: at(day, 8, 40),
+      );
+      final moodWife = MoodState(
+        id: 'state-mood-anya',
+        ownerId: wife.id,
+        intensity: 0.9,
+      );
+      registerUserNode(me, moodMe);
+      registerUserNode(me, hungerMe);
+      registerUserNode(wife, moodWife);
+      family.children[moodWife.id] = moodWife.type;
+      moodWife.parents[family.id] = 'Domain';
+      models.addAll([moodMe, hungerMe, moodWife]);
+
+      // Йога Ани сегодня 6:30-7:30.
+      final yoga = DomainEvent(
+        id: 'event-yoga-anya',
+        title: 'Йога',
+        originatorId: wife.id,
+        timeRange: TimeRange(start: at(day, 6, 30), end: at(day, 7, 30)),
+      );
+      registerUserNode(wife, yoga);
+      models.add(yoga);
+
+      // Сведение трека Оли сегодня 15:00-16:30 (чужой домен, метка).
+      final mastering = DomainEvent(
+        id: 'event-mastering-olya',
+        title: 'Сведение трека',
+        originatorId: drummer.id,
+        timeRange: TimeRange(start: at(day, 15), end: at(day, 16, 30)),
+      )..categoryLabel = 'На репетиции';
+      registerUserNode(drummer, mastering);
+      models.add(mastering);
+    }
+
+    // Йога Ани по будням (кроме сегодня - уже добавлена).
+    if (!isToday && !isWeekend) {
+      final yoga = DomainEvent(
+        id: 'event-yoga-anya$sfx',
+        title: 'Йога',
+        originatorId: wife.id,
+        timeRange: TimeRange(start: at(day, 6, 30), end: at(day, 7, 30)),
+      );
+      registerUserNode(wife, yoga);
+      models.add(yoga);
+    }
+  }
+
+  // Политика домена группы: всё открыто.
+  band.notificationPolicy = const NotificationPolicy(mode: NotificationMode.allowAll);
 
   // --- Список покупок семьи (бэклог; часть задач «по пути») ---
   final groceries = TaskList(
@@ -143,172 +307,9 @@ List<Model> buildDemoGraph(String myId) {
     groceries.children[t.id] = t.type;
     t.parents[groceries.id] = groceries.type;
   }
+  models.addAll([groceries, bread, milk, cheese, callGrandma]);
 
-  // --- События участников для группового вида ---
-  // Аня: приватная йога (busyOnly - «Занят • Личное время»).
-  final yoga = DomainEvent(
-    id: 'event-yoga-anya',
-    title: 'Йога',
-    originatorId: wife.id,
-    timeRange: TimeRange(start: today(6, 30), end: today(7, 30)),
-  );
-  wife.children[yoga.id] = yoga.type;
-  // Оля: сведение трека в другом домене с разрешённой меткой
-  // (categoryOnly - «Занят • На репетиции»).
-  final mastering = DomainEvent(
-    id: 'event-mastering-olya',
-    title: 'Сведение трека',
-    originatorId: drummer.id,
-    timeRange: TimeRange(start: today(15), end: today(16, 30)),
-  )
-    ..categoryLabel = 'На репетиции';
-  drummer.children[mastering.id] = mastering.type;
-
-  // --- Состояния участников ---
-  final sleepMe = SleepState(
-    id: 'state-sleep-me',
-    ownerId: myId,
-    intensity: 0.2,
-    minutesAsleep: 480,
-    quality: 0.85,
-  );
-  // Интервал сна: движок вердиктом sleep исключает окно из SmartGap,
-  // painters рисуют штриховку вместо «Окна отдыха».
-  sleepMe.validRange = TimeRange(start: today(0), end: today(7, 30));
-  final moodMe = MoodState(
-    id: 'state-mood-me',
-    ownerId: myId,
-    intensity: 0.75,
-  );
-  final hungerMe = HungerState(
-    id: 'state-hunger-me',
-    ownerId: myId,
-    intensity: 0.35,
-    lastMealAt: today(8, 40),
-  );
-  final moodWife = MoodState(
-    id: 'state-mood-anya',
-    ownerId: wife.id,
-    intensity: 0.9,
-  );
-  moodWife.parents[family.id] = 'Domain';
-  family.children[moodWife.id] = moodWife.type;
-  // Сон Ани: общий в семье (для сквозных окон синхронизации).
-  final sleepWife = SleepState(
-    id: 'state-sleep-anya',
-    ownerId: wife.id,
-    intensity: 0.2,
-    minutesAsleep: 450,
-    quality: 0.8,
-  );
-  sleepWife.validRange = TimeRange(start: today(0), end: today(7, 30));
-  sleepWife.parents[family.id] = 'Domain';
-  family.children[sleepWife.id] = sleepWife.type;
-  final fatigueDrummer = FatigueState(
-    id: 'state-fatigue-olya',
-    ownerId: drummer.id,
-    intensity: 0.75,
-  );
-  fatigueDrummer.parents[band.id] = 'Domain';
-  band.children[fatigueDrummer.id] = fatigueDrummer.type;
-  // Сны участников группы: тоже интервалы, расшарены в домен.
-  final sleepDrummer = SleepState(
-    id: 'state-sleep-olya',
-    ownerId: drummer.id,
-    intensity: 0.2,
-    minutesAsleep: 420,
-    quality: 0.7,
-  );
-  sleepDrummer.validRange = TimeRange(start: today(0), end: today(7));
-  sleepDrummer.parents[band.id] = 'Domain';
-  band.children[sleepDrummer.id] = sleepDrummer.type;
-  final sleepGuitarist = SleepState(
-    id: 'state-sleep-lev',
-    ownerId: guitarist.id,
-    intensity: 0.2,
-    minutesAsleep: 480,
-    quality: 0.75,
-  );
-  sleepGuitarist.validRange = TimeRange(start: today(0), end: today(8));
-  sleepGuitarist.parents[band.id] = 'Domain';
-  band.children[sleepGuitarist.id] = sleepGuitarist.type;
-  final moodGuitarist = MoodState(
-    id: 'state-mood-lev',
-    ownerId: guitarist.id,
-    intensity: 0.6,
-  );
-  moodGuitarist.parents[band.id] = 'Domain';
-  band.children[moodGuitarist.id] = moodGuitarist.type;
-
-  // Прогноз усталости на вечер (после репетиции): isPredicted=true,
-  // тап по пунктирной части нити / чипу показывает обоснование.
-  final predictedFatigue = FatigueState(
-    id: 'state-fatigue-me-predicted',
-    ownerId: myId,
-    intensity: 0.8,
-    isPredicted: true,
-    description: 'Прогноз: 2 встречи и дорога днём, репетиция вечером',
-  )..validRange = TimeRange(start: today(21, 30), end: today(23, 59));
-
-  // --- Политики оповещений ---
-  // Репетиция: тишина, пуши только от «Семьи», срочные сквозь, сводка по
-  // окончании («🔕 Только Семья» на карточке).
-  shop.notificationPolicy = NotificationPolicy(
-    mode: NotificationMode.whitelistOnly,
-    allowedDomainIds: {family.id},
-    allowUrgentBreakthrough: true,
-    digestOnFinish: true,
-  );
-  // Базовые правила доменов: у группы всё открыто.
-  band.notificationPolicy = const NotificationPolicy(mode: NotificationMode.allowAll);
-
-  // --- Привязка событий к доменам (цвета + видимость) ---
-  family.children[dinner.id] = dinner.type;
-  dinner.parents[family.id] = 'Domain';
-  dinner.categoryLabel = 'Семейные дела';
-  band.children[shop.id] = shop.type;
-  shop.parents[band.id] = 'Domain';
-
-  // Сон «меня» виден и в группе (нить синхронизации бенда).
-  sleepMe.parents[band.id] = 'Domain';
-  band.children[sleepMe.id] = sleepMe.type;
-
-  for (final e in [gym, shop, dinner, deepWork]) {
-    me.children[e.id] = e.type;
-  }
-  for (final s in [sleepMe, moodMe, hungerMe]) {
-    me.children[s.id] = s.type;
-  }
-
-  return [
-    me,
-    wife,
-    drummer,
-    guitarist,
-    family,
-    band,
-    groceries,
-    bread,
-    milk,
-    cheese,
-    callGrandma,
-    gym,
-    shop,
-    dinner,
-    deepWork,
-    yoga,
-    mastering,
-    sleepMe,
-    moodMe,
-    hungerMe,
-    moodWife,
-    sleepWife,
-    fatigueDrummer,
-    sleepDrummer,
-    sleepGuitarist,
-    moodGuitarist,
-    predictedFatigue,
-  ];
+  return models;
 }
 
 /// Палитра и рамки в стиле Structured (Linear-like): без сиреневой
@@ -459,6 +460,22 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   double? _pinchStartSpan;
   double? _pinchStartPxPerHour;
 
+  /// Пинч-переключение «Сжатый <-> Шкала»: разведение пальцев в сжатом
+  /// режиме (scale > 1.25) уходит в «Шкалу», сжатие «Шкалы» до минимума
+  /// (hourHeight <= 48) - в «Сжатый».
+  bool _switchedFromPinch = false;
+
+  /// Контроллер ленты доменов нижнего дока (автоцентрирование активного).
+  final ScrollController _tabBarController = ScrollController();
+
+  /// Смотримый день (personal + group): смена по упору скролла.
+  DateTime _viewedDay = DateTime.now();
+
+  /// Pull-to-next-day: индикатор «Потяните для перехода» + прогресс.
+  double _pullIndicator = 0;
+  int _pullDirection = 0; // -1 = вверх (пред. день), +1 = вниз (след.).
+  bool _daySwitchArmed = false;
+
   /// Focal-point zoom: якорная точка (время под пальцами) не смещается.
   double? _pinchFocalY;
   double? _pinchStartScrollOffset;
@@ -483,6 +500,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   void dispose() {
     _pageController.dispose();
     _scrollController?.dispose();
+    _tabBarController.dispose();
     super.dispose();
   }
 
@@ -498,8 +516,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   }
 
   DateTime _dayStart() {
-    final now = DateTime.now();
-    return DateTime(now.year, now.month, now.day);
+    final d = _viewedDay;
+    return DateTime(d.year, d.month, d.day);
   }
 
   ResolvedContext _resolve() {
@@ -568,10 +586,38 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       return;
     }
     final scale = span / _pinchStartSpan!;
+    // Pinch-to-switch: разведение пальцев в «Сжатом» (scale > 1.25) -
+    // переход в «Шкалу»; сжатие «Шкалы» до минимума - обратно в «Сжатый».
+    if (_scaleMode == TimelineScaleMode.compressed && scale > 1.25) {
+      setState(() {
+        _scaleMode = TimelineScaleMode.scaled;
+        _pxPerHour = _defaultPxPerHour;
+        _switchedFromPinch = true;
+      });
+      return;
+    }
+    if (_scaleMode == TimelineScaleMode.scaled &&
+        _switchedFromPinch &&
+        scale < 0.8) {
+      setState(() {
+        _scaleMode = TimelineScaleMode.compressed;
+        _switchedFromPinch = false;
+      });
+      return;
+    }
     final newHourHeight =
-        (_pinchStartPxPerHour! * scale).clamp(_minPxPerHour, _maxPxPerHour);
+        (_pinchStartPxPerHour ?? _pxPerHour) * scale;
+    if (_scaleMode == TimelineScaleMode.scaled &&
+        newHourHeight <= _minPxPerHour &&
+        scale < 0.9) {
+      setState(() {
+        _scaleMode = TimelineScaleMode.compressed;
+        _switchedFromPinch = false;
+      });
+      return;
+    }
     setState(() {
-      _pxPerHour = newHourHeight;
+      _pxPerHour = newHourHeight.clamp(_minPxPerHour, _maxPxPerHour);
       // Focal-point: время под пальцами (anchorHour) остаётся под пальцами.
       final focalY = _pinchFocalY ?? 0;
       final startOffset = _pinchStartScrollOffset ?? 0;
@@ -614,6 +660,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     final deltaDy = details.offsetFromOrigin.dy - _longPressPrevDy;
     _longPressPrevDy = details.offsetFromOrigin.dy;
     final deltaMinutes = (deltaDy / _pxPerHour * 60).round();
+
     setState(() {
       _dragOffsetMinutes += deltaMinutes;
       final tr = _dragging!.timeRange!;
@@ -730,83 +777,39 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     final brightness = Theme.of(context).brightness;
     final palette = TimelinePalette.of(brightness);
 
-    final activeDomain = _mode == TimelineMode.domainOverview
-        ? resolved.domainsById[_activeDomainId]
-        : null;
+    final viewedDay = _viewedDay;
+    final isToday = viewedDay.year == DateTime.now().year &&
+        viewedDay.month == DateTime.now().month &&
+        viewedDay.day == DateTime.now().day;
 
     return Scaffold(
       backgroundColor: palette.background,
+      // Верх: только дата рассматриваемого дня (Minimal Top Header).
       appBar: AppBar(
         backgroundColor: palette.background,
         surfaceTintColor: Colors.transparent,
         scrolledUnderElevation: 0,
         elevation: 0,
+        automaticallyImplyLeading: false,
         title: Text(
-          _mode == TimelineMode.personalFocus
-              ? l.lifeTimelineTitle
-              : '${l.lifeTimelineTitle} · ${activeDomain?.title ?? l.lifeTimelineModeGroup}',
+          _dayTitle(viewedDay, isToday: isToday),
           style: TextStyle(
             color: palette.textPrimary,
             fontWeight: FontWeight.w600,
-            fontSize: 16,
+            fontSize: 15,
+            fontFeatures: const [FontFeature.tabularFigures()],
           ),
         ),
-        actions: [
-          // Переключатель шкалы: «Шкала» (честная) / «Сжатый».
-          _ScaleSwitch(
-            palette: palette,
-            mode: _scaleMode,
-            onScaled: () => setState(() {
-              _scaleMode = TimelineScaleMode.scaled;
-            }),
-            onCompressed: () => setState(() {
-              _scaleMode = TimelineScaleMode.compressed;
-            }),
-          ),
-          const SizedBox(width: 8),
-          // Горизонт обзора: «День» / «Неделя».
-          _ScopeSwitch(
-            palette: palette,
-            week: _weekMode,
-            onDay: () => setState(() => _weekMode = false),
-            onWeek: () => setState(() => _weekMode = true),
-          ),
-          const SizedBox(width: 8),
-          _ModeSwitch(
-            palette: palette,
-            mode: _mode,
-            personalLabel: l.lifeTimelineModePersonal,
-            groupLabel: l.lifeTimelineModeGroup,
-            onPersonal: () => _animateToPage(0),
-            onGroup: () {
-              if (_mode == TimelineMode.personalFocus) {
-                _animateToPage(1);
-              } else {
-                setState(() => _selectedUserId = widget.repository.me.id);
-              }
-            },
-          ),
-          const SizedBox(width: 8),
-        ],
       ),
       body: _weekMode
           ? _buildWeekView(resolved, plan, palette, brightness)
           : Column(
               children: [
-                // Компактный переключатель домена в режиме «Группа».
-                if (_mode == TimelineMode.domainOverview &&
-                    resolved.domainsById.length > 1)
-                  _DomainSwitcher(
-                    palette: palette,
-                    domains: resolved.domainsById.values.toList(),
-                    activeDomainId: _activeDomainId,
-                    onSelect: (id) => _animateToDomain(id),
-                  ),
                 Expanded(
                   child: LayoutBuilder(
                     builder: (context, constraints) {
                       final isWide = constraints.maxWidth >= 760;
-                      // Страницы свайпа: «Лично» + домены (по активности).
+                      // Страницы свайпа: «Лично» + домены.
                       final domains = _domainsByActivity(resolved);
                       final Widget pager;
                       if (domains.isEmpty) {
@@ -868,9 +871,59 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                     },
                   ),
                 ),
+                if (_pullIndicator.abs() >= 8) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: _buildDayPullHint(palette) ?? const SizedBox.shrink(),
+                  ),
+                ],
+                // Нижний закрепленный док (Thumb Zone).
+                _BottomControlDock(
+                  palette: palette,
+                  domains: resolved.domainsById.values.toList(),
+                  stateChips: [
+                    for (final state in resolved.states
+                        .where((s) => s.ownerId == widget.repository.me.id))
+                      _DayStateChip(
+                        palette: palette,
+                        state: state,
+                        usersById: resolved.usersById,
+                        rationaleFor: _predictionRationaleFor,
+                        onTap: () => _showStateEditor(state),
+                      ),
+                  ],
+                  activeDomainId:
+                      _mode == TimelineMode.domainOverview ? _activeDomainId : null,
+                  scaleMode: _scaleMode,
+                  weekMode: _weekMode,
+                  mode: _mode,
+                  personalLabel: l.lifeTimelineModePersonal,
+                  onDomainSelect: (id) => _animateToDomain(id),
+                  onPersonal: () => _animateToPage(0),
+                  onGroup: () => _animateToPage(1),
+                  onScaled: () => setState(() {
+                    _scaleMode = TimelineScaleMode.scaled;
+                  }),
+                  onCompressed: () => setState(() {
+                    _scaleMode = TimelineScaleMode.compressed;
+                  }),
+                  onDay: () => setState(() => _weekMode = false),
+                  onWeek: () => setState(() => _weekMode = true),
+                ),
               ],
             ),
     );
+  }
+
+  /// Строка даты «Пн, 30 ноя • Сегодня» (personal + group).
+  static String _dayTitle(DateTime day, {required bool isToday}) {
+    const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+    const months = [
+      'янв', 'фев', 'мар', 'апр', 'мая', 'июн',
+      'июл', 'авг', 'сен', 'окт', 'ноя', 'дек',
+    ];
+    final base = '${weekdays[day.weekday - 1]}, ${day.day} ${months[day.month - 1]}';
+    return isToday ? '$base • Сегодня' : base;
   }
 
   /// Количество страниц PageView: «Лично» + домены.
@@ -1023,7 +1076,10 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                               : _resolveForDay(day, resolved);
                           return GestureDetector(
                             behavior: HitTestBehavior.opaque,
-                            onTap: () => setState(() => _weekMode = false),
+                            onTap: () => setState(() {
+                              _viewedDay = day;
+                              _weekMode = false;
+                            }),
                             child: Padding(
                               padding: const EdgeInsets.only(right: 2),
                               child: CustomPaint(
@@ -1031,14 +1087,14 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                                 painter: WeekDayPainter(
                                   dayStart: day,
                                   pxPerHour: _pxPerHour,
-                                  slots: day == today ? plan.slots : const [],
+                                  slots: day == today ? plan.slots : const [],  // (см. _isRealToday ниже)
                                   schedulables: dayResolved.schedulables,
                                   threadWidth: group
                                       ? TimelineGeometry.trackColumnWidthWeek
                                       : null,
                                   participants:
                                       group ? participants : const <User>[],
-                                  nowMoment: day == today ? now : null,
+                                  nowMoment: _isRealToday(day) ? now : null,
                                 ),
                               ),
                             ),
@@ -1069,6 +1125,12 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         end: day.add(const Duration(hours: 28)),
       ),
     );
+  }
+
+  /// Реальная сегодняшняя дата (не тот день, что смотрим).
+  static bool _isRealToday(DateTime day) {
+    final now = DateTime.now();
+    return day.year == now.year && day.month == now.month && day.day == now.day;
   }
 
   static String _weekdayShort(DateTime day) => const [
@@ -1147,7 +1209,42 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       },
       labelsByKey: labels,
       expandedKeys: _expandedSegments,
+      // Последовательная вёрстка без наложений: зазор 6px между блоками
+      // (currentY += segmentHeight + 6.0).
+      segmentGap: _scaleMode == TimelineScaleMode.compressed ? 6.0 : 0.0,
     );
+  }
+
+  /// Моменты границ блоков для транзиентных меток в сжатом режиме:
+  /// начало/конец сжатых интервалов (сон, события > 90 мин, окна).
+  List<DateTime> _boundaryMoments(ResolvedContext resolved, TimelinePlan plan) {
+    if (_scaleMode != TimelineScaleMode.compressed) return const [];
+    final dayStart = _dayStart();
+    final dayEnd = dayStart.add(const Duration(hours: 24));
+    final moments = <DateTime>{};
+    void addRange(TimeRange range) {
+      if (range.duration <= const Duration(minutes: 90)) return;
+      if (range.end.isBefore(dayStart) || range.start.isAfter(dayEnd)) return;
+      moments.add(range.start.isBefore(dayStart) ? dayStart : range.start);
+      moments.add(range.end.isAfter(dayEnd) ? dayEnd : range.end);
+    }
+
+    for (final gap in plan.smartGaps) {
+      if (gap.kind == SmartGapKind.sleep ||
+          (gap.isFree && gap.duration > const Duration(minutes: 90))) {
+        final clipped = TimeRange(
+          start: gap.start.isBefore(dayStart) ? dayStart : gap.start,
+          end: gap.end.isAfter(dayEnd) ? dayEnd : gap.end,
+        );
+        addRange(clipped);
+      }
+    }
+    for (final ref in resolved.schedulables) {
+      final tr = ref.timeRange;
+      if (tr != null) addRange(tr);
+    }
+    final list = moments.toList()..sort();
+    return list;
   }
 
   Widget _buildTimeline(
@@ -1186,61 +1283,55 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       );
     }
 
+    // Пinned-строка группового режима: аватары участников над их нитями +
+    // заголовок выбранного участника над колонкой карточек.
+    final participants = group ? _participantsOf(resolved) : const <User>[];
+    final selectedUser = group
+        ? resolved.usersById[_selectedUserId ?? widget.repository.me.id]
+        : null;
+
     final Widget timeline = Column(
       children: [
-        if (!group)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: _DayHeader(
-              palette: palette,
-              states: resolved.states
-                  .where((s) => s.ownerId == widget.repository.me.id)
-                  .toList(),
-              usersById: resolved.usersById,
-              onStateTap: (state) => _showStateEditor(state),
-              rationaleFor: _predictionRationaleFor,
+        if (group) ...[
+          _GroupAvatarHeader(
+            participants: participants,
+            palette: palette,
+            selectedId: _selectedUserId ?? widget.repository.me.id,
+            effectivePolicy: (userId) => _effectivePolicyFor(
+              resolved,
+              userId,
+              now: DateTime.now(),
             ),
+            onSelect: (id) => setState(() => _selectedUserId = id),
           ),
+          _SelectedUserHeader(
+            user: selectedUser,
+            palette: palette,
+            threadsWidth: TimelineGeometry.timeAxisWidth +
+                participants.length * TimelineGeometry.trackColumnWidth,
+          ),
+          const SizedBox(height: 4),
+        ],
         Expanded(
           child: Listener(
             onPointerDown: _handlePinchPointerDown,
             onPointerMove: _handlePinchPointerMove,
             onPointerUp: _handlePinchPointerUp,
             onPointerCancel: _handlePinchPointerUp,
-            child: SingleChildScrollView(
-              // Пока пинч двумя пальцами - скролл не перехватывает жест.
-              controller: _scrollController ??= ScrollController(),
-              physics: _pinching
-                  ? const NeverScrollableScrollPhysics()
-                  : const ClampingScrollPhysics(),
-              child: Padding(
-                padding: const EdgeInsets.only(top: 8, bottom: 120),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // Липкая шапка аватаров: закреплена над вертикальным
-                    // скроллом (при скролле вниз остаётся сверху), сетка
-                    // та же, что у нитей: timeAxisWidth + trackColumnWidth.
-                    if (group) ...[
-                      _GroupAvatarHeader(
-                        participants: _participantsOf(resolved),
-                        palette: palette,
-                        selectedId: _selectedUserId ?? widget.repository.me.id,
-                        effectivePolicy: (userId) => _effectivePolicyFor(
-                          resolved,
-                          userId,
-                          now: DateTime.now(),
-                        ),
-                        onSelect: (id) =>
-                            setState(() => _selectedUserId = id),
-                      ),
-                      const SizedBox(height: 4),
-                    ],
-                    SizedBox(
-                      height: canvasHeight,
-                      child: canvas,
-                    ),
-                  ],
+            child: NotificationListener<ScrollNotification>(
+              onNotification: _handleDayPull,
+              child: SingleChildScrollView(
+                // Пока пинч двумя пальцами - скролл не перехватывает жест.
+                controller: _scrollController ??= ScrollController(),
+                physics: _pinching
+                    ? const NeverScrollableScrollPhysics()
+                    : const ClampingScrollPhysics(),
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 8, bottom: 120),
+                  child: SizedBox(
+                    height: canvasHeight + 8,
+                    child: canvas,
+                  ),
                 ),
               ),
             ),
@@ -1249,6 +1340,68 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       ],
     );
     return timeline;
+  }
+
+  // --- Pull-to-next-day: упор скролла вниз/вверх меняет день ---
+
+  /// Порог упора (px), после которого день переключается.
+  static const double _dayPullThreshold = 60;
+
+  bool _handleDayPull(ScrollNotification notification) {
+    if (_pinching) return false;
+    if (notification is OverscrollNotification) {
+      final overscroll = notification.overscroll;
+      setState(() {
+        _pullIndicator = overscroll;
+        _pullDirection = overscroll > 0 ? 1 : -1;
+      });
+      if (overscroll.abs() > _dayPullThreshold && !_daySwitchArmed) {
+        _daySwitchArmed = true;
+        _switchDay(_pullDirection);
+      }
+      return false;
+    }
+    if (notification is ScrollEndNotification && _pullIndicator != 0) {
+      setState(() {
+        _pullIndicator = 0;
+        _pullDirection = 0;
+      });
+      _daySwitchArmed = false;
+    }
+    return false;
+  }
+
+  /// Смена дня по упору: в пределах текущей недели (там есть демо-данные).
+  void _switchDay(int direction) {
+    final next = _dayStart().add(Duration(days: direction));
+    final today = DateTime.now();
+    final realToday = DateTime(today.year, today.month, today.day);
+    final monday = realToday.subtract(Duration(days: realToday.weekday - 1));
+    final sunday = monday.add(const Duration(days: 6));
+    if (next.isBefore(monday) || next.isAfter(sunday)) return;
+    setState(() => _viewedDay = next);
+  }
+
+  /// Плавная метка «Потяните для перехода ко вторнику, 1 дек».
+  Widget? _buildDayPullHint(TimelinePalette palette) {
+    if (_pullIndicator.abs() < 8 || _pullDirection == 0) return null;
+    const weekdaysGen = [
+      'понедельнику', 'вторнику', 'среде', 'четвергу', 'пятнице', 'субботе', 'воскресенью',
+    ];
+    const months = [
+      'янв', 'фев', 'мар', 'апр', 'мая', 'июн',
+      'июл', 'авг', 'сен', 'окт', 'ноя', 'дек',
+    ];
+    final target = _dayStart().add(Duration(days: _pullDirection));
+    return Text(
+      'Потяните для перехода к '
+      '${weekdaysGen[target.weekday - 1]}, ${target.day} ${months[target.month - 1]}',
+      style: TextStyle(
+        color: palette.textSecondary,
+        fontSize: 12,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+    );
   }
 
   /// Личный режим: одна ось жизни, окно энергии, карточки всех доменов.
@@ -1284,6 +1437,11 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                   CompressOrigin.sleep,
                   CompressOrigin.event,
                 },
+                // Умный сжатый режим: без регулярной сетки, только
+                // транзиентные метки на границах блоков.
+                showHourLines: !compressed,
+                boundaryLabels:
+                    compressed ? _boundaryMoments(resolved, plan) : const [],
               ),
             ),
           ),
@@ -1332,6 +1490,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 pxPerHour: _pxPerHour,
                 slots: plan.slots,
                 mapper: mapper,
+                widthFree: 5.0,
+                widthBusy: 9.0,
               ),
             ),
           ),
@@ -1454,6 +1614,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     TimelinePalette palette,
     TimelineCoordinateMapper mapper,
   ) {
+    final compressed = _scaleMode == TimelineScaleMode.compressed;
     final dayStart = _dayStart();
     final now = DateTime.now();
     final dayHeight = mapper.heightForRange();
@@ -1529,6 +1690,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                   CompressOrigin.event,
                   CompressOrigin.freeGap,
                 },
+                showHourLines: !compressed,
+                boundaryLabels:
+                    compressed ? _boundaryMoments(resolved, plan) : const [],
               ),
             ),
           ),
@@ -1562,6 +1726,10 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                   nowMoment: now,
                   mapper: mapper,
                   columnCenterX: TimelineGeometry.trackColumnWidth / 2,
+                  // Активная нить заметно толще: 5px свободно / 9px занято;
+                  // остальные - тонкие 2.5 / 5.
+                  widthFree: participants[i].id == _selectedUserId ? 5.0 : 2.5,
+                  widthBusy: participants[i].id == _selectedUserId ? 9.0 : 5.0,
                 ),
               ),
             ),
@@ -2396,206 +2564,9 @@ class _ScopeSwitch extends StatelessWidget {
   }
 }
 
-/// Переключатель «Лично / Группа» в шапке.
-class _ModeSwitch extends StatelessWidget {
-  const _ModeSwitch({
-    required this.palette,
-    required this.mode,
-    required this.personalLabel,
-    required this.groupLabel,
-    required this.onPersonal,
-    required this.onGroup,
-  });
 
-  final TimelinePalette palette;
-  final TimelineMode mode;
-  final String personalLabel;
-  final String groupLabel;
-  final VoidCallback onPersonal;
-  final VoidCallback onGroup;
 
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: palette.chipBg,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: palette.border),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _segment(personalLabel, mode == TimelineMode.personalFocus, onPersonal),
-          _segment(groupLabel, mode == TimelineMode.domainOverview, onGroup),
-        ],
-      ),
-    );
-  }
 
-  Widget _segment(String label, bool selected, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-        decoration: BoxDecoration(
-          color: selected ? palette.card : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-          border: selected
-              ? Border.all(color: palette.border)
-              : Border.all(color: Colors.transparent),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: selected ? palette.textPrimary : palette.textSecondary,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Шапка дня: дата + компактный ряд чипов состояний (Энергия, Настроение,
-/// Сон, Голод). Тап по чипу открывает шторку редактирования и шаринга.
-class _DayHeader extends StatelessWidget {
-  const _DayHeader({
-    required this.palette,
-    required this.states,
-    required this.usersById,
-    required this.onStateTap,
-    this.rationaleFor,
-  });
-
-  final TimelinePalette palette;
-  final List<ContextStateNode> states;
-  final Map<String, User> usersById;
-  final void Function(ContextStateNode) onStateTap;
-
-  /// Обоснование прогноза (для состояний с isPredicted); тап по такому чипу
-  /// показывает текст алгоритма.
-  final String? Function(ContextStateNode)? rationaleFor;
-
-  @override
-  Widget build(BuildContext context) {
-    final now = DateTime.now();
-    final weekday = const [
-      'Понедельник',
-      'Вторник',
-      'Среда',
-      'Четверг',
-      'Пятница',
-      'Суббота',
-      'Воскресенье',
-    ][now.weekday - 1];
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '$weekday, ${now.day} ${const [
-              'января',
-              'февраля',
-              'марта',
-              'апреля',
-              'мая',
-              'июня',
-              'июля',
-              'августа',
-              'сентября',
-              'октября',
-              'ноября',
-              'декабря',
-            ][now.month - 1]}',
-            style: TextStyle(
-              color: palette.textPrimary,
-              fontSize: 22,
-              fontWeight: FontWeight.w700,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final state in states) _stateChip(context, state),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _stateChip(BuildContext context, ContextStateNode state) {
-    final user = usersById[state.ownerId];
-    final color = Color(state.visualHint.argb);
-    final rationale = rationaleFor?.call(state);
-    return GestureDetector(
-      onTap: () {
-        if (state.isPredicted && rationale != null) {
-          showDialog<void>(
-            context: context,
-            builder: (dialogContext) => AlertDialog(
-              backgroundColor: palette.card,
-              surfaceTintColor: Colors.transparent,
-              title: const Text('Почему такой прогноз'),
-              content: Text(rationale),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(dialogContext).pop(),
-                  child: const Text('Понятно'),
-                ),
-              ],
-            ),
-          );
-          return;
-        }
-        onStateTap(state);
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        constraints: const BoxConstraints(maxWidth: 260),
-        decoration: BoxDecoration(
-          color: palette.chipBg,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: palette.border),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 8,
-              height: 8,
-              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-            ),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                '${user == null || user.name.isEmpty ? 'Я' : user.name} · ${stateLabel(state)}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: palette.textPrimary,
-                  fontSize: 12,
-                ),
-              ),
-            ),
-            if (state.isPredicted) ...[
-              const SizedBox(width: 5),
-              Icon(Icons.auto_awesome, size: 11, color: palette.textSecondary),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
 
 /// Умное окно: тихая плашка «Свободно 2ч 30м · Окно фокуса» с кнопкой
 /// «+ Задача» и предложением из бэклога. В сжатом режиме Y через [mapper].
@@ -3105,12 +3076,15 @@ class _EventBlock extends StatelessWidget {
                     ),
             ),
           ),
-          // Нижний хэндл ресайза: интерактивная зона 16px, визуальная пилюля.
+          // Явная ручка растягивания: капсула-ползунок 36x4 внутри хит-зоны
+          // 18px по центру нижней границы карточки; потягивание меняет
+          // длительность с шагом 15 минут.
           if (!masked && onResizeStart != null)
             Positioned(
               left: TimelineGeometry.contentLeft - TimelineGeometry.axisX + 12,
-              top: bottom - prepTop - 16,
-              height: 16,
+              right: TimelineGeometry.contentRight + 24,
+              top: bottom - prepTop - 18,
+              height: 18,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onVerticalDragStart: (_) => onResizeStart!(),
@@ -3119,10 +3093,10 @@ class _EventBlock extends StatelessWidget {
                 child: Center(
                   child: Container(
                     width: 36,
-                    height: 5,
+                    height: 4,
                     decoration: BoxDecoration(
-                      color: accent.withValues(alpha: 0.45),
-                      borderRadius: BorderRadius.circular(3),
+                      color: accent.withValues(alpha: 0.6),
+                      borderRadius: BorderRadius.circular(2),
                     ),
                   ),
                 ),
@@ -3338,29 +3312,38 @@ class _EventCard extends StatelessWidget {
               const SizedBox(width: 8),
               _AvatarStack(users: participants, palette: palette),
             ],
+            // Явная хватка перемещения: потягивание за иконку двигает
+            // карточку по сетке времени (шаг 15 мин); тап по остальной
+            // части карточки открывает детали.
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onVerticalDragStart: (_) => onDragStart(),
+              onVerticalDragUpdate: (details) => onDragUpdate(
+                LongPressMoveUpdateDetails(
+                  offsetFromOrigin: details.delta,
+                  globalPosition: details.globalPosition,
+                ),
+              ),
+              onVerticalDragEnd: (_) => onDragEnd(),
+              child: SizedBox(
+                width: 24,
+                height: 24,
+                child: Icon(
+                  Icons.drag_indicator_rounded,
+                  size: 18,
+                  color: palette.textSecondary.withValues(alpha: 0.7),
+                ),
+              ),
+            ),
           ],
         ),
       ),
     );
 
-    // Long-press + move - перенос; короткий тап - детали/чеклист.
+    // Короткий тап - детали/разворот сжатого блока.
     return GestureDetector(
       onTap: onTap,
-      child: LongPressDraggable<SchedulableRef>(
-        data: node,
-        delay: const Duration(milliseconds: 350),
-        onDragStarted: onDragStart,
-        onDragUpdate: (details) => onDragUpdate(
-          LongPressMoveUpdateDetails(
-            offsetFromOrigin: details.globalPosition,
-            globalPosition: details.globalPosition,
-          ),
-        ),
-        onDragEnd: (_) => onDragEnd(),
-        feedback: card,
-        childWhenDragging: const SizedBox.shrink(),
-        child: card,
-      ),
+      child: card,
     );
   }
 }
@@ -3778,81 +3761,7 @@ class _SyncWindowBand extends StatelessWidget {
 String _hm(DateTime t) =>
     '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
-/// Переключатель домена в режиме «Группа» (появляется в шапке).
-class _DomainSwitcher extends StatelessWidget {
-  const _DomainSwitcher({
-    required this.palette,
-    required this.domains,
-    required this.activeDomainId,
-    required this.onSelect,
-  });
 
-  final TimelinePalette palette;
-  final List<Domain> domains;
-  final String? activeDomainId;
-  final void Function(String) onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 42,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: palette.border)),
-      ),
-      child: Row(
-        children: [
-          for (final domain in domains)
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: GestureDetector(
-                onTap: () => onSelect(domain.id),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: domain.id == activeDomainId
-                        ? palette.card
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(9),
-                    border: Border.all(
-                      color: domain.id == activeDomainId
-                          ? domainColorFor(domain, const {}, const Color(0xFF7C5CFF))
-                          : palette.border,
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: domainColorFor(
-                              domain, const {}, const Color(0xFF7C5CFF)),
-                        ),
-                      ),
-                      const SizedBox(width: 5),
-                      Text(
-                        domain.title,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: domain.id == activeDomainId
-                              ? palette.textPrimary
-                              : palette.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
 
 /// Индикатор доступности рядом с аватаром: зелёная точка = «на связи»,
 /// перечёркнутый колокольчик = «не беспокоить, доступны только срочные».
@@ -3968,6 +3877,356 @@ class _GroupEventCard extends StatelessWidget {
       onTap: onTap,
       policy: policy,
       onPolicyTap: onNotificationTap,
+    );
+  }
+}
+
+
+/// Заголовок выбранного участника в групповом режиме: компактная строка
+/// «Дима • События и окна», закреплена над колонкой карточек.
+class _SelectedUserHeader extends StatelessWidget {
+  const _SelectedUserHeader({
+    required this.user,
+    required this.palette,
+    required this.threadsWidth,
+  });
+
+  final User? user;
+  final TimelinePalette palette;
+
+  /// Ширина зоны нитей: заголовок не наезжает на аватары.
+  final double threadsWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = user == null || user!.name.isEmpty ? 'Я' : user!.name;
+    return Container(
+      alignment: Alignment.centerLeft,
+      width: threadsWidth,
+      padding: const EdgeInsets.only(left: 4),
+      child: Text(
+        '$name • События и окна',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: palette.textPrimary,
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+  }
+}
+
+/// Нижний закрепленный док (Thumb Zone): строка чипов состояний и
+/// переключателей («День / Неделя», «Шкала / Сжатый») + горизонтальная
+/// лента вкладок «Лично» + домены с автоцентрированием активного.
+class _BottomControlDock extends StatefulWidget {
+  const _BottomControlDock({
+    required this.palette,
+    required this.domains,
+    required this.activeDomainId,
+    required this.scaleMode,
+    required this.weekMode,
+    required this.mode,
+    required this.personalLabel,
+    required this.stateChips,
+    required this.onDomainSelect,
+    required this.onPersonal,
+    required this.onGroup,
+    required this.onScaled,
+    required this.onCompressed,
+    required this.onDay,
+    required this.onWeek,
+  });
+
+  final TimelinePalette palette;
+  final List<Domain> domains;
+  final String? activeDomainId;
+  final TimelineScaleMode scaleMode;
+  final bool weekMode;
+  final TimelineMode mode;
+  final String personalLabel;
+  final List<Widget> stateChips;
+  final void Function(String) onDomainSelect;
+  final VoidCallback onPersonal;
+  final VoidCallback onGroup;
+  final VoidCallback onScaled;
+  final VoidCallback onCompressed;
+  final VoidCallback onDay;
+  final VoidCallback onWeek;
+
+  @override
+  State<_BottomControlDock> createState() => _BottomControlDockState();
+}
+
+class _BottomControlDockState extends State<_BottomControlDock> {
+  final ScrollController _tabsController = ScrollController();
+
+  /// Индексы элементов ленты: «Лично» + домены (порядок фиксирован).
+  int get _activeTabIndex =>
+      widget.mode == TimelineMode.personalFocus ? 0 : _domainIndex + 1;
+
+  int get _domainIndex => widget.domains
+      .indexWhere((d) => d.id == widget.activeDomainId);
+
+  @override
+  void didUpdateWidget(_BottomControlDock oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _centerActiveTab());
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _centerActiveTab());
+  }
+
+  @override
+  void dispose() {
+    _tabsController.dispose();
+    super.dispose();
+  }
+
+  /// Плавное центрирование активного домена по центру экрана (animateTo).
+  void _centerActiveTab() {
+    if (!_tabsController.hasClients) return;
+    final viewport = _tabsController.position.viewportDimension;
+    final itemWidth = _tabItemWidth;
+    final target =
+        (_activeTabIndex * itemWidth + itemWidth / 2 - viewport / 2)
+            .clamp(0.0, _tabsController.position.maxScrollExtent);
+    _tabsController.animateTo(
+      target,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  static const double _tabItemWidth = 112;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    return Container(
+      decoration: BoxDecoration(
+        color: p.card,
+        border: Border(top: BorderSide(color: p.border)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 6),
+            // Строка быстрых действий и состояний: чипы Энергия/Настроение/
+            // Сон (скроллятся) + переключатели День/Неделя, Шкала/Сжатый.
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(children: widget.stateChips),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  _ScopeSwitch(
+                    palette: p,
+                    week: widget.weekMode,
+                    onDay: widget.onDay,
+                    onWeek: widget.onWeek,
+                  ),
+                  const SizedBox(width: 8),
+                  _ScaleSwitch(
+                    palette: p,
+                    mode: widget.scaleMode,
+                    onScaled: widget.onScaled,
+                    onCompressed: widget.onCompressed,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 6),
+            // Горизонтальная лента вкладок: «Лично» + домены, порядок
+            // фиксирован, активный плавно центрируется.
+            SizedBox(
+              height: 44,
+              child: ScrollConfiguration(
+                behavior:
+                    ScrollConfiguration.of(context).copyWith(scrollbars: false),
+                child: ListView(
+                  controller: _tabsController,
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  children: [
+                    _DockTab(
+                      label: widget.personalLabel,
+                      selected: widget.mode == TimelineMode.personalFocus,
+                      palette: p,
+                      color: const Color(0xFF30D158),
+                      onTap: widget.onPersonal,
+                    ),
+                    for (final domain in widget.domains)
+                      _DockTab(
+                        label: domain.title,
+                        selected: widget.mode == TimelineMode.domainOverview &&
+                            domain.id == widget.activeDomainId,
+                        palette: p,
+                        color: domainColorFor(
+                            domain, const {}, const Color(0xFF7C5CFF)),
+                        onTap: () => widget.onDomainSelect(domain.id),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Вкладка нижнего дока: имя домена с цветной точкой; активная выделена.
+class _DockTab extends StatelessWidget {
+  const _DockTab({
+    required this.label,
+    required this.selected,
+    required this.palette,
+    required this.color,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final TimelinePalette palette;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        margin: const EdgeInsets.only(right: 8),
+        decoration: BoxDecoration(
+          color: selected ? palette.chipBg : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected ? color : palette.border,
+            width: selected ? 1.4 : 1,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(shape: BoxShape.circle, color: color),
+            ),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: selected ? palette.textPrimary : palette.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Компактный чип состояния (Энергия / Настроение / Сон) нижнего дока.
+/// Тап по прогнозному чипу показывает обоснование, по обычному - редактор.
+class _DayStateChip extends StatelessWidget {
+  const _DayStateChip({
+    required this.palette,
+    required this.state,
+    required this.usersById,
+    required this.onTap,
+    this.rationaleFor,
+  });
+
+  final TimelinePalette palette;
+  final ContextStateNode state;
+  final Map<String, User> usersById;
+  final VoidCallback onTap;
+  final String? Function(ContextStateNode)? rationaleFor;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Color(state.visualHint.argb);
+    final rationale = rationaleFor?.call(state);
+    return GestureDetector(
+      onTap: () {
+        if (state.isPredicted && rationale != null) {
+          showDialog<void>(
+            context: context,
+            builder: (dialogContext) => AlertDialog(
+              backgroundColor: palette.card,
+              surfaceTintColor: Colors.transparent,
+              title: const Text('Почему такой прогноз'),
+              content: Text(rationale),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: const Text('Понятно'),
+                ),
+              ],
+            ),
+          );
+          return;
+        }
+        onTap();
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        margin: const EdgeInsets.only(right: 8),
+        constraints: const BoxConstraints(maxWidth: 220),
+        decoration: BoxDecoration(
+          color: palette.chipBg,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: palette.border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                stateLabel(state),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: palette.textPrimary,
+                  fontSize: 12,
+                ),
+              ),
+            ),
+            if (state.isPredicted) ...[
+              const SizedBox(width: 5),
+              Icon(Icons.auto_awesome, size: 11, color: palette.textSecondary),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

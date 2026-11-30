@@ -106,6 +106,7 @@ class TimelineCoordinateMapper {
     this.expandedKeys = const {},
     this.compressedHeight = 48,
     this.compressThreshold = const Duration(minutes: 90),
+    this.segmentGap = 0.0,
   })  : _typed = typed ??
             {
               for (final origin in CompressOrigin.values)
@@ -135,6 +136,10 @@ class TimelineCoordinateMapper {
   /// Порог сжатия.
   final Duration compressThreshold;
 
+  /// Зазор между сегментами в сжатом режиме (последовательная вёрстка без
+  /// наложений: высота дня = сумма высот сегментов + зазоры).
+  final double segmentGap;
+
   /// Стабильный ключ блока: origin + минуты от фиксированной эпохи.
   static String keyFor(CompressOrigin origin, DateTime start) {
     final minutes = start.difference(_epoch).inMinutes;
@@ -163,12 +168,12 @@ class TimelineCoordinateMapper {
       ];
     }
 
-    final compressed = <(TimeRange, CompressOrigin)>[]
-      ..addAll(_candidates.where((c) =>
+    final compressed = [
+      ..._candidates.where((c) =>
           c.$1.duration > compressThreshold &&
           !c.$1.end.isBefore(start) &&
-          !c.$1.start.isAfter(end)))
-      ..sort((a, b) => a.$1.start.compareTo(b.$1.start));
+          !c.$1.start.isAfter(end)),
+    ]..sort((a, b) => a.$1.start.compareTo(b.$1.start));
 
     final result = <MappedSegment>[];
     var cursor = start;
@@ -205,14 +210,23 @@ class TimelineCoordinateMapper {
     return result;
   }
 
-  /// Полная высота диапазона дня в пикселях.
-  double heightForRange({DateTime? from, DateTime? to}) =>
-      segments(from: from, to: to).fold(0.0, (sum, s) => sum + s.height);
+  /// Полная высота диапазона в пикселях (с учётом зазоров [segmentGap]).
+  double heightForRange({DateTime? from, DateTime? to}) {
+    final segs = segments(from: from, to: to);
+    var sum = 0.0;
+    for (var i = 0; i < segs.length; i++) {
+      sum += segs[i].height;
+      if (segmentGap > 0 && i < segs.length - 1) sum += segmentGap;
+    }
+    return sum;
+  }
 
   /// Y-координата момента [time] относительно начала дня.
   double yFor(DateTime time) {
     var y = 0.0;
-    for (final seg in segments()) {
+    final segs = segments();
+    for (var i = 0; i < segs.length; i++) {
+      final seg = segs[i];
       if (!time.isAfter(seg.end)) {
         if (time.isBefore(seg.start)) return y;
         if (seg is CompressedSegment && !seg.expanded) {
@@ -223,6 +237,7 @@ class TimelineCoordinateMapper {
         return y + time.difference(seg.start).inMinutes / 60.0 * pxPerHour;
       }
       y += seg.height;
+      if (segmentGap > 0 && i < segs.length - 1) y += segmentGap;
     }
     return y;
   }
@@ -251,6 +266,7 @@ class TimelineCoordinateMapper {
         ));
       }
       acc += h;
+      if (segmentGap > 0 && i < segs.length - 1) acc += segmentGap;
     }
     return dayStart;
   }
@@ -258,11 +274,14 @@ class TimelineCoordinateMapper {
   /// Сегмент, содержащий Y (для тапов по сжатым блокам).
   MappedSegment? segmentAt(double y) {
     var acc = 0.0;
-    for (final seg in segments()) {
+    final segs = segments();
+    for (var i = 0; i < segs.length; i++) {
+      final seg = segs[i];
       final h = seg.height;
       if (y < acc + h) return seg;
       acc += h;
+      if (segmentGap > 0 && i < segs.length - 1) acc += segmentGap;
     }
-    return segments().isEmpty ? null : segments().last;
+    return segs.isEmpty ? null : segs.last;
   }
 }
