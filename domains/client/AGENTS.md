@@ -83,3 +83,18 @@
 - `SyncStatus` — состояние синхронизации модели (`synced`/`syncing`/`no`).
 - `NavStackEntry` — элемент сохранённого стека навигации (декларативный роутер).
 - rebase/merge conflict — процедура слияния локальных и удалённых изменений модели.
+
+## 8. Гочхи Flutter UI (таймлайн)
+
+- `Positioned` обязан оборачивать `GestureDetector`, а не наоборот: ParentData из Stack
+  проходит только через компонентные виджеты; вложенный в GestureDetector `Positioned`
+  падает при монтировании (`ParentData is not a subtype of StackParentData`). В widget-тестах и
+  голден-тестах это выглядит как «не спозиционировано», а в release ломает весь слой
+  канвы (серый оверлей) — золотые тесты чистые, release сломан. Доверять release+logcat,
+  а не голденам.
+- Фоновым `Positioned.fill` + `CustomPaint` на Stack, поверх которого лежат тапабельные
+  блоки, нужен `IgnorePointer`: default `CustomPainter.hitTest` возвращает true и слой
+  глотает тапы у блоков под собой (симптом: тап по блоку «не работает» без исключений).
+- Release-дебаг на устройстве: фреймворк-исключения видны только в
+  `adb logcat -d | grep flutter`; debugPrint работает и в release. Бисект слоёв канвы —
+  временно отключать слои Stack по одному и смотреть скриншот+logcat.
