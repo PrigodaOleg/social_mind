@@ -6,7 +6,9 @@ import 'package:closers/repository/repository.dart';
 import 'package:closers/timeline/context_evaluators.dart';
 import 'package:closers/timeline/graph_resolver.dart';
 import 'package:closers/timeline/schedule_engine.dart';
+import 'package:closers/ui/l10n/app_localizations.dart';
 import 'package:closers/ui/timeline/life_timeline_screen.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Фейковый Repository: таймлайн-экран в демо работает на моковом графе,
@@ -214,5 +216,65 @@ void main() {
     // Хлеб/молоко/сыр лежат у студии, «Позвонить бабушке» - без гео.
     expect(found.map((n) => n.model.id), containsAll(['task-bread', 'task-milk', 'task-cheese']));
     expect(found.map((n) => n.model.id), isNot(contains('task-grandma')));
+  });
+
+  group('экран таймлайна: переключение «Сжатый» не ломает слой канвы', () {
+    // Регрессия: Positioned внутри GestureDetector в _SleepZoneBlock падал
+    // с «ParentData is not a subtype of StackParentData» при монтировании,
+    // ломая слой канвы в release-сборке (серый оверлей). Positioned обязан
+    // оборачивать GestureDetector, а не наоборот.
+    Future<void> pumpView(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.reset);
+      final repo = FakeRepository(User(id: 'me', name: 'Дима'));
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SafeArea(child: LifeTimelineView(repository: repo)),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    testWidgets('переход Шкала -> Сжатый -> Шкала без исключений', (tester) async {
+      // Ловим ошибки фреймворка: регрессия ParentData должна провалить тест.
+      // Прочие ошибки (косметические overflow узких экранов) фиксируем,
+      // но не утверждаем - здесь проверяем только слой канвы.
+      final errors = <FlutterErrorDetails>[];
+      final previousHandler = FlutterError.onError;
+      FlutterError.onError = (details) => errors.add(details);
+      try {
+        await pumpView(tester);
+
+        final compressed = find.text('Сжатый').first;
+        expect(compressed, findsOneWidget);
+        await tester.tap(compressed);
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump(const Duration(seconds: 1));
+
+        // Блок сна в сжатом режиме отрисован и тапабелен.
+        expect(find.textContaining('Сон ·'), findsWidgets);
+
+        // Обратно в «Шкалу» - тоже без исключений.
+        final scaled = find.text('Шкала').first;
+        expect(scaled, findsOneWidget);
+        await tester.tap(scaled);
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump(const Duration(seconds: 1));
+      } finally {
+        FlutterError.onError = previousHandler;
+      }
+
+      final parentDataErrors = errors
+          .where((e) => '${e.exception}'.contains('StackParentData'))
+          .toList();
+      expect(parentDataErrors, isEmpty,
+          reason: 'Positioned внутри GestureDetector ломает слой канвы');
+    });
   });
 }

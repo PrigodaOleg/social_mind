@@ -2550,6 +2550,7 @@ class _DayHeader extends StatelessWidget {
       },
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        constraints: const BoxConstraints(maxWidth: 260),
         decoration: BoxDecoration(
           color: palette.chipBg,
           borderRadius: BorderRadius.circular(999),
@@ -2564,11 +2565,15 @@ class _DayHeader extends StatelessWidget {
               decoration: BoxDecoration(color: color, shape: BoxShape.circle),
             ),
             const SizedBox(width: 6),
-            Text(
-              '${user == null || user.name.isEmpty ? 'Я' : user.name} · ${stateLabel(state)}',
-              style: TextStyle(
-                color: palette.textPrimary,
-                fontSize: 12,
+            Flexible(
+              child: Text(
+                '${user == null || user.name.isEmpty ? 'Я' : user.name} · ${stateLabel(state)}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: palette.textPrimary,
+                  fontSize: 12,
+                ),
               ),
             ),
             if (state.isPredicted) ...[
@@ -2656,12 +2661,16 @@ class _SmartGapBlock extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  '$durationLabel · ${gap.title}',
-                  style: TextStyle(
-                    color: palette.textPrimary,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
+                Flexible(
+                  child: Text(
+                    '$durationLabel · ${gap.title}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: palette.textPrimary,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ],
@@ -2780,18 +2789,21 @@ class _SleepZoneBlock extends StatelessWidget {
               width: cardWidth,
               top: top,
               height: blockHeight,
-              child: inner,
+              child: GestureDetector(onTap: onToggle, child: inner),
             )
           : Positioned(
               left: TimelineGeometry.bgLeft,
               right: TimelineGeometry.contentRight,
               top: top,
               height: blockHeight,
-              child: inner,
+              child: GestureDetector(onTap: onToggle, child: inner),
             );
-      return onToggle == null
-          ? pos
-          : GestureDetector(onTap: onToggle, child: pos);
+      // Positioned обязан оборачивать GestureDetector, а не наоборот:
+      // родительские данные Stack проходят только через компонентные
+      // виджеты, GestureDetector же создаёт render object, и вложенный
+      // в него Positioned падает с «ParentData is not StackParentData»,
+      // ломая весь слой канвы (серый оверлей в release).
+      return pos;
     }
 
     // Линейный режим: штрихованная зона на всю высоту интервала.
