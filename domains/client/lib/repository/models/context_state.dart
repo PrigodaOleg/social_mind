@@ -394,7 +394,7 @@ abstract class ContextStateNode extends Model {
   })  : ownerId = ownerId ?? '',
         validRange = validRange,
         intensity = (intensity ?? 0.5).clamp(0.0, 1.0).toDouble(),
-        visualHint = visualHint ?? fallbackHint,
+        _visualHintOverride = visualHint,
         isPredicted = isPredicted;
 
   /// Разбирает сериализованное состояние. `super.json` форвардит аргумент
@@ -404,7 +404,7 @@ abstract class ContextStateNode extends Model {
         validRange = TimeRange.fromJson(json['validRange']),
         intensity =
             (((json['intensity'] ?? 0.5) as num?) ?? 0.5).clamp(0.0, 1.0).toDouble(),
-        visualHint = StateVisualHint.fromJson(json['visualHint']) ?? fallbackHint,
+        _visualHintOverride = StateVisualHint.fromJson(json['visualHint']),
         isPredicted = (json['isPredicted'] ?? false) as bool,
         super.fromJson();
 
@@ -417,8 +417,15 @@ abstract class ContextStateNode extends Model {
   /// Сила состояния 0.0..1.0.
   double intensity;
 
-  /// Цвет/паттерн/иконка для отрисовки на канве.
-  StateVisualHint visualHint;
+  /// Цвет/паттерн/иконка для отрисовки на канве. Если не задан явно,
+  /// возвращается классовый [defaultHint] (конструктор не может вызвать
+  /// виртуальный геттер, поэтому резолв отложен до чтения).
+  StateVisualHint get visualHint => _visualHintOverride ?? defaultHint;
+
+  /// Явно заданный hint; null - использовать [defaultHint] класса.
+  StateVisualHint? _visualHintOverride;
+
+  set visualHint(StateVisualHint hint) => _visualHintOverride = hint;
 
   /// Факт (false) vs прогноз алгоритма (true). Прошедшие состояния -
   /// наблюдаемые факты; будущие - гипотезы, рисуются пунктиром с пониженной

@@ -1101,17 +1101,26 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
             children: [
               for (final day in days)
                 Expanded(
-                  child: Text(
-                    '${_weekdayShort(day)} ${day.day}',
-                    textAlign: day == today ? TextAlign.center : TextAlign.start,
-                    style: TextStyle(
-                      color: day == today
-                          ? palette.textPrimary
-                          : palette.textSecondary,
-                      fontSize: 11,
-                      fontWeight:
-                          day == today ? FontWeight.w700 : FontWeight.w500,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+                  // Тап по метке дня в шапке — выход из «Недели» в «День»
+                  // (как тап по колонке на канве).
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => setState(() {
+                      _viewedDay = day;
+                      _weekMode = false;
+                    }),
+                    child: Text(
+                      '${_weekdayShort(day)} ${day.day}',
+                      textAlign: day == today ? TextAlign.center : TextAlign.start,
+                      style: TextStyle(
+                        color: day == today
+                            ? palette.textPrimary
+                            : palette.textSecondary,
+                        fontSize: 11,
+                        fontWeight:
+                            day == today ? FontWeight.w700 : FontWeight.w500,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
                     ),
                   ),
                 ),
@@ -2088,6 +2097,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   }) {
     final compressed = _scaleMode == TimelineScaleMode.compressed;
     final cards = <Widget>[];
+    // Нижняя граница последней разложенной карточки события (для
+    // последовательной раскладки без наложений).
+    var lastCardBottom = -1.0;
     // Плашки «Все свободны • 1ч 10м»: в правой колонке, где достаточно
     // места (на нитях остаётся только зелёная подсветка).
     for (final window in syncWindows) {
@@ -2118,20 +2130,35 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         ),
       );
     }
-    for (final ref in resolved.schedulables) {
-      final tr = ref.timeRange;
-      if (tr == null) continue;
-      final isOwned = ref.ownerUserId == selectedId;
-      // Чужие события выбранного участника не рисуем: нить уже показала
-      // маскированную занятость.
-      if (!isOwned) continue;
+    // Карточки событий в порядке времени: последовательная раскладка
+    // требует, чтобы ниже лежащая карточка обрабатывалась позже.
+    final ownedRefs = [
+      for (final ref in resolved.schedulables)
+        if (ref.timeRange != null && ref.ownerUserId == selectedId) ref,
+    ]..sort((a, b) => a.timeRange!.start.compareTo(b.timeRange!.start));
+    for (final ref in ownedRefs) {
+      final tr = ref.timeRange!;
       final visibility = slotVisibilityFor(
         ref,
         domainId: _activeDomainId ?? '',
       );
-      final top = mapper.yFor(tr.start);
-      final height =
-          mapper.heightForRange(from: tr.start, to: tr.end).clamp(30.0, double.infinity);
+      // Единая геометрия с личным режимом (layoutForRange): в сжатом режиме
+      // высота клампится в minCardHeight, а не в 30.
+      final layout = compressed ? mapper.layoutForRange(tr) : null;
+      var top = layout?.top ?? mapper.yFor(tr.start);
+      var height = layout?.height ??
+          mapper
+              .heightForRange(from: tr.start, to: tr.end)
+              .clamp(30.0, double.infinity);
+      // Последовательная раскладка карточек: событие, начавшееся внутри/ровно
+      // на старте сжатого сегмента другого (поглощено им в segments()),
+      // получает от yFor тот же top, что и первое, и наезжает на него
+      // («Репетиция группы» поверх «Занят · Личное время»). Сдвигаем
+      // карточку под предыдущую с зазором blockGap.
+      if (lastCardBottom >= 0 && top < lastCardBottom + TimelineBlockMetrics.blockGap) {
+        top = lastCardBottom + TimelineBlockMetrics.blockGap;
+      }
+      lastCardBottom = top + height;
       final key = TimelineCoordinateMapper.keyFor(
         CompressOrigin.event,
         tr.start,
@@ -2615,18 +2642,27 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
             // _mockStore, и шторка должна показывать актуальные связи.
             final fresh = _resolve();
             final user = fresh.usersById[userId];
-            final states = isMe
-                ? [
-                    // Личный контент: все мои состояния (включая прогнозные).
-                    for (final s in fresh.states)
-                      if (s.ownerId == userId) s,
-                  ]
-                : [
-                    // Групповой контент: только расшаренные участнику статусы.
-                    for (final s in fresh.states)
-                      if (s.ownerId == userId && s.sharedWithDomainIds.isNotEmpty)
-                        s,
-                  ];
+            // Дедупликация по id: resolve() собирает состояния и через
+            // user.children, и через domain.children — нода с двумя связями
+            // попадает в список дважды (на устройстве: «Сон» трижды).
+            // Фильтр по просматриваемому дню: мок-стор (и в будущем реальный
+            // стор) держит по ноде сна на каждый день недели — без фильтра
+            // шторка показывает все 7 «Сон отличный (8ч)» вместо сегодняшнего.
+            final dayStart = _dayStart();
+            final dayEnd = dayStart.add(const Duration(hours: 24));
+            bool inViewedDay(ContextStateNode s) =>
+                s.validRange == null ||
+                (s.validRange!.end.isAfter(dayStart) &&
+                    s.validRange!.start.isBefore(dayEnd));
+            final seenIds = <String>{};
+            final states = [
+              for (final s in fresh.states)
+                if (s.ownerId == userId &&
+                    (isMe || s.sharedWithDomainIds.isNotEmpty) &&
+                    inViewedDay(s) &&
+                    seenIds.add(s.id))
+                  s,
+            ];
             // Свободные домены пользователя (для чипов шаринга).
             final userDomains = [
               for (final d in fresh.domainsById.values)
