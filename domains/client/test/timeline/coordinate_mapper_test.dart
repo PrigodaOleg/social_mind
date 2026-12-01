@@ -269,4 +269,121 @@ void main() {
       expect(m.yFor(_day(12)), closeTo(12 * 76.0, 0.01));
     });
   });
+
+  group('TimelineBlockMetrics и layoutForRange: единая геометрия блока', () {
+    final dayStart = _day(0);
+    final sleep = TimeRange(start: dayStart, end: _day(7));
+
+    TimelineCoordinateMapper mapperFor(TimelineScaleMode mode) =>
+        TimelineCoordinateMapper(
+          mode: mode,
+          dayStart: dayStart,
+          pxPerHour: 76,
+          typed: {
+            CompressOrigin.sleep: [sleep],
+          },
+          segmentGap: mode == TimelineScaleMode.compressed
+              ? TimelineBlockMetrics.blockGap
+              : 0.0,
+        );
+
+    test('метрики: blockGap 10, minCardHeight 56, prepMinHeight 32', () {
+      expect(TimelineBlockMetrics.blockGap, 10.0);
+      expect(TimelineBlockMetrics.minCardHeight, 56.0);
+      expect(TimelineBlockMetrics.prepMinHeight, 32.0);
+    });
+
+    test('линейный режим: честная геометрия, prep не задан', () {
+      final m = mapperFor(TimelineScaleMode.scaled);
+      final layout = m.layoutForRange(
+        TimeRange(start: _day(10), end: _day(11, 30)),
+      );
+      expect(layout.top, 10 * 76.0);
+      expect(layout.height, 1.5 * 76.0);
+      expect(layout.prepTop, isNull);
+      expect(layout.prepHeight, isNull);
+      expect(layout.bottom, layout.top + layout.height);
+    });
+
+    test('сжатый режим: высота клампится в minCardHeight, prep фиксирован', () {
+      final m = mapperFor(TimelineScaleMode.compressed);
+      // Короткое событие (30 мин честных = 38px < 56px min).
+      final layout = m.layoutForRange(
+        TimeRange(start: _day(10), end: _day(10, 30)),
+      );
+      expect(layout.height, TimelineBlockMetrics.minCardHeight,
+          reason: 'короткая карточка дотягивается до 56px');
+      expect(layout.prepHeight, TimelineBlockMetrics.prepMinHeight);
+      expect(layout.prepTop, layout.top - TimelineBlockMetrics.prepMinHeight,
+          reason: 'prep примыкает к карточке сверху');
+      // Длинное событие сохраняет честную (сжатую) высоту, не клампится.
+      final long = m.layoutForRange(
+        TimeRange(start: _day(12), end: _day(18)),
+      );
+      expect(long.height, greaterThan(TimelineBlockMetrics.minCardHeight));
+    });
+
+    test('сжатый режим: блок на границе сна рисуется строго после сна', () {
+      // Регрессия «Репетиция поверх Сна»: событие, стартующее ровно на
+      // границе сжатого блока (или внутри него), не должно отбирать Y у
+      // соседа — cursor-клип в segments().
+      final event = TimeRange(start: _day(7), end: _day(9)); // старт = конец сна
+      final m = TimelineCoordinateMapper(
+        mode: TimelineScaleMode.compressed,
+        dayStart: dayStart,
+        pxPerHour: 76,
+        typed: {
+          CompressOrigin.sleep: [sleep],
+          CompressOrigin.event: [event],
+        },
+        segmentGap: TimelineBlockMetrics.blockGap,
+      );
+      final segs = m.segments();
+      final sleepSeg = segs.whereType<CompressedSegment>().first;
+      final ySleepStart = m.yFor(sleepSeg.start);
+      final yEventStart = m.yFor(event.start);
+      // Y события ≥ конец блока сна: наложение исключено.
+      expect(
+        yEventStart,
+        greaterThanOrEqualTo(ySleepStart + sleepSeg.height),
+        reason: 'событие на границе сна не рисуется поверх сна',
+      );
+    });
+
+    test('взаимоисключение sleep/event: overlap отсекается детерминированно', () {
+      // Событие, пересекающее сон: сон имеет приоритет (tie-break по origin),
+      // событие клипится к концу сна (cursor-clip) — перекрытое время
+      // не дублируется вторым блоком.
+      final overlap = TimeRange(start: _day(6), end: _day(9));
+      final m = TimelineCoordinateMapper(
+        mode: TimelineScaleMode.compressed,
+        dayStart: dayStart,
+        pxPerHour: 76,
+        typed: {
+          CompressOrigin.sleep: [sleep],
+          CompressOrigin.event: [overlap],
+        },
+        segmentGap: TimelineBlockMetrics.blockGap,
+      );
+      final compressedSegs = m.segments().whereType<CompressedSegment>().toList();
+      expect(compressedSegs.map((s) => s.origin),
+          [CompressOrigin.sleep, CompressOrigin.event]);
+      // Сон сжимает 0:00–7:00; событие рисуется строго после сна
+      // (клип к курсору), а не с 6:00.
+      expect(compressedSegs[0].end, _day(7));
+      expect(compressedSegs[1].start, _day(7));
+      // Сегменты монотонны и не перекрываются.
+      DateTime? prevEnd;
+      for (final seg in m.segments()) {
+        if (prevEnd != null) {
+          expect(
+            seg.start.isAfter(prevEnd) || seg.start.isAtSameMomentAs(prevEnd),
+            isTrue,
+            reason: 'сегменты идут последовательно, без наложений',
+          );
+        }
+        prevEnd = seg.end;
+      }
+    });
+  });
 }

@@ -223,6 +223,12 @@ void main() {
     // с «ParentData is not a subtype of StackParentData» при монтировании,
     // ломая слой канвы в release-сборке (серый оверлей). Positioned обязан
     // оборачивать GestureDetector, а не наоборот.
+    //
+    // Доступ к приватному State — через dynamic: вызываем только
+    // @visibleForTesting-хелпер debugApplyPinchScale.
+    dynamic stateOf(WidgetTester tester) =>
+        tester.state(find.byType(LifeTimelineView));
+
     Future<void> pumpView(WidgetTester tester) async {
       tester.view.physicalSize = const Size(1080, 2340);
       tester.view.devicePixelRatio = 3.0;
@@ -241,40 +247,44 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     }
 
-    testWidgets('переход Шкала -> Сжатый -> Шкала без исключений', (tester) async {
+    testWidgets('переход Сжатый -> Шкала -> Сжатый без исключений', (tester) async {
       // Ловим ошибки фреймворка: регрессия ParentData должна провалить тест.
       // Прочие ошибки (косметические overflow узких экранов) фиксируем,
       // но не утверждаем - здесь проверяем только слой канвы.
+      //
+      // Переключение режимов через пинч-хелпер состояния экрана
+      // (debugApplyPinchScale, @visibleForTesting): двухпальцевый pinch во
+      // flutter_test капризен, а логика переключения (пороги scale, переходы
+      // режимов) живёт именно в хелпере — жесты только подают ему span.
       final errors = <FlutterErrorDetails>[];
       final previousHandler = FlutterError.onError;
       FlutterError.onError = (details) => errors.add(details);
       try {
         await pumpView(tester);
 
-        final compressed = find.text('Сжатый').first;
-        expect(compressed, findsOneWidget);
-        await tester.tap(compressed);
+        // Дефолт режима — «Сжатый»: блок сна компактный («Сон · 7 ч…»),
+        // а не линейный («😴 Сон (00:00…»).
+        expect(find.textContaining('Сон ·'), findsWidgets,
+            reason: 'дефолтный режим - сжатый');
+
+        // Pinch-out: scale > 1.2 → «Шкала». Ассерты через блок сна: в
+        // «Шкале» зона сна линейная («😴 Сон (…»), «Сон ·» исчезает.
+        stateOf(tester).debugApplyPinchScale(1.3);
         await tester.pump(const Duration(seconds: 1));
         await tester.pump(const Duration(seconds: 1));
 
-        // Блок сна в сжатом режиме отрисован и тапабелен: тап разворачивает
-        // сжатый блок (контент дня уезжает вниз).
-        final sleepBlock = find.textContaining('Сон ·');
-        expect(sleepBlock, findsWidgets);
-        final gymBefore = tester.getTopRight(find.text('Спортзал')).dy;
-        await tester.tap(sleepBlock.first);
-        await tester.pump(const Duration(seconds: 1));
-        await tester.pump(const Duration(seconds: 1));
-        final gymAfter = tester.getTopRight(find.text('Спортзал')).dy;
-        expect(gymAfter, greaterThan(gymBefore),
-            reason: 'тап по сжатому блоку сна должен разворачивать его');
+        expect(find.textContaining('😴 Сон ('), findsWidgets,
+            reason: 'после pinch-out режим - линейная «Шкала»');
+        expect(find.textContaining('Сон ·'), findsNothing,
+            reason: 'сжатая метка сна не рисуется в «Шкале»');
 
-        // Обратно в «Шкалу» - тоже без исключений.
-        final scaled = find.text('Шкала').first;
-        expect(scaled, findsOneWidget);
-        await tester.tap(scaled);
+        // Pinch-in: scale < 0.8 → снова «Сжатый», без исключений.
+        stateOf(tester).debugApplyPinchScale(0.7);
         await tester.pump(const Duration(seconds: 1));
         await tester.pump(const Duration(seconds: 1));
+
+        expect(find.textContaining('Сон ·'), findsWidgets,
+            reason: 'после pinch-in режим - «Сжатый»');
       } finally {
         FlutterError.onError = previousHandler;
       }

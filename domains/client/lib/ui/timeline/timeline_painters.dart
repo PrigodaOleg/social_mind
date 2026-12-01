@@ -365,6 +365,7 @@ class LifeAxisPainter extends CustomPainter {
     this.highlights = const [],
     this.pills = const [],
     this.prepPills = const [],
+    this.threadStops = const [],
   });
 
   final DateTime dayStart;
@@ -388,16 +389,22 @@ class LifeAxisPainter extends CustomPainter {
   /// Мини-капсулы prep-буферов на оси (ширина 24, обводка без заливки).
   final List<(TimeRange, Color)> prepPills;
 
+  /// Многоцветный градиент нити по состояниям (сон/бодрость/усталость/
+  /// голод): остановки [ThreadStop] на каждый час. Пустой список — старое
+  /// поведение: градиент по уровню энергии слотов.
+  final List<ThreadStop> threadStops;
+
   @override
   void paint(Canvas canvas, Size size) {
     if (slots.isEmpty) return;
     const x = TimelineGeometry.axisX;
     final height = mapper?.heightForRange() ?? 24 * pxPerHour;
 
-    // Градиент по уровню энергии; толщина постоянна (widthFree).
-    final shaderColors = <Color>[
-      for (final slot in slots) energyColor(energyOf(slot)),
-    ];
+    // Градиент нити: по состояниям ([threadStops], часовые остановки) или,
+    // если они не заданы, по уровню энергии слотов. Толщина постоянна.
+    final shaderColors = threadStops.isEmpty
+        ? <Color>[for (final slot in slots) energyColor(energyOf(slot))]
+        : <Color>[for (final stop in threadStops) stop.color];
     final paint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
@@ -435,12 +442,24 @@ class LifeAxisPainter extends CustomPainter {
     }
 
     // Мини-капсулы prep-буферов: узкая обводка без заливки над пилюлей.
+    // В сжатом режиме буфер — фиксированная полоса prepMinHeight, примыкающая
+    // к верхней границе события (единая геометрия с карточкой, см.
+    // TimelineCoordinateMapper.layoutForRange); в линейном — пропорционально
+    // времени.
+    final compressed = mapper != null &&
+        mapper!.mode == TimelineScaleMode.compressed;
     final prepStroke = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.1;
     for (final (range, color) in prepPills) {
-      final top = mapper?.yFor(range.start) ??
-          timeToY(dayStart, range.start, pxPerHour);
+      final double top;
+      if (mapper == null) {
+        top = timeToY(dayStart, range.start, pxPerHour);
+      } else if (compressed) {
+        top = mapper!.yFor(range.end) - TimelineBlockMetrics.prepMinHeight;
+      } else {
+        top = mapper!.yFor(range.start);
+      }
       final bottom = mapper?.yFor(range.end) ??
           timeToY(dayStart, range.end, pxPerHour);
       if (bottom - top < 10) continue;
@@ -460,55 +479,96 @@ class LifeAxisPainter extends CustomPainter {
       );
     }
 
-    // Пилюли событий (Pill Nodes): капсула 30px с полным скруглением,
-    // полупрозрачная заливка + обводка 1.5px, иконка в верхней «головке»
-    // (eventTop + 15px, по центру оси).
+    // Пилюли событий (Pill Nodes): капсула 30px с полным скруглением.
+    // Геометрия берётся из mapper.layoutForRange — та же, что у карточки
+    // справа, поэтому верхний/нижний края капсулы и карточки совпадают
+    // пиксель-в-пиксель. Капсула полностью непрозрачная (solid), цвет тот
+    // же, что линия/активность на участке; контрастная белая иконка в
+    // верхней круглой «головке» капсулы.
     final pillFill = Paint()..style = PaintingStyle.fill;
     final pillStroke = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.5;
     final iconPainter = TextPainter(textDirection: TextDirection.ltr);
     for (final (range, color, icon) in pills) {
-      final top = mapper?.yFor(range.start) ??
-          timeToY(dayStart, range.start, pxPerHour);
-      final bottom = mapper?.yFor(range.end) ??
-          timeToY(dayStart, range.end, pxPerHour);
-      if (bottom - top <= 0) continue;
-      final pillH =
-          (bottom - top).clamp(TimelineGeometry.pillMinHeight, double.infinity);
-      final rect = Rect.fromLTWH(
-        x - TimelineGeometry.pillWidth / 2,
-        top,
-        TimelineGeometry.pillWidth,
-        pillH,
-      );
-      final rrect = RRect.fromRectAndRadius(
-        rect,
-        const Radius.circular(TimelineGeometry.pillRadius),
-      );
-      pillFill.color = color.withValues(alpha: 0.22);
-      canvas.drawRRect(rrect, pillFill);
-      pillStroke.color = color.withValues(alpha: 0.85);
-      canvas.drawRRect(rrect, pillStroke);
-      if (icon != null) {
-        iconPainter.text = TextSpan(
-          text: String.fromCharCode(icon.codePoint),
-          style: TextStyle(
-            fontSize: 16,
-            fontFamily: icon.fontFamily,
-            package: icon.fontPackage,
-            color: color,
-          ),
-        );
-        iconPainter.layout();
-        iconPainter.paint(
+      if (mapper != null) {
+        final layout = mapper!.layoutForRange(range);
+        _paintPill(
           canvas,
-          Offset(
-            x - iconPainter.width / 2,
-            top + TimelineGeometry.pillMinHeight / 2 - iconPainter.height / 2,
-          ),
+          iconPainter,
+          pillFill,
+          pillStroke,
+          top: layout.top,
+          height: layout.height,
+          color: color,
+          icon: icon,
         );
+        continue;
       }
+      final top = timeToY(dayStart, range.start, pxPerHour);
+      final rawHeight =
+          timeToY(dayStart, range.end, pxPerHour) - top;
+      _paintPill(
+        canvas,
+        iconPainter,
+        pillFill,
+        pillStroke,
+        top: top,
+        height: rawHeight.clamp(
+          TimelineGeometry.pillMinHeight,
+          double.infinity,
+        ),
+        color: color,
+        icon: icon,
+      );
+    }
+  }
+
+  /// Рисует одну пилюлю события на оси: непрозрачная заливка + обводка 1.5px,
+  /// белая иконка в верхней «головке».
+  void _paintPill(
+    Canvas canvas,
+    TextPainter iconPainter,
+    Paint pillFill,
+    Paint pillStroke, {
+    required double top,
+    required double height,
+    required Color color,
+    required IconData? icon,
+  }) {
+    if (height <= 0) return;
+    final rect = Rect.fromLTWH(
+      TimelineGeometry.axisX - TimelineGeometry.pillWidth / 2,
+      top,
+      TimelineGeometry.pillWidth,
+      height,
+    );
+    final rrect = RRect.fromRectAndRadius(
+      rect,
+      const Radius.circular(TimelineGeometry.pillRadius),
+    );
+    pillFill.color = color;
+    canvas.drawRRect(rrect, pillFill);
+    pillStroke.color = color.withValues(alpha: 0.85);
+    canvas.drawRRect(rrect, pillStroke);
+    if (icon != null) {
+      iconPainter.text = TextSpan(
+        text: String.fromCharCode(icon.codePoint),
+        style: TextStyle(
+          fontSize: 16,
+          fontFamily: icon.fontFamily,
+          package: icon.fontPackage,
+          color: Colors.white,
+        ),
+      );
+      iconPainter.layout();
+      iconPainter.paint(
+        canvas,
+        Offset(
+          TimelineGeometry.axisX - iconPainter.width / 2,
+          top + TimelineGeometry.pillMinHeight / 2 - iconPainter.height / 2,
+        ),
+      );
     }
   }
 
@@ -521,6 +581,7 @@ class LifeAxisPainter extends CustomPainter {
       !identical(highlights, oldDelegate.highlights) ||
       !identical(pills, oldDelegate.pills) ||
       !identical(prepPills, oldDelegate.prepPills) ||
+      !identical(threadStops, oldDelegate.threadStops) ||
       !identical(mapper, oldDelegate.mapper) ||
       !identical(slots, oldDelegate.slots);
 }

@@ -94,6 +94,49 @@ class CompressedSegment extends MappedSegment {
   String get key => TimelineCoordinateMapper.keyFor(origin, start);
 }
 
+/// Метрики вёрстки сжатого режима. Единый источник для виджетов и пейнтеров,
+/// чтобы края капсулы на оси и карточки справа совпадали пиксель-в-пиксель.
+abstract final class TimelineBlockMetrics {
+  /// Вертикальный зазор между карточками в сжатом режиме.
+  static const double blockGap = 10.0;
+
+  /// Минимальная высота карточки события в сжатом режиме.
+  static const double minCardHeight = 56.0;
+
+  /// Фиксированная высота буфера дороги (prep) в сжатом режиме —
+  /// текст «Дорога в зал · 40 мин» не обрезается.
+  static const double prepMinHeight = 32.0;
+}
+
+/// Единая структура геометрии блока (карточка события + prep-буфер).
+/// И виджеты, и пейнтеры обязаны брать координаты отсюда
+/// ([TimelineCoordinateMapper.layoutForRange]), а не считать их по-своему —
+/// иначе капсула на оси и карточка расходятся краями.
+class TimelineBlockLayout {
+  const TimelineBlockLayout({
+    required this.top,
+    required this.height,
+    this.prepTop,
+    this.prepHeight,
+  });
+
+  /// Y верхней границы карточки (без prep-буфера).
+  final double top;
+
+  /// Высота карточки (уже с учётом минимальной высоты режима).
+  final double height;
+
+  /// Y верхней границы prep-буфера; null — буфер не задан или в линейном
+  /// режиме считается пропорционально с учётом столкновений (виджетом).
+  final double? prepTop;
+
+  /// Высота prep-буфера (в сжатом режиме фиксированная).
+  final double? prepHeight;
+
+  /// Нижняя граница карточки.
+  double get bottom => top + height;
+}
+
 /// Пересчёт времени дня в Y-координаты канвы с учётом сжатия.
 class TimelineCoordinateMapper {
   TimelineCoordinateMapper({
@@ -173,14 +216,28 @@ class TimelineCoordinateMapper {
           c.$1.duration > compressThreshold &&
           !c.$1.end.isBefore(start) &&
           !c.$1.start.isAfter(end)),
-    ]..sort((a, b) => a.$1.start.compareTo(b.$1.start));
+    ]..sort((a, b) {
+      // Детерминированный порядок: по началу, при равных стартах — по
+      // происхождению (sleep > event > freeGap): List.sort в Dart не
+      // стабилен, а без tie-break порядок кандидатов зависел бы от порядка
+      // итерации Map.
+      final byStart = a.$1.start.compareTo(b.$1.start);
+      if (byStart != 0) return byStart;
+      return a.$2.index.compareTo(b.$2.index);
+    });
 
     final result = <MappedSegment>[];
     var cursor = start;
     for (final (range, origin) in compressed) {
-      final segStart = range.start.isBefore(start) ? start : range.start;
+      // Клип к курсору: блок, начинающийся внутри/ровно на границе
+      // предыдущего сжатого блока, рисуется строго после него. Без клипа
+      // yFor отдаёт для такого старта позицию до конца предыдущего блока,
+      // и виджет/пейнтер рисуют блок поверх соседа (наложение «Репетиция
+      // поверх Сна»).
+      var segStart = range.start.isBefore(cursor) ? cursor : range.start;
+      if (segStart.isBefore(start)) segStart = start;
       final segEnd = range.end.isAfter(end) ? end : range.end;
-      if (!segEnd.isAfter(cursor)) {
+      if (!segEnd.isAfter(segStart)) {
         // Полностью поглощён предыдущим блоком.
         continue;
       }
@@ -283,5 +340,34 @@ class TimelineCoordinateMapper {
       if (segmentGap > 0 && i < segs.length - 1) acc += segmentGap;
     }
     return segs.isEmpty ? null : segs.last;
+  }
+
+  /// Единая геометрия блока события для виджетов и пейнтеров: карточка и
+  /// prep-буфер с учётом минимальных высот режима.
+  ///
+  /// Сжатый режим: prep-буфер имеет фиксированную высоту
+  /// [TimelineBlockMetrics.prepMinHeight] и примыкает к карточке сверху
+  /// (prepTop = top - prepHeight); в линейном режиме prepTop/prepHeight
+  /// равны null — виджет считает их сам (учёт столкновений с соседями).
+  TimelineBlockLayout layoutForRange(TimeRange range) {
+    final top = yFor(range.start);
+    final rawHeight = heightForRange(from: range.start, to: range.end);
+    if (mode != TimelineScaleMode.compressed) {
+      return TimelineBlockLayout(
+        top: top,
+        height: rawHeight,
+      );
+    }
+    final height = rawHeight.clamp(
+      TimelineBlockMetrics.minCardHeight,
+      double.infinity,
+    );
+    final prepMin = TimelineBlockMetrics.prepMinHeight;
+    return TimelineBlockLayout(
+      top: top,
+      height: height,
+      prepTop: top - prepMin,
+      prepHeight: prepMin,
+    );
   }
 }

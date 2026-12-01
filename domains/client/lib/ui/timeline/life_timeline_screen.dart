@@ -5,11 +5,8 @@
 /// Геометрия канвы описана в [TimelineGeometry] (timeline_painters.dart).
 library;
 
-import 'dart:ui' show FontFeature;
-
 import 'package:flutter/material.dart';
 
-import 'package:closers/repository/models/models.dart';
 import 'package:closers/repository/repository.dart';
 import 'package:closers/timeline/coordinate_mapper.dart';
 import 'package:closers/timeline/context_evaluators.dart';
@@ -20,8 +17,11 @@ import 'package:closers/ui/ui.dart';
 import 'timeline_painters.dart';
 
 const double _defaultPxPerHour = 76;
-const double _minPxPerHour = 50;
-const double _maxPxPerHour = 160;
+
+/// Верхняя граница зума «Шкалы»: час не растягивается шире 120px
+/// (15-минутная карточка = 30px).
+const double _maxHourHeight = 120;
+
 const int _snapMinutes = 15;
 
 /// Верхний отступ зоны нитей/канвы.
@@ -420,8 +420,10 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// Страницы PageView: 0 = «Лично», 1..N = домены (страницы свайпа).
   final PageController _pageController = PageController();
 
-  /// Режим шкалы: честная или сжатая.
-  TimelineScaleMode _scaleMode = TimelineScaleMode.scaled;
+  /// Режим шкалы: сжатый по умолчанию — спокойный обзор всего дня; в «Шкалу»
+  /// ведут пинч-out и упор скролла. Режим не сохраняется между заходами,
+  /// поэтому дефолт применяется при каждом запуске.
+  TimelineScaleMode _scaleMode = TimelineScaleMode.compressed;
 
   /// Развёрнутые сжатые блоки (ключи TimelineCoordinateMapper.keyFor).
   final Set<String> _expandedSegments = {};
@@ -459,6 +461,21 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   bool _pinching = false;
   double? _pinchStartSpan;
   double? _pinchStartPxPerHour;
+
+  /// Границы зума «Шкалы»: минимальный часовой шаг вычисляется от высоты
+  /// вьюпорта ([_updateZoomBounds], LayoutBuilder), максимальный — константа.
+  double _minHourHeight = 50;
+
+  /// Обновляет границы зума: весь активный день бодрствования (16 часов)
+  /// должен помещаться в вьюпорт целиком. Вызывается из LayoutBuilder во
+  /// время компоновки, поэтому без setState — это кэш вёрстки для пинч-
+  /// логики, а не состояние UI.
+  void _updateZoomBounds(double viewportHeight) {
+    _minHourHeight = (viewportHeight / 16.0).clamp(32.0, 56.0);
+    if (_scaleMode == TimelineScaleMode.scaled) {
+      _pxPerHour = _pxPerHour.clamp(_minHourHeight, _maxHourHeight);
+    }
+  }
 
   /// Пинч-переключение «Сжатый <-> Шкала»: разведение пальцев в сжатом
   /// режиме (scale > 1.25) уходит в «Шкалу», сжатие «Шкалы» до минимума
@@ -585,15 +602,30 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         _pinchStartPxPerHour == null) {
       return;
     }
-    final scale = span / _pinchStartSpan!;
-    // Pinch-to-switch: разведение пальцев в «Сжатом» (scale > 1.25) -
-    // переход в «Шкалу»; сжатие «Шкалы» до минимума - обратно в «Сжатый».
-    if (_scaleMode == TimelineScaleMode.compressed && scale > 1.25) {
+    _applyPinchScale(span / _pinchStartSpan!);
+  }
+
+  /// Ядро пинч-логики: применяет масштаб [scale] (span/span0) к режиму и зуму.
+  ///
+  /// Pinch-to-switch: разведение пальцев в «Сжатом» (scale > 1.2) — переход
+  /// в «Шкалу» с примагничиванием скролла к линии Now; сжатие «Шкалы»
+  /// (scale < 0.8 после pinch-перехода либо hourHeight <= min) — обратно
+  /// в «Сжатый». Иначе — focal-point zoom.
+  @visibleForTesting
+  void debugApplyPinchScale(double scale) => _applyPinchScale(scale);
+
+  void _applyPinchScale(double scale) {
+    // Pinch-to-switch: разведение пальцев в «Сжатом» (scale > 1.2) —
+    // переход в «Шкалу» с примагничиванием скролла к линии Now; сжатие
+    // «Шкалы» до минимума — обратно в «Сжатый».
+    if (_scaleMode == TimelineScaleMode.compressed && scale > 1.2) {
       setState(() {
         _scaleMode = TimelineScaleMode.scaled;
-        _pxPerHour = _defaultPxPerHour;
+        _pxPerHour = _defaultPxPerHour.clamp(_minHourHeight, _maxHourHeight);
         _switchedFromPinch = true;
       });
+      // Авто-примагничивание: линия Now с небольшим отступом сверху.
+      WidgetsBinding.instance.addPostFrameCallback((_) => _magnetToNow());
       return;
     }
     if (_scaleMode == TimelineScaleMode.scaled &&
@@ -608,7 +640,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     final newHourHeight =
         (_pinchStartPxPerHour ?? _pxPerHour) * scale;
     if (_scaleMode == TimelineScaleMode.scaled &&
-        newHourHeight <= _minPxPerHour &&
+        newHourHeight <= _minHourHeight &&
         scale < 0.9) {
       setState(() {
         _scaleMode = TimelineScaleMode.compressed;
@@ -617,7 +649,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       return;
     }
     setState(() {
-      _pxPerHour = newHourHeight.clamp(_minPxPerHour, _maxPxPerHour);
+      _pxPerHour = newHourHeight.clamp(_minHourHeight, _maxHourHeight);
       // Focal-point: время под пальцами (anchorHour) остаётся под пальцами.
       final focalY = _pinchFocalY ?? 0;
       final startOffset = _pinchStartScrollOffset ?? 0;
@@ -630,6 +662,31 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         );
       }
     });
+  }
+
+  /// Плавное примагничивание скролла к линии текущего времени Now
+  /// (небольшой отступ сверху — «сейчас» видно сразу под шапкой).
+  ///
+  /// После перехода в «Шкалу» раскладка дня линейна (mapper.yFor(now) =
+  /// минуты/60 * pxPerHour), поэтому тяжёлый resolve для координаты не нужен.
+  void _magnetToNow() {
+    final controller = _scrollController;
+    if (controller == null || !controller.hasClients) return;
+    final now = DateTime.now();
+    final dayStart = _dayStart();
+    if (now.isBefore(dayStart) ||
+        now.isAfter(dayStart.add(const Duration(days: 1)))) {
+      return;
+    }
+    // Верх канвы в контенте: 8px паддинг + inset зоны нитей (только лично).
+    final inset = _mode == TimelineMode.domainOverview ? 0.0 : _threadsTopInset;
+    final nowY =
+        8 + inset + now.difference(dayStart).inMinutes / 60.0 * _pxPerHour;
+    controller.animateTo(
+      (nowY - 120).clamp(0.0, controller.position.maxScrollExtent),
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   void _handlePinchPointerUp(PointerEvent event) {
@@ -802,12 +859,23 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         ),
       ),
       body: _weekMode
-          ? _buildWeekView(resolved, plan, palette, brightness)
+          ? LayoutBuilder(
+              builder: (context, constraints) {
+                // Умные границы зума недельного вида (см. дневной вариант).
+                _updateZoomBounds(constraints.maxHeight);
+                return _buildWeekView(resolved, plan, palette, brightness);
+              },
+            )
           : Column(
               children: [
                 Expanded(
                   child: LayoutBuilder(
                     builder: (context, constraints) {
+                      // Умные границы зума «Шкалы»: min часовой шаг = высота
+                      // вьюпорта / 16 активных часов бодрствования — весь
+                      // активный день помещается без скролла
+                      // (clamp 32..56 для крайних экранов).
+                      _updateZoomBounds(constraints.maxHeight);
                       final isWide = constraints.maxWidth >= 760;
                       // Страницы свайпа: «Лично» + домены.
                       final domains = _domainsByActivity(resolved);
@@ -821,10 +889,24 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                           group: false,
                         );
                       } else {
-                        pager = PageView(
-                          controller: _pageController,
-                          onPageChanged: (i) => _onPageChanged(i, domains),
-                          children: [
+                        // Listener над PageView: считает активные пальцы и
+                        // блокирует горизонтальный свайп пейджера, как только
+                        // на экране два пальца (щипок) — иначе щипок
+                        // конкурирует со сменой страницы.
+                        pager = Listener(
+                          onPointerDown: _handlePinchPointerDown,
+                          onPointerMove: _handlePinchPointerMove,
+                          onPointerUp: _handlePinchPointerUp,
+                          onPointerCancel: _handlePinchPointerUp,
+                          child: PageView(
+                            controller: _pageController,
+                            // Два пальца на экране — пейджер мгновенно
+                            // заблокирован, работает только пинч.
+                            physics: _activePointers.length >= 2
+                                ? const NeverScrollableScrollPhysics()
+                                : const BouncingScrollPhysics(),
+                            onPageChanged: (i) => _onPageChanged(i, domains),
+                            children: [
                             for (final domain in domains)
                               Builder(builder: (context) {
                                 final pageResolved =
@@ -846,7 +928,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                                   group: domain != null,
                                 );
                               }),
-                          ],
+                            ],
+                          ),
                         );
                       }
                       if (isWide) {
@@ -877,38 +960,38 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                     child: _buildDayPullHint(palette) ?? const SizedBox.shrink(),
                   ),
                 ],
-                // Нижний закрепленный док (Thumb Zone).
+                // Нижний закрепленный док (Thumb Zone): строка 1 — недельный
+                // скраббер с микро-точками событий + кнопка недельного вида;
+                // строка 2 — лента «Лично» + домены.
                 _BottomControlDock(
                   palette: palette,
                   domains: resolved.domainsById.values.toList(),
-                  stateChips: [
-                    for (final state in resolved.states
-                        .where((s) => s.ownerId == widget.repository.me.id))
-                      _DayStateChip(
-                        palette: palette,
-                        state: state,
-                        usersById: resolved.usersById,
-                        rationaleFor: _predictionRationaleFor,
-                        onTap: () => _showStateEditor(state),
-                      ),
-                  ],
                   activeDomainId:
                       _mode == TimelineMode.domainOverview ? _activeDomainId : null,
-                  scaleMode: _scaleMode,
-                  weekMode: _weekMode,
                   mode: _mode,
+                  weekMode: _weekMode,
+                  viewedDay: viewedDay,
                   personalLabel: l.lifeTimelineModePersonal,
+                  eventsForDay: (day) {
+                    final dayEnd = day.add(const Duration(hours: 24));
+                    var n = 0;
+                    for (final ref in resolved.schedulables) {
+                      final tr = ref.timeRange;
+                      if (tr == null) continue;
+                      if (tr.end.isBefore(day) || tr.start.isAfter(dayEnd)) {
+                        continue;
+                      }
+                      n++;
+                    }
+                    return n;
+                  },
                   onDomainSelect: (id) => _animateToDomain(id),
                   onPersonal: () => _animateToPage(0),
-                  onGroup: () => _animateToPage(1),
-                  onScaled: () => setState(() {
-                    _scaleMode = TimelineScaleMode.scaled;
-                  }),
-                  onCompressed: () => setState(() {
-                    _scaleMode = TimelineScaleMode.compressed;
-                  }),
-                  onDay: () => setState(() => _weekMode = false),
                   onWeek: () => setState(() => _weekMode = true),
+                  onDayTap: (day) => setState(() {
+                    _viewedDay = day;
+                    _weekMode = false;
+                  }),
                 ),
               ],
             ),
@@ -1209,9 +1292,11 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       },
       labelsByKey: labels,
       expandedKeys: _expandedSegments,
-      // Последовательная вёрстка без наложений: зазор 6px между блоками
-      // (currentY += segmentHeight + 6.0).
-      segmentGap: _scaleMode == TimelineScaleMode.compressed ? 6.0 : 0.0,
+      // Последовательная вёрстка без наложений: зазор 10px между блоками
+      // (TimelineBlockMetrics.blockGap), currentY += segmentHeight + gap.
+      segmentGap: _scaleMode == TimelineScaleMode.compressed
+          ? TimelineBlockMetrics.blockGap
+          : 0.0,
     );
   }
 
@@ -1258,7 +1343,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     final dayStart = _dayStart();
     final mapper = _makeMapper(resolved, plan, dayStart);
     final dayHeight = mapper.heightForRange();
-    final canvasHeight = (group ? 0 : _threadsTopInset) + dayHeight + 80;
+    // Без запаса снизу: высота канвы = высота дня (+ верхний inset лично);
+    // последняя карточка при упоре скролла останавливается у границы вьюпорта.
+    final canvasHeight = (group ? 0 : _threadsTopInset) + dayHeight;
 
     final gaps = plan.smartGaps
         .where((g) => g.isFree && g.duration >= const Duration(minutes: 45))
@@ -1283,64 +1370,49 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       );
     }
 
-    // Пinned-строка группового режима: аватары участников над их нитями +
-    // заголовок выбранного участника над колонкой карточек.
+    // Пinned-строка группового режима: аватары участников над их нитями.
+    // Текстовые статус-пилюли с главного экрана убраны: статусы — в шторке
+    // состояний (повторный тап по аватару/нити активного участника).
     final participants = group ? _participantsOf(resolved) : const <User>[];
-    final selectedUser = group
-        ? resolved.usersById[_selectedUserId ?? widget.repository.me.id]
-        : null;
 
     final Widget timeline = Column(
       children: [
         if (group)
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              _GroupAvatarHeader(
-                participants: participants,
-                palette: palette,
-                selectedId: _selectedUserId ?? widget.repository.me.id,
-                effectivePolicy: (userId) => _effectivePolicyFor(
-                  resolved,
-                  userId,
-                  now: DateTime.now(),
-                ),
-                onSelect: (id) => setState(() => _selectedUserId = id),
-              ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.only(left: 12, bottom: 5),
-                  child: _SelectedUserHeader(
-                    user: selectedUser,
-                    palette: palette,
-                    status: selectedUser == null
-                        ? 'Нет статуса'
-                        : _currentStatusLabel(resolved, selectedUser.id),
-                  ),
-                ),
-              ),
-            ],
+          _GroupAvatarHeader(
+            participants: participants,
+            palette: palette,
+            selectedId: _selectedUserId ?? widget.repository.me.id,
+            effectivePolicy: (userId) => _effectivePolicyFor(
+              resolved,
+              userId,
+              now: DateTime.now(),
+            ),
+            onSelect: (id) => setState(() => _selectedUserId = id),
+            onReselect: (id) => _showStatesSheet(
+              resolved,
+              userId: id,
+              palette: palette,
+            ),
           ),
         Expanded(
-          child: Listener(
-            onPointerDown: _handlePinchPointerDown,
-            onPointerMove: _handlePinchPointerMove,
-            onPointerUp: _handlePinchPointerUp,
-            onPointerCancel: _handlePinchPointerUp,
-            child: NotificationListener<ScrollNotification>(
-              onNotification: _handleDayPull,
-              child: SingleChildScrollView(
-                // Пока пинч двумя пальцами - скролл не перехватывает жест.
-                controller: _scrollController ??= ScrollController(),
-                physics: _pinching
-                    ? const NeverScrollableScrollPhysics()
-                    : const ClampingScrollPhysics(),
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 8, bottom: 120),
-                  child: SizedBox(
-                    height: canvasHeight + 8,
-                    child: canvas,
-                  ),
+          // Пинч обрабатывает общий Listener страницы (над PageView):
+          // здесь остаётся только перехват упора скролла для смены дня.
+          child: NotificationListener<ScrollNotification>(
+            onNotification: _handleDayPull,
+            child: SingleChildScrollView(
+              // Пока на экране два пальца (пинч) - скролл не перехватывает жест.
+              controller: _scrollController ??= ScrollController(),
+              physics: _activePointers.length >= 2
+                  ? const NeverScrollableScrollPhysics()
+                  : const BouncingScrollPhysics(),
+              child: Padding(
+                // Нижний паддинг минимальный: при maxScrollExtent последняя
+                // карточка дня останавливается у нижней границы вьюпорта
+                // (над доком), без «пустой дыры» на пол-экрана.
+                padding: const EdgeInsets.only(top: 8, bottom: 16),
+                child: SizedBox(
+                  height: canvasHeight,
+                  child: canvas,
                 ),
               ),
             ),
@@ -1356,17 +1428,41 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// Порог упора (px), после которого день переключается.
   static const double _dayPullThreshold = 60;
 
+  /// Порог переключения «Сжатый <-> Шкала» при упоре (px).
+  ///
+  /// Одно действие на жест: смена дня (60px) и смена режима (140px)
+  /// соревнуются — срабатывает то, чей порог пересечён первым, и «съедает»
+  /// жест; для второго действия нужна повторная тяга. Упор копится
+  /// монотонно, поэтому в середине недели (смена дня возможна) первым
+  /// всегда срабатывает день; режим по упору достижим там, где смена дня
+  /// невозможна — на границах недели (Пн/Вс). Основной путь смены режима —
+  /// пинч; направление упора задаёт результат: вниз (top edge) — «Сжатый»,
+  /// вверх (bottom edge) — «Шкала».
+  static const double _modePullThreshold = 140;
+
+  /// Режим-переключение по упору: одно срабатывание на жест.
+  bool _modeSwitchArmed = false;
+
   bool _handleDayPull(ScrollNotification notification) {
-    if (_pinching) return false;
+    if (_pinching || _activePointers.length >= 2) return false;
     if (notification is OverscrollNotification) {
       final overscroll = notification.overscroll;
+      final direction = overscroll > 0 ? 1 : -1;
       setState(() {
         _pullIndicator = overscroll;
-        _pullDirection = overscroll > 0 ? 1 : -1;
+        _pullDirection = direction;
       });
-      if (overscroll.abs() > _dayPullThreshold && !_daySwitchArmed) {
+      // Смена дня: порог 60px; если день переключился, жест съеден.
+      if (!_daySwitchArmed &&
+          overscroll.abs() > _dayPullThreshold &&
+          _switchDay(direction)) {
         _daySwitchArmed = true;
-        _switchDay(_pullDirection);
+        return false;
+      }
+      // Режим: порог 140px, только если смена дня на этом жесте не сработала.
+      if (!_modeSwitchArmed && overscroll.abs() > _modePullThreshold) {
+        _modeSwitchArmed = true;
+        _switchScaleModeByPull(direction);
       }
       return false;
     }
@@ -1376,19 +1472,36 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         _pullDirection = 0;
       });
       _daySwitchArmed = false;
+      _modeSwitchArmed = false;
     }
     return false;
   }
 
+  /// Упор-переключение режима: упор вниз «стягивает» день в «Сжатый»,
+  /// упор вверх «разворачивает» в «Шкалу» с примагничиванием к Now.
+  void _switchScaleModeByPull(int direction) {
+    if (direction > 0 && _scaleMode == TimelineScaleMode.scaled) {
+      setState(() => _scaleMode = TimelineScaleMode.compressed);
+    } else if (direction < 0 && _scaleMode == TimelineScaleMode.compressed) {
+      setState(() {
+        _scaleMode = TimelineScaleMode.scaled;
+        _pxPerHour = _defaultPxPerHour.clamp(_minHourHeight, _maxHourHeight);
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) => _magnetToNow());
+    }
+  }
+
   /// Смена дня по упору: в пределах текущей недели (там есть демо-данные).
-  void _switchDay(int direction) {
+  /// Возвращает true, если день действительно сменился.
+  bool _switchDay(int direction) {
     final next = _dayStart().add(Duration(days: direction));
     final today = DateTime.now();
     final realToday = DateTime(today.year, today.month, today.day);
     final monday = realToday.subtract(Duration(days: realToday.weekday - 1));
     final sunday = monday.add(const Duration(days: 6));
-    if (next.isBefore(monday) || next.isAfter(sunday)) return;
+    if (next.isBefore(monday) || next.isAfter(sunday)) return false;
     setState(() => _viewedDay = next);
+    return true;
   }
 
   /// Плавная метка «Потяните для перехода ко вторнику, 1 дек».
@@ -1502,6 +1615,17 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 mapper: mapper,
                 widthFree: 5.0,
                 widthBusy: 5.0,
+                // Многоцветный градиент нити по состояниям (сон/усталость/
+                // голод/бодрость), остановки на каждый час.
+                threadStops: _threadStops(
+                  resolved.usersById[widget.repository.me.id]!,
+                  sleepGaps.isEmpty
+                      ? null
+                      : TimeRange(
+                          start: sleepGaps.first.start,
+                          end: sleepGaps.first.end,
+                        ),
+                ),
                 // Мягкие подсветки занятых интервалов.
                 highlights: [
                   for (final ref in resolved.schedulables)
@@ -1543,6 +1667,23 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
             ),
           ),
         ),
+        // Слой 3.5: триггер шторки состояний — невидимая узкая зона градиентной
+        // нити на оси (28px вокруг x=58). Лежит ПОД карточками: тап по нити
+        // открывает состояния, тапы по карточкам работают как раньше.
+        Positioned(
+          left: TimelineGeometry.axisX - 14,
+          top: 0,
+          width: 28,
+          height: canvasHeight,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => _showStatesSheet(
+              resolved,
+              userId: widget.repository.me.id,
+              palette: palette,
+            ),
+          ),
+        ),
         // Слой 4: умные окна (плашки между карточками).
         for (final gap in gaps)
           _SmartGapBlock(
@@ -1555,8 +1696,15 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
             onAddTask: (_) => _showTaskPicker(gap),
           ),
         // Слой 5: prep-буферы + карточки событий + бейджи на оси.
+        // Только события, пересекающие просматриваемый день: resolved может
+        // содержать ноды соседних дней (например, вечер воскресенья), их
+        // yFor клампится в 0 и их карточка-каркас накрывает верх канвы.
         for (final ref in resolved.schedulables)
-          if (ref.timeRange != null)
+          if (ref.timeRange != null &&
+              !ref.timeRange!.end.isBefore(dayStart) &&
+              !ref.timeRange!.start.isAfter(
+                dayStart.add(const Duration(hours: 24)),
+              ))
             _EventBlock(
               node: ref,
               dayStart: dayStart,
@@ -1732,7 +1880,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     Widget threadsZone = Stack(
       clipBehavior: Clip.none,
       children: [
-        // Часовые линии + подписи (с сжатыми блоками).
+        // Часовые линии + подписи. В групповом сжатом режиме блоки на нитях
+        // рисуются БЕЗ текстовых подписей: колонка нитей - зона нитей, текст
+        // дублировал карточки справа (drawCompressed: {}).
         Positioned.fill(
           child: IgnorePointer(
             child: CustomPaint(
@@ -1742,11 +1892,13 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 lineColor: palette.border,
                 labelColor: palette.textSecondary,
                 mapper: mapper,
-                drawCompressed: const {
-                  CompressOrigin.sleep,
-                  CompressOrigin.event,
-                  CompressOrigin.freeGap,
-                },
+                drawCompressed: compressed
+                    ? const <CompressOrigin>{}
+                    : const {
+                        CompressOrigin.sleep,
+                        CompressOrigin.event,
+                        CompressOrigin.freeGap,
+                      },
                 showHourLines: !compressed,
                 boundaryLabels:
                     compressed ? _boundaryMoments(resolved, plan) : const [],
@@ -1954,7 +2106,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
               borderRadius: BorderRadius.circular(6),
             ),
             child: Text(
-              'Все свободны • ${hours}ч ${mins.toString().padLeft(2, '0')}м',
+              'Все свободны • $hoursч ${mins.toString().padLeft(2, '0')}м',
               style: const TextStyle(
                 color: Color(0xFF30D158),
                 fontSize: 10,
@@ -2038,19 +2190,6 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       );
     }
     return cards;
-  }
-
-  /// Подпись текущего состояния участника: «Бодрый (82%)», настроение и т.п.
-  /// Приоритет: усталость → настроение → любое активное состояние.
-  String _currentStatusLabel(ResolvedContext resolved, String userId) {
-    final now = DateTime.now();
-    ContextStateNode? best;
-    for (final s in resolved.states) {
-      if (s.ownerId != userId || !s.isValidAt(now)) continue;
-      if (s is FatigueState && best is! FatigueState) best = s;
-      best ??= s;
-    }
-    return best == null ? 'Нет статуса' : stateLabel(best);
   }
 
   /// Эффективная политика участника «прямо сейчас»: политика события,
@@ -2454,233 +2593,286 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     });
   }
 
-  void _showStateEditor(ContextStateNode state) {
+  /// Шторка состояний (States Bottom Sheet): личная — все прилинкованные
+  /// ContextStateNode пользователя с пресетами и мгновенным шарингом по
+  /// доменам; групповая — расшаренные статусы выбранного участника + обоснование
+  /// прогноза. Мутации через [_mockStore] + setState.
+  void _showStatesSheet(
+    ResolvedContext resolved, {
+    required String userId,
+    required TimelinePalette palette,
+  }) {
+    final isMe = userId == widget.repository.me.id;
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
+      isScrollControlled: true,
       builder: (sheetContext) {
-        final palette = TimelinePalette.of(Theme.of(sheetContext).brightness);
-        var intensity = state.intensity;
-        final domains = _resolve().domainsById.values.toList();
-        var sharedDomainId = state.sharedWithDomainIds.firstOrNull;
+        final sheetPalette = TimelinePalette.of(Theme.of(sheetContext).brightness);
         return StatefulBuilder(
-          builder: (context, setSheetState) => Container(
-            margin: const EdgeInsets.all(12),
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: palette.card,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: palette.border),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  stateLabel(state),
-                  style: TextStyle(
-                    color: palette.textPrimary,
-                    fontWeight: FontWeight.w600,
-                  ),
+          builder: (context, setSheetState) {
+            // Свежий resolve на каждое изменение: шаринг/пресеты мутируют
+            // _mockStore, и шторка должна показывать актуальные связи.
+            final fresh = _resolve();
+            final user = fresh.usersById[userId];
+            final states = isMe
+                ? [
+                    // Личный контент: все мои состояния (включая прогнозные).
+                    for (final s in fresh.states)
+                      if (s.ownerId == userId) s,
+                  ]
+                : [
+                    // Групповой контент: только расшаренные участнику статусы.
+                    for (final s in fresh.states)
+                      if (s.ownerId == userId && s.sharedWithDomainIds.isNotEmpty)
+                        s,
+                  ];
+            // Свободные домены пользователя (для чипов шаринга).
+            final userDomains = [
+              for (final d in fresh.domainsById.values)
+                if (d.participantsIds.contains(userId)) d,
+            ];
+            return DraggableScrollableSheet(
+              initialChildSize: 0.55,
+              minChildSize: 0.3,
+              maxChildSize: 0.92,
+              expand: false,
+              builder: (sheetCtx, scrollController) => Container(
+                margin: const EdgeInsets.all(12),
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                decoration: BoxDecoration(
+                  color: sheetPalette.card,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: sheetPalette.border),
                 ),
-                const SizedBox(height: 12),
-                Row(
+                child: Column(
                   children: [
-                    const Icon(Icons.tune, size: 18),
+                    // Ручка перетаскивания.
+                    Container(
+                      width: 36,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 8),
+                      decoration: BoxDecoration(
+                        color: sheetPalette.border,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                    Text(
+                      isMe
+                          ? 'Мои состояния'
+                          : 'Состояния · ${user?.name ?? 'Участник'}',
+                      style: TextStyle(
+                        color: sheetPalette.textPrimary,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 15,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
                     Expanded(
-                      child: Slider(
-                        value: intensity,
-                        onChanged: (v) => setSheetState(() => intensity = v),
+                      child: ListView(
+                        controller: scrollController,
+                        children: [
+                          for (final state in states)
+                            _StateSheetCard(
+                              state: state,
+                              palette: sheetPalette,
+                              domains: userDomains,
+                              // Пресеты (утверждённая таблица) или слайдер
+                              // для произвольной интенсивности.
+                              onPreset: (v) {
+                                setSheetState(() {});
+                                setState(() => _replaceStatePreset(state, v));
+                              },
+                              onToggleDomain: (domainId, share) {
+                                setSheetState(() {});
+                                setState(() =>
+                                    _toggleStateSharing(state, domainId, share));
+                              },
+                              rationale: state.isPredicted
+                                  ? _predictionRationaleFor(state)
+                                  : null,
+                            ),
+                          if (states.isEmpty)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 24),
+                              child: Text(
+                                isMe
+                                    ? 'Пока нет состояний'
+                                    : 'Участник не делится статусами',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: sheetPalette.textSecondary,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                          // «+ Добавить состояние»: новая LifePhaseState
+                          // с заголовком (мутация _mockStore + setState).
+                          if (isMe)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4, bottom: 8),
+                              child: OutlinedButton.icon(
+                                onPressed: () {
+                                  Navigator.of(sheetCtx).pop();
+                                  _addLifePhaseState();
+                                },
+                                icon: const Icon(Icons.add, size: 16),
+                                label: const Text('+ Добавить состояние'),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                    Text('${(intensity * 100).round()}%'),
                   ],
                 ),
-                const SizedBox(height: 8),
-                Text('Шаринг состояния',
-                    style: TextStyle(
-                        color: palette.textSecondary, fontSize: 12)),
-                const SizedBox(height: 4),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final domain in domains)
-                      ChoiceChip(
-                        label: Text(domain.title),
-                        selected: sharedDomainId == domain.id,
-                        onSelected: (_) => setSheetState(
-                          () => sharedDomainId = domain.id,
-                        ),
-                      ),
-                    ChoiceChip(
-                      label: const Text('Лично'),
-                      selected: sharedDomainId == null,
-                      onSelected: (_) => setSheetState(() {
-                        sharedDomainId = null;
-                      }),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                FilledButton(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF30D158),
-                    foregroundColor: Colors.black,
-                  ),
-                  onPressed: () {
-                    Navigator.of(sheetContext).pop();
-                    setState(() {
-                      state.intensity = intensity;
-                      final me = _mockStore[widget.repository.me.id] as User?;
-                      final domain = sharedDomainId == null
-                          ? null
-                          : _mockStore[sharedDomainId] as Domain?;
-                      // Расшаривание через штатный механизм связи:
-                      // parents-ссылка на Domain.
-                      if (domain != null) {
-                        state.parents[domain.id] = 'Domain';
-                        domain.children[state.id] = state.type;
-                      } else {
-                        for (final domainId
-                            in state.sharedWithDomainIds.toList()) {
-                          state.parents.remove(domainId);
-                          (_mockStore[domainId] as Domain?)
-                              ?.children
-                              .remove(state.id);
-                        }
-                      }
-                      me?.children[state.id] = state.type;
-                    });
-                  },
-                  child: const Text('Сохранить'),
-                ),
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         );
       },
     );
   }
-}
 
-/// Переключатель шкалы «Шкала / Сжатый» в шапке.
-class _ScaleSwitch extends StatelessWidget {
-  const _ScaleSwitch({
-    required this.palette,
-    required this.mode,
-    required this.onScaled,
-    required this.onCompressed,
-  });
+  /// Пресет состояния: Sleep/Hunger имеют final-поля (minutesAsleep/quality,
+  /// lastMealAt), поэтому пресет заменяет ноду в _mockStore новой того же
+  /// класса с тем же id (с копированием children/parents); intensity/validRange/
+  /// isPredicted мутабельны — применяются на месте.
+  void _replaceStatePreset(ContextStateNode state, double intensity) {
+    final old = _mockStore[state.id];
+    if (old == null) return;
+    // Мутабельные поля — на месте.
+    if (state.intensity != intensity) state.intensity = intensity;
+    if (state is! SleepState && state is! HungerState) {
+      setState(() {});
+      return;
+    }
+    // Final-поля: замена ноды с тем же id и связями.
+    ContextStateNode replacement;
+    if (state is SleepState) {
+      final sleep = state;
+      replacement = SleepState(
+        id: sleep.id,
+        title: sleep.title,
+        description: sleep.description,
+        ownerId: sleep.ownerId,
+        validRange: sleep.validRange,
+        intensity: intensity,
+        visualHint: sleep.visualHint,
+        isPredicted: sleep.isPredicted,
+        minutesAsleep: _presetSleepMinutes(intensity),
+        quality: _presetSleepQuality(intensity),
+      );
+    } else if (state is HungerState) {
+      final hunger = state;
+      replacement = HungerState(
+        id: hunger.id,
+        title: hunger.title,
+        description: hunger.description,
+        ownerId: hunger.ownerId,
+        validRange: hunger.validRange,
+        intensity: intensity,
+        visualHint: hunger.visualHint,
+        isPredicted: hunger.isPredicted,
+        lastMealAt: DateTime.now(),
+      );
+    } else {
+      return;
+    }
+    replacement.children
+      ..clear()
+      ..addAll(state.children);
+    replacement.parents
+      ..clear()
+      ..addAll(state.parents);
+    _mockStore[state.id] = replacement;
+    setState(() {});
+  }
 
-  final TimelinePalette palette;
-  final TimelineScaleMode mode;
-  final VoidCallback onScaled;
-  final VoidCallback onCompressed;
+  /// Пресеты SleepState (утверждённая таблица): intensity → minutesAsleep/quality.
+  int _presetSleepMinutes(double intensity) => switch (intensity) {
+        >= 0.85 => 450,
+        >= 0.55 => 420,
+        _ => 330,
+      };
 
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: palette.chipBg,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: palette.border),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _segment('Шкала', mode == TimelineScaleMode.scaled, onScaled),
-          _segment('Сжатый', mode == TimelineScaleMode.compressed, onCompressed),
+  double _presetSleepQuality(double intensity) => switch (intensity) {
+        >= 0.85 => 0.9,
+        >= 0.55 => 0.6,
+        _ => 0.3,
+      };
+
+  /// Мгновенный toggle шаринга состояния на домен: штатный механизм связи
+  /// (parents[domain.id]='Domain' + domain.children[state.id]) и обратное
+  /// удаление. Мутация _mockStore без открытия редактора.
+  void _toggleStateSharing(
+    ContextStateNode state,
+    String domainId,
+    bool share,
+  ) {
+    final domain = _mockStore[domainId] as Domain?;
+    if (domain == null) return;
+    setState(() {
+      if (share) {
+        state.parents[domainId] = 'Domain';
+        domain.children[state.id] = state.type;
+      } else {
+        state.parents.remove(domainId);
+        domain.children.remove(state.id);
+      }
+    });
+  }
+
+  /// «+ Добавить состояние»: LifePhaseState с диалогом заголовка.
+  void _addLifePhaseState() {
+    final controller = TextEditingController(text: 'Новый период');
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: TimelinePalette.of(Theme.of(dialogContext).brightness)
+            .card,
+        surfaceTintColor: Colors.transparent,
+        title: const Text('Новый период жизни'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(
+            hintText: 'Например: Сессия, Отпуск, Проект X',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final me = _mockStore[widget.repository.me.id] as User?;
+              final now = DateTime.now();
+              final state = LifePhaseState(
+                id: 'state-phase-${now.millisecondsSinceEpoch}',
+                title: controller.text.trim().isEmpty
+                    ? 'Новый период'
+                    : controller.text.trim(),
+                ownerId: widget.repository.me.id,
+                intensity: 0.5,
+              )..validRange = TimeRange(
+                  start: DateTime(now.year, now.month, now.day),
+                  end: DateTime(now.year, now.month, now.day)
+                      .add(const Duration(days: 30)),
+                );
+              setState(() {
+                _mockStore[state.id] = state;
+                me?.children[state.id] = state.type;
+              });
+              Navigator.of(dialogContext).pop();
+            },
+            child: const Text('Добавить'),
+          ),
         ],
       ),
     );
   }
-
-  Widget _segment(String label, bool selected, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: selected ? palette.card : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-          border: selected
-              ? Border.all(color: palette.border)
-              : Border.all(color: Colors.transparent),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: selected ? palette.textPrimary : palette.textSecondary,
-          ),
-        ),
-      ),
-    );
-  }
 }
-
-/// Переключатель горизонта «День / Неделя» в шапке.
-class _ScopeSwitch extends StatelessWidget {
-  const _ScopeSwitch({
-    required this.palette,
-    required this.week,
-    required this.onDay,
-    required this.onWeek,
-  });
-
-  final TimelinePalette palette;
-  final bool week;
-  final VoidCallback onDay;
-  final VoidCallback onWeek;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: palette.chipBg,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: palette.border),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _segment('День', !week, onDay),
-          _segment('Неделя', week, onWeek),
-        ],
-      ),
-    );
-  }
-
-  Widget _segment(String label, bool selected, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: selected ? palette.card : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-          border: selected
-              ? Border.all(color: palette.border)
-              : Border.all(color: Colors.transparent),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: selected ? palette.textPrimary : palette.textSecondary,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 
 
 
@@ -2717,14 +2909,56 @@ class _SmartGapBlock extends StatelessWidget {
             gap.duration.inMinutes / 60.0 * pxPerHour;
     if (height < 40) return const SizedBox.shrink();
 
-    final left = TimelineGeometry.contentLeft;
-    final right = TimelineGeometry.contentRight;
-
     final hours = gap.duration.inMinutes ~/ 60;
     final minutes = gap.duration.inMinutes % 60;
     final durationLabel = hours > 0
         ? (minutes > 0 ? '$hours ч $minutes мин' : '$hours ч')
         : '$minutes мин';
+
+    // Сжатый режим: компактная строка «• Свободно 2 ч 30 мин» с кнопкой «+»
+    // (полная карточка с двумя строками не влезает в сжатую высоту).
+    if (m != null && m.mode == TimelineScaleMode.compressed) {
+      return Positioned(
+        left: TimelineGeometry.contentLeft,
+        right: TimelineGeometry.contentRight,
+        top: top + 2,
+        height: height - 4,
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                '• Свободно $durationLabel',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: palette.textSecondary,
+                  fontSize: 11,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => onAddTask(gap),
+              child: Container(
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(
+                  color: palette.chipBg,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: palette.border),
+                ),
+                child: Icon(Icons.add, size: 14, color: palette.textPrimary),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final left = TimelineGeometry.contentLeft;
+    final right = TimelineGeometry.contentRight;
 
     final accent = switch (gap.kind) {
       SmartGapKind.highEnergy => const Color(0xFF30D158),
@@ -2947,6 +3181,7 @@ class _GroupAvatarHeader extends StatelessWidget {
     required this.selectedId,
     required this.effectivePolicy,
     required this.onSelect,
+    this.onReselect,
   });
 
   final List<User> participants;
@@ -2954,6 +3189,9 @@ class _GroupAvatarHeader extends StatelessWidget {
   final String selectedId;
   final NotificationPolicy? Function(String userId) effectivePolicy;
   final void Function(String userId) onSelect;
+
+  /// Повторный тап на уже активный аватар: открыть шторку состояний.
+  final void Function(String userId)? onReselect;
 
   @override
   Widget build(BuildContext context) {
@@ -2969,7 +3207,13 @@ class _GroupAvatarHeader extends StatelessWidget {
               width: TimelineGeometry.trackColumnWidth,
               child: Center(
                 child: GestureDetector(
-                  onTap: () => onSelect(user.id),
+                  onTap: () {
+                    if (user.id == selectedId) {
+                      onReselect?.call(user.id);
+                    } else {
+                      onSelect(user.id);
+                    }
+                  },
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -2993,9 +3237,152 @@ class _GroupAvatarHeader extends StatelessWidget {
   }
 }
 
+/// Карточка состояния в шторке состояний: маркер цвета, метка, пресеты
+/// интенсивности (утверждённая таблица), чипы доменов для мгновенного
+/// шаринга и обоснование прогноза.
+class _StateSheetCard extends StatelessWidget {
+  const _StateSheetCard({
+    required this.state,
+    required this.palette,
+    required this.domains,
+    required this.onPreset,
+    required this.onToggleDomain,
+    this.rationale,
+  });
+
+  final ContextStateNode state;
+  final TimelinePalette palette;
+  final List<Domain> domains;
+  final void Function(double intensity) onPreset;
+  final void Function(String domainId, bool share) onToggleDomain;
+  final String? rationale;
+
+  /// Пресеты по классу состояния (утверждённая таблица).
+  List<(String, double)> get presets {
+    final s = state;
+    if (s is SleepState) {
+      return const [
+        ('Отлично', 0.9),
+        ('Нормально', 0.55),
+        ('Плохо', 0.25),
+      ];
+    }
+    if (s is FatigueState) {
+      return const [
+        ('Лёгкая', 0.15),
+        ('Средняя', 0.45),
+        ('Тяжёлая', 0.85),
+      ];
+    }
+    if (s is HungerState) {
+      // lastMealAt = now — единственный изменяемый аспект (final-поле).
+      return const [('Только что поел', 0.05)];
+    }
+    if (s is MoodState) {
+      return const [
+        ('Отличное', 0.9),
+        ('Нейтральное', 0.5),
+        ('Плохое', 0.2),
+      ];
+    }
+    if (s is LifePhaseState) {
+      return const [
+        ('Начало', 0.25),
+        ('Разгар', 0.5),
+        ('Завершение', 0.85),
+      ];
+    }
+    return const [];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Color(state.visualHint.argb);
+    final shared = state.sharedWithDomainIds;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: palette.chipBg.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: palette.border, width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 10,
+                height: 10,
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  stateLabel(state),
+                  style: TextStyle(
+                    color: palette.textPrimary,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (state.isPredicted)
+                Icon(Icons.auto_awesome,
+                    size: 12, color: palette.textSecondary),
+            ],
+          ),
+          const SizedBox(height: 8),
+          // Пресеты: чипы интенсивности; каждый тап применяет пресет.
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final (label, value) in presets)
+                ActionChip(
+                  label: Text(label),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => onPreset(value),
+                ),
+            ],
+          ),
+          if (rationale != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              rationale!,
+              style: TextStyle(
+                color: palette.textSecondary,
+                fontSize: 11,
+              ),
+            ),
+          ],
+          // Чипы доменов: мгновенный toggle шаринга.
+          if (domains.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final domain in domains)
+                  FilterChip(
+                    label: Text(domain.title),
+                    visualDensity: VisualDensity.compact,
+                    selected: shared.contains(domain.id),
+                    onSelected: (selected) =>
+                        onToggleDomain(domain.id, selected),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 /// Кнопка «+ Задача».
-class _AddTaskButton extends StatelessWidget {
-  const _AddTaskButton({required this.palette, required this.onTap});
+class _AddTaskButton extends StatelessWidget {  const _AddTaskButton({required this.palette, required this.onTap});
 
   final TimelinePalette palette;
   final VoidCallback onTap;
@@ -3089,19 +3476,28 @@ class _EventBlock extends StatelessWidget {
   Widget build(BuildContext context) {
     final tr = node.timeRange!;
     final m = mapper;
-    final top = (m?.yFor(tr.start) ?? timeToY(dayStart, tr.start, pxPerHour)) +
+    // Единая геометрия блока (TimelineBlockLayout из layoutForRange): края
+    // капсулы на оси и карточки совпадают пиксель-в-пиксель. В сжатом
+    // режиме высота клампится в minCardHeight, prep-буфер фикс. 32px.
+    final layout = m?.layoutForRange(tr);
+    final top = (layout?.top ?? timeToY(dayStart, tr.start, pxPerHour)) +
         dragShiftPx;
-    final bottom =
-        (m?.yFor(tr.end) ?? timeToY(dayStart, tr.end, pxPerHour)) +
-            dragShiftPx +
-            resizeShiftPx;
-    final height = (bottom - top).clamp(30.0, double.infinity);
+    final height = layout?.height ??
+        ((timeToY(dayStart, tr.end, pxPerHour) +
+                resizeShiftPx +
+                dragShiftPx) -
+            (top - dragShiftPx))
+            .clamp(30.0, double.infinity);
     final prep = node.prepBuffer;
     final hasPrep = prep != null && prep.duration > Duration.zero;
     // Prep всегда пристёгнут строго сверху своего события (prepTop = top -
     // prepHeight). Если над ним вплотную чужое занятое время - prep не
     // уезжает ниже его конца (не наезжает на «ужин»).
-    var prepTop = hasPrep ? top - prep.duration.inMinutes / 60.0 * pxPerHour : top;
+    var prepTop = hasPrep
+        ? top -
+            (layout?.prepHeight ??
+                prep.duration.inMinutes / 60.0 * pxPerHour)
+        : top;
     if (hasPrep && m == null) {
       for (final other in otherRanges) {
         if (other.start.isAtSameMomentAs(tr.start) ||
@@ -3141,7 +3537,7 @@ class _EventBlock extends StatelessWidget {
               left: TimelineGeometry.contentLeft - TimelineGeometry.axisX,
               top: 0,
               height: prepHeight.clamp(30.0, double.infinity),
-              child: Container(
+              child: SizedBox(
                 width: MediaQuery.of(context).size.width -
                     TimelineGeometry.contentLeft -
                     TimelineGeometry.contentRight,
@@ -3159,7 +3555,7 @@ class _EventBlock extends StatelessWidget {
             left: TimelineGeometry.contentLeft - TimelineGeometry.axisX,
             top: top - prepTop,
             height: height,
-            child: Container(
+            child: SizedBox(
               width: MediaQuery.of(context).size.width -
                   TimelineGeometry.contentLeft -
                   TimelineGeometry.contentRight,
@@ -3193,7 +3589,7 @@ class _EventBlock extends StatelessWidget {
             Positioned(
               left: TimelineGeometry.contentLeft - TimelineGeometry.axisX + 12,
               right: TimelineGeometry.contentRight + 24,
-              top: bottom - prepTop - 18,
+              top: top + height - prepTop - 18,
               height: 18,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
@@ -3842,7 +4238,13 @@ class _AvailabilityDot extends StatelessWidget {
       decoration: BoxDecoration(
         color: dnd ? const Color(0xFF1C1C1E) : const Color(0xFF30D158),
         shape: BoxShape.circle,
-        border: Border.all(color: Colors.white, width: 1.2),
+        // Обводка цветом фона: точка состыкована с концом нити (белая
+        // рамка давала «отрыв» от нити на цветном фоне).
+        border: Border.all(
+          color:
+              TimelinePalette.of(Theme.of(context).brightness).background,
+          width: 1.2,
+        ),
       ),
       alignment: Alignment.center,
       child: dnd
@@ -3942,38 +4344,6 @@ class _GroupEventCard extends StatelessWidget {
   }
 }
 
-
-/// Заголовок выбранного участника в групповом режиме: компактная строка
-/// «Дима • Бодрый (82%)» — имя и текущий статус, над колонкой карточек.
-class _SelectedUserHeader extends StatelessWidget {
-  const _SelectedUserHeader({
-    required this.user,
-    required this.palette,
-    required this.status,
-  });
-
-  final User? user;
-  final TimelinePalette palette;
-
-  /// Подпись текущего состояния участника.
-  final String status;
-
-  @override
-  Widget build(BuildContext context) {
-    final name = user == null || user!.name.isEmpty ? 'Я' : user!.name;
-    return Text(
-      '$name • $status',
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        color: palette.textPrimary,
-        fontSize: 12,
-        fontWeight: FontWeight.w700,
-      ),
-    );
-  }
-}
-
 /// Нижний закрепленный док (Thumb Zone): строка чипов состояний и
 /// переключателей («День / Неделя», «Шкала / Сжатый») + горизонтальная
 /// лента вкладок «Лично» + домены с автоцентрированием активного.
@@ -3982,35 +4352,34 @@ class _BottomControlDock extends StatefulWidget {
     required this.palette,
     required this.domains,
     required this.activeDomainId,
-    required this.scaleMode,
-    required this.weekMode,
     required this.mode,
+    required this.weekMode,
+    required this.viewedDay,
     required this.personalLabel,
-    required this.stateChips,
+    required this.eventsForDay,
     required this.onDomainSelect,
     required this.onPersonal,
-    required this.onGroup,
-    required this.onScaled,
-    required this.onCompressed,
-    required this.onDay,
     required this.onWeek,
+    required this.onDayTap,
   });
 
   final TimelinePalette palette;
   final List<Domain> domains;
   final String? activeDomainId;
-  final TimelineScaleMode scaleMode;
-  final bool weekMode;
   final TimelineMode mode;
+  final bool weekMode;
+  final DateTime viewedDay;
   final String personalLabel;
-  final List<Widget> stateChips;
+
+  /// Число событий (по timeRange) в конкретный день — для микро-точек
+  /// под датами недельного скраббера.
+  final int Function(DateTime day) eventsForDay;
   final void Function(String) onDomainSelect;
   final VoidCallback onPersonal;
-  final VoidCallback onGroup;
-  final VoidCallback onScaled;
-  final VoidCallback onCompressed;
-  final VoidCallback onDay;
   final VoidCallback onWeek;
+
+  /// Тап по дню скраббера: смотрим этот день в дневном режиме.
+  final void Function(DateTime day) onDayTap;
 
   @override
   State<_BottomControlDock> createState() => _BottomControlDockState();
@@ -4064,6 +4433,14 @@ class _BottomControlDockState extends State<_BottomControlDock> {
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
+    // Неделя от понедельника недели просматриваемого дня.
+    final viewed = widget.viewedDay;
+    final today = DateTime.now();
+    final realToday = DateTime(today.year, today.month, today.day);
+    final monday = viewed.subtract(Duration(days: viewed.weekday - 1));
+    final days = [for (var i = 0; i < 7; i++) monday.add(Duration(days: i))];
+    const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+
     return Container(
       decoration: BoxDecoration(
         color: p.card,
@@ -4075,45 +4452,48 @@ class _BottomControlDockState extends State<_BottomControlDock> {
           mainAxisSize: MainAxisSize.min,
           children: [
             const SizedBox(height: 6),
-            // Чипы состояний (Энергия/Настроение/Сон) в собственной тонкой
-            // скроллящейся строке: не обрезаются переключателями справа.
-            SizedBox(
-              height: 32,
-              child: ScrollConfiguration(
-                behavior:
-                    ScrollConfiguration.of(context).copyWith(scrollbars: false),
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Row(children: widget.stateChips),
-                ),
-              ),
-            ),
-            const SizedBox(height: 4),
-            // Переключатели горизонта и шкалы - отдельным рядом под чипами.
+            // Строка 1: недельный скраббер + кнопка недельного вида.
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
               child: Row(
                 children: [
-                  _ScopeSwitch(
-                    palette: p,
-                    week: widget.weekMode,
-                    onDay: widget.onDay,
-                    onWeek: widget.onWeek,
+                  Expanded(
+                    child: Row(
+                      children: [
+                        for (var i = 0; i < days.length; i++)
+                          Expanded(
+                            child: _WeekScrubberDay(
+                              day: days[i],
+                              isToday: days[i] == realToday,
+                              isActive: days[i] == DateTime(
+                                  viewed.year, viewed.month, viewed.day),
+                              eventCount:
+                                  widget.eventsForDay(days[i]).clamp(0, 5),
+                              weekdayLabel: weekdays[i],
+                              palette: p,
+                              onTap: () => widget.onDayTap(days[i]),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
-                  const Spacer(),
-                  _ScaleSwitch(
-                    palette: p,
-                    mode: widget.scaleMode,
-                    onScaled: widget.onScaled,
-                    onCompressed: widget.onCompressed,
+                  IconButton(
+                    // Недельный вид: сетка на 7 дней.
+                    onPressed: widget.onWeek,
+                    icon: const Icon(Icons.calendar_view_week_rounded),
+                    iconSize: 20,
+                    constraints:
+                        const BoxConstraints.tightFor(width: 36, height: 36),
+                    padding: EdgeInsets.zero,
+                    color: p.textSecondary,
+                    tooltip: 'Недельный вид',
                   ),
                 ],
               ),
             ),
             const SizedBox(height: 6),
-            // Горизонтальная лента вкладок: «Лично» + домены, порядок
-            // фиксирован, активный плавно центрируется.
+            // Строка 2: горизонтальная лента вкладок «Лично» + домены.
+            // Порядок фиксирован (по активности доменов), активная центрируется.
             SizedBox(
               height: 44,
               child: ScrollConfiguration(
@@ -4143,6 +4523,88 @@ class _BottomControlDockState extends State<_BottomControlDock> {
                       ),
                   ],
                 ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// День недельного скраббера в доке: «Пн 30» + до 5 микро-точек событий.
+/// Активный день выделен; тап смотрит этот день.
+class _WeekScrubberDay extends StatelessWidget {
+  const _WeekScrubberDay({
+    required this.day,
+    required this.isToday,
+    required this.isActive,
+    required this.eventCount,
+    required this.weekdayLabel,
+    required this.palette,
+    required this.onTap,
+  });
+
+  final DateTime day;
+  final bool isToday;
+  final bool isActive;
+  final int eventCount;
+  final String weekdayLabel;
+  final TimelinePalette palette;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    final accent = isToday ? const Color(0xFF30D158) : p.textPrimary;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        margin: const EdgeInsets.symmetric(horizontal: 2),
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        decoration: BoxDecoration(
+          color: isActive ? p.chipBg : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: isActive ? const Color(0xFF7C5CFF) : Colors.transparent,
+            width: 1.2,
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '$weekdayLabel ${day.day}',
+              maxLines: 1,
+              style: TextStyle(
+                color: isActive ? const Color(0xFF7C5CFF) : accent,
+                fontSize: 11,
+                fontWeight: isActive || isToday ? FontWeight.w700 : FontWeight.w500,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            const SizedBox(height: 3),
+            SizedBox(
+              height: 4,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  for (var i = 0; i < eventCount; i++)
+                    Container(
+                      width: 3,
+                      height: 3,
+                      margin: const EdgeInsets.symmetric(horizontal: 1),
+                      decoration: BoxDecoration(
+                        color: (isToday
+                                ? const Color(0xFF30D158)
+                                : p.textSecondary)
+                            .withValues(alpha: 0.8),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                ],
               ),
             ),
           ],
@@ -4211,85 +4673,3 @@ class _DockTab extends StatelessWidget {
   }
 }
 
-/// Компактный чип состояния (Энергия / Настроение / Сон) нижнего дока.
-/// Тап по прогнозному чипу показывает обоснование, по обычному - редактор.
-class _DayStateChip extends StatelessWidget {
-  const _DayStateChip({
-    required this.palette,
-    required this.state,
-    required this.usersById,
-    required this.onTap,
-    this.rationaleFor,
-  });
-
-  final TimelinePalette palette;
-  final ContextStateNode state;
-  final Map<String, User> usersById;
-  final VoidCallback onTap;
-  final String? Function(ContextStateNode)? rationaleFor;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = Color(state.visualHint.argb);
-    final rationale = rationaleFor?.call(state);
-    return GestureDetector(
-      onTap: () {
-        if (state.isPredicted && rationale != null) {
-          showDialog<void>(
-            context: context,
-            builder: (dialogContext) => AlertDialog(
-              backgroundColor: palette.card,
-              surfaceTintColor: Colors.transparent,
-              title: const Text('Почему такой прогноз'),
-              content: Text(rationale),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(dialogContext).pop(),
-                  child: const Text('Понятно'),
-                ),
-              ],
-            ),
-          );
-          return;
-        }
-        onTap();
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        margin: const EdgeInsets.only(right: 8),
-        constraints: const BoxConstraints(maxWidth: 220),
-        decoration: BoxDecoration(
-          color: palette.chipBg,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: palette.border),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 8,
-              height: 8,
-              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-            ),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                stateLabel(state),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: palette.textPrimary,
-                  fontSize: 12,
-                ),
-              ),
-            ),
-            if (state.isPredicted) ...[
-              const SizedBox(width: 5),
-              Icon(Icons.auto_awesome, size: 11, color: palette.textSecondary),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
