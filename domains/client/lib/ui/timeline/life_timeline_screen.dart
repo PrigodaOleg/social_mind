@@ -1614,17 +1614,6 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     required DateTime dayStart,
   }) {
     final compressed = _scaleMode == TimelineScaleMode.compressed;
-    // Статусные входы «меня» один раз: капсулы/пилюли/prep на оси повторяют
-    // цвет нити (статус человека) в момент события.
-    final (myFatigue, myLastMeal) =
-        _statusInputs(resolved.usersById[widget.repository.me.id]!);
-    final mySleep = _sleepRangeOf(sleepGaps);
-    Color statusColorFor(DateTime moment) => _statusColorAt(
-          moment,
-          mySleep,
-          fatigue: myFatigue,
-          lastMeal: myLastMeal,
-        );
 
     return Stack(
       clipBehavior: Clip.none,
@@ -1707,25 +1696,31 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                   resolved.usersById[widget.repository.me.id]!,
                   _sleepRangeOf(sleepGaps),
                 ),
-                // Мягкие подсветки занятых интервалов: цвет статуса человека
-                // (метафора нити), не цвет домена. Только события текущего
-                // дня: ноды соседних дней клампятся в y=0 и рисуют полосу
-                // на верхнем крае канвы.
+                // Мягкие подсветки занятых интервалов: цвет события
+                // (домен). Только события текущего дня: ноды соседних
+                // дней клампятся в y=0 и рисуют полосу на верхнем крае
+                // канвы.
                 highlights: [
                   for (final ref in _visibleDayRefs(resolved))
-                    (ref.occupiedRange, statusColorFor(ref.occupiedRange.start)),
+                    (
+                      ref.occupiedRange,
+                      domainColorFor(ref.model, resolved.domainsById,
+                          const Color(0xFF7C5CFF)),
+                    ),
                 ],
                 // Пилюли событий на оси (Pill Nodes) с иконками в головке:
-                // цвет статуса, мягкая подложка.
+                // solid, у капсулы свой цвет (сейчас — домен, позже —
+                // категория задачи).
                 pills: [
                   for (final ref in _visibleDayRefs(resolved))
                     (
                       ref.timeRange!,
-                      statusColorFor(ref.timeRange!.start),
+                      domainColorFor(ref.model, resolved.domainsById,
+                          const Color(0xFF7C5CFF)),
                       badgeIconFor(ref.model),
                     ),
                 ],
-                // Мини-капсулы prep-буферов на оси — тот же статусный цвет.
+                // Мини-капсулы prep-буферов на оси — тот же цвет события.
                 prepPills: [
                   for (final ref in _visibleDayRefs(resolved))
                     if (ref.prepBuffer != null &&
@@ -1736,8 +1731,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                               .subtract(ref.prepBuffer!.duration),
                           end: ref.timeRange!.start,
                         ),
-                        statusColorFor(ref.timeRange!.start
-                            .subtract(ref.prepBuffer!.duration)),
+                        domainColorFor(ref.model, resolved.domainsById,
+                            const Color(0xFF7C5CFF)),
                       ),
                 ],
               ),
@@ -1791,11 +1786,6 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
               usersById: resolved.usersById,
               domainsById: resolved.domainsById,
               geoTasks: _geoTasksFor(resolved, ref),
-              // Левая линия карточки: верх — статус человека в момент начала
-              // события (метафора нити), низ — срочность задачи (dueAt).
-              lineTopColor: statusColorFor(ref.timeRange!.start),
-              lineBottomColor:
-                  _urgencyColor(ref, now) ?? statusColorFor(ref.timeRange!.start),
               otherRanges: [
                 // Диапазоны, с которыми prep-буфер мог бы столкнуться:
                 // prep всегда пристёгивается сверху своего события, но если
@@ -2154,21 +2144,6 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
             !ref.timeRange!.start.isAfter(dayEnd))
           ref,
     ];
-  }
-
-  /// Срочность задачи: цвет нижней части левой линии карточки. Просрочена —
-  /// коралл, дедлайн в ближайшие сутки — янтарь; иначе null (линия чисто
-  /// статусная, без вторжения свойства задачи).
-  Color? _urgencyColor(SchedulableRef ref, DateTime now) {
-    final model = ref.model;
-    if (model is! Task) return null;
-    final due = model.dueAt;
-    if (due == null) return null;
-    if (due.isBefore(now)) return const Color(0xFFFF7043);
-    if (due.difference(now) <= const Duration(hours: 24)) {
-      return const Color(0xFFFF9F0A);
-    }
-    return null;
   }
 
   /// (Усталость, время последнего приёма пищи) из состояний пользователя.
@@ -3599,8 +3574,6 @@ class _EventBlock extends StatelessWidget {
     this.onTap,
     this.onNotificationTap,
     this.onToggleExpanded,
-    this.lineTopColor = const Color(0xFF7C5CFF),
-    this.lineBottomColor,
   });
 
   final SchedulableRef node;
@@ -3615,14 +3588,6 @@ class _EventBlock extends StatelessWidget {
   final VoidCallback onDragStart;
   final void Function(LongPressMoveUpdateDetails) onDragUpdate;
   final VoidCallback onDragEnd;
-
-  /// Цвет верхней части левой линии карточки: статус человека в момент
-  /// начала события (метафора нити, не цвет домена).
-  final Color lineTopColor;
-
-  /// Цвет нижней части линии: свойство задачи (срочность по dueAt).
-  /// null — линия сплошная статусная.
-  final Color? lineBottomColor;
 
   /// Сжатая раскладка дня: null - линейная шкала.
   final TimelineCoordinateMapper? mapper;
@@ -3691,10 +3656,6 @@ class _EventBlock extends StatelessWidget {
         domainColorFor(node.model, domainsById, const Color(0xFF7C5CFF));
     final accent = dragging ? const Color(0xFF64D2FF) : domainColor;
     final masked = visibility != null && visibility != SlotVisibility.full;
-    // Левая линия карточки: верх — статус человека в момент начала события
-    // (метафора нити), низ — свойство задачи (срочность по dueAt); без
-    // срочности линия сплошная статусная.
-    final lineBottom = lineBottomColor ?? lineTopColor;
 
     return Positioned(
       left: TimelineGeometry.axisX - TimelineGeometry.badgeSize / 2 + 1,
@@ -3744,8 +3705,7 @@ class _EventBlock extends StatelessWidget {
                     )
                   : _EventCard(
                       node: node,
-                      lineTopColor: lineTopColor,
-                      lineBottomColor: lineBottom,
+                      color: accent,
                       palette: palette,
                       usersById: usersById,
                       dragging: dragging,
@@ -3865,8 +3825,7 @@ class _MaskedEventCard extends StatelessWidget {
 class _EventCard extends StatelessWidget {
   const _EventCard({
     required this.node,
-    required this.lineTopColor,
-    required this.lineBottomColor,
+    required this.color,
     required this.palette,
     required this.usersById,
     required this.dragging,
@@ -3880,11 +3839,7 @@ class _EventCard extends StatelessWidget {
   });
 
   final SchedulableRef node;
-
-  /// Левая вертикальная линия: верх — статус человека в момент начала
-  /// события, низ — свойство задачи (срочность). Без срочности низ = верх.
-  final Color lineTopColor;
-  final Color lineBottomColor;
+  final Color color;
   final TimelinePalette palette;
   final Map<String, User> usersById;
   final bool dragging;
@@ -3927,18 +3882,7 @@ class _EventCard extends StatelessWidget {
               height: double.infinity,
               margin: const EdgeInsets.symmetric(vertical: 10),
               decoration: BoxDecoration(
-                // Двухцветная линия: верх = статус человека, низ = срочность
-                // задачи; без срочности — сплошная статусная.
-                gradient: lineBottomColor == lineTopColor
-                    ? null
-                    : LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [lineTopColor, lineBottomColor],
-                      ),
-                color: lineBottomColor == lineTopColor
-                    ? lineTopColor
-                    : null,
+                color: color,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
@@ -4520,13 +4464,9 @@ class _GroupEventCard extends StatelessWidget {
       );
     }
     final policy = node.asSchedulable.notificationPolicy;
-    // Групповая карточка: линия остаётся цветом домена (статус владельца
-    // в групповом режиме не вычисляется).
-    final c = domainColor(node.model.id);
     return _EventCard(
       node: node,
-      lineTopColor: c,
-      lineBottomColor: c,
+      color: domainColor(node.model.id),
       palette: palette,
       usersById: usersById,
       dragging: false,

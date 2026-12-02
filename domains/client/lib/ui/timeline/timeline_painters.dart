@@ -556,12 +556,12 @@ class LifeAxisPainter extends CustomPainter {
       rect,
       const Radius.circular(TimelineGeometry.pillRadius),
     );
-    // Капсула повторяет цвет нити (статус человека), но мягче линии:
-    // полупрозрачная заливка + неяркая обводка, иконка — полным цветом.
-    // Это не основной цветовой акцент, а подложка под цвет статуса.
-    pillFill.color = color.withValues(alpha: 0.28);
+    // Капсула полностью непрозрачная (solid), цвет «свой» у капсулы
+    // (в будущем — категория задачи: важность/невозможность сдвига);
+    // контрастная белая иконка в верхней круглой «головке» капсулы.
+    pillFill.color = color;
     canvas.drawRRect(rrect, pillFill);
-    pillStroke.color = color.withValues(alpha: 0.55);
+    pillStroke.color = color.withValues(alpha: 0.85);
     canvas.drawRRect(rrect, pillStroke);
     if (icon != null) {
       iconPainter.text = TextSpan(
@@ -570,7 +570,7 @@ class LifeAxisPainter extends CustomPainter {
           fontSize: 16,
           fontFamily: icon.fontFamily,
           package: icon.fontPackage,
-          color: color,
+          color: Colors.white,
         ),
       );
       iconPainter.layout();
