@@ -1309,8 +1309,67 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     );
   }
 
-  /// Моменты границ блоков для транзиентных меток в сжатом режиме:
-  /// начало/конец сжатых интервалов (сон, события > 90 мин, окна).
+  /// Личный режим: последовательная упаковка блоков событий (prep-буфер +
+  /// карточка) в сжатом режиме. Сегментная сетка ставит событие на место по
+  /// времени, но min-высоты карточек и prep-буферов складываются в «кашу»:
+  /// карточка следующего события начинается внутри предыдущего блока.
+  /// Упаковка идёт по событиям в порядке времени: каждый блок начинается
+  /// строго после нижней границы предыдущего (+ blockGap); prep-буфер
+  /// занимает место между карточками. Возвращает прибавку к высоте дня,
+  /// если упаковка вытолкнула последний блок за естественную высоту канвы —
+  /// её обязан добавить в canvasHeight вызывающий.
+  (TimelineCoordinateMapper, double) _packPersonalBlocks(
+    ResolvedContext resolved,
+    TimelinePlan plan,
+    TimelineCoordinateMapper mapper,
+    DateTime dayStart,
+  ) {
+    if (mapper.mode != TimelineScaleMode.compressed) return (mapper, 0);
+    final refs = _visibleDayRefs(resolved)
+        .where((r) => r.timeRange != null)
+        .toList()
+      ..sort((a, b) => a.timeRange!.start.compareTo(b.timeRange!.start));
+    if (refs.isEmpty) return (mapper, 0);
+
+    final overrides = <String, TimelineBlockLayout>{};
+    var cursor = -1.0; // нижняя граница предыдущего блока (карточки)
+    for (final ref in refs) {
+      final tr = ref.timeRange!;
+      final hasPrep =
+          ref.prepBuffer != null && ref.prepBuffer!.duration > Duration.zero;
+      final key =
+          TimelineCoordinateMapper.keyFor(CompressOrigin.event, tr.start);
+      final natural = mapper.layoutForRange(tr);
+      // Верх карточки: строго после предыдущего блока (+ blockGap).
+      var top = natural.top;
+      if (cursor >= 0 && top < cursor + TimelineBlockMetrics.blockGap) {
+        top = cursor + TimelineBlockMetrics.blockGap;
+      }
+      var prepTop = hasPrep ? top - TimelineBlockMetrics.prepMinHeight : null;
+      if (hasPrep && cursor >= 0 && prepTop! < cursor) {
+        // Prep-буфер не наезжает на предыдущую карточку: сдвигаем весь
+        // блок (prep+карточка) ниже.
+        prepTop = cursor;
+        top = prepTop + TimelineBlockMetrics.prepMinHeight;
+      }
+      overrides[key] = TimelineBlockLayout(
+        top: top,
+        height: natural.height,
+        prepTop: prepTop,
+        prepHeight: hasPrep ? TimelineBlockMetrics.prepMinHeight : null,
+      );
+      cursor = top + natural.height;
+    }
+    // Прибавка к высоте дня: упаковка сдвинула блоки ниже естественной
+    // сетки — последняя карточка не должна вылезать за канву.
+    final naturalBottom = mapper.heightForRange();
+    final extra = (cursor - naturalBottom).clamp(0.0, double.infinity);
+    // Маппер с переопределениями: переиспользуем базовый, дописав overrides
+    // (layoutForRange проверяет их первыми).
+    return (mapper.withLayoutOverrides(overrides), extra);
+  }
+
+  /// Моменты границ блоков для транзиентных меток в сжатом режиме:  /// начало/конец сжатых интервалов (сон, события > 90 мин, окна).
   List<DateTime> _boundaryMoments(ResolvedContext resolved, TimelinePlan plan) {
     if (_scaleMode != TimelineScaleMode.compressed) return const [];
     final dayStart = _dayStart();
@@ -1351,7 +1410,14 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     final now = DateTime.now();
     final dayStart = _dayStart();
     final mapper = _makeMapper(resolved, plan, dayStart);
-    final dayHeight = mapper.heightForRange();
+    // Личный сжатый режим: последовательная упаковка карточек (prep+карточка
+    // строго друг за другом, без наложений) — ручные раскладки блока, их
+    // берут и карточка, и пейнтер капсул через layoutForRange, поэтому капсула
+    // и карточка остаются совпадающими границами пиксель-в-пиксель.
+    final (packedMapper, packExtra) = group
+        ? (mapper, 0.0)
+        : _packPersonalBlocks(resolved, plan, mapper, dayStart);
+    final dayHeight = packedMapper.heightForRange() + packExtra;
     // Без запаса снизу: высота канвы = высота дня (+ верхний inset лично);
     // последняя карточка при упоре скролла останавливается у границы вьюпорта.
     final canvasHeight = (group ? 0 : _threadsTopInset) + dayHeight;
@@ -1371,7 +1437,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         plan: plan,
         palette: palette,
         canvasHeight: canvasHeight,
-        mapper: mapper,
+        mapper: packedMapper,
         gaps: gaps,
         sleepGaps: sleepGaps,
         now: now,
@@ -1548,6 +1614,17 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     required DateTime dayStart,
   }) {
     final compressed = _scaleMode == TimelineScaleMode.compressed;
+    // Статусные входы «меня» один раз: капсулы/пилюли/prep на оси повторяют
+    // цвет нити (статус человека) в момент события.
+    final (myFatigue, myLastMeal) =
+        _statusInputs(resolved.usersById[widget.repository.me.id]!);
+    final mySleep = _sleepRangeOf(sleepGaps);
+    Color statusColorFor(DateTime moment) => _statusColorAt(
+          moment,
+          mySleep,
+          fatigue: myFatigue,
+          lastMeal: myLastMeal,
+        );
 
     return Stack(
       clipBehavior: Clip.none,
@@ -1566,9 +1643,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 mapper: mapper,
                 // Сон в личном сжатом режиме рисует только _SleepZoneBlock:
                 // блок пейнтера с серой подписью дублировал его текст.
-                drawCompressed: const {
-                  CompressOrigin.event,
-                },
+                // События не рисуются вовсе: полупрозрачный блок на всю
+                // ширину канвы становился «призраком» за карточками.
+                drawCompressed: const {},
                 // Умный сжатый режим: без регулярной сетки, только
                 // транзиентные метки на границах блоков.
                 showHourLines: !compressed,
@@ -1628,39 +1705,30 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 // голод/бодрость), остановки на каждый час.
                 threadStops: _threadStops(
                   resolved.usersById[widget.repository.me.id]!,
-                  sleepGaps.isEmpty
-                      ? null
-                      : TimeRange(
-                          start: sleepGaps.first.start,
-                          end: sleepGaps.first.end,
-                        ),
+                  _sleepRangeOf(sleepGaps),
                 ),
-                // Мягкие подсветки занятых интервалов.
+                // Мягкие подсветки занятых интервалов: цвет статуса человека
+                // (метафора нити), не цвет домена. Только события текущего
+                // дня: ноды соседних дней клампятся в y=0 и рисуют полосу
+                // на верхнем крае канвы.
                 highlights: [
-                  for (final ref in resolved.schedulables)
-                    if (ref.timeRange != null)
-                      (
-                        ref.occupiedRange,
-                        domainColorFor(ref.model, resolved.domainsById,
-                            const Color(0xFF7C5CFF)),
-                      ),
+                  for (final ref in _visibleDayRefs(resolved))
+                    (ref.occupiedRange, statusColorFor(ref.occupiedRange.start)),
                 ],
-                // Пилюли событий на оси (Pill Nodes) с иконками в головке.
+                // Пилюли событий на оси (Pill Nodes) с иконками в головке:
+                // цвет статуса, мягкая подложка.
                 pills: [
-                  for (final ref in resolved.schedulables)
-                    if (ref.timeRange != null)
-                      (
-                        ref.timeRange!,
-                        domainColorFor(ref.model, resolved.domainsById,
-                            const Color(0xFF7C5CFF)),
-                        badgeIconFor(ref.model),
-                      ),
+                  for (final ref in _visibleDayRefs(resolved))
+                    (
+                      ref.timeRange!,
+                      statusColorFor(ref.timeRange!.start),
+                      badgeIconFor(ref.model),
+                    ),
                 ],
-                // Мини-капсулы prep-буферов на оси.
+                // Мини-капсулы prep-буферов на оси — тот же статусный цвет.
                 prepPills: [
-                  for (final ref in resolved.schedulables)
-                    if (ref.timeRange != null &&
-                        ref.prepBuffer != null &&
+                  for (final ref in _visibleDayRefs(resolved))
+                    if (ref.prepBuffer != null &&
                         ref.prepBuffer!.duration > Duration.zero)
                       (
                         TimeRange(
@@ -1668,8 +1736,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                               .subtract(ref.prepBuffer!.duration),
                           end: ref.timeRange!.start,
                         ),
-                        domainColorFor(ref.model, resolved.domainsById,
-                            const Color(0xFF7C5CFF)),
+                        statusColorFor(ref.timeRange!.start
+                            .subtract(ref.prepBuffer!.duration)),
                       ),
                 ],
               ),
@@ -1723,6 +1791,11 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
               usersById: resolved.usersById,
               domainsById: resolved.domainsById,
               geoTasks: _geoTasksFor(resolved, ref),
+              // Левая линия карточки: верх — статус человека в момент начала
+              // события (метафора нити), низ — срочность задачи (dueAt).
+              lineTopColor: statusColorFor(ref.timeRange!.start),
+              lineBottomColor:
+                  _urgencyColor(ref, now) ?? statusColorFor(ref.timeRange!.start),
               otherRanges: [
                 // Диапазоны, с которыми prep-буфер мог бы столкнуться:
                 // prep всегда пристёгивается сверху своего события, но если
@@ -2049,35 +2122,88 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// Градиент нити участника: indigo (сон) / изумруд (бодрость) / янтарь
   /// (усталость) / коралл (голод) - остановки на каждый час суток.
   List<ThreadStop> _threadStops(User user, TimeRange? sleepRange) {
-    final states = _resolve()
-        .states
-        .where((s) => s.ownerId == user.id)
-        .toList();
-    double fatigue = 0;
+    final (fatigue, lastMeal) = _statusInputs(user);
+    return [
+      for (var h = 0; h <= 24; h++)
+        ThreadStop(
+          h,
+          _statusColorAt(
+            _dayStart().add(Duration(hours: h)),
+            sleepRange,
+            fatigue: fatigue,
+            lastMeal: lastMeal,
+          ),
+        ),
+    ];
+  }
+
+  /// Диапазон первой зоны сна дня (для статусного цвета) или null.
+  TimeRange? _sleepRangeOf(List<SmartGap> sleepGaps) => sleepGaps.isEmpty
+      ? null
+      : TimeRange(start: sleepGaps.first.start, end: sleepGaps.first.end);
+
+  /// События, пересекающие просматриваемый день: resolved может содержать
+  /// ноды соседних дней, их координаты клампятся в верхний край канвы.
+  List<SchedulableRef> _visibleDayRefs(ResolvedContext resolved) {
+    final dayStart = _dayStart();
+    final dayEnd = dayStart.add(const Duration(hours: 24));
+    return [
+      for (final ref in resolved.schedulables)
+        if (ref.timeRange != null &&
+            !ref.timeRange!.end.isBefore(dayStart) &&
+            !ref.timeRange!.start.isAfter(dayEnd))
+          ref,
+    ];
+  }
+
+  /// Срочность задачи: цвет нижней части левой линии карточки. Просрочена —
+  /// коралл, дедлайн в ближайшие сутки — янтарь; иначе null (линия чисто
+  /// статусная, без вторжения свойства задачи).
+  Color? _urgencyColor(SchedulableRef ref, DateTime now) {
+    final model = ref.model;
+    if (model is! Task) return null;
+    final due = model.dueAt;
+    if (due == null) return null;
+    if (due.isBefore(now)) return const Color(0xFFFF7043);
+    if (due.difference(now) <= const Duration(hours: 24)) {
+      return const Color(0xFFFF9F0A);
+    }
+    return null;
+  }
+
+  /// (Усталость, время последнего приёма пищи) из состояний пользователя.
+  (double, DateTime?) _statusInputs(User user) {
+    var fatigue = 0.0;
     DateTime? lastMeal;
-    for (final s in states) {
+    for (final s in _resolve().states) {
+      if (s.ownerId != user.id) continue;
       if (s is FatigueState) fatigue = s.intensity;
       if (s is HungerState) lastMeal = s.lastMealAt;
     }
+    return (fatigue, lastMeal);
+  }
+
+  /// Цвет статуса человека в момент [moment] — та же метафора, что у нити:
+  /// индиго (сон), изумруд (бодрость), янтарь (голод), коралл (усталость).
+  /// Капсулы на оси и их prep-мини-капсулы повторяют этот цвет.
+  Color _statusColorAt(
+    DateTime moment,
+    TimeRange? sleepRange, {
+    double fatigue = 0,
+    DateTime? lastMeal,
+  }) {
     const indigo = Color(0xFF5C6BC0);
     const emerald = Color(0xFF30D158);
     const amber = Color(0xFFFF9F0A);
     const coral = Color(0xFFFF7043);
 
-    Color hourColor(DateTime hour) {
-      if (sleepRange != null && sleepRange.contains(hour)) return indigo;
-      final hoursSinceMeal = lastMeal == null
-          ? null
-          : hour.difference(lastMeal).inMinutes / 60.0;
-      if (fatigue >= 0.5 && hour.hour >= 14) return coral;
-      if (hoursSinceMeal != null && hoursSinceMeal >= 4) return amber;
-      return emerald;
-    }
-
-    return [
-      for (var h = 0; h <= 24; h++)
-        ThreadStop(h, hourColor(_dayStart().add(Duration(hours: h)))),
-    ];
+    if (sleepRange != null && sleepRange.contains(moment)) return indigo;
+    final hoursSinceMeal = lastMeal == null
+        ? null
+        : moment.difference(lastMeal).inMinutes / 60.0;
+    if (fatigue >= 0.5 && moment.hour >= 14) return coral;
+    if (hoursSinceMeal != null && hoursSinceMeal >= 4) return amber;
+    return emerald;
   }
 
   /// Карточки группового режима: только события выбранного участника, с
@@ -3473,6 +3599,8 @@ class _EventBlock extends StatelessWidget {
     this.onTap,
     this.onNotificationTap,
     this.onToggleExpanded,
+    this.lineTopColor = const Color(0xFF7C5CFF),
+    this.lineBottomColor,
   });
 
   final SchedulableRef node;
@@ -3487,6 +3615,14 @@ class _EventBlock extends StatelessWidget {
   final VoidCallback onDragStart;
   final void Function(LongPressMoveUpdateDetails) onDragUpdate;
   final VoidCallback onDragEnd;
+
+  /// Цвет верхней части левой линии карточки: статус человека в момент
+  /// начала события (метафора нити, не цвет домена).
+  final Color lineTopColor;
+
+  /// Цвет нижней части линии: свойство задачи (срочность по dueAt).
+  /// null — линия сплошная статусная.
+  final Color? lineBottomColor;
 
   /// Сжатая раскладка дня: null - линейная шкала.
   final TimelineCoordinateMapper? mapper;
@@ -3555,6 +3691,10 @@ class _EventBlock extends StatelessWidget {
         domainColorFor(node.model, domainsById, const Color(0xFF7C5CFF));
     final accent = dragging ? const Color(0xFF64D2FF) : domainColor;
     final masked = visibility != null && visibility != SlotVisibility.full;
+    // Левая линия карточки: верх — статус человека в момент начала события
+    // (метафора нити), низ — свойство задачи (срочность по dueAt); без
+    // срочности линия сплошная статусная.
+    final lineBottom = lineBottomColor ?? lineTopColor;
 
     return Positioned(
       left: TimelineGeometry.axisX - TimelineGeometry.badgeSize / 2 + 1,
@@ -3604,7 +3744,8 @@ class _EventBlock extends StatelessWidget {
                     )
                   : _EventCard(
                       node: node,
-                      color: accent,
+                      lineTopColor: lineTopColor,
+                      lineBottomColor: lineBottom,
                       palette: palette,
                       usersById: usersById,
                       dragging: dragging,
@@ -3724,7 +3865,8 @@ class _MaskedEventCard extends StatelessWidget {
 class _EventCard extends StatelessWidget {
   const _EventCard({
     required this.node,
-    required this.color,
+    required this.lineTopColor,
+    required this.lineBottomColor,
     required this.palette,
     required this.usersById,
     required this.dragging,
@@ -3738,7 +3880,11 @@ class _EventCard extends StatelessWidget {
   });
 
   final SchedulableRef node;
-  final Color color;
+
+  /// Левая вертикальная линия: верх — статус человека в момент начала
+  /// события, низ — свойство задачи (срочность). Без срочности низ = верх.
+  final Color lineTopColor;
+  final Color lineBottomColor;
   final TimelinePalette palette;
   final Map<String, User> usersById;
   final bool dragging;
@@ -3781,7 +3927,18 @@ class _EventCard extends StatelessWidget {
               height: double.infinity,
               margin: const EdgeInsets.symmetric(vertical: 10),
               decoration: BoxDecoration(
-                color: color,
+                // Двухцветная линия: верх = статус человека, низ = срочность
+                // задачи; без срочности — сплошная статусная.
+                gradient: lineBottomColor == lineTopColor
+                    ? null
+                    : LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [lineTopColor, lineBottomColor],
+                      ),
+                color: lineBottomColor == lineTopColor
+                    ? lineTopColor
+                    : null,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
@@ -4363,9 +4520,13 @@ class _GroupEventCard extends StatelessWidget {
       );
     }
     final policy = node.asSchedulable.notificationPolicy;
+    // Групповая карточка: линия остаётся цветом домена (статус владельца
+    // в групповом режиме не вычисляется).
+    final c = domainColor(node.model.id);
     return _EventCard(
       node: node,
-      color: domainColor(node.model.id),
+      lineTopColor: c,
+      lineBottomColor: c,
       palette: palette,
       usersById: usersById,
       dragging: false,

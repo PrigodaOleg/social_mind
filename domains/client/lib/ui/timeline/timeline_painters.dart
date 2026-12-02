@@ -452,16 +452,25 @@ class LifeAxisPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.1;
     for (final (range, color) in prepPills) {
-      final double top;
+      double top;
+      double bottom;
       if (mapper == null) {
         top = timeToY(dayStart, range.start, pxPerHour);
+        bottom = timeToY(dayStart, range.end, pxPerHour);
       } else if (compressed) {
-        top = mapper!.yFor(range.end) - TimelineBlockMetrics.prepMinHeight;
+        // Единая геометрия с prep-карточкой: раскладка берётся из
+        // layoutForRange события (range.end == начало события) — упаковка
+        // сдвигает мини-капсулу вместе с карточкой.
+        final evLayout = mapper!.layoutForRange(
+          TimeRange(start: range.end, end: range.end),
+        );
+        top = evLayout.prepTop ??
+            mapper!.yFor(range.end) - TimelineBlockMetrics.prepMinHeight;
+        bottom = top + (evLayout.prepHeight ?? TimelineBlockMetrics.prepMinHeight);
       } else {
         top = mapper!.yFor(range.start);
+        bottom = mapper!.yFor(range.end);
       }
-      final bottom = mapper?.yFor(range.end) ??
-          timeToY(dayStart, range.end, pxPerHour);
       if (bottom - top < 10) continue;
       final rect = Rect.fromLTWH(
         x - TimelineGeometry.prepPillWidth / 2,
@@ -547,9 +556,12 @@ class LifeAxisPainter extends CustomPainter {
       rect,
       const Radius.circular(TimelineGeometry.pillRadius),
     );
-    pillFill.color = color;
+    // Капсула повторяет цвет нити (статус человека), но мягче линии:
+    // полупрозрачная заливка + неяркая обводка, иконка — полным цветом.
+    // Это не основной цветовой акцент, а подложка под цвет статуса.
+    pillFill.color = color.withValues(alpha: 0.28);
     canvas.drawRRect(rrect, pillFill);
-    pillStroke.color = color.withValues(alpha: 0.85);
+    pillStroke.color = color.withValues(alpha: 0.55);
     canvas.drawRRect(rrect, pillStroke);
     if (icon != null) {
       iconPainter.text = TextSpan(
@@ -558,7 +570,7 @@ class LifeAxisPainter extends CustomPainter {
           fontSize: 16,
           fontFamily: icon.fontFamily,
           package: icon.fontPackage,
-          color: Colors.white,
+          color: color,
         ),
       );
       iconPainter.layout();

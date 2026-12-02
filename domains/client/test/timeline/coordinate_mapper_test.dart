@@ -173,8 +173,9 @@ void main() {
           CompressOrigin.event: [event],
         },
       );
-      // Итог: 48 (сон) + 2ч (0..7 -> 9) честного + 48 (событие) + 6ч честного.
-      final expected = 48 + 2 * 76 + 48 + 6 * 76;
+      // Итог: 48 (сон) + 2ч (0..7 -> 9) честного + 56 (событие: не ниже
+      // minCardHeight, чтобы карточка не вылезала за сегмент) + 6ч честного.
+      final expected = 48 + 2 * 76 + TimelineBlockMetrics.minCardHeight + 6 * 76;
       expect(m.heightForRange(), expected);
       final segs = m.segments().whereType<CompressedSegment>().toList();
       expect(segs, hasLength(2));

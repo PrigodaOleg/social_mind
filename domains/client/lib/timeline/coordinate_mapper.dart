@@ -150,6 +150,7 @@ class TimelineCoordinateMapper {
     this.compressedHeight = 48,
     this.compressThreshold = const Duration(minutes: 90),
     this.segmentGap = 0.0,
+    this.layoutOverrides = const {},
   })  : _typed = typed ??
             {
               for (final origin in CompressOrigin.values)
@@ -182,6 +183,32 @@ class TimelineCoordinateMapper {
   /// Зазор между сегментами в сжатом режиме (последовательная вёрстка без
   /// наложений: высота дня = сумма высот сегментов + зазоры).
   final double segmentGap;
+
+  /// Ручные раскладки блоков по ключу [keyFor] (origin event, начало события):
+  /// последовательная упаковка карточек личного сжатого режима сдвигает блок
+  /// ниже предыдущего, когда сегментной сетки не хватает. И пейнтер капсул,
+  /// и карточка берут геометрию только через [layoutForRange], поэтому капсула
+  /// на оси и карточка остаются совпадающими границами пиксель-в-пиксель.
+  final Map<String, TimelineBlockLayout> layoutOverrides;
+
+  /// Копия маппера с ручными раскладками блоков (последовательная упаковка
+  /// карточек): [layoutOverrides] заполняет экран-владелец до построения
+  /// виджетов и пейнтеров.
+  TimelineCoordinateMapper withLayoutOverrides(
+    Map<String, TimelineBlockLayout> overrides,
+  ) =>
+      TimelineCoordinateMapper(
+        mode: mode,
+        dayStart: dayStart,
+        pxPerHour: pxPerHour,
+        typed: _typed,
+        labelsByKey: labelsByKey,
+        expandedKeys: expandedKeys,
+        compressedHeight: compressedHeight,
+        compressThreshold: compressThreshold,
+        segmentGap: segmentGap,
+        layoutOverrides: overrides,
+      );
 
   /// Стабильный ключ блока: origin + минуты от фиксированной эпохи.
   static String keyFor(CompressOrigin origin, DateTime start) {
@@ -257,7 +284,13 @@ class TimelineCoordinateMapper {
             },
         expanded: expandedKeys.contains(keyFor(origin, range.start)),
         pxPerHour: pxPerHour,
-        compressedHeight: compressedHeight,
+        // Событие занимает блок не ниже minCardHeight: карточка события
+        // клампится в ту же высоту (layoutForRange), иначе она вылезает
+        // за свой сегмент и наползает на соседний блок.
+        compressedHeight: origin == CompressOrigin.event &&
+                compressedHeight < TimelineBlockMetrics.minCardHeight
+            ? TimelineBlockMetrics.minCardHeight
+            : compressedHeight,
       ));
       cursor = segEnd;
     }
@@ -350,6 +383,10 @@ class TimelineCoordinateMapper {
   /// (prepTop = top - prepHeight); в линейном режиме prepTop/prepHeight
   /// равны null — виджет считает их сам (учёт столкновений с соседями).
   TimelineBlockLayout layoutForRange(TimeRange range) {
+    // Ручная раскладка последовательной упаковки: капсула на оси и карточка
+    // обязаны получить одну и ту же геометрию блока.
+    final override = layoutOverrides[keyFor(CompressOrigin.event, range.start)];
+    if (override != null) return override;
     final top = yFor(range.start);
     final rawHeight = heightForRange(from: range.start, to: range.end);
     if (mode != TimelineScaleMode.compressed) {
