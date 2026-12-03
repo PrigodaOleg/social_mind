@@ -1537,7 +1537,16 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
               controller: _verticalController(pageKey),
               physics: _activePointers.length >= 2
                   ? const NeverScrollableScrollPhysics()
-                  : const BouncingScrollPhysics(),
+                  // ВАЖНО: AlwaysScrollable — без него короткие дни (канва
+                  // помещается во вьюпорт: min == max) отказывались от ЛЮБОГО
+                  // драга (shouldAcceptUserOffset == false): ни скролла, ни
+                  // нотификаций — упор-логика была мертва на пустые дни.
+                  // AlwaysScrollable всегда принимает драг, а Bouncing
+                  // позволяет позиции выходить за границу — из-вне-диапазонные
+                  // ScrollUpdate-дельты и есть упор.
+                  : const AlwaysScrollableScrollPhysics(
+                      parent: BouncingScrollPhysics(),
+                    ),
               child: Padding(
                 // Нижний паддинг минимальный: при maxScrollExtent последняя
                 // карточка дня останавливается у нижней границы вьюпорта
