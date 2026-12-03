@@ -485,7 +485,24 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// Focal-point zoom: якорная точка (время под пальцами) не смещается.
   double? _pinchFocalY;
   double? _pinchStartScrollOffset;
-  ScrollController? _scrollController;
+
+  /// Вертикальные контроллеры канвы: по одному на страницу пейджера
+  /// ('personal' и домены) и один на «Неделю». Один контроллер на все
+  /// страницы нельзя: при сдвиге канвы посреди свайпа материализованы
+  /// сразу две страницы — у контроллера две позиции, и `position`
+  /// (assert на single) бросает StateError прямо в обработчиках пинча
+  /// и сеттла (в release падает молча — зум и сеттл умирают).
+  final Map<String, ScrollController> _verticalControllers = {};
+
+  /// Ключ страницы пейджера, которая видна сейчас: пинч-zoom работает
+  /// с контроллером именно её канвы.
+  String _activePageKey = 'personal';
+
+  ScrollController _verticalController(String key) =>
+      _verticalControllers.putIfAbsent(key, ScrollController.new);
+
+  ScrollController? get _activeVerticalController =>
+      _verticalControllers[_activePageKey];
 
   /// Мок-хранилище нод: id -> модель. В проде источником будет Repository.
   final Map<String, Model> _mockStore = {};
@@ -505,7 +522,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   @override
   void dispose() {
     _pageController.dispose();
-    _scrollController?.dispose();
+    for (final controller in _verticalControllers.values) {
+      controller.dispose();
+    }
     _tabBarController.dispose();
     super.dispose();
   }
@@ -563,9 +582,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       _pinchFocalY = ((pts[0].dy + pts[1].dy) / 2) - box.top;
       _pinchStartSpan = (pts[0] - pts[1]).distance;
       _pinchStartPxPerHour = _pxPerHour;
-      _pinchStartScrollOffset = _scrollController?.hasClients ?? false
-          ? _scrollController!.offset
-          : 0;
+      final controller = _activeVerticalController;
+      _pinchStartScrollOffset =
+          controller != null && controller.hasClients ? controller.offset : 0;
     }
   }
 
@@ -643,7 +662,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       final focalY = _pinchFocalY ?? 0;
       final startOffset = _pinchStartScrollOffset ?? 0;
       final anchorHour = (startOffset + focalY) / _pinchStartPxPerHour!;
-      final controller = _scrollController;
+      final controller = _activeVerticalController;
       if (controller != null && controller.hasClients) {
         controller.jumpTo(
           (anchorHour * newHourHeight - focalY)
@@ -659,7 +678,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// После перехода в «Шкалу» раскладка дня линейна (mapper.yFor(now) =
   /// минуты/60 * pxPerHour), поэтому тяжёлый resolve для координаты не нужен.
   void _magnetToNow() {
-    final controller = _scrollController;
+    final controller = _activeVerticalController;
     if (controller == null || !controller.hasClients) return;
     final now = DateTime.now();
     final dayStart = _dayStart();
@@ -694,24 +713,51 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// Пинч переключает физику скроллов на NeverScrollable, пока жест в полёте:
   /// если к этому моменту палец уже тащил PageView (сдвиг «Сжатый <-> домены»)
   /// или вертикальный скролл, активность обрывается и позиция может остаться
-  /// за границами диапазона — контент застревает со сдвигом на пол-страницы.
-  /// Когда оба пальца отпущены, возвращаем позиции в диапазон.
+  /// где угодно — за границей диапазона ИЛИ посреди страницы (контент
+  /// уезжает на пол-страницы и не возвращается). Когда оба пальца отпущены:
+  /// PageView примагничивается к ближайшей странице, вертикальные скроллы
+  /// возвращаются в диапазон.
+  ///
+  /// _verticalControllers: по контроллеру на страницу — сеттл-им каждую
+  /// позицию каждой страницы напрямую (без `position` с его assert'ом
+  /// на single, который уронил бы сеттл молча).
   void _settleOverscrolledControllers() {
-    void settle(ScrollController? controller) {
-      if (controller == null || !controller.hasClients) return;
-      final pos = controller.position;
-      if (pos.pixels < pos.minScrollExtent ||
-          pos.pixels > pos.maxScrollExtent) {
-        controller.animateTo(
-          pos.pixels.clamp(pos.minScrollExtent, pos.maxScrollExtent),
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOutCubic,
-        );
+    // Snap откладываем на пост-кадр: подъём пальца продолжает идти по
+    // конвейеру событий (арена завершает драг, баллистика стартует) —
+    // мгновенный snap на этом же кадре драг перебивает обратно.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final page = _pageController;
+      if (page.hasClients) {
+        for (final pos in page.positions) {
+          final viewport = pos.viewportDimension;
+          if (viewport <= 0) continue;
+          final targetPage = (pos.pixels / viewport)
+              .round()
+              .clamp(0.0, pos.maxScrollExtent / viewport);
+          final target = targetPage * viewport;
+          if ((pos.pixels - target).abs() > 0.5) {
+            pos.animateTo(
+              target,
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOutCubic,
+            );
+          }
+        }
       }
-    }
 
-    settle(_scrollController);
-    settle(_pageController);
+      for (final controller in _verticalControllers.values) {
+        for (final pos in controller.positions) {
+          if (pos.pixels < pos.minScrollExtent ||
+              pos.pixels > pos.maxScrollExtent) {
+            pos.animateTo(
+              pos.pixels.clamp(pos.minScrollExtent, pos.maxScrollExtent),
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOutCubic,
+            );
+          }
+        }
+      }
+    });
   }
 
   @override
@@ -820,6 +866,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                                   palette,
                                   brightness,
                                   group: domain != null,
+                                  pageKey: domain?.id ?? 'personal',
                                 );
                               }),
                             ],
@@ -951,6 +998,12 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
 
   void _onPageChanged(int index, List<Domain?> domains) {
     setState(() {
+      // Ключ страницы — для контроллера канвы (фокальный зум, сеттл).
+      _activePageKey = index == 0
+          ? 'personal'
+          : (index < domains.length && domains[index] != null
+              ? domains[index]!.id
+              : 'personal');
       if (index == 0) {
         _mode = TimelineMode.personalFocus;
       } else {
@@ -985,7 +1038,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         ? participants.length * TimelineGeometry.trackColumnWidthWeek + 8
         : 190.0;
 
-    final scrollController = _scrollController ??= ScrollController();
+    final scrollController = _verticalController('week');
 
     return Column(
       children: [
@@ -1300,6 +1353,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     TimelinePalette palette,
     Brightness brightness, {
     required bool group,
+    String pageKey = 'personal',
   }) {
     final now = DateTime.now();
     final dayStart = _dayStart();
@@ -1370,7 +1424,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
             onNotification: _handleDayPull,
             child: SingleChildScrollView(
               // Пока на экране два пальца (пинч) - скролл не перехватывает жест.
-              controller: _scrollController ??= ScrollController(),
+              controller: _verticalController(pageKey),
               physics: _activePointers.length >= 2
                   ? const NeverScrollableScrollPhysics()
                   : const BouncingScrollPhysics(),

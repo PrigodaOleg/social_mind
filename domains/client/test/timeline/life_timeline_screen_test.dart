@@ -315,13 +315,15 @@ void main() {
         final pageView =
             tester.widget<PageView>(find.byType(PageView).first);
         pagePosition = pageView.controller!.position;
-        expect(pagePosition.pixels, 0);
 
-        // Первый палец: горизонтальный драг вправо от страницы 0 (overscroll).
-        // Вьюпорт теста логический 360x780 (dpr 3.0) — координаты внутри.
-        // Первый палец: горизонтальный драг вправо от страницы 0 — Bouncing
-        // физика уводит позицию в отрицательный overscroll, который при
-        // обрыве жеста без сеттла застревает (наблюдалось на устройстве).
+        // Свайп на страницу 1 (домены).
+        await tester.dragFrom(const Offset(300, 300), const Offset(-400, 0));
+        await tester.pumpAndSettle(const Duration(milliseconds: 300));
+        expect(pagePosition.pixels, pagePosition.viewportDimension);
+
+        // Пинч: первый палец тащит PageView ОБРАТНО к странице 0 и обрывается
+        // посреди страницы (позиция в пределах диапазона, но не кратна
+        // вьюпорту) — именно так застревало на устройстве.
         final g1 = await tester.startGesture(const Offset(150, 300));
         for (var i = 0; i < 6; i++) {
           await g1.moveBy(const Offset(25, 0));
@@ -331,18 +333,38 @@ void main() {
         // Второй палец: физика переключается на NeverScrollable в полёте.
         final g2 = await tester.startGesture(const Offset(230, 500));
         await tester.pump();
+        // Палец B двигается — как на устройстве: сдвиг span запускает
+        // _applyPinchScale -> setState -> rebuild c NeverScrollable
+        // посреди активного драга первого пальца.
+        await g2.moveBy(const Offset(-10, 30));
+        await tester.pump();
+        await g2.moveBy(const Offset(-10, 30));
+        await tester.pump();
 
         await g1.up();
         await tester.pump();
         await g2.up();
+        await tester.pump();
 
-        // Сеттл-хук возвращает позицию в диапазон (0).
+        // Сеттл-хук примагничивает PageView к ближайшей странице —
+        // в том числе когда позиция застряла ПОСРЕДИ страницы (в пределах
+        // диапазона, но не кратна ширине вьюпорта: канва уехала вправо).
         await tester.pumpAndSettle(const Duration(milliseconds: 100));
       } finally {
         FlutterError.onError = previousHandler;
       }
-      expect(pagePosition.pixels, closeTo(0, 1),
-          reason: 'PageView не должен застревать в overscroll после pinch');
+      // Позиция могла замениться на пересборках (смена режима) — берём
+      // свежую у живого PageView, а не захваченную в начале.
+      final viewport = pagePosition.viewportDimension;
+      final settled =
+          tester.widget<PageView>(find.byType(PageView).first)
+              .controller!
+              .position
+              .pixels;
+      expect(settled, anyOf(closeTo(0, 1), closeTo(viewport, 1)),
+          reason:
+              'PageView должен примагничиваться к странице после pinch, '
+              'не застревать посреди страницы (было $settled из $viewport)');
     });
   });
 }
