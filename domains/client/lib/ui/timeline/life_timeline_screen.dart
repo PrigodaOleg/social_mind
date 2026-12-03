@@ -1604,20 +1604,28 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       // ВАЖНО (корень «упор не работает»): при BouncingScrollPhysics
       // OverscrollNotification при драге НЕ приходит вовсе — позиция
       // свободно выходит за границу, а упор виден как pixels вне диапазона.
-      // Копим сырые дельты пальца, пока pixels за пределами (как
-      // RefreshIndicator). Палец вниз = pixels убывают = scrollDelta < 0,
-      // дельта упора положительная (направление +1, к предыдущему дню);
-      // палец вверх — наоборот. В обе стороны дельта упора = -scrollDelta.
       //
-      // GATE dragDetails: обновления БЕЗ dragDetails (откат пружины и
-      // баллистика после отпускания) копить нельзя — обратный ход пружины
-      // успевает набрать порог и переключает режим/день обратно.
+      // Дельту берём СЫРУЮ из dragDetails.delta: scrollDelta за границей
+      // фрикционно демпфируется до ~0.5px за событие — пороги 60/140px в
+      // демпфированных пикселях недостижимы (живая тяга на A15 давала
+      // ~40px накопления за жест, а под-пиксельный шум назад ещё и
+      // обнулял аккумулятор сменой направления). Сырой путь пальца
+      // независимо от физики: палец вниз = dy > 0 = направление +1
+      // (вчера), палец вверх = dy < 0 = направление -1 (завтра).
+      //
+      // GATE dragDetails: обновления без него (откат пружины и баллистика
+      // после отпускания) упором не считаются — обратный ход пружины
+      // успевал переключать режим обратно.
       if (notification.dragDetails == null) return false;
       final m = notification.metrics;
       final pixels = m.pixels;
       if (pixels < m.minScrollExtent || pixels > m.maxScrollExtent) {
-        final delta = -(notification.scrollDelta ?? 0);
-        if (delta != 0) _processPullDelta(delta);
+        // Сырая дельта пальца: dy > 0 = вниз (+1, вчера), dy < 0 = вверх
+        // (-1, завтра). Знак совпадает с конвенцией _processPullDelta.
+        final delta = notification.dragDetails!.delta.dy;
+        // Мёртвая зона: под-пиксельный фрикционный шум не сбрасывает
+        // накопление и не считается замыслом.
+        if (delta.abs() >= 1) _processPullDelta(delta);
       }
       return false;
     }
