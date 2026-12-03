@@ -1594,7 +1594,10 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       // Clamping-физика (Android-глоу): overscroll приходит явно. Знак
       // инвертирован относительно дельты упора: overscroll > 0 = палец
       // ВВЕРХ за нижнюю границу = направление -1 (у нас вверх = -1).
-      _processPullDelta(-notification.overscroll);
+      // Только живой драг: откат баллистики — не замысел пользователя.
+      if (notification.dragDetails != null) {
+        _processPullDelta(-notification.overscroll);
+      }
       return false;
     }
     if (notification is ScrollUpdateNotification) {
@@ -1605,6 +1608,11 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       // RefreshIndicator). Палец вниз = pixels убывают = scrollDelta < 0,
       // дельта упора положительная (направление +1, к предыдущему дню);
       // палец вверх — наоборот. В обе стороны дельта упора = -scrollDelta.
+      //
+      // GATE dragDetails: обновления БЕЗ dragDetails (откат пружины и
+      // баллистика после отпускания) копить нельзя — обратный ход пружины
+      // успевает набрать порог и переключает режим/день обратно.
+      if (notification.dragDetails == null) return false;
       final m = notification.metrics;
       final pixels = m.pixels;
       if (pixels < m.minScrollExtent || pixels > m.maxScrollExtent) {

@@ -620,5 +620,39 @@ void main() {
           reason: 'далее 140px упора в том же жесте = «Шкала»');
       expectNoLayerErrors();
     });
+
+    testWidgets('откат пружины после отпускания не переключает режим '
+        'обратно (dragDetails gate)', (tester) async {
+      // КОРЕНЬ №2 «режим не переключается на устройстве»: после
+      // отпускания пальца пружина Bouncing-физики возвращает позицию в
+      // диапазон — её обратные дельты копились тем же механизмом и
+      // успевали набрать порог, переключая режим ОБРАТНО (на устройстве
+      // это выглядело как «упор не работает вовсе»). Обновления без
+      // dragDetails (баллистика/пружина) упором не считаются.
+      await pumpView(tester);
+      final s = stateOf(tester);
+      expect(s.debugScaleMode, TimelineScaleMode.compressed);
+
+      s.debugScrollToBoundary(bottom: true);
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Тяга вверх с порогом режима, затем отпускание — пружина отката
+      // пойдёт в обратную сторону и НЕ должна ничего переключить.
+      final gesture = await tester.startGesture(const Offset(180, 250));
+      for (var i = 0; i < 40; i++) {
+        await gesture.moveBy(const Offset(0, -10));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await gesture.up();
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(s.debugScaleMode, TimelineScaleMode.scaled);
+
+      // Прогоняем ещё кадры после отката: режим обязан остаться «Шкалой».
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(s.debugScaleMode, TimelineScaleMode.scaled,
+          reason: 'откат пружины — не замысел пользователя');
+      expectNoLayerErrors();
+    });
   });
 }
