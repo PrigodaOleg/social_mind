@@ -589,5 +589,36 @@ void main() {
 
       s.debugPullEnd();
     });
+
+    testWidgets('живой драг за границу: Bouncing не шлёт Overscroll — упор '
+        'копится в ScrollUpdate', (tester) async {
+      // КОРЕНЬ «упор не работает»: при BouncingScrollPhysics при драге
+      // OverscrollNotification НЕ приходит вовсе (позиция свободно выходит
+      // за границу, applyBoundaryConditions == 0) — слушатель был мёртв на
+      // весь упор-флоу на устройстве. Упор обязан копиться в
+      // ScrollUpdateNotification, пока pixels вне диапазона.
+      await pumpView(tester);
+      final s = stateOf(tester);
+      expect(s.debugScaleMode, TimelineScaleMode.compressed);
+
+      // Пользователь дотянул скролл до нижней границы.
+      s.debugScrollToBoundary(bottom: true);
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Живой драг вверх 400px (40 кадров по 10px — как медленная тяга).
+      final gesture = await tester.startGesture(const Offset(180, 250));
+      for (var i = 0; i < 40; i++) {
+        await gesture.moveBy(const Offset(0, -10));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await gesture.up();
+      await tester.pump(const Duration(milliseconds: 800));
+
+      expect(find.textContaining('Сегодня'), findsNothing,
+          reason: 'первые 60px упора вверх = следующий день');
+      expect(s.debugScaleMode, TimelineScaleMode.scaled,
+          reason: 'далее 140px упора в том же жесте = «Шкала»');
+      expectNoLayerErrors();
+    });
   });
 }

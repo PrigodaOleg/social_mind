@@ -479,7 +479,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
 
   /// Pull-to-next-day: индикатор «Потяните для перехода» + прогресс.
   double _pullIndicator = 0;
-  int _pullDirection = 0; // -1 = вверх (пред. день), +1 = вниз (след.).
+  int _pullDirection = 0; // Дельта по времени: -1 вчера, +1 завтра.
+  int _pullGestureSign = 0; // Жестовый знак упора: +1 палец вниз, -1 вверх.
   bool _daySwitchArmed = false;
 
   /// Focal-point zoom: якорная точка (время под пальцами) не смещается.
@@ -1590,7 +1591,26 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   bool _handleDayPull(ScrollNotification notification) {
     if (_pinching || _activePointers.length >= 2) return false;
     if (notification is OverscrollNotification) {
-      _processPullDelta(notification.overscroll);
+      // Clamping-физика (Android-глоу): overscroll приходит явно. Знак
+      // инвертирован относительно дельты упора: overscroll > 0 = палец
+      // ВВЕРХ за нижнюю границу = направление -1 (у нас вверх = -1).
+      _processPullDelta(-notification.overscroll);
+      return false;
+    }
+    if (notification is ScrollUpdateNotification) {
+      // ВАЖНО (корень «упор не работает»): при BouncingScrollPhysics
+      // OverscrollNotification при драге НЕ приходит вовсе — позиция
+      // свободно выходит за границу, а упор виден как pixels вне диапазона.
+      // Копим сырые дельты пальца, пока pixels за пределами (как
+      // RefreshIndicator). Палец вниз = pixels убывают = scrollDelta < 0,
+      // дельта упора положительная (направление +1, к предыдущему дню);
+      // палец вверх — наоборот. В обе стороны дельта упора = -scrollDelta.
+      final m = notification.metrics;
+      final pixels = m.pixels;
+      if (pixels < m.minScrollExtent || pixels > m.maxScrollExtent) {
+        final delta = -(notification.scrollDelta ?? 0);
+        if (delta != 0) _processPullDelta(delta);
+      }
       return false;
     }
     if (notification is ScrollEndNotification && _pullIndicator != 0) {
@@ -1601,6 +1621,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       _daySwitchArmed = false;
       _modeSwitchArmed = false;
       _pullAccum = 0;
+      _pullGestureSign = 0;
     }
     return false;
   }
@@ -1610,29 +1631,36 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// Тестовый вход — debugPullOverscroll.
   void _processPullDelta(double delta) {
     final overscroll = delta;
+    // Жестовое направление: +1 = палец вниз, -1 = палец вверх.
+    final sign = overscroll > 0 ? 1 : -1;
     // Смена направления — новый замысел, копим заново.
-    if (_pullDirection != 0 && (overscroll > 0) != (_pullDirection > 0)) {
+    if (_pullGestureSign != 0 && sign != _pullGestureSign) {
       _pullAccum = 0;
     }
+    _pullGestureSign = sign;
     _pullAccum += overscroll;
-    final direction = overscroll > 0 ? 1 : -1;
+    // Дельта по времени: палец вниз сдвигает контент к более раннему
+    // (вчера), палец вверх — к более позднему (завтра).
+    final dayDelta = -sign;
     setState(() {
       _pullIndicator = overscroll;
-      _pullDirection = direction;
+      _pullDirection = dayDelta;
     });
     // Смена дня: порог 60px накопленного упора; если день переключился,
     // жест съеден (копим заново — одно действие за тягу).
     if (!_daySwitchArmed &&
         _pullAccum.abs() > _dayPullThreshold &&
-        _switchDay(direction)) {
+        _switchDay(dayDelta)) {
       _daySwitchArmed = true;
       _pullAccum = 0;
       return;
     }
     // Режим: порог 140px, только если смена дня на этом жесте не сработала.
+    // Палец вниз «стягивает» день в «Сжатый», вверх «разворачивает» в
+    // «Шкалу».
     if (!_modeSwitchArmed && _pullAccum.abs() > _modePullThreshold) {
       _modeSwitchArmed = true;
-      _switchScaleModeByPull(direction);
+      _switchScaleModeByPull(sign);
     }
   }
 
@@ -1653,6 +1681,19 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     _pullAccum = 0;
     _pullIndicator = 0;
     _pullDirection = 0;
+    _pullGestureSign = 0;
+  }
+
+  /// Тестовый вход: ставит скролл активной страницы на нижнюю (или верхнюю)
+  /// границу — позиция живого пользователя перед упором.
+  @visibleForTesting
+  void debugScrollToBoundary({bool bottom = true}) {
+    final controller = _verticalController(_activePageKey);
+    assert(controller.positions.length == 1);
+    final position = controller.positions.single;
+    position.jumpTo(
+      bottom ? position.maxScrollExtent : position.minScrollExtent,
+    );
   }
 
   /// Упор-переключение режима: упор вниз «стягивает» день в «Сжатый»,
