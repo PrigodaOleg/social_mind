@@ -111,3 +111,15 @@
   Диагностика раскладки в release: лог `RenderBox.localToGlobal` + размеры цепочки
   предков (`box.parent` до 10-20 уровней) в postFrameCallback — tree-shaken `toString`
   у Offset/Size в AOT печатает «Instance of ...», форматировать dx/dy вручную.
+- Упор-жесты (overscroll pull) на канве таймлайна, три корня мёртвой логики:
+  (1) при `BouncingScrollPhysics` во время драга `OverscrollNotification` НЕ приходит —
+  позиция свободно выходит за границу, упор виден только как `ScrollUpdateNotification`
+  с `pixels` вне диапазона; (2) короткий контент (min == max, день не вмещает скролла)
+  с чистым Bouncing отказываюсь от ЛЮБОГО драга (`shouldAcceptUserOffset == false`) —
+  ни скролла, ни нотификаций; нужен `AlwaysScrollableScrollPhysics(parent: Bouncing)`;
+  (3) `scrollDelta` за границей фрикционно демпфируется до ~0.5 px на событие —
+  копить порог из него нельзя, брать сырую дельту пальца `dragDetails.delta.dy`
+  (+ мёртвая зона 1 px против под-пиксельного шума, иначе смена направления
+  обнуляет накопление). Обновления БЕЗ `dragDetails` (откат пружины, баллистика
+  после отпускания) упором не считаются — обратный ход пружины успевал переключать
+  режим/день обратно. Образец: `_handleDayPull` в `life_timeline_screen.dart`.
