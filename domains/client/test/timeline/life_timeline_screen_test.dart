@@ -295,5 +295,54 @@ void main() {
       expect(parentDataErrors, isEmpty,
           reason: 'Positioned внутри GestureDetector ломает слой канвы');
     });
+
+    testWidgets('pinch не оставляет PageView застрявшим в overscroll',
+        (tester) async {
+      // Регрессия: первый палец успевает начать горизонтальный драг PageView,
+      // второй палец переключает физику на NeverScrollable — активность
+      // обрывалась и позиция застревала за границей диапазона (контент
+      // уезжал вправо на пол-страницы). После отпускания обоих пальцев
+      // позиция обязана вернуться в диапазон (сеттл-хук пинча).
+      // Косметические overflow узкого вьюпорта теста не утверждаем
+      // (см. комментарий соседнего теста).
+      final errors = <FlutterErrorDetails>[];
+      final previousHandler = FlutterError.onError;
+      FlutterError.onError = (details) => errors.add(details);
+      late ScrollPosition pagePosition;
+      try {
+        await pumpView(tester);
+
+        final pageView =
+            tester.widget<PageView>(find.byType(PageView).first);
+        pagePosition = pageView.controller!.position;
+        expect(pagePosition.pixels, 0);
+
+        // Первый палец: горизонтальный драг вправо от страницы 0 (overscroll).
+        // Вьюпорт теста логический 360x780 (dpr 3.0) — координаты внутри.
+        // Первый палец: горизонтальный драг вправо от страницы 0 — Bouncing
+        // физика уводит позицию в отрицательный overscroll, который при
+        // обрыве жеста без сеттла застревает (наблюдалось на устройстве).
+        final g1 = await tester.startGesture(const Offset(150, 300));
+        for (var i = 0; i < 6; i++) {
+          await g1.moveBy(const Offset(25, 0));
+          await tester.pump();
+        }
+
+        // Второй палец: физика переключается на NeverScrollable в полёте.
+        final g2 = await tester.startGesture(const Offset(230, 500));
+        await tester.pump();
+
+        await g1.up();
+        await tester.pump();
+        await g2.up();
+
+        // Сеттл-хук возвращает позицию в диапазон (0).
+        await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      } finally {
+        FlutterError.onError = previousHandler;
+      }
+      expect(pagePosition.pixels, closeTo(0, 1),
+          reason: 'PageView не должен застревать в overscroll после pinch');
+    });
   });
 }

@@ -24,8 +24,6 @@ const double _defaultPxPerHour = 76;
 /// (15-минутная карточка = 30px).
 const double _maxHourHeight = 120;
 
-const int _snapMinutes = 15;
-
 /// Верхний отступ зоны нитей/канвы.
 const double _threadsTopInset = 40;
 
@@ -448,17 +446,6 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     };
   }
 
-  /// Нода, которую тащат (за drag-хэндл на карточке).
-  SchedulableRef? _dragging;
-  double _longPressPrevDy = 0;
-  int _dragOffsetMinutes = 0;
-  int? _dragNewStartMinutes;
-
-  /// Нода, у которой тянут нижний ресайз-хэндл (длительность, шаг 15 мин).
-  SchedulableRef? _resizing;
-  int _resizeOffsetMinutes = 0;
-  int? _resizeNewEndMinutes;
-
   /// Пинч-zoom двумя пальцами: пока _pinching, вертикальный скролл заблокирован.
   bool _pinching = false;
   double? _pinchStartSpan;
@@ -700,127 +687,31 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       _pinchStartPxPerHour = null;
       _pinchFocalY = null;
       _pinchStartScrollOffset = null;
+      if (_activePointers.isEmpty) _settleOverscrolledControllers();
     }
   }
 
-  // --- Перетаскивание события за drag-хэндл (шаг 15 мин) ---
-
-  void _handleDragStart(SchedulableRef ref) {
-    if (ref.timeRange == null) return;
-    setState(() {
-      _dragging = ref;
-      _longPressPrevDy = 0;
-      _dragOffsetMinutes = 0;
-      _dragNewStartMinutes = null;
-    });
-  }
-
-  void _handleDragUpdate(LongPressMoveUpdateDetails details) {
-    if (_dragging == null) return;
-    final deltaDy = details.offsetFromOrigin.dy - _longPressPrevDy;
-    _longPressPrevDy = details.offsetFromOrigin.dy;
-    final deltaMinutes = (deltaDy / _pxPerHour * 60).round();
-
-    setState(() {
-      _dragOffsetMinutes += deltaMinutes;
-      final tr = _dragging!.timeRange!;
-      final origStartMinutes = tr.start.difference(_dayStart()).inMinutes;
-      final raw = origStartMinutes + _dragOffsetMinutes;
-      _dragNewStartMinutes = (raw / _snapMinutes).round() * _snapMinutes;
-    });
-  }
-
-  void _handleDragEnd([LongPressEndDetails? details]) {
-    _commitDrag();
-  }
-  void _commitDrag() {
-    final node = _dragging;
-    final newStart = _dragNewStartMinutes;
-    _dragging = null;
-    _longPressPrevDy = 0;
-    _dragOffsetMinutes = 0;
-    _dragNewStartMinutes = null;
-    if (node == null || newStart == null) return;
-    final tr = node.timeRange!;
-    final newStartDateTime = _dayStart().add(Duration(minutes: newStart));
-    final duration = tr.end.difference(tr.start);
-    final newRange = TimeRange(
-      start: newStartDateTime,
-      end: newStartDateTime.add(duration),
-    );
-    setState(() {
-      // Мутация в мок-хранилище (в проде - Repository.update).
-      final model = node.model;
-      if (model is DomainEvent) {
-        _mockStore[model.id] = model..timeRange = newRange;
-      } else if (model is Task) {
-        _mockStore[model.id] = model..timeRange = newRange;
+  /// Пинч переключает физику скроллов на NeverScrollable, пока жест в полёте:
+  /// если к этому моменту палец уже тащил PageView (сдвиг «Сжатый <-> домены»)
+  /// или вертикальный скролл, активность обрывается и позиция может остаться
+  /// за границами диапазона — контент застревает со сдвигом на пол-страницы.
+  /// Когда оба пальца отпущены, возвращаем позиции в диапазон.
+  void _settleOverscrolledControllers() {
+    void settle(ScrollController? controller) {
+      if (controller == null || !controller.hasClients) return;
+      final pos = controller.position;
+      if (pos.pixels < pos.minScrollExtent ||
+          pos.pixels > pos.maxScrollExtent) {
+        controller.animateTo(
+          pos.pixels.clamp(pos.minScrollExtent, pos.maxScrollExtent),
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+        );
       }
-    });
-  }
+    }
 
-  // --- Ресайз длительности за нижний хэндл (шаг 15 мин) ---
-
-  void _handleResizeStart(SchedulableRef ref) {
-    if (ref.timeRange == null) return;
-    setState(() {
-      _resizing = ref;
-      _resizeOffsetMinutes = 0;
-      _resizeNewEndMinutes = null;
-    });
-  }
-
-  void _handleResizeUpdate(DragUpdateDetails details) {
-    if (_resizing == null) return;
-    final deltaDy = details.delta.dy;
-    final deltaMinutes = (deltaDy / _pxPerHour * 60).round();
-    setState(() {
-      _resizeOffsetMinutes += deltaMinutes;
-      final tr = _resizing!.timeRange!;
-      final origEndMinutes = tr.end.difference(_dayStart()).inMinutes;
-      final raw = origEndMinutes + _resizeOffsetMinutes;
-      final startMinutes = tr.start.difference(_dayStart()).inMinutes;
-      final snapped =
-          ((raw / _snapMinutes).round() * _snapMinutes).clamp(
-        startMinutes + _snapMinutes,
-        24 * 60,
-      );
-      _resizeNewEndMinutes = snapped;
-    });
-  }
-
-  void _handleResizeEnd(DragEndDetails details) {
-    final node = _resizing;
-    final newEnd = _resizeNewEndMinutes;
-    _resizing = null;
-    _resizeOffsetMinutes = 0;
-    _resizeNewEndMinutes = null;
-    if (node == null || newEnd == null) return;
-    final tr = node.timeRange!;
-    final newRange = TimeRange(
-      start: tr.start,
-      end: _dayStart().add(Duration(minutes: newEnd)),
-    );
-    setState(() {
-      final model = node.model;
-      if (model is DomainEvent) {
-        _mockStore[model.id] = model..timeRange = newRange;
-      } else if (model is Task) {
-        _mockStore[model.id] = model..timeRange = newRange;
-      }
-    });
-  }
-
-  double _dragShiftPx(SchedulableRef ref) {
-    final tr = ref.timeRange!;
-    final orig = tr.start.difference(_dayStart()).inMinutes;
-    return ((_dragNewStartMinutes ?? orig) - orig) / 60.0 * _pxPerHour;
-  }
-
-  double _resizeShiftPx(SchedulableRef ref) {
-    final tr = ref.timeRange!;
-    final orig = tr.end.difference(_dayStart()).inMinutes;
-    return ((_resizeNewEndMinutes ?? orig) - orig) / 60.0 * _pxPerHour;
+    settle(_scrollController);
+    settle(_pageController);
   }
 
   @override
@@ -1797,14 +1688,6 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                   if (!identical(other, ref) && other.timeRange != null)
                     other.occupiedRange,
               ],
-              dragging: _dragging != null && identical(_dragging, ref),
-              dragShiftPx: _dragging != null && identical(_dragging, ref)
-                  ? _dragShiftPx(ref)
-                  : 0.0,
-              resizing: _resizing != null && identical(_resizing, ref),
-              resizeShiftPx: _resizing != null && identical(_resizing, ref)
-                  ? _resizeShiftPx(ref)
-                  : 0.0,
               visibility: null,
               onTap: () {
                 final tr = ref.timeRange!;
@@ -1832,12 +1715,6 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                         }
                       })
                   : null,
-              onDragStart: () => _handleDragStart(ref),
-              onDragUpdate: _handleDragUpdate,
-              onDragEnd: _handleDragEnd,
-              onResizeStart: () => _handleResizeStart(ref),
-              onResizeUpdate: _handleResizeUpdate,
-              onResizeEnd: _handleResizeEnd,
               onNotificationTap: () => _showPolicyEditor(ref),
             ),
         // Линия «сейчас»: сама тикает (30 с) — позиция следует реальному
@@ -3621,18 +3498,8 @@ class _EventBlock extends StatelessWidget {
     required this.usersById,
     required this.domainsById,
     required this.geoTasks,
-    required this.dragging,
-    required this.dragShiftPx,
-    required this.onDragStart,
-    required this.onDragUpdate,
-    required this.onDragEnd,
     this.mapper,
     this.otherRanges = const [],
-    this.resizing = false,
-    this.resizeShiftPx = 0.0,
-    this.onResizeStart,
-    this.onResizeUpdate,
-    this.onResizeEnd,
     this.visibility,
     this.onTap,
     this.onNotificationTap,
@@ -3646,11 +3513,6 @@ class _EventBlock extends StatelessWidget {
   final Map<String, User> usersById;
   final Map<String, Domain> domainsById;
   final List<GeoNodeRef> geoTasks;
-  final bool dragging;
-  final double dragShiftPx;
-  final VoidCallback onDragStart;
-  final void Function(LongPressMoveUpdateDetails) onDragUpdate;
-  final VoidCallback onDragEnd;
 
   /// Сжатая раскладка дня: null - линейная шкала.
   final TimelineCoordinateMapper? mapper;
@@ -3658,11 +3520,6 @@ class _EventBlock extends StatelessWidget {
   /// Занятость других узлов (prep-буфер не наезжает на соседнее событие
   /// сверху: если prep упирается в чужой диапазон, он прижимается к нему).
   final List<TimeRange> otherRanges;
-  final bool resizing;
-  final double resizeShiftPx;
-  final VoidCallback? onResizeStart;
-  final void Function(DragUpdateDetails)? onResizeUpdate;
-  final void Function(DragEndDetails)? onResizeEnd;
 
   /// Приватность показа (групповой вид): null - полный показ (личный режим).
   final SlotVisibility? visibility;
@@ -3680,13 +3537,9 @@ class _EventBlock extends StatelessWidget {
     // капсулы на оси и карточки совпадают пиксель-в-пиксель. В сжатом
     // режиме высота клампится в minCardHeight, prep-буфер фикс. 32px.
     final layout = m?.layoutForRange(tr);
-    final top = (layout?.top ?? timeToY(dayStart, tr.start, pxPerHour)) +
-        dragShiftPx;
+    final top = layout?.top ?? timeToY(dayStart, tr.start, pxPerHour);
     final height = layout?.height ??
-        ((timeToY(dayStart, tr.end, pxPerHour) +
-                resizeShiftPx +
-                dragShiftPx) -
-            (top - dragShiftPx))
+        (timeToY(dayStart, tr.end, pxPerHour) - top)
             .clamp(30.0, double.infinity);
     final prep = node.prepBuffer;
     final hasPrep = prep != null && prep.duration > Duration.zero;
@@ -3717,7 +3570,7 @@ class _EventBlock extends StatelessWidget {
 
     final domainColor =
         domainColorFor(node.model, domainsById, const Color(0xFF7C5CFF));
-    final accent = dragging ? const Color(0xFF64D2FF) : domainColor;
+    final accent = domainColor;
     final masked = visibility != null && visibility != SlotVisibility.full;
 
     return Positioned(
@@ -3771,43 +3624,13 @@ class _EventBlock extends StatelessWidget {
                       color: accent,
                       palette: palette,
                       usersById: usersById,
-                      dragging: dragging,
                       showTime: height >= 44,
-                      onDragStart: onDragStart,
-                      onDragUpdate: onDragUpdate,
-                      onDragEnd: onDragEnd,
                       onTap: onTap,
                       policy: node.asSchedulable.notificationPolicy,
                       onPolicyTap: onNotificationTap,
                     ),
             ),
           ),
-          // Явная ручка растягивания: капсула-ползунок 36x4 внутри хит-зоны
-          // 18px по центру нижней границы карточки; потягивание меняет
-          // длительность с шагом 15 минут.
-          if (!masked && onResizeStart != null)
-            Positioned(
-              left: TimelineGeometry.contentLeft - TimelineGeometry.axisX + 12,
-              right: TimelineGeometry.contentRight + 24,
-              top: top + height - prepTop - 18,
-              height: 18,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onVerticalDragStart: (_) => onResizeStart!(),
-                onVerticalDragUpdate: onResizeUpdate,
-                onVerticalDragEnd: onResizeEnd,
-                child: Center(
-                  child: Container(
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: accent.withValues(alpha: 0.6),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-              ),
-            ),
         ],
       ),
     );
@@ -3891,11 +3714,7 @@ class _EventCard extends StatelessWidget {
     required this.color,
     required this.palette,
     required this.usersById,
-    required this.dragging,
     required this.showTime,
-    required this.onDragStart,
-    required this.onDragUpdate,
-    required this.onDragEnd,
     this.onTap,
     this.policy,
     this.onPolicyTap,
@@ -3905,11 +3724,7 @@ class _EventCard extends StatelessWidget {
   final Color color;
   final TimelinePalette palette;
   final Map<String, User> usersById;
-  final bool dragging;
   final bool showTime;
-  final VoidCallback onDragStart;
-  final void Function(LongPressMoveUpdateDetails) onDragUpdate;
-  final VoidCallback onDragEnd;
   final VoidCallback? onTap;
   final NotificationPolicy? policy;
   final VoidCallback? onPolicyTap;
@@ -3924,19 +3739,14 @@ class _EventCard extends StatelessWidget {
         .toList();
 
     final card = Opacity(
-      opacity: dragging ? 0.85 : 1,
+      opacity: 1,
       child: Container(
         margin: const EdgeInsets.only(left: 12, right: 4, bottom: 3),
         padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(
           color: palette.card,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: dragging
-                ? const Color(0xFF64D2FF)
-                : palette.border,
-            width: dragging ? 1.5 : 1,
-          ),
+          border: Border.all(color: palette.border),
         ),
         child: Row(
           children: [
@@ -3986,29 +3796,6 @@ class _EventCard extends StatelessWidget {
               const SizedBox(width: 8),
               _AvatarStack(users: participants, palette: palette),
             ],
-            // Явная хватка перемещения: потягивание за иконку двигает
-            // карточку по сетке времени (шаг 15 мин); тап по остальной
-            // части карточки открывает детали.
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onVerticalDragStart: (_) => onDragStart(),
-              onVerticalDragUpdate: (details) => onDragUpdate(
-                LongPressMoveUpdateDetails(
-                  offsetFromOrigin: details.delta,
-                  globalPosition: details.globalPosition,
-                ),
-              ),
-              onVerticalDragEnd: (_) => onDragEnd(),
-              child: SizedBox(
-                width: 24,
-                height: 24,
-                child: Icon(
-                  Icons.drag_indicator_rounded,
-                  size: 18,
-                  color: palette.textSecondary.withValues(alpha: 0.7),
-                ),
-              ),
-            ),
           ],
         ),
       ),
@@ -4532,11 +4319,7 @@ class _GroupEventCard extends StatelessWidget {
       color: domainColor(node.model.id),
       palette: palette,
       usersById: usersById,
-      dragging: false,
       showTime: true,
-      onDragStart: () {},
-      onDragUpdate: (_) {},
-      onDragEnd: () {},
       onTap: onTap,
       policy: policy,
       onPolicyTap: onNotificationTap,
