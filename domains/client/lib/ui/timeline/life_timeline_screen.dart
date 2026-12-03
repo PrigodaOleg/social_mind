@@ -6,10 +6,12 @@
 library;
 
 import 'dart:async' as async;
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
 import 'package:closers/repository/repository.dart';
+import 'package:closers/timeline/collision_layout.dart';
 import 'package:closers/timeline/coordinate_mapper.dart';
 import 'package:closers/timeline/context_evaluators.dart';
 import 'package:closers/timeline/graph_resolver.dart';
@@ -157,6 +159,43 @@ List<Model> buildDemoGraph(String myId) {
     dinner.categoryLabel = 'Семейные дела';
     registerUserNode(me, dinner);
     models.add(dinner);
+
+    // Демо множественных коллизий (сегодня): цепочка пересечений
+    // «Обед ∩ Звонок ∩ Закупка» (14:00–17:00) — проверка зон пилюль,
+    // контрастной области пересечения и границ карточек по центру зон.
+    if (isToday) {
+      final lunch = DomainEvent(
+        id: 'event-lunch',
+        title: 'Обед с Аней',
+        originatorId: myId,
+        timeRange: TimeRange(start: at(day, 14), end: at(day, 15, 20)),
+        participantIds: [wife.id],
+      );
+      family.children[lunch.id] = lunch.type;
+      lunch.parents[family.id] = 'Domain';
+      registerUserNode(me, lunch);
+      models.add(lunch);
+
+      final producerCall = DomainEvent(
+        id: 'event-producer-call',
+        title: 'Звонок с продюсером',
+        originatorId: myId,
+        timeRange: TimeRange(start: at(day, 15), end: at(day, 16, 20)),
+      );
+      band.children[producerCall.id] = producerCall.type;
+      producerCall.parents[band.id] = 'Domain';
+      registerUserNode(me, producerCall);
+      models.add(producerCall);
+
+      final gear = DomainEvent(
+        id: 'event-gear',
+        title: 'Закупка снаряжения',
+        originatorId: myId,
+        timeRange: TimeRange(start: at(day, 16), end: at(day, 17)),
+      );
+      registerUserNode(me, gear);
+      models.add(gear);
+    }
 
     // Репетиция: Пн и Чт 19:00-21:30 (сегодня - базовая нода с буфером).
     if (isToday || d == 0 || d == 3) {
@@ -668,6 +707,10 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// Тестовые геттеры пинч/упор-логики: зум и режим.
   @visibleForTesting
   double get debugPxPerHour => _pxPerHour;
+
+  /// Рассматриваемый день (для проверки направления упор-смены дня).
+  @visibleForTesting
+  DateTime get debugViewedDay => _viewedDay;
 
   @visibleForTesting
   TimelineScaleMode get debugScaleMode => _scaleMode;
@@ -1374,19 +1417,23 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// занимает место между карточками. Возвращает прибавку к высоте дня,
   /// если упаковка вытолкнула последний блок за естественную высоту канвы —
   /// её обязан добавить в canvasHeight вызывающий.
-  (TimelineCoordinateMapper, double) _packPersonalBlocks(
+  (TimelineCoordinateMapper, double, List<CollisionZone>)
+      _packPersonalBlocks(
     ResolvedContext resolved,
     TimelinePlan plan,
     TimelineCoordinateMapper mapper,
     DateTime dayStart,
   ) {
-    if (mapper.mode != TimelineScaleMode.compressed) return (mapper, 0);
+    if (mapper.mode != TimelineScaleMode.compressed) {
+      return (mapper, 0, const []);
+    }
     final refs = _visibleDayRefs(resolved)
         .where((r) => r.timeRange != null)
         .toList()
       ..sort((a, b) => a.timeRange!.start.compareTo(b.timeRange!.start));
-    if (refs.isEmpty) return (mapper, 0);
+    if (refs.isEmpty) return (mapper, 0, const []);
 
+    final zones = <CollisionZone>[];
     final overrides = <String, TimelineBlockLayout>{};
     var cursor = -1.0; // нижняя граница предыдущего блока (карточки)
     for (final ref in refs) {
@@ -1416,13 +1463,76 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       );
       cursor = top + natural.height;
     }
+    // Рост пилюль смежных коллайдеров (семантика коллизий): карточки не
+    // наезжают, но пилюли соседних по раскладке событий, пересекающихся по
+    // времени, растягиваются навстречу друг другу вокруг середины зазора —
+    // пересечение пилюль показывает коллизию (зоны красит _buildTimeline).
+    var prevRef = refs.first;
+    for (var i = 1; i < refs.length; i++) {
+      final ref = refs[i];
+      final a = prevRef.timeRange!;
+      final b = ref.timeRange!;
+      final aKey =
+          TimelineCoordinateMapper.keyFor(CompressOrigin.event, a.start);
+      final bKey =
+          TimelineCoordinateMapper.keyFor(CompressOrigin.event, b.start);
+      final aLayout = overrides[aKey]!;
+      final bLayout = overrides[bKey]!;
+      if (b.start.isBefore(a.end)) {
+        // bc — середина зазора/границы между карточками A и B.
+        final bc = (aLayout.bottom + bLayout.top) / 2;
+        const overlap = 12.0;
+        overrides[aKey] = TimelineBlockLayout(
+          top: aLayout.top,
+          height: aLayout.height,
+          prepTop: aLayout.prepTop,
+          prepHeight: aLayout.prepHeight,
+          pillTop: aLayout.pillTop,
+          pillBottom: bc + overlap,
+        );
+        overrides[bKey] = TimelineBlockLayout(
+          top: bLayout.top,
+          height: bLayout.height,
+          prepTop: bLayout.prepTop,
+          prepHeight: bLayout.prepHeight,
+          // Головка с иконкой B спускается в свою карточку ниже зоны.
+          pillTop: bc - overlap,
+          pillBottom: bLayout.pillBottom,
+        );
+        // Зона пересечения растянутых пилюль: честное вертикальное
+        // перекрытие вокруг точки встречи, контрастный цвет пары.
+        final zoneTop = math.max(bc - overlap, aLayout.pillTop ?? aLayout.top);
+        final zoneBottom =
+            math.min(bc + overlap, bLayout.pillBottom ?? bLayout.bottom);
+        if (zoneBottom > zoneTop) {
+          zones.add(CollisionZone(
+            top: zoneTop,
+            bottom: zoneBottom,
+            width: TimelineGeometry.pillWidth,
+            color: collisionZoneColor([
+              domainColorFor(
+                prevRef.model,
+                resolved.domainsById,
+                const Color(0xFF7C5CFF),
+              ),
+              domainColorFor(
+                ref.model,
+                resolved.domainsById,
+                const Color(0xFF7C5CFF),
+              ),
+            ]),
+          ));
+        }
+      }
+      prevRef = ref;
+    }
     // Прибавка к высоте дня: упаковка сдвинула блоки ниже естественной
     // сетки — последняя карточка не должна вылезать за канву.
     final naturalBottom = mapper.heightForRange();
     final extra = (cursor - naturalBottom).clamp(0.0, double.infinity);
     // Маппер с переопределениями: переиспользуем базовый, дописав overrides
     // (layoutForRange проверяет их первыми).
-    return (mapper.withLayoutOverrides(overrides), extra);
+    return (mapper.withLayoutOverrides(overrides), extra, zones);
   }
 
   /// Моменты границ блоков для транзиентных меток в сжатом режиме:  /// начало/конец сжатых интервалов (сон, события > 90 мин, окна).
@@ -1467,13 +1577,46 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     final now = DateTime.now();
     final dayStart = _dayStart();
     final mapper = _makeMapper(resolved, plan, dayStart);
-    // Личный сжатый режим: последовательная упаковка карточек (prep+карточка
-    // строго друг за другом, без наложений) — ручные раскладки блока, их
-    // берут и карточка, и пейнтер капсул через layoutForRange, поэтому капсула
-    // и карточка остаются совпадающими границами пиксель-в-пиксель.
-    final (packedMapper, packExtra) = group
-        ? (mapper, 0.0)
-        : _packPersonalBlocks(resolved, plan, mapper, dayStart);
+    // Раскладка карточек поверх маппера:
+    // - «Сжатый» (личный): последовательная упаковка (prep+карточка строго
+    //   друг за другом, без наложений) — ручные раскладки блока, их берут и
+    //   карточка, и пейнтер капсул через layoutForRange;
+    // - «Шкала» (личный): движок коллизий — карточки режутся границами по
+    //   центру пересечения пилюль, пилюли остаются время-истинными, зоны
+    //   пересечения рисуются контрастным цветом.
+    List<CollisionZone> collisionZones = const [];
+    var packedMapper = mapper;
+    var packExtra = 0.0;
+    if (!group) {
+      if (_scaleMode == TimelineScaleMode.compressed) {
+        (packedMapper, packExtra, collisionZones) =
+            _packPersonalBlocks(resolved, plan, mapper, dayStart);
+      } else {
+        final layout = resolveScaledCollisions(
+          refs: _visibleDayRefs(resolved),
+          dayStart: dayStart,
+          pxPerHour: _pxPerHour,
+          colorFor: (ref) => domainColorFor(
+            ref.model,
+            resolved.domainsById,
+            const Color(0xFF7C5CFF),
+          ),
+        );
+        collisionZones = layout.zones;
+        packExtra = layout.extraHeight;
+        packedMapper = mapper.withLayoutOverrides({
+          for (final entry in layout.events.entries)
+            entry.key: TimelineBlockLayout(
+              top: entry.value.cardTop,
+              height: entry.value.cardHeight,
+              prepTop: entry.value.prepTop,
+              prepHeight: entry.value.prepHeight,
+              pillTop: entry.value.pillTop,
+              pillBottom: entry.value.pillBottom,
+            ),
+        });
+      }
+    }
     final dayHeight = packedMapper.heightForRange() + packExtra;
     // Без запаса снизу: высота канвы = высота дня (+ верхний inset лично);
     // последняя карточка при упоре скролла останавливается у границы вьюпорта.
@@ -1499,6 +1642,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         sleepGaps: sleepGaps,
         now: now,
         dayStart: dayStart,
+        collisionZones: collisionZones,
       );
     }
 
@@ -1629,8 +1773,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       final m = notification.metrics;
       final pixels = m.pixels;
       if (pixels < m.minScrollExtent || pixels > m.maxScrollExtent) {
-        // Сырая дельта пальца: dy > 0 = вниз (+1, вчера), dy < 0 = вверх
-        // (-1, завтра). Знак совпадает с конвенцией _processPullDelta.
+        // Сырая дельта пальца: dy > 0 = вниз (+1, следующий день),
+        // dy < 0 = вверх (-1, предыдущий). Совпадает с _processPullDelta.
         final delta = notification.dragDetails!.delta.dy;
         // Мёртвая зона: под-пиксельный фрикционный шум не сбрасывает
         // накопление и не считается замыслом.
@@ -1664,9 +1808,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     }
     _pullGestureSign = sign;
     _pullAccum += overscroll;
-    // Дельта по времени: палец вниз сдвигает контент к более раннему
-    // (вчера), палец вверх — к более позднему (завтра).
-    final dayDelta = -sign;
+    // Дельта по времени (бизнес-логика): упор ВНИЗ листает календарь на
+    // СЛЕДУЮЩИЙ день, упор ВВЕРХ — на ПРЕДЫДУЩИЙ.
+    final dayDelta = sign;
     setState(() {
       _pullIndicator = overscroll;
       _pullDirection = dayDelta;
@@ -1782,6 +1926,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     required List<SmartGap> sleepGaps,
     required DateTime now,
     required DateTime dayStart,
+    required List<CollisionZone> collisionZones,
   }) {
     final compressed = _scaleMode == TimelineScaleMode.compressed;
 
@@ -1893,6 +2038,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                             const Color(0xFF7C5CFF)),
                       ),
                 ],
+                // Зоны пересечения пилюль (движок коллизий «Шкалы»):
+                // общая область коллизии — контрастно противоположный цвет.
+                collisionZones: collisionZones,
               ),
             ),
           ),
@@ -1944,14 +2092,6 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
               usersById: resolved.usersById,
               domainsById: resolved.domainsById,
               geoTasks: _geoTasksFor(resolved, ref),
-              otherRanges: [
-                // Диапазоны, с которыми prep-буфер мог бы столкнуться:
-                // prep всегда пристёгивается сверху своего события, но если
-                // над ним чужое событие вплотную - сдвигаем не ниже него.
-                for (final other in resolved.schedulables)
-                  if (!identical(other, ref) && other.timeRange != null)
-                    other.occupiedRange,
-              ],
               visibility: null,
               onTap: () {
                 final tr = ref.timeRange!;
@@ -2361,33 +2501,55 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       for (final ref in resolved.schedulables)
         if (ref.timeRange != null && ref.ownerUserId == selectedId) ref,
     ]..sort((a, b) => a.timeRange!.start.compareTo(b.timeRange!.start));
+    // «Шкала»: движок коллизий — карточки не наезжают друг на друга,
+    // граница коллизии = центр пересечения пилюль (prep-карточки групповая
+    // колонка не рисует — с ними движок не работает).
+    final scaledLayouts = compressed
+        ? const <String, CollisionEventLayout>{}
+        : resolveScaledCollisions(
+            refs: ownedRefs,
+            dayStart: dayStart,
+            pxPerHour: _pxPerHour,
+            colorFor: (ref) => domainColorFor(
+              ref.model,
+              resolved.domainsById,
+              const Color(0xFF7C5CFF),
+            ),
+            withPrepCards: false,
+          ).events;
     for (final ref in ownedRefs) {
       final tr = ref.timeRange!;
       final visibility = slotVisibilityFor(
         ref,
         domainId: _activeDomainId ?? '',
       );
-      // Единая геометрия с личным режимом (layoutForRange): в сжатом режиме
-      // высота клампится в minCardHeight, а не в 30.
-      final layout = compressed ? mapper.layoutForRange(tr) : null;
-      var top = layout?.top ?? mapper.yFor(tr.start);
-      var height = layout?.height ??
-          mapper
-              .heightForRange(from: tr.start, to: tr.end)
-              .clamp(30.0, double.infinity);
-      // Последовательная раскладка карточек: событие, начавшееся внутри/ровно
-      // на старте сжатого сегмента другого (поглощено им в segments()),
-      // получает от yFor тот же top, что и первое, и наезжает на него
-      // («Репетиция группы» поверх «Занят · Личное время»). Сдвигаем
-      // карточку под предыдущую с зазором blockGap.
-      if (lastCardBottom >= 0 && top < lastCardBottom + TimelineBlockMetrics.blockGap) {
-        top = lastCardBottom + TimelineBlockMetrics.blockGap;
-      }
-      lastCardBottom = top + height;
       final key = TimelineCoordinateMapper.keyFor(
         CompressOrigin.event,
         tr.start,
       );
+      // Единая геометрия с личным режимом (layoutForRange): в сжатом режиме
+      // высота клампится в minCardHeight, а не в 30; в «Шкале» — движок
+      // коллизий.
+      final layout = compressed ? mapper.layoutForRange(tr) : null;
+      final scaled = scaledLayouts[key];
+      var top = scaled?.cardTop ?? layout?.top ?? mapper.yFor(tr.start);
+      var height = scaled?.cardHeight ??
+          layout?.height ??
+          mapper
+              .heightForRange(from: tr.start, to: tr.end)
+              .clamp(30.0, double.infinity);
+      // Последовательная раскладка карточек сжатого режима: событие,
+      // начавшееся внутри/ровно на старте сжатого сегмента другого
+      // (поглощено им в segments()), получает от yFor тот же top, что и
+      // первое, и наезжает на него («Репетиция группы» поверх «Занят ·
+      // Личное время»). Сдвигаем карточку под предыдущую с зазором blockGap.
+      // В «Шкале» раскладку коллизий дал движок — не трогаем.
+      if (scaled == null &&
+          lastCardBottom >= 0 &&
+          top < lastCardBottom + TimelineBlockMetrics.blockGap) {
+        top = lastCardBottom + TimelineBlockMetrics.blockGap;
+      }
+      lastCardBottom = top + height;
       cards.add(
         Positioned(
           left: cardsLeft,
@@ -3784,7 +3946,6 @@ class _EventBlock extends StatelessWidget {
     required this.domainsById,
     required this.geoTasks,
     this.mapper,
-    this.otherRanges = const [],
     this.visibility,
     this.onTap,
     this.onNotificationTap,
@@ -3802,10 +3963,6 @@ class _EventBlock extends StatelessWidget {
   /// Сжатая раскладка дня: null - линейная шкала.
   final TimelineCoordinateMapper? mapper;
 
-  /// Занятость других узлов (prep-буфер не наезжает на соседнее событие
-  /// сверху: если prep упирается в чужой диапазон, он прижимается к нему).
-  final List<TimeRange> otherRanges;
-
   /// Приватность показа (групповой вид): null - полный показ (личный режим).
   final SlotVisibility? visibility;
   final VoidCallback? onTap;
@@ -3821,6 +3978,9 @@ class _EventBlock extends StatelessWidget {
     // Единая геометрия блока (TimelineBlockLayout из layoutForRange): края
     // капсулы на оси и карточки совпадают пиксель-в-пиксель. В сжатом
     // режиме высота клампится в minCardHeight, prep-буфер фикс. 32px.
+    // В «Шкале» раскладку коллизий даёт движок (resolveScaledCollisions):
+    // карточки режутся границами по центру пересечения пилюль — маскировать
+    // наезд больше не нужно.
     final layout = m?.layoutForRange(tr);
     final top = layout?.top ?? timeToY(dayStart, tr.start, pxPerHour);
     final height = layout?.height ??
@@ -3829,31 +3989,13 @@ class _EventBlock extends StatelessWidget {
     final prep = node.prepBuffer;
     final hasPrep = prep != null && prep.duration > Duration.zero;
     // Prep всегда пристёгнут строго сверху своего события (prepTop = top -
-    // prepHeight). Если над ним вплотную чужое занятое время - prep не
-    // уезжает ниже его конца (не наезжает на «ужин»). В сжатом режиме
-    // раскладку даёт упаковщик (layoutForRange + overrides) — не трогаем;
-    // анти-коллизия здесь только для линейной «Шкалы» и prep без override.
-    var prepTop = hasPrep
+    // prepHeight); в «Шкале» prep-карточка может занимать кусок до границы
+    // коллизии — раскладку даёт движок (prepTop/prepHeight в override).
+    final prepTop = hasPrep
         ? top -
             (layout?.prepHeight ??
                 prep.duration.inMinutes / 60.0 * pxPerHour)
         : top;
-    final resolvePrepCollision = hasPrep &&
-        (m == null || layout?.prepTop == null);
-    if (resolvePrepCollision) {
-      for (final other in otherRanges) {
-        if (other.start.isAtSameMomentAs(tr.start) ||
-            other.end.isAtSameMomentAs(tr.end)) {
-          continue;
-        }
-        final otherBottom = timeToY(dayStart, other.end, pxPerHour);
-        if (otherBottom <= top &&
-            otherBottom > prepTop &&
-            other.end.isBefore(tr.start)) {
-          prepTop = otherBottom;
-        }
-      }
-    }
     final prepHeight = top - prepTop;
 
     final domainColor =

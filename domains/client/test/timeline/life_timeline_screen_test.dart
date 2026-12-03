@@ -572,7 +572,7 @@ void main() {
 
     testWidgets('смена дня по упору съедает жест: режим не переключается',
         (tester) async {
-      // Тяга вниз на сегодняшнем дне (есть вчера — середина недели): день
+      // Тяга вниз на сегодняшнем дне (есть завтра — середина недели): день
       // переключается на 60px, режим требует новую тягу.
       await pumpView(tester);
       final s = stateOf(tester);
@@ -587,6 +587,38 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       expect(s.debugScaleMode, TimelineScaleMode.compressed);
 
+      s.debugPullEnd();
+    });
+
+    testWidgets('направление упора: вниз = следующий день, вверх = '
+        'предыдущий (семантика календаря)', (tester) async {
+      // Бизнес-логика пользователя: упор ВНИЗ листает календарь на
+      // следующий день, упор ВВЕРХ — на предыдущий (конец дня тянешь
+      // вниз → завтра; начало дня тянешь вверх → вчера).
+      await pumpView(tester);
+      final s = stateOf(tester);
+      final today = s.debugViewedDay;
+
+      // Упор вниз: следующий день.
+      s.debugPullOverscroll(List.filled(12, 8.0)); // 96px > 60
+      await tester.pump(const Duration(seconds: 1));
+      expect(
+        s.debugViewedDay,
+        DateTime(today.year, today.month, today.day + 1),
+        reason: 'упор вниз = следующий день',
+      );
+      s.debugPullEnd();
+
+      // Упор вверх: предыдущий день.
+      s.debugSetViewedDay(today);
+      await tester.pump(const Duration(seconds: 1));
+      s.debugPullOverscroll(List.filled(12, -8.0)); // -96px
+      await tester.pump(const Duration(seconds: 1));
+      expect(
+        s.debugViewedDay,
+        DateTime(today.year, today.month, today.day - 1),
+        reason: 'упор вверх = предыдущий день',
+      );
       s.debugPullEnd();
     });
 
@@ -615,7 +647,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 800));
 
       expect(find.textContaining('Сегодня'), findsNothing,
-          reason: 'первые 60px упора вверх = следующий день');
+          reason: 'первые 60px упора вверх = предыдущий день');
       expect(s.debugScaleMode, TimelineScaleMode.scaled,
           reason: 'далее 140px упора в том же жесте = «Шкала»');
       expectNoLayerErrors();

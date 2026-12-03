@@ -10,9 +10,12 @@
 /// заливок - никаких дефолтных блобов.
 library;
 
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import 'package:closers/repository/models/models.dart';
+import 'package:closers/timeline/collision_layout.dart';
 import 'package:closers/timeline/coordinate_mapper.dart';
 import 'package:closers/timeline/graph_resolver.dart';
 import 'package:closers/timeline/schedule_engine.dart';
@@ -365,6 +368,7 @@ class LifeAxisPainter extends CustomPainter {
     this.pills = const [],
     this.prepPills = const [],
     this.threadStops = const [],
+    this.collisionZones = const [],
   });
 
   final DateTime dayStart;
@@ -388,6 +392,10 @@ class LifeAxisPainter extends CustomPainter {
   /// голод): остановки [ThreadStop] на каждый час. Пустой список — старое
   /// поведение: градиент по уровню энергии слотов.
   final List<ThreadStop> threadStops;
+
+  /// Зоны пересечения пилюль (движок коллизий): общая область коллизии
+  /// рисуется контрастно противоположным цветом поверх пилюль.
+  final List<CollisionZone> collisionZones;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -423,12 +431,14 @@ class LifeAxisPainter extends CustomPainter {
     // В сжатом режиме буфер — фиксированная полоса prepMinHeight, примыкающая
     // к верхней границе события (единая геометрия с карточкой, см.
     // TimelineCoordinateMapper.layoutForRange); в линейном — пропорционально
-    // времени.
+    // времени. Геометрия собирается заранее: контур рисуется до пилюль
+    // событий и повторно внутри зон пересечения (см. ниже).
     final compressed = mapper != null &&
         mapper!.mode == TimelineScaleMode.compressed;
     final prepStroke = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.1;
+    final prepRects = <(RRect, Color)>[];
     for (final (range, color) in prepPills) {
       double top;
       double bottom;
@@ -456,63 +466,117 @@ class LifeAxisPainter extends CustomPainter {
         TimelineGeometry.prepPillWidth,
         bottom - top - 2,
       );
-      prepStroke.color = color.withValues(alpha: 0.5);
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          rect,
-          const Radius.circular(TimelineGeometry.prepPillWidth / 2),
-        ),
-        prepStroke,
+      final rrect = RRect.fromRectAndRadius(
+        rect,
+        const Radius.circular(TimelineGeometry.prepPillWidth / 2),
       );
+      prepRects.add((rrect, color));
+      prepStroke.color = color.withValues(alpha: 0.5);
+      canvas.drawRRect(rrect, prepStroke);
     }
 
     // Пилюли событий (Pill Nodes): капсула 30px с полным скруглением.
     // Геометрия берётся из mapper.layoutForRange — та же, что у карточки
     // справа, поэтому верхний/нижний края капсулы и карточки совпадают
-    // пиксель-в-пиксель. Капсула полностью непрозрачная (solid), цвет тот
-    // же, что линия/активность на участке; контрастная белая иконка в
-    // верхней круглой «головке» капсулы.
+    // пиксель-в-пиксель. В «Шкале» с коллизиями карточки режутся границами
+    // (layout.pillTop/pillBottom), а пилюли остаются время-истинными:
+    // пересечение пилюль и есть видимая коллизия. Капсула полностью
+    // непрозрачная (solid), цвет тот же, что линия/активность на участке;
+    // контрастная белая иконка в верхней круглой «головке» капсулы.
     final pillFill = Paint()..style = PaintingStyle.fill;
     final pillStroke = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.5;
     final iconPainter = TextPainter(textDirection: TextDirection.ltr);
     for (final (range, color, icon) in pills) {
+      double top;
+      double height;
       if (mapper != null) {
         final layout = mapper!.layoutForRange(range);
-        _paintPill(
-          canvas,
-          iconPainter,
-          pillFill,
-          pillStroke,
-          top: layout.top,
-          height: layout.height,
-          color: color,
-          icon: icon,
-        );
-        continue;
+        top = layout.pillTopY;
+        height = layout.pillBottomY - top;
+        if (mapper!.mode == TimelineScaleMode.compressed) {
+          // По умолчанию пилюля = карточке; упаковщик коллизий может
+          // растянуть пилюлю навстречу соседней (pillTop/pillBottom).
+          height = layout.pillBottomY - layout.pillTopY;
+          top = layout.pillTopY;
+        }
+      } else {
+        top = timeToY(dayStart, range.start, pxPerHour);
+        height = timeToY(dayStart, range.end, pxPerHour) - top;
       }
-      final top = timeToY(dayStart, range.start, pxPerHour);
-      final rawHeight =
-          timeToY(dayStart, range.end, pxPerHour) - top;
+      height = height.clamp(
+        TimelineGeometry.pillMinHeight,
+        double.infinity,
+      );
+      // Зоны пересечения внутри этой пилюли: иконка в головке не должна
+      // попадать в зону — спускается ниже неё.
+      final ownZones = [
+        for (final z in collisionZones)
+          if (z.top >= top - 0.5 && z.bottom <= top + height + 0.5) z,
+      ];
       _paintPill(
         canvas,
         iconPainter,
         pillFill,
         pillStroke,
         top: top,
-        height: rawHeight.clamp(
-          TimelineGeometry.pillMinHeight,
-          double.infinity,
-        ),
+        height: height,
         color: color,
         icon: icon,
+        zones: ownZones,
       );
+    }
+
+    // Зоны пересечения пилюль: общая область коллизии — контрастно
+    // противоположный цвет поверх обеих капсул (форма линзы: скругление
+    // ограничено шириной зоны и её высотой).
+    final zoneFill = Paint()..style = PaintingStyle.fill;
+    for (final zone in collisionZones) {
+      final h = zone.bottom - zone.top;
+      if (h <= 1) continue;
+      final rect = Rect.fromLTWH(
+        x - zone.width / 2,
+        zone.top,
+        zone.width,
+        h,
+      );
+      final radius = math.min(zone.width / 2, math.min(h / 2, 12.0));
+      zoneFill.color = zone.color;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, Radius.circular(radius)),
+        zoneFill,
+      );
+    }
+    // Контур prep-мини-капсулы читается сквозь зону пересечения:
+    // перерисовываем обводку, ограниченную зонами.
+    for (final (rrect, color) in prepRects) {
+      final ownZones = [
+        for (final zone in collisionZones)
+          if (zone.top >= rrect.top - 0.5 &&
+              zone.bottom <= rrect.bottom + 0.5)
+            zone,
+      ];
+      if (ownZones.isEmpty) continue;
+      prepStroke.color = color.withValues(alpha: 0.5);
+      for (final zone in ownZones) {
+        canvas.save();
+        canvas.clipRect(Rect.fromLTWH(
+          x - TimelineGeometry.prepPillWidth / 2 - 2,
+          zone.top,
+          TimelineGeometry.prepPillWidth + 4,
+          zone.bottom - zone.top,
+        ));
+        canvas.drawRRect(rrect, prepStroke);
+        canvas.restore();
+      }
     }
   }
 
   /// Рисует одну пилюлю события на оси: непрозрачная заливка + обводка 1.5px,
-  /// белая иконка в верхней «головке».
+  /// белая иконка в верхней «головке». [zones] — зоны пересечения этой пилюли
+  /// с другими (движок коллизий): головка с иконкой не должна попадать в
+  /// зону — иконка спускается ниже неё.
   void _paintPill(
     Canvas canvas,
     TextPainter iconPainter,
@@ -522,6 +586,7 @@ class LifeAxisPainter extends CustomPainter {
     required double height,
     required Color color,
     required IconData? icon,
+    List<CollisionZone> zones = const [],
   }) {
     if (height <= 0) return;
     final rect = Rect.fromLTWH(
@@ -542,6 +607,22 @@ class LifeAxisPainter extends CustomPainter {
     pillStroke.color = color.withValues(alpha: 0.85);
     canvas.drawRRect(rrect, pillStroke);
     if (icon != null) {
+      // Центр иконки в головке (верхние 30px капсулы); при пересечении
+      // пилюль иконка спускается ниже зоны пересечения (правило движка
+      // коллизий: иконка не попадает в общую область).
+      var iconCenter = top + TimelineGeometry.pillMinHeight / 2;
+      final headRadius = TimelineGeometry.pillMinHeight / 2;
+      for (final zone in zones) {
+        final zoneBottom = zone.bottom;
+        if (iconCenter + headRadius > zone.top &&
+            iconCenter - headRadius < zoneBottom) {
+          iconCenter = zoneBottom + headRadius;
+        }
+      }
+      iconCenter = math.min(
+        math.max(iconCenter, top + headRadius),
+        top + height - 13,
+      );
       iconPainter.text = TextSpan(
         text: String.fromCharCode(icon.codePoint),
         style: TextStyle(
@@ -556,7 +637,7 @@ class LifeAxisPainter extends CustomPainter {
         canvas,
         Offset(
           TimelineGeometry.axisX - iconPainter.width / 2,
-          top + TimelineGeometry.pillMinHeight / 2 - iconPainter.height / 2,
+          iconCenter - iconPainter.height / 2,
         ),
       );
     }

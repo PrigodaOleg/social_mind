@@ -118,6 +118,8 @@ class TimelineBlockLayout {
     required this.height,
     this.prepTop,
     this.prepHeight,
+    this.pillTop,
+    this.pillBottom,
   });
 
   /// Y верхней границы карточки (без prep-буфера).
@@ -132,6 +134,16 @@ class TimelineBlockLayout {
 
   /// Высота prep-буфера (в сжатом режиме фиксированная).
   final double? prepHeight;
+
+  /// Y-геометрия ПИЛЮЛИ на оси, если она не совпадает с карточкой:
+  /// в «Шкале» с коллизиями карточки режутся границами по центру
+  /// пересечения пилюль, а пилюли остаются время-истинными (пересечение
+  /// пилюль и показывает коллизию). null — пилюля = карточка.
+  final double? pillTop;
+  final double? pillBottom;
+
+  double get pillTopY => pillTop ?? top;
+  double get pillBottomY => pillBottom ?? bottom;
 
   /// Нижняя граница карточки.
   double get bottom => top + height;
