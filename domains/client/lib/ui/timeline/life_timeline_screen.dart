@@ -622,6 +622,11 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   @visibleForTesting
   void debugApplyPinchScale(double scale) => _applyPinchScale(scale);
 
+  /// Тестовый доступ к рассматриваемому дню: регрессия «канва уезжает на
+  /// пол-экрана» воспроизводится на дне ≠ сегодня (линия Now не рисуется).
+  @visibleForTesting
+  void debugSetViewedDay(DateTime day) => setState(() => _viewedDay = day);
+
   void _applyPinchScale(double scale) {
     // Pinch-to-switch: разведение пальцев в «Сжатом» (scale > 1.2) —
     // переход в «Шкалу» с примагничиванием скролла к линии Now; сжатие
@@ -710,8 +715,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     }
   }
 
-  /// Пинч переключает физику скроллов на NeverScrollable, пока жест в полёте:
-  /// если к этому моменту палец уже тащил PageView (сдвиг «Сжатый <-> домены»)
+  /// Пинч переключает физику скроллов на NeverScrollable, пока жест в полёте:  /// если к этому моменту палец уже тащил PageView (сдвиг «Сжатый <-> домены»)
   /// или вертикальный скролл, активность обрывается и позиция может остаться
   /// где угодно — за границей диапазона ИЛИ посреди страницы (контент
   /// уезжает на пол-страницы и не возвращается). Когда оба пальца отпущены:
@@ -845,7 +849,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                             physics: _activePointers.length >= 2
                                 ? const NeverScrollableScrollPhysics()
                                 : const BouncingScrollPhysics(),
-                            onPageChanged: (i) => _onPageChanged(i, domains),
+                            onPageChanged: (i) {
+                              _onPageChanged(i, domains);
+                            },
                             children: [
                             for (final domain in domains)
                               Builder(builder: (context) {
@@ -1434,6 +1440,12 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 // (над доком), без «пустой дыры» на пол-экрана.
                 padding: const EdgeInsets.only(top: 8, bottom: 16),
                 child: SizedBox(
+                  // width: infinity — тугая ширина канве Stack'а: Stack без
+                  // non-positioned детей берёт constraints.biggest, но при
+                  // свободных ширинах любой случайно выживший
+                  // non-positioned ребёнок (см. _NowLine, _SmartGapBlock)
+                  // схлопывал бы канву в нулевую ширину.
+                  width: double.infinity,
                   height: canvasHeight,
                   child: canvas,
                 ),
@@ -2978,7 +2990,17 @@ class _NowLineState extends State<_NowLine> {
   Widget build(BuildContext context) {
     final dayEnd = widget.dayStart.add(const Duration(days: 1));
     if (_now.isBefore(widget.dayStart) || _now.isAfter(dayEnd)) {
-      return const SizedBox.shrink();
+      // Пустой возврат обязан оставаться Positioned-ребёнком канвы Stack:
+      // non-positioned ребёнок переключает RenderStack с «biggest» на
+      // «max ширины non-positioned детей», канва схлопывается в нулевую
+      // ширину и весь контент (Positioned, Clip.none) уезжает на пол-экрана
+      // вправо от центрирующей точки. Просмотр любого дня ≠ сегодня
+      // воспроизводил это одним тапом.
+      return const Positioned(
+        left: 0,
+        top: 0,
+        child: SizedBox.shrink(),
+      );
     }
     return Positioned(
       left: widget.left,
@@ -3038,7 +3060,18 @@ class _SmartGapBlock extends StatelessWidget {
     final height =
         m?.heightForRange(from: gap.start, to: gap.end) ??
             gap.duration.inMinutes / 60.0 * pxPerHour;
-    if (height < 40) return const SizedBox.shrink();
+    if (height < 40) {
+      // То же правило, что и в _NowLine: пустой блок — только как
+      // Positioned-ребёнок канвы Stack, иначе канва схлопывается в
+      // нулевую ширину. Малое свободное окно (высота < 40 px: сжатый
+      // режим, шаг зума < 40 px/час) воспроизводило это при смене
+      // режима — в том числе «пинчем».
+      return const Positioned(
+        left: 0,
+        top: 0,
+        child: SizedBox.shrink(),
+      );
+    }
 
     final hours = gap.duration.inMinutes ~/ 60;
     final minutes = gap.duration.inMinutes % 60;

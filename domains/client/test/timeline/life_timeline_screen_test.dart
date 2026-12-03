@@ -366,5 +366,63 @@ void main() {
               'PageView должен примагничиваться к странице после pinch, '
               'не застревать посреди страницы (было $settled из $viewport)');
     });
+
+    testWidgets('канва держит полную ширину на дне ≠ сегодня',
+        (tester) async {
+      // Регрессия «канва уезжает на пол-экрана»: линия Now на дне ≠ сегодня
+      // возвращала bare SizedBox.shrink() — non-positioned ребёнок канвы
+      // Stack. RenderStack при наличии non-positioned детей меняет размер
+      // с constraints.biggest на max(ширины non-positioned детей) —
+      // нулевая ширина — и Column центрировал канву: весь контент
+      // (Positioned, Clip.none) рисовался от центра вправо. На устройстве
+      // воспроизводилось одним тапом по дню в скраббере (и «пинчем» —
+      // вторым таким же возвратом в _SmartGapBlock).
+      //
+      // Косметические overflow при пересборке дня не утверждаем — только
+      // ширина канвы и отсутствие ParentData-ошибок (как в соседних тестах).
+      final errors = <FlutterErrorDetails>[];
+      final previousHandler = FlutterError.onError;
+      FlutterError.onError = (details) => errors.add(details);
+      try {
+        await pumpView(tester);
+
+        // Смотрим день из будущего: линия Now обязана не рисоваться.
+        stateOf(tester)
+            .debugSetViewedDay(DateTime.now().add(const Duration(days: 3)));
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump(const Duration(seconds: 1));
+
+        // Вертикальный скролл канвы обязан занимать всю ширину вьюпорта.
+        // При регрессии его ширина схлопывалась в 0 (объект центрировался,
+        // контент уезжал вправо на пол-экрана).
+        final viewport =
+            tester.getSize(find.byType(PageView).first).width;
+        Finder canvasScrollFinder() => find.ancestor(
+              of: find.textContaining('Сон'),
+              matching: find.byType(SingleChildScrollView),
+            ).first;
+        final canvasWidth = tester.getSize(canvasScrollFinder()).width;
+        expect(canvasWidth, closeTo(viewport, 1),
+            reason:
+                'канва обязана занимать всю ширину страницы '
+                '(было $canvasWidth из $viewport — схлопнулась в 0');
+
+        // И после смены режима: пустые блоки (_SmartGapBlock с высотой
+        // < 40 px) тоже обязаны оставаться Positioned-детьми Stack'а.
+        stateOf(tester).debugApplyPinchScale(1.3);
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump(const Duration(seconds: 1));
+        final canvasWidthScaled = tester.getSize(canvasScrollFinder()).width;
+        expect(canvasWidthScaled, closeTo(viewport, 1),
+            reason: 'канва в «Шкале» обязана держать ширину страницы');
+      } finally {
+        FlutterError.onError = previousHandler;
+      }
+      final parentDataErrors = errors
+          .where((e) => '${e.exception}'.contains('StackParentData'))
+          .toList();
+      expect(parentDataErrors, isEmpty,
+          reason: 'пустые блоки канвы не должны ломать слой Stack');
+    });
   });
 }

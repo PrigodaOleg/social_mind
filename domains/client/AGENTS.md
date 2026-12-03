@@ -95,6 +95,19 @@
 - Фоновым `Positioned.fill` + `CustomPaint` на Stack, поверх которого лежат тапабельные
   блоки, нужен `IgnorePointer`: default `CustomPainter.hitTest` возвращает true и слой
   глотает тапы у блоков под собой (симптом: тап по блоку «не работает» без исключений).
+- Ветвление виджета, лежащего прямым ребёнком канвы Stack'а, НЕ должно возвращать
+  bare `SizedBox.shrink()`/`Container()` — только `Positioned` (можно нулевой размер).
+  Non-positioned ребёнок переключает RenderStack с `constraints.biggest` на
+  «max ширины non-positioned детей» → канва схлопывается в нулевую ширину, Column
+  (crossAxisAlignment center) центрирует её, и весь контент (Positioned, Clip.none)
+  рисуется от центра вправо на пол-экрана. Воспроизводилось и тапом по дню ≠ сегодня
+  (`_NowLine`), и сменой режима пинчем/упором (`_SmartGapBlock` при высоте окна < 40 px),
+  а widget-тесты чистой цепочки Column→Expanded→SV это не ловят (там Tight-ширина).
+  Страховка: `SizedBox(width: double.infinity)` вокруг канвы Stack'а — тугая ширина
+  делает Stack иммунным к non-positioned детям.
 - Release-дебаг на устройстве: фреймворк-исключения видны только в
   `adb logcat -d | grep flutter`; debugPrint работает и в release. Бисект слоёв канвы —
   временно отключать слои Stack по одному и смотреть скриншот+logcat.
+  Диагностика раскладки в release: лог `RenderBox.localToGlobal` + размеры цепочки
+  предков (`box.parent` до 10-20 уровней) в postFrameCallback — tree-shaken `toString`
+  у Offset/Size в AOT печатает «Instance of ...», форматировать dx/dy вручную.
