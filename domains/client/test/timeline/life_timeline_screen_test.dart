@@ -548,5 +548,46 @@ void main() {
           reason: 'упор в Сжатый сбрасывает зум к дефолту');
       expectNoLayerErrors();
     });
+
+    testWidgets('упор накапливается серией мелких дельт (живая тяга)',
+        (tester) async {
+      // Регрессия: OverscrollNotification приносит ДЕЛЬТУ за кадр — медленная
+      // тяга мелкими шажками никогда не набирала порог 140px одной дельтой,
+      // и режим по упору не переключался вовсе (плюс _pinching вставал на
+      // ПЕРВОМ пальце и убивал _handleDayPull на любое касание).
+      await pumpView(tester);
+      final s = stateOf(tester);
+      expect(s.debugScaleMode, TimelineScaleMode.compressed);
+
+      // Живая тяга вверх: 20 кадров по 12px = 240px накопленного упора,
+      // каждая дельта меньше порога 140.
+      s.debugPullOverscroll(List.filled(20, -12.0));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(s.debugScaleMode, TimelineScaleMode.scaled,
+          reason: 'упор 240px серией по 12px обязан переключить режим');
+
+      s.debugPullEnd();
+    });
+
+    testWidgets('смена дня по упору съедает жест: режим не переключается',
+        (tester) async {
+      // Тяга вниз на сегодняшнем дне (есть вчера — середина недели): день
+      // переключается на 60px, режим требует новую тягу.
+      await pumpView(tester);
+      final s = stateOf(tester);
+
+      s.debugPullOverscroll(List.filled(12, 8.0)); // 96px > 60
+      await tester.pump(const Duration(seconds: 1));
+      expect(s.debugScaleMode, TimelineScaleMode.compressed,
+          reason: 'смена дня съела жест — режим не трогается');
+      // Продолжаем тянуть в том же жесте: день уже сменился, но новый порог
+      // стартует с нуля (_pullAccum обнулён) — 140 не наберётся остатком.
+      s.debugPullOverscroll(List.filled(6, 8.0)); // +48 < 140
+      await tester.pump(const Duration(seconds: 1));
+      expect(s.debugScaleMode, TimelineScaleMode.compressed);
+
+      s.debugPullEnd();
+    });
   });
 }

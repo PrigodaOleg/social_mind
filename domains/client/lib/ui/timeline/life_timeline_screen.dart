@@ -562,7 +562,11 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   // точка времени под пальцами остаётся на месте ---
 
   void _handlePinchPointerDown(PointerDownEvent event) {
-    _pinching = true;
+    // ВАЖНО: _pinching НЕ ставится здесь — только со вторым пальцем
+    // (_trackPointerDown). Флаг на первом пальце делал _handleDayPull
+    // мёртвой (она выходит при _pinching) — упор-смена дня/режима не
+    // работала вовсе, а одиночный скролл получал NeverScrollable.
+    _canvasBox = null; // новый жест — свежий бокс вьюпорта
     _trackPointerDown(event);
   }
 
@@ -576,6 +580,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     _activePointers[event.pointer] = event.position;
     if (_activePointers.length == 2) {
       // Второй палец опустился: фиксируем якорь зума.
+      _pinching = true;
       final pts = _activePointers.values.toList();
       final box = _canvasGlobalBox();
       if (box == null) return;
@@ -588,16 +593,37 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     }
   }
 
-  /// Глобальные границы канвы (для пересчёта focalY в локальные координаты);
-  /// кэш на кадр пинча.
+  /// Глобальные границы ВЬЮПОРТА скролла канвы (не всего экрана: focalY —
+  /// координата от верха вьюпорта, и якорные расчёты складывают её со
+  /// scroll offset'ом). Кэш на жест пинча.
   Rect? _canvasBox;
+
+  /// Ключи вьюпортов скролла по страницам пейджера: бокс нужен пинчу
+  /// (focalY относительно вьюпорта, а не всего экрана — иначе якорь
+  /// смещён на высоту шапки, и пилюля «упрыгивает» из-под пальца).
+  final Map<String, GlobalKey> _viewportKeys = {};
+
+  GlobalKey _viewportKey(String pageKey) =>
+      _viewportKeys.putIfAbsent(pageKey, GlobalKey.new);
 
   Rect? _canvasGlobalBox() {
     if (_canvasBox != null) return _canvasBox;
-    final context = this.context;
-    final box = context.findRenderObject();
+    // Активная страница; фолбэк — недельный вьюпорт (пинч работает и в
+    // «Неделе», где страниц пейджера нет), затем любой смонтированный.
+    final ctx =
+        _viewportKeys[_activePageKey]?.currentContext ??
+        _viewportKeys['week']?.currentContext;
+    final box = (ctx ?? _anyViewportContext())?.findRenderObject();
     if (box is! RenderBox) return null;
     return _canvasBox = box.localToGlobal(Offset.zero) & box.size;
+  }
+
+  BuildContext? _anyViewportContext() {
+    for (final key in _viewportKeys.values) {
+      final ctx = key.currentContext;
+      if (ctx != null && ctx.mounted) return ctx;
+    }
+    return null;
   }
 
   void _trackPointer(PointerMoveEvent event) {
@@ -610,8 +636,19 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         _pinchStartPxPerHour == null) {
       return;
     }
-    _applyPinchScale(span / _pinchStartSpan!);
+    // Комфортный коэффициент: сырой span даёт слишком резкую тягу.
+    // Сначала зона покоя (|raw - 1| <= 0.12 — мелкая дрожь пальцев не
+    // дёргает пилюлю), дальше смягчение геометрически (корень 1.6).
+    final raw = span / _pinchStartSpan!;
+    final softened =
+        (raw - 1).abs() <= _pinchRestBand ? 1.0 : 1 + (raw - 1) * _pinchGain;
+    _applyPinchScale(softened);
   }
+
+  /// Полоса покоя пинча (доля стартового span) и коэффициент тяги:
+  /// зум движется в [_pinchGain] раз медленнее пальцев — комфортная скорость.
+  static const double _pinchRestBand = 0.12;
+  static const double _pinchGain = 0.7;
 
   /// Ядро пинч-логики: применяет масштаб [scale] (span/span0) к режиму и зуму.
   ///
@@ -1168,6 +1205,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 ),
                 Expanded(
                   child: SingleChildScrollView(
+                    key: _viewportKey('week'),
                     controller: scrollController,
                     physics: _pinching
                         ? const NeverScrollableScrollPhysics()
@@ -1494,6 +1532,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
             onNotification: _handleDayPull,
             child: SingleChildScrollView(
               // Пока на экране два пальца (пинч) - скролл не перехватывает жест.
+              key: _viewportKey(pageKey),
               controller: _verticalController(pageKey),
               physics: _activePointers.length >= 2
                   ? const NeverScrollableScrollPhysics()
@@ -1542,27 +1581,16 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// Режим-переключение по упору: одно срабатывание на жест.
   bool _modeSwitchArmed = false;
 
+  /// Накопленный упор текущего жеста (px): OverscrollNotification приносит
+  /// ДЕЛЬТУ за кадр — медленная тяга маленькими шажками никогда не набрала бы
+  /// порог одной дельтой. Копим с момента старта overscroll, сбрасываем при
+  /// смене направления и в конце жеста.
+  double _pullAccum = 0;
+
   bool _handleDayPull(ScrollNotification notification) {
     if (_pinching || _activePointers.length >= 2) return false;
     if (notification is OverscrollNotification) {
-      final overscroll = notification.overscroll;
-      final direction = overscroll > 0 ? 1 : -1;
-      setState(() {
-        _pullIndicator = overscroll;
-        _pullDirection = direction;
-      });
-      // Смена дня: порог 60px; если день переключился, жест съеден.
-      if (!_daySwitchArmed &&
-          overscroll.abs() > _dayPullThreshold &&
-          _switchDay(direction)) {
-        _daySwitchArmed = true;
-        return false;
-      }
-      // Режим: порог 140px, только если смена дня на этом жесте не сработала.
-      if (!_modeSwitchArmed && overscroll.abs() > _modePullThreshold) {
-        _modeSwitchArmed = true;
-        _switchScaleModeByPull(direction);
-      }
+      _processPullDelta(notification.overscroll);
       return false;
     }
     if (notification is ScrollEndNotification && _pullIndicator != 0) {
@@ -1572,8 +1600,59 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       });
       _daySwitchArmed = false;
       _modeSwitchArmed = false;
+      _pullAccum = 0;
     }
     return false;
+  }
+
+  /// Ядро упор-логики: [delta] — дельта упора за кадр (может прийти серией
+  /// мелких значений от живой тяги). Накопление, смена дня и режима.
+  /// Тестовый вход — debugPullOverscroll.
+  void _processPullDelta(double delta) {
+    final overscroll = delta;
+    // Смена направления — новый замысел, копим заново.
+    if (_pullDirection != 0 && (overscroll > 0) != (_pullDirection > 0)) {
+      _pullAccum = 0;
+    }
+    _pullAccum += overscroll;
+    final direction = overscroll > 0 ? 1 : -1;
+    setState(() {
+      _pullIndicator = overscroll;
+      _pullDirection = direction;
+    });
+    // Смена дня: порог 60px накопленного упора; если день переключился,
+    // жест съеден (копим заново — одно действие за тягу).
+    if (!_daySwitchArmed &&
+        _pullAccum.abs() > _dayPullThreshold &&
+        _switchDay(direction)) {
+      _daySwitchArmed = true;
+      _pullAccum = 0;
+      return;
+    }
+    // Режим: порог 140px, только если смена дня на этом жесте не сработала.
+    if (!_modeSwitchArmed && _pullAccum.abs() > _modePullThreshold) {
+      _modeSwitchArmed = true;
+      _switchScaleModeByPull(direction);
+    }
+  }
+
+  /// Тестовый ввод упора: серия OverscrollNotification за один жест
+  /// (как от живой пальцевой тяги — дельтами, а не одной большой).
+  @visibleForTesting
+  void debugPullOverscroll(List<double> deltas) {
+    for (final d in deltas) {
+      _processPullDelta(d);
+    }
+  }
+
+  /// Тестовый конец упор-жеста (отпускание пальца): флаги жеста сбрасываются.
+  @visibleForTesting
+  void debugPullEnd() {
+    _daySwitchArmed = false;
+    _modeSwitchArmed = false;
+    _pullAccum = 0;
+    _pullIndicator = 0;
+    _pullDirection = 0;
   }
 
   /// Упор-переключение режима: упор вниз «стягивает» день в «Сжатый»,
@@ -3685,20 +3764,23 @@ class _EventBlock extends StatelessWidget {
     final hasPrep = prep != null && prep.duration > Duration.zero;
     // Prep всегда пристёгнут строго сверху своего события (prepTop = top -
     // prepHeight). Если над ним вплотную чужое занятое время - prep не
-    // уезжает ниже его конца (не наезжает на «ужин»).
+    // уезжает ниже его конца (не наезжает на «ужин»). В сжатом режиме
+    // раскладку даёт упаковщик (layoutForRange + overrides) — не трогаем;
+    // анти-коллизия здесь только для линейной «Шкалы» и prep без override.
     var prepTop = hasPrep
         ? top -
             (layout?.prepHeight ??
                 prep.duration.inMinutes / 60.0 * pxPerHour)
         : top;
-    if (hasPrep && m == null) {
+    final resolvePrepCollision = hasPrep &&
+        (m == null || layout?.prepTop == null);
+    if (resolvePrepCollision) {
       for (final other in otherRanges) {
         if (other.start.isAtSameMomentAs(tr.start) ||
             other.end.isAtSameMomentAs(tr.end)) {
           continue;
         }
-        final otherBottom =
-            timeToY(dayStart, other.end, pxPerHour);
+        final otherBottom = timeToY(dayStart, other.end, pxPerHour);
         if (otherBottom <= top &&
             otherBottom > prepTop &&
             other.end.isBefore(tr.start)) {
