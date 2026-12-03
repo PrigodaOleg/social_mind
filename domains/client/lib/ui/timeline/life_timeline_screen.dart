@@ -5,6 +5,8 @@
 /// Геометрия канвы описана в [TimelineGeometry] (timeline_painters.dart).
 library;
 
+import 'dart:async' as async;
+
 import 'package:flutter/material.dart';
 
 import 'package:closers/repository/repository.dart';
@@ -678,10 +680,11 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         now.isAfter(dayStart.add(const Duration(days: 1)))) {
       return;
     }
-    // Верх канвы в контенте: 8px паддинг + inset зоны нитей (только лично).
-    final inset = _mode == TimelineMode.domainOverview ? 0.0 : _threadsTopInset;
+    // Верх канвы в контенте: 8px паддинг над линией Now. День начинается
+    // с y=0 канвы: карточки и пейнтеры берут mapper.yFor без смещений,
+    // линия «сейчас» — та же система координат (никакого inset сверху).
     final nowY =
-        8 + inset + now.difference(dayStart).inMinutes / 60.0 * _pxPerHour;
+        8 + now.difference(dayStart).inMinutes / 60.0 * _pxPerHour;
     controller.animateTo(
       (nowY - 120).clamp(0.0, controller.position.maxScrollExtent),
       duration: const Duration(milliseconds: 280),
@@ -1837,33 +1840,16 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
               onResizeEnd: _handleResizeEnd,
               onNotificationTap: () => _showPolicyEditor(ref),
             ),
-        // Линия «сейчас» (только в пределах дня).
-        if (now.isAfter(dayStart) &&
-            now.isBefore(dayStart.add(const Duration(days: 1))))
-          Positioned(
-            left: TimelineGeometry.bgLeft,
-            right: 0,
-            top: _threadsTopInset + mapper.yFor(now),
-            child: Row(
-              children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFF375F),
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: palette.background,
-                      width: 1.5,
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: Container(height: 1.5, color: const Color(0xFFFF375F)),
-                ),
-              ],
-            ),
-          ),
+        // Линия «сейчас»: сама тикает (30 с) — позиция следует реальному
+        // времени между пересборками экрана. Координаты — те же, что у
+        // карточек и пейнтеров (mapper.yFor, день начинается с y=0).
+        _NowLine(
+          mapper: mapper,
+          dayStart: dayStart,
+          left: TimelineGeometry.bgLeft,
+          withDot: true,
+          dotBorderColor: palette.background,
+        ),
       ],
     );
   }
@@ -2048,15 +2034,12 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
               palette: palette,
             ),
           ),
-        // Линия «сейчас» в зоне нитей.
-        if (now.isAfter(dayStart) &&
-            now.isBefore(dayStart.add(const Duration(days: 1))))
-          Positioned(
-            left: TimelineGeometry.timeAxisWidth,
-            right: 0,
-            top: mapper.yFor(now),
-            child: Container(height: 1, color: const Color(0xFFFF375F)),
-          ),
+        // Линия «сейчас» в зоне нитей (тикает сама, как в личном режиме).
+        _NowLine(
+          mapper: mapper,
+          dayStart: dayStart,
+          left: TimelineGeometry.timeAxisWidth,
+        ),
       ],
     );
 
@@ -3016,6 +2999,86 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
 
 /// Умное окно: тихая плашка «Свободно 2ч 30м · Окно фокуса» с кнопкой
 /// «+ Задача» и предложением из бэклога. В сжатом режиме Y через [mapper].
+/// Линия «сейчас»: тикает собственным таймером (30 с), поэтому позиция
+/// следует реальному времени между пересборками экрана. День начинается
+/// с y=0 канвы: координата — mapper.yFor, та же система, что у карточек
+/// и пейнтеров (никакого дополнительного смещения сверху).
+class _NowLine extends StatefulWidget {
+  const _NowLine({
+    required this.mapper,
+    required this.dayStart,
+    required this.left,
+    this.withDot = false,
+    this.dotBorderColor,
+  });
+
+  final TimelineCoordinateMapper mapper;
+  final DateTime dayStart;
+  final double left;
+
+  /// Личный режим: яркая точка-маячок на оси + линия на всю ширину.
+  final bool withDot;
+  final Color? dotBorderColor;
+
+  @override
+  State<_NowLine> createState() => _NowLineState();
+}
+
+class _NowLineState extends State<_NowLine> {
+  async.Timer? _ticker;
+  late DateTime _now;
+
+  @override
+  void initState() {
+    super.initState();
+    _now = DateTime.now();
+    _ticker = async.Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() => _now = DateTime.now());
+    });
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dayEnd = widget.dayStart.add(const Duration(days: 1));
+    if (_now.isBefore(widget.dayStart) || _now.isAfter(dayEnd)) {
+      return const SizedBox.shrink();
+    }
+    return Positioned(
+      left: widget.left,
+      right: 0,
+      top: widget.mapper.yFor(_now),
+      child: widget.withDot
+          ? Row(
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFF375F),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: widget.dotBorderColor!,
+                      width: 1.5,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child:
+                      Container(height: 1.5, color: const Color(0xFFFF375F)),
+                ),
+              ],
+            )
+          : Container(height: 1, color: const Color(0xFFFF375F)),
+    );
+  }
+}
+
 class _SmartGapBlock extends StatelessWidget {
   const _SmartGapBlock({
     required this.gap,
