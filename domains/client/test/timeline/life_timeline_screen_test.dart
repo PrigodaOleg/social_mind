@@ -3,6 +3,8 @@ import 'dart:typed_data';
 import 'package:closers/local_storage/local_storage.dart';
 import 'package:closers/repository/models/models.dart';
 import 'package:closers/repository/repository.dart';
+import 'package:closers/timeline/coordinate_mapper.dart'
+    show TimelineScaleMode;
 import 'package:closers/timeline/context_evaluators.dart';
 import 'package:closers/timeline/graph_resolver.dart';
 import 'package:closers/timeline/schedule_engine.dart';
@@ -423,6 +425,128 @@ void main() {
           .toList();
       expect(parentDataErrors, isEmpty,
           reason: 'пустые блоки канвы не должны ломать слой Stack');
+    });
+  });
+
+  group('пинч и упор: якорные переходы «Сжатый <-> Шкала»', () {
+    dynamic stateOf(WidgetTester tester) =>
+        tester.state(find.byType(LifeTimelineView));
+
+    // Косметические overflow узкого тестового вьюпорта собираем, но не
+    // утверждаем (конвенция соседней группы); слой канвы страхуем
+    // проверкой на StackParentData (kill-ошибка слоя).
+    final errors = <FlutterErrorDetails>[];
+
+    Future<void> pumpView(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.reset);
+      final previousHandler = FlutterError.onError;
+      FlutterError.onError = (details) => errors.add(details);
+      addTearDown(() => FlutterError.onError = previousHandler);
+      final repo = FakeRepository(User(id: 'me', name: 'Дима'));
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SafeArea(child: LifeTimelineView(repository: repo)),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    void expectNoLayerErrors() {
+      final parentDataErrors = errors
+          .where((e) => '${e.exception}'.contains('StackParentData'))
+          .toList();
+      expect(parentDataErrors, isEmpty,
+          reason: 'переходы режима не должны ломать слой канвы');
+    }
+
+    testWidgets(
+        'пинч в «Сжатом» не масштабирует сжатый день (только переключает режим)',
+        (tester) async {
+      await pumpView(tester);
+      final s = stateOf(tester);
+      expect(s.debugScaleMode, TimelineScaleMode.compressed);
+
+      // Мелкий пинч (не дотянул до порога 1.2): зум не меняется, режим тоже.
+      s.debugApplyPinchScale(1.1);
+      await tester.pump(const Duration(seconds: 1));
+      expect(s.debugPxPerHour, 76.0, reason: 'Сжатый — фиксированный масштаб');
+      expect(s.debugScaleMode, TimelineScaleMode.compressed);
+
+      // Сильный пинч: режим сменился, зум = дефолтный.
+      s.debugApplyPinchScale(1.3);
+      await tester.pump(const Duration(seconds: 1));
+      expect(s.debugScaleMode, TimelineScaleMode.scaled);
+      expect(s.debugPxPerHour, 76.0);
+      expectNoLayerErrors();
+    });
+
+    testWidgets(
+        'возврат в «Сжатый» сбрасывает зум к дефолту (сжатый день не остаётся растянутым)',
+        (tester) async {
+      await pumpView(tester);
+      final s = stateOf(tester);
+
+      // В «Шкалу» и зум до ~110 px/ч.
+      s.debugApplyPinchScale(1.3);
+      await tester.pump(const Duration(seconds: 1));
+      s.debugApplyPinchScale(1.45);
+      await tester.pump(const Duration(seconds: 1));
+      expect(s.debugPxPerHour, closeTo(110.5, 0.5),
+          reason: 'зум Шкалы: 76 * 1.45 (от точки перехода)');
+      expect(s.debugScaleMode, TimelineScaleMode.scaled);
+
+      // Обратный pinch-in: режим «Сжатый», зум сброшен к дефолту — сжатый
+      // день обязан быть фиксированного масштаба, не растянутым.
+      s.debugApplyPinchScale(0.7);
+      await tester.pump(const Duration(seconds: 1));
+      expect(s.debugScaleMode, TimelineScaleMode.compressed);
+      expect(s.debugPxPerHour, 76.0,
+          reason: 'возврат в Сжатый сбрасывает зум к дефолту');
+      expectNoLayerErrors();
+    });
+
+    testWidgets('упор-переход в «Шкалу» без пинча: дефолтный зум',
+        (tester) async {
+      await pumpView(tester);
+      final s = stateOf(tester);
+      expect(s.debugScaleMode, TimelineScaleMode.compressed);
+
+      s.debugSwitchScaleModeByPull(-1);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(s.debugScaleMode, TimelineScaleMode.scaled);
+      expect(s.debugPxPerHour, 76.0,
+          reason: 'Шкала стартует от дефолтного зума');
+      expectNoLayerErrors();
+    });
+
+    testWidgets('упор-переход в «Сжатый» без пинча: зум сбрасывается',
+        (tester) async {
+      await pumpView(tester);
+      final s = stateOf(tester);
+
+      s.debugSwitchScaleModeByPull(-1);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      s.debugApplyPinchScale(1.45);
+      await tester.pump(const Duration(seconds: 1));
+      expect(s.debugScaleMode, TimelineScaleMode.scaled);
+
+      s.debugSwitchScaleModeByPull(1);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(s.debugScaleMode, TimelineScaleMode.compressed);
+      expect(s.debugPxPerHour, 76.0,
+          reason: 'упор в Сжатый сбрасывает зум к дефолту');
+      expectNoLayerErrors();
     });
   });
 }

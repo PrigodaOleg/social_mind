@@ -616,9 +616,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// Ядро пинч-логики: применяет масштаб [scale] (span/span0) к режиму и зуму.
   ///
   /// Pinch-to-switch: разведение пальцев в «Сжатом» (scale > 1.2) — переход
-  /// в «Шкалу» с примагничиванием скролла к линии Now; сжатие «Шкалы»
-  /// (scale < 0.8 после pinch-перехода либо hourHeight <= min) — обратно
-  /// в «Сжатый». Иначе — focal-point zoom.
+  /// в «Шкалу» с сохранением якоря (момент под пальцами не уходит); сжатие
+  /// «Шкалы» (scale < 0.8 после pinch-перехода либо hourHeight <= min) —
+  /// обратно в «Сжатый». Иначе — focal-point zoom.
   @visibleForTesting
   void debugApplyPinchScale(double scale) => _applyPinchScale(scale);
 
@@ -627,80 +627,144 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   @visibleForTesting
   void debugSetViewedDay(DateTime day) => setState(() => _viewedDay = day);
 
+  /// Тестовые геттеры пинч/упор-логики: зум и режим.
+  @visibleForTesting
+  double get debugPxPerHour => _pxPerHour;
+
+  @visibleForTesting
+  TimelineScaleMode get debugScaleMode => _scaleMode;
+
+  /// Верхний отступ канвы в контенте скролла (Padding top:8 в _buildTimeline).
+  /// Учитывается в якорных расчётах: момент времени [t] лежит в контенте
+  /// на y = _canvasTopInset + mapper.yFor(t).
+  static const double _canvasTopInset = 8;
+
   void _applyPinchScale(double scale) {
-    // Pinch-to-switch: разведение пальцев в «Сжатом» (scale > 1.2) —
-    // переход в «Шкалу» с примагничиванием скролла к линии Now; сжатие
-    // «Шкалы» до минимума — обратно в «Сжатый».
-    if (_scaleMode == TimelineScaleMode.compressed && scale > 1.2) {
-      setState(() {
-        _scaleMode = TimelineScaleMode.scaled;
-        _pxPerHour = _defaultPxPerHour.clamp(_minHourHeight, _maxHourHeight);
-        _switchedFromPinch = true;
-      });
-      // Авто-примагничивание: линия Now с небольшим отступом сверху.
-      WidgetsBinding.instance.addPostFrameCallback((_) => _magnetToNow());
+    // «Сжатый» — фиксированный масштаб по определению: пинч в нём не тянет
+    // зум (иначе после возврата из «Шкалы» сжатый день оставался бы
+    // растянутым), только переключает режимы: разведение > 1.2 → «Шкала».
+    if (_scaleMode == TimelineScaleMode.compressed) {
+      if (scale > 1.2) {
+        _switchScaleMode(
+          TimelineScaleMode.scaled,
+          focalY: _pinchFocalY,
+          pinchScale: scale,
+        );
+      }
       return;
     }
-    if (_scaleMode == TimelineScaleMode.scaled &&
-        _switchedFromPinch &&
-        scale < 0.8) {
-      setState(() {
-        _scaleMode = TimelineScaleMode.compressed;
-        _switchedFromPinch = false;
-      });
-      return;
-    }
-    final newHourHeight =
-        (_pinchStartPxPerHour ?? _pxPerHour) * scale;
-    if (_scaleMode == TimelineScaleMode.scaled &&
-        newHourHeight <= _minHourHeight &&
-        scale < 0.9) {
-      setState(() {
-        _scaleMode = TimelineScaleMode.compressed;
-        _switchedFromPinch = false;
-      });
+    // Pinch-to-switch назад: сжатие от точки pinch-перехода (scale < 0.8)
+    // либо упор зума в нижнюю границу — обратно в «Сжатый».
+    final newHourHeight = (_pinchStartPxPerHour ?? _pxPerHour) * scale;
+    if ((_switchedFromPinch && scale < 0.8) ||
+        (newHourHeight <= _minHourHeight && scale < 0.9)) {
+      _switchScaleMode(
+        TimelineScaleMode.compressed,
+        focalY: _pinchFocalY,
+        pinchScale: scale,
+      );
       return;
     }
     setState(() {
       _pxPerHour = newHourHeight.clamp(_minHourHeight, _maxHourHeight);
-      // Focal-point: время под пальцами (anchorHour) остаётся под пальцами.
+      // Focal-point: время под пальцами (anchorMoment) остаётся под пальцами.
       final focalY = _pinchFocalY ?? 0;
       final startOffset = _pinchStartScrollOffset ?? 0;
-      final anchorHour = (startOffset + focalY) / _pinchStartPxPerHour!;
+      // Стартовый масштаб жеста может быть не задан (тест без живого пинча):
+      // считаем от текущего зума.
+      final startPxPerHour = _pinchStartPxPerHour ?? _pxPerHour;
+      final anchorHour =
+          (startOffset + focalY - _canvasTopInset) / startPxPerHour;
       final controller = _activeVerticalController;
       if (controller != null && controller.hasClients) {
         controller.jumpTo(
-          (anchorHour * newHourHeight - focalY)
+          (_canvasTopInset + anchorHour * newHourHeight - focalY)
               .clamp(0.0, controller.position.maxScrollExtent),
         );
       }
     });
   }
 
-  /// Плавное примагничивание скролла к линии текущего времени Now
-  /// (небольшой отступ сверху — «сейчас» видно сразу под шапкой).
-  ///
-  /// После перехода в «Шкалу» раскладка дня линейна (mapper.yFor(now) =
-  /// минуты/60 * pxPerHour), поэтому тяжёлый resolve для координаты не нужен.
-  void _magnetToNow() {
+  /// Момент времени, который сейчас виден на [contentY] пикселей от верха
+  /// канвы (в текущей раскладке активной страницы).
+  DateTime _momentAtContentY(double contentY) =>
+      _anchorMapper().timeFor(contentY - _canvasTopInset);
+
+  /// Маппер активной страницы для якорных расчётов пинча/упора: та же
+  /// сборка, что в _buildTimeline (личная канва — с упаковкой блоков).
+  TimelineCoordinateMapper _anchorMapper() {
+    final resolved = _resolve();
+    final plan = _engine.evaluateDay(
+      day: _dayStart(),
+      activeNodes: resolved.schedulables,
+      states: resolved.states,
+      geoNodes: resolved.geoNodes,
+      focusUserId: widget.repository.me.id,
+    );
+    final dayStart = _dayStart();
+    final mapper = _makeMapper(resolved, plan, dayStart);
+    if (_activePageKey == 'personal') {
+      return _packPersonalBlocks(resolved, plan, mapper, dayStart).$1;
+    }
+    return mapper;
+  }
+
+  /// Ставит момент [moment] на [viewportY] пикселей от верха вьюпорта
+  /// (раскладка берётся на момент вызова — вызывать в пост-кадре после
+  /// смены режима).
+  void _scrollToMoment(DateTime moment, {required double viewportY}) {
     final controller = _activeVerticalController;
     if (controller == null || !controller.hasClients) return;
-    final now = DateTime.now();
-    final dayStart = _dayStart();
-    if (now.isBefore(dayStart) ||
-        now.isAfter(dayStart.add(const Duration(days: 1)))) {
-      return;
-    }
-    // Верх канвы в контенте: 8px паддинг над линией Now. День начинается
-    // с y=0 канвы: карточки и пейнтеры берут mapper.yFor без смещений,
-    // линия «сейчас» — та же система координат (никакого inset сверху).
-    final nowY =
-        8 + now.difference(dayStart).inMinutes / 60.0 * _pxPerHour;
-    controller.animateTo(
-      (nowY - 120).clamp(0.0, controller.position.maxScrollExtent),
-      duration: const Duration(milliseconds: 280),
-      curve: Curves.easeOutCubic,
+    final contentY = _canvasTopInset + _anchorMapper().yFor(moment);
+    controller.jumpTo(
+      (contentY - viewportY).clamp(0.0, controller.position.maxScrollExtent),
     );
+  }
+
+  /// Смена режима «Сжатый <-> Шкала» с якорем непрерывности: момент под
+  /// [focalY] (пинч) или в центре вьюпорта (упор) фиксируется в ТЕКУЩЕЙ
+  /// раскладке и после смены рисуется на том же месте — никакого скачка
+  /// пилюли из-под пальца и никакого магнита к Now.
+  ///
+  /// [pinchScale] задан, когда смена происходит внутри пинч-жеста: жест
+  /// продолжается в новом режиме, поэтому стартовые span/масштаб
+  /// пересчитываются от точки перехода (иначе следующий шаг пинча считал бы
+  /// час от старого зума — второй скачок).
+  void _switchScaleMode(
+    TimelineScaleMode target, {
+    double? focalY,
+    double? pinchScale,
+  }) {
+    if (target == _scaleMode) return;
+    final controller = _activeVerticalController;
+    final hasClients = controller != null && controller.hasClients;
+    final anchorViewportY =
+        focalY ?? (hasClients ? controller.position.viewportDimension / 2 : 0);
+    final startOffset =
+        _pinchStartScrollOffset ?? (hasClients ? controller.offset : 0);
+    final anchorMoment =
+        _momentAtContentY(startOffset + anchorViewportY);
+    setState(() {
+      _scaleMode = target;
+      // «Сжатый» — дефолтный зум (фиксированный масштаб), «Шкала» стартует
+      // от дефолтного зума: границы зума применит _updateZoomBounds.
+      _pxPerHour = _defaultPxPerHour;
+      _switchedFromPinch =
+          pinchScale != null && target == TimelineScaleMode.scaled;
+    });
+    if (pinchScale != null && _pinchStartSpan != null) {
+      _pinchStartSpan = _pinchStartSpan! * pinchScale;
+      _pinchStartPxPerHour = _pxPerHour;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scrollToMoment(anchorMoment, viewportY: anchorViewportY);
+      // Якорный оффсет — старт для последующего focal-point zoom (если жест
+      // ещё жив: pointerUp обнуляет стартовые значения).
+      if (_pinchStartSpan != null) {
+        final c = _activeVerticalController;
+        if (c != null && c.hasClients) _pinchStartScrollOffset = c.offset;
+      }
+    });
   }
 
   void _handlePinchPointerUp(PointerEvent event) {
@@ -1513,17 +1577,18 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   }
 
   /// Упор-переключение режима: упор вниз «стягивает» день в «Сжатый»,
-  /// упор вверх «разворачивает» в «Шкалу» с примагничиванием к Now.
+  /// упор вверх «разворачивает» в «Шкалу». Якорь — центр вьюпорта: момент
+  /// под ним остаётся на месте (без скачка и магнита к Now).
+  @visibleForTesting
+  void debugSwitchScaleModeByPull(int direction) =>
+      _switchScaleModeByPull(direction);
+
   void _switchScaleModeByPull(int direction) {
-    if (direction > 0 && _scaleMode == TimelineScaleMode.scaled) {
-      setState(() => _scaleMode = TimelineScaleMode.compressed);
-    } else if (direction < 0 && _scaleMode == TimelineScaleMode.compressed) {
-      setState(() {
-        _scaleMode = TimelineScaleMode.scaled;
-        _pxPerHour = _defaultPxPerHour.clamp(_minHourHeight, _maxHourHeight);
-      });
-      WidgetsBinding.instance.addPostFrameCallback((_) => _magnetToNow());
-    }
+    _switchScaleMode(
+      direction > 0
+          ? TimelineScaleMode.compressed
+          : TimelineScaleMode.scaled,
+    );
   }
 
   /// Смена дня по упору: в пределах текущей недели (там есть демо-данные).
@@ -1656,18 +1721,6 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                   resolved.usersById[widget.repository.me.id]!,
                   _sleepRangeOf(sleepGaps),
                 ),
-                // Мягкие подсветки занятых интервалов: цвет события
-                // (домен). Только события текущего дня: ноды соседних
-                // дней клампятся в y=0 и рисуют полосу на верхнем крае
-                // канвы.
-                highlights: [
-                  for (final ref in _visibleDayRefs(resolved))
-                    (
-                      ref.occupiedRange,
-                      domainColorFor(ref.model, resolved.domainsById,
-                          const Color(0xFF7C5CFF)),
-                    ),
-                ],
                 // Пилюли событий на оси (Pill Nodes) с иконками в головке:
                 // solid, у капсулы свой цвет (сейчас — домен, позже —
                 // категория задачи).

@@ -358,11 +358,10 @@ class LifeAxisPainter extends CustomPainter {
     required this.slots,
     this.mapper,
     // Ровная нить: одинаковая толщина по всей высоте дня (см. AGENTS.md
-    // «ровная линия в личном режиме»), занятость подчёркивается отдельными
-    // мягкими капсулами-подсветками [highlights], а не утолщением.
+    // «ровная линия в личном режиме»); занятость подчёркивается пилюлями
+    // [pills], а не утолщением.
     this.widthFree = 5.0,
     this.widthBusy = 5.0,
-    this.highlights = const [],
     this.pills = const [],
     this.prepPills = const [],
     this.threadStops = const [],
@@ -379,13 +378,9 @@ class LifeAxisPainter extends CustomPainter {
   final double widthFree;
   final double widthBusy;
 
-  /// Капсулы-подсветки занятых интервалов: диапазон + цвет события.
-  final List<(TimeRange, Color)> highlights;
-
   /// Пилюли событий на оси (Pill Nodes, стиль Structured): диапазон, цвет
   /// и иконка события — рисуется в верхней «головке» капсулы.
   final List<(TimeRange, Color, IconData?)> pills;
-
   /// Мини-капсулы prep-буферов на оси (ширина 24, обводка без заливки).
   final List<(TimeRange, Color)> prepPills;
 
@@ -422,23 +417,6 @@ class LifeAxisPainter extends CustomPainter {
       if (bottom - top <= 0) continue;
       paint.strokeWidth = widthFree;
       canvas.drawLine(Offset(x, top), Offset(x, bottom), paint);
-    }
-
-    // Мягкие капсулы-подсветки на занятых интервалах: цвет события,
-    // alpha 0.22, ширина 11px, скругление 6 - «свечение» вокруг нити.
-    final glow = Paint()..style = PaintingStyle.fill;
-    for (final (range, color) in highlights) {
-      final top = mapper?.yFor(range.start) ??
-          timeToY(dayStart, range.start, pxPerHour);
-      final bottom = mapper?.yFor(range.end) ??
-          timeToY(dayStart, range.end, pxPerHour);
-      if (bottom - top <= 0) continue;
-      final rect = Rect.fromLTWH(x - 5.5, top, 11.0, bottom - top);
-      glow.color = color.withValues(alpha: 0.22);
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(rect, const Radius.circular(6)),
-        glow,
-      );
     }
 
     // Мини-капсулы prep-буферов: узкая обводка без заливки над пилюлей.
@@ -590,7 +568,6 @@ class LifeAxisPainter extends CustomPainter {
       dayStart != oldDelegate.dayStart ||
       widthFree != oldDelegate.widthFree ||
       widthBusy != oldDelegate.widthBusy ||
-      !identical(highlights, oldDelegate.highlights) ||
       !identical(pills, oldDelegate.pills) ||
       !identical(prepPills, oldDelegate.prepPills) ||
       !identical(threadStops, oldDelegate.threadStops) ||
