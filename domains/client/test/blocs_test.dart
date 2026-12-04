@@ -474,7 +474,7 @@ void main() {
     });
 
     test('init loads records excluding avatarUrl and reads avatar', () async {
-      me = User(id: 'me', name: 'me', avatarUrl: 'me-avatar');
+      me = User(id: 'me', name: 'me', avatarId: 'me-avatar');
       await repo.saveModel(me);
       repo.me = me;
       final bytes = Uint8List.fromList([1, 2, 3]);
@@ -485,7 +485,7 @@ void main() {
       await expectLater(bloc.stream, emits(isA<dynamic>()));
 
       final props = bloc.state.userProfileRecords;
-      expect(props.map((r) => r['propId']), isNot(contains('avatarUrl')));
+      expect(props.map((r) => r['propId']), isNot(contains('avatarId')));
       expect(props.map((r) => r['propId']),
           containsAll(['id', 'name', 'firstName', 'lastName', 'description']));
       expect(bloc.state.avatarBytes, bytes);

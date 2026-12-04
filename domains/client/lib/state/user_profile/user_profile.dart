@@ -24,10 +24,10 @@ class ProfilePageBloc extends Bloc<ProfileEvent, ProfilePageState> {
     if (user != null) {
       List<Map<String, dynamic>> userProfileRecords = user.propsList();
       List<Map<String, dynamic>> visibleUserProfileRecords = userProfileRecords
-          .where((property) => property['propId'] != 'avatarUrl')
+          .where((property) => property['propId'] != 'avatarId')
           .toList();
       final String avatarDBRecordName = userProfileRecords
-          .firstWhere((record) => record['propId'] == 'avatarUrl')['value'];
+          .firstWhere((record) => record['propId'] == 'avatarId')['value'];
       final Uint8List? avatarBytes = repository.getImage(avatarDBRecordName);
       emit(state.copyWith(
           userProfileRecords: visibleUserProfileRecords,
