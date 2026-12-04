@@ -260,7 +260,12 @@ void main() {
       // режимов) живёт именно в хелпере — жесты только подают ему span.
       final errors = <FlutterErrorDetails>[];
       final previousHandler = FlutterError.onError;
-      FlutterError.onError = (details) => errors.add(details);
+      FlutterError.onError = (details) {
+        errors.add(details);
+        // Диагностика (гоча: expect при переопределённом onError виснет
+        // 10 минут — реальная ошибка невидима): дампим сразу.
+        FlutterError.dumpErrorToConsole(details);
+      };
       try {
         await pumpView(tester);
 
@@ -309,7 +314,12 @@ void main() {
       // (см. комментарий соседнего теста).
       final errors = <FlutterErrorDetails>[];
       final previousHandler = FlutterError.onError;
-      FlutterError.onError = (details) => errors.add(details);
+      FlutterError.onError = (details) {
+        errors.add(details);
+        // Диагностика (гоча: expect при переопределённом onError виснет
+        // 10 минут — реальная ошибка невидима): дампим сразу.
+        FlutterError.dumpErrorToConsole(details);
+      };
       late ScrollPosition pagePosition;
       try {
         await pumpView(tester);
@@ -384,7 +394,12 @@ void main() {
       // ширина канвы и отсутствие ParentData-ошибок (как в соседних тестах).
       final errors = <FlutterErrorDetails>[];
       final previousHandler = FlutterError.onError;
-      FlutterError.onError = (details) => errors.add(details);
+      FlutterError.onError = (details) {
+        errors.add(details);
+        // Диагностика (гоча: expect при переопределённом onError виснет
+        // 10 минут — реальная ошибка невидима): дампим сразу.
+        FlutterError.dumpErrorToConsole(details);
+      };
       try {
         await pumpView(tester);
 
@@ -450,7 +465,12 @@ void main() {
       tester.view.devicePixelRatio = 3.0;
       addTearDown(tester.view.reset);
       final previousHandler = FlutterError.onError;
-      FlutterError.onError = (details) => errors.add(details);
+      FlutterError.onError = (details) {
+        errors.add(details);
+        // Диагностика (гоча: expect при переопределённом onError виснет
+        // 10 минут — реальная ошибка невидима): дампим сразу.
+        FlutterError.dumpErrorToConsole(details);
+      };
       addTearDown(() => FlutterError.onError = previousHandler);
       final repo = FakeRepository(User(id: 'me', name: 'Дима'));
       await tester.pumpWidget(
@@ -711,6 +731,10 @@ void main() {
         await tester.pump(const Duration(milliseconds: 16));
       }
       await gesture.up();
+      // Отпускание (fake_async: ScrollEnd после up() не приходит —
+      // баллистика без velocity не стартует): тот же _settleDayDrag, что
+      // и ScrollEnd-ветка; за порогом 60px — коммит дня слайдом.
+      s.debugPullEnd();
       await tester.pump(const Duration(milliseconds: 800));
 
       expect(find.textContaining('Сегодня'), findsNothing,
@@ -720,7 +744,15 @@ void main() {
               'режим в этом же жесте не переключается');
       expectNoLayerErrors();
 
-      // Отдельная тяга: тестовый вход упора — режим «Шкала».
+      // Отдельная тяга: тестовый вход упора — смена дня (Сб→Вс, слайд;
+      // одно действие за тягу — режим в ней не переключается).
+      s.debugPullOverscroll([for (var i = 0; i < 20; i++) -10.0]);
+      s.debugPullEnd();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Ещё одна тяга: viewed = Вс, «вверх» = за границу недели — смена
+      // дня невозможна, упор идёт в режим (режим по упору достижим на
+      // краях недели).
       s.debugPullOverscroll([for (var i = 0; i < 20; i++) -10.0]);
       s.debugPullEnd();
       await tester.pump(const Duration(milliseconds: 100));
@@ -1007,5 +1039,230 @@ void main() {
           reason: 'тап по самой карточке события раскрывает её');
     });
   });
+
+  group('итерация 4: инвариант зоны, жесты после пинча, бесшовный лист', () {
+    final errors = <FlutterErrorDetails>[];
+
+    dynamic stateOf(WidgetTester tester) =>
+        tester.state(find.byType(LifeTimelineView));
+
+    Future<void> pumpView(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.reset);
+      final previousHandler = FlutterError.onError;
+      FlutterError.onError = (details) {
+        errors.add(details);
+        // Диагностика (гоча: expect при переопределённом onError виснет
+        // 10 минут — реальная ошибка невидима): дампим сразу.
+        FlutterError.dumpErrorToConsole(details);
+      };
+      addTearDown(() => FlutterError.onError = previousHandler);
+      final repo = FakeRepository(User(id: 'me', name: 'Дима'));
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SafeArea(child: LifeTimelineView(repository: repo)),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    Finder eventCardFinder() => find.byWidgetPredicate(
+          (w) => '${w.runtimeType}' == '_EventBlock',
+        );
+
+    Finder freeCardFinder() => find.byWidgetPredicate(
+          (w) => '${w.runtimeType}' == '_FreeTimeCard',
+        );
+
+    testWidgets('item 1: в Сжатом граница карточек == центр зоны коллизии',
+        (tester) async {
+      await pumpView(tester);
+      final s = stateOf(tester);
+      expect(s.debugScaleMode, TimelineScaleMode.compressed);
+      await tester.pump(const Duration(seconds: 1));
+
+      final zones = s.debugLastZones as List;
+      expect(zones, isNotEmpty,
+          reason: 'в демо-дне Сжатого есть зоны коллизий');
+      final rects = eventCardFinder()
+          .evaluate()
+          .map((e) => tester.getRect(find.byWidget(e.widget)))
+          .toList();
+      expect(rects.length, greaterThanOrEqualTo(2));
+
+      // Зоны в координатах канвы, карточки — глобальные: дельта
+      // (граница - центр зоны) обязана быть ОДНОЙ для всех зон
+      // (граница == центр зоны у каждой), иначе зона съехала.
+      final deltas = <double>[];
+      for (final zone in zones) {
+        final c = (zone.top as double) + (zone.bottom as double);
+        double? best;
+        for (final r in rects) {
+          for (final edge in [r.top, r.bottom]) {
+            final d = edge - c / 2;
+            if (best == null || d.abs() < best.abs()) best = d;
+          }
+        }
+        expect(best, isNotNull,
+            reason: 'у каждой зоны есть граница карточек рядом с центром');
+        deltas.add(best!);
+      }
+      for (final d in deltas) {
+        expect(d, closeTo(deltas.first, 0.5),
+            reason: 'граница карточек == центр нарисованной зоны '
+                '(было $deltas — зона съехала с границы)');
+      }
+    });
+
+    testWidgets('item 3: после пинча жесты живы — драг двигает скролл',
+        (tester) async {
+      await pumpView(tester);
+
+      // Настоящий двухпальцевый пинч (Listener-путь, не debug-вход):
+      // два пальца вниз, раздвиг, оба вверх.
+      final g1 = await tester.startGesture(const Offset(200, 500));
+      final g2 = await tester.startGesture(const Offset(200, 640));
+      await tester.pump();
+      await g1.moveBy(const Offset(0, -80));
+      await g2.moveBy(const Offset(0, 80));
+      await tester.pump();
+      await g1.moveBy(const Offset(0, -40));
+      await g2.moveBy(const Offset(0, 40));
+      await tester.pump();
+      await g1.up();
+      await g2.up();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Позиция ScrollableState: первый Scrollable с ВЕРТИКАЛЬНОЙ осью
+      // (PageView горизонтальный и стоит первым — драг по нему мёртв).
+      final scrollable = tester.state<ScrollableState>(
+        find.byWidget(
+          tester
+              .widgetList<Scrollable>(find.byType(Scrollable))
+              .firstWhere((w) => w.axisDirection == AxisDirection.down),
+        ),
+      );
+      final before = scrollable.position.pixels;
+
+      final drag = await tester.startGesture(const Offset(200, 400));
+      for (var i = 0; i < 5; i++) {
+        await drag.moveBy(const Offset(0, -30));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await drag.up();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final after = scrollable.position.pixels;
+      expect(after, isNot(closeTo(before, 0.5)),
+          reason: 'после пинча драг обязан двигать скролл '
+                  '(физика застревала в NeverScrollable без пересборки)');
+    });
+
+    testWidgets('item 5: серия жестов — карточки не наезжают на чужие зоны',
+        (tester) async {
+      await pumpView(tester);
+      final s = stateOf(tester);
+
+      // Серия жестов: скролл, смена режима, скролл, возврат — раскладка
+      // после них обязана быть консистентной (stale-кэш переживал смену).
+      final drag = await tester.startGesture(const Offset(200, 400));
+      for (var i = 0; i < 4; i++) {
+        await drag.moveBy(const Offset(0, -40));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await drag.up();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      s.debugApplyPinchScale(1.3);
+      await tester.pump(const Duration(seconds: 1));
+      final drag2 = await tester.startGesture(const Offset(200, 500));
+      await drag2.moveBy(const Offset(0, 60));
+      await tester.pump(const Duration(milliseconds: 16));
+      await drag2.up();
+      await tester.pump(const Duration(seconds: 1));
+      s.debugApplyPinchScale(0.8);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+
+      // Карточки событий попарно не пересекаются; free-карточки тоже
+      // не накрывают события.
+      Rect rectOf(Element e) => tester.getRect(find.byWidget(e.widget));
+      final eventRects =
+          eventCardFinder().evaluate().map(rectOf).toList();
+      final freeRects = freeCardFinder().evaluate().map(rectOf).toList();
+      bool overlap(Rect a, Rect b) =>
+          a.left < b.right - 1 &&
+          b.left < a.right - 1 &&
+          a.top < b.bottom - 1 &&
+          b.top < a.bottom - 1;
+      for (var i = 0; i < eventRects.length; i++) {
+        for (var j = i + 1; j < eventRects.length; j++) {
+          expect(overlap(eventRects[i], eventRects[j]), isFalse,
+              reason: 'карточки $i и $j наехали друг на друга');
+        }
+        for (final f in freeRects) {
+          expect(overlap(eventRects[i], f), isFalse,
+              reason: 'free-карточка наехала на событие $i');
+        }
+      }
+    });
+
+    testWidgets('item 7: упор — обе канвы следуют за пальцем, коммит дня '
+        'на отпускании (рывка постфактум нет)', (tester) async {
+      await pumpView(tester);
+      final s = stateOf(tester);
+      final todayMid = _todayMid();
+      // В воскресенье «следующего» дня нет — упор вниз (предыдущий).
+      final upIsNext = todayMid.weekday != DateTime.sunday;
+
+      s.debugScrollToBoundary(bottom: !upIsNext ? false : true);
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final dayBefore = s.debugViewedDay as DateTime;
+      // Нормализация до полуночи: _viewedDay хранится нормализованным
+      // (DateTime.now() в поле — с временем; все коммиты — через
+      // DateTime(y, m, d)).
+      final dayBeforeMid =
+          DateTime(dayBefore.year, dayBefore.month, dayBefore.day);
+      // Живой драг за границу: 140px порога, серией живых дельт.
+      final dy = upIsNext ? -10.0 : 10.0;
+      final step = Offset(0, dy);
+      final gesture = await tester.startGesture(const Offset(200, 500));
+      for (var i = 0; i < 14; i++) {
+        await gesture.moveBy(step);
+        await tester.pump(const Duration(milliseconds: 16));
+        // ПОСРЕДИ жеста день НЕ сменяется (старый путь коммитил на пороге
+        // 60px — рывок); канва следует за пальцем, день ждёт отпускания.
+        expect(s.debugViewedDay, dayBefore,
+            reason: 'коммит дня посреди живого драга запрещён (item 7)');
+      }
+      await gesture.up();
+      // Отпускание пальца: ScrollEnd в fake_async после up() НЕ приходит
+      // (баллистика без velocity не стартует) — как debugPullEnd (тот же
+      // _settleDayDrag, что и ScrollEnd-ветка).
+      s.debugPullEnd();
+      // Доседживание easeOutCubic ~300ms + коммит.
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(seconds: 1));
+
+      final expected = upIsNext
+          ? dayBeforeMid.add(const Duration(days: 1))
+          : dayBeforeMid.subtract(const Duration(days: 1));
+      expect(s.debugViewedDay, expected,
+          reason: 'после отпускания за порогом день доседживается и '
+              'коммитится в момент доседживания');
+    });
+  });
+}
+
+DateTime _todayMid() {
+  final n = DateTime.now();
+  return DateTime(n.year, n.month, n.day);
 }
 

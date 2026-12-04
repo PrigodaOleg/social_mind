@@ -343,29 +343,59 @@ void main() {
         [tr(at(10), at(11)), tr(at(11, 30), at(12))],
         d0,
       );
-      expect(free, hasLength(1));
-      expect(free.single.start, at(11));
-      expect(free.single.end, at(11, 30));
+      // Внутренний gap 11:00–11:30 + краевые 00:00–10:00 и 12:00–24:00.
+      expect(free, hasLength(3));
+      expect(free[1].start, at(11));
+      expect(free[1].end, at(11, 30));
     });
 
-    test('gap < 30 мин — интервала нет', () {
+    test('gap < 30 мин — внутреннего интервала нет (краевые остаются)', () {
       final free = freeTimeIntervals(
         [tr(at(10), at(11)), tr(at(11, 15), at(12))],
         d0,
       );
-      expect(free, isEmpty);
+      // Внутренний gap 15 мин — не карточка; краевые ≥ 30 мин — карточки.
+      expect(free, hasLength(2));
+      expect(free[0].start, at(0));
+      expect(free[0].end, at(10));
+      expect(free[1].start, at(12));
+      expect(free[1].end, d0.add(const Duration(hours: 24)));
     });
 
-    test('краевые интервалы (до первого/после последнего) НЕ включаются', () {
+    test('краевые интервалы (до первого/после последнего) ВКЛЮЧАЮТСЯ', () {
       final free = freeTimeIntervals(
         [tr(at(10), at(11)), tr(at(14), at(15))],
         d0,
       );
-      // Только внутренний gap 11:00–14:00; хвост после 15:00 — не карточка
-      // (его занимают смарт-плашки).
+      // Все свободные интервалы ≥ 30 мин — карточками в обоих режимах:
+      // 00:00–10:00, 11:00–14:00, 15:00–24:00.
+      expect(free, hasLength(3));
+      expect(free[0].start, at(0));
+      expect(free[0].end, at(10));
+      expect(free[1].start, at(11));
+      expect(free[1].end, at(14));
+      expect(free[2].start, at(15));
+      expect(free[2].end, d0.add(const Duration(hours: 24)));
+    });
+
+    test('сон в занятости: краевой интервал начинается после сна', () {
+      // Сон «держит» своё время: вызывающий передаёт интервалы сна в busy —
+      // free-карточка не рисуется поверх зоны сна.
+      final free = freeTimeIntervals(
+        [tr(at(0), at(8)), tr(at(10), at(11))],
+        d0,
+      );
+      // 08:00–10:00 и 11:00–24:00; ночного сна (00:00–08:00) в free нет.
+      expect(free, hasLength(2));
+      expect(free[0].start, at(8));
+      expect(free[0].end, at(10));
+    });
+
+    test('пустой день: весь день — один свободный интервал', () {
+      final free = freeTimeIntervals(const [], d0);
       expect(free, hasLength(1));
-      expect(free.single.start, at(11));
-      expect(free.single.end, at(14));
+      expect(free.single.start, at(0));
+      expect(free.single.end, d0.add(const Duration(hours: 24)));
     });
 
     test('пересекающиеся события: занятость объединяется, дыр нет', () {
@@ -377,7 +407,13 @@ void main() {
         ],
         d0,
       );
-      expect(free, isEmpty);
+      // Занятость слита в 14:00–17:00: внутреннего свободного нет,
+      // остаются только краевые 00:00–14:00 и 17:00–24:00.
+      expect(free, hasLength(2));
+      expect(free[0].start, at(0));
+      expect(free[0].end, at(14));
+      expect(free[1].start, at(17));
+      expect(free[1].end, d0.add(const Duration(hours: 24)));
     });
   });
 }

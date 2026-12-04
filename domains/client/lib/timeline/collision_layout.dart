@@ -312,11 +312,12 @@ class _LabelCandidate {
   final bool isEnd;
 }
 
-/// Свободные интервалы МЕЖДУ занятостью [busy] (объединение) — краевые
-/// интервалы до первого события и после последнего НЕ включаются (их
-/// занимают зона сна и смарт-плашки, дублировать карточками нельзя).
-/// Оставить только интервалы длиннее [minFree] (gap ≥ 30 мин →
-/// free-карточка, gap < 30 мин — обычный blockGap, без карточки).
+/// Свободные интервалы занятости [busy] (объединение) — ВКЛЮЧАЯ краевые:
+/// до первого события и после последнего (клип к дню). КРАЕВЫЕ больше НЕ
+/// исключаются: все свободные интервалы ≥ [minFree] рисуются карточками
+/// «Свободно …» в обоих режимах (баг «слоты-облака вместо карточек»).
+/// Интервалы сна НЕ должны попадать в free (сон «держит» своё время):
+/// вызывающий добавляет интервалы сна в [busy].
 /// Занятость может пересекаться — объединяется. Чистая функция —
 /// тестируется юнит-тестами.
 List<TimeRange> freeTimeIntervals(
@@ -345,7 +346,21 @@ List<TimeRange> freeTimeIntervals(
       merged.add(r);
     }
   }
+  if (merged.isEmpty) {
+    final whole = dayEnd.difference(dayStart);
+    return whole >= minFree
+        ? [TimeRange(start: dayStart, end: dayEnd)]
+        : const [];
+  }
   final free = <TimeRange>[];
+  void addEdge(DateTime start, DateTime end) {
+    if (end.isAfter(start) && end.difference(start) >= minFree) {
+      free.add(TimeRange(start: start, end: end));
+    }
+  }
+
+  // Краевой интервал до первого события.
+  addEdge(dayStart, merged.first.start);
   for (var i = 1; i < merged.length; i++) {
     final gapStart = merged[i - 1].end;
     final gapEnd = merged[i].start;
@@ -353,6 +368,8 @@ List<TimeRange> freeTimeIntervals(
       free.add(TimeRange(start: gapStart, end: gapEnd));
     }
   }
+  // Краевой интервал после последнего события.
+  addEdge(merged.last.end, dayEnd);
   return free;
 }
 

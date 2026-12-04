@@ -259,8 +259,11 @@ class HoursPainter extends CustomPainter {
     _paintBoundaryLabels(canvas, size, m);
   }
 
-  /// Транзитные метки времени: мелкие (10px, табличные цифры) подписи слева
-  /// от нити только на границах блоков (начало/конец сжатых интервалов).
+  /// Транзитные метки времени: подписи слева от нити только на границах
+  /// блоков (начало/конец сжатых интервалов). Типографика ЕДИНАЯ с часовыми
+  /// метками и метками пилюль (item 2, iter. 4): fontSize 10, табличные
+  /// цифры, right-align к timeColWidth-6, якорь y-6 — переключение режима
+  /// не двигает метки.
   void _paintBoundaryLabels(Canvas canvas, Size size, TimelineCoordinateMapper m) {
     if (boundaryLabels.isEmpty) return;
     final textPainter = TextPainter(textDirection: TextDirection.ltr);
@@ -276,8 +279,14 @@ class HoursPainter extends CustomPainter {
           fontFeatures: const [FontFeature.tabularFigures()],
         ),
       );
-      textPainter.layout(maxWidth: TimelineGeometry.timeColWidth - 2);
-      textPainter.paint(canvas, Offset(0, y - 6));
+      textPainter.layout(maxWidth: TimelineGeometry.timeColWidth - 6);
+      textPainter.paint(
+        canvas,
+        Offset(
+          TimelineGeometry.timeColWidth - 6 - textPainter.width,
+          y - 6,
+        ),
+      );
     }
   }
 
@@ -303,16 +312,24 @@ class HoursPainter extends CustomPainter {
         canvas.drawLine(Offset(TimelineGeometry.bgLeft, y), Offset(size.width, y), line);
       }
       if (showLabels && !_hourLabelHidden(y)) {
+        // Типографика едина с метками пилюль/boundary (item 2, iter. 4):
+        // fontSize 10, right-align к timeColWidth-6, якорь y-6.
         textPainter.text = TextSpan(
           text: '${hour.hour.toString().padLeft(2, '0')}:00',
           style: TextStyle(
-            fontSize: 11,
+            fontSize: 10,
             color: labelColor,
             fontFeatures: const [FontFeature.tabularFigures()],
           ),
         );
-        textPainter.layout();
-        textPainter.paint(canvas, Offset(0, y - 7));
+        textPainter.layout(maxWidth: TimelineGeometry.timeColWidth - 6);
+        textPainter.paint(
+          canvas,
+          Offset(
+            TimelineGeometry.timeColWidth - 6 - textPainter.width,
+            y - 6,
+          ),
+        );
       }
       hour = hour.add(const Duration(hours: 1));
     }
@@ -389,16 +406,23 @@ class HoursPainter extends CustomPainter {
       }
       if (hour == 24) break;
       if (showLabels && !_hourLabelHidden(y)) {
+        // Типографика едина с метками пилюль/boundary (item 2, iter. 4).
         textPainter.text = TextSpan(
           text: '${hour.toString().padLeft(2, '0')}:00',
           style: TextStyle(
-            fontSize: 11,
+            fontSize: 10,
             color: labelColor,
             fontFeatures: const [FontFeature.tabularFigures()],
           ),
         );
-        textPainter.layout();
-        textPainter.paint(canvas, Offset(0, y - 7));
+        textPainter.layout(maxWidth: TimelineGeometry.timeColWidth - 6);
+        textPainter.paint(
+          canvas,
+          Offset(
+            TimelineGeometry.timeColWidth - 6 - textPainter.width,
+            y - 6,
+          ),
+        );
       }
     }
   }
