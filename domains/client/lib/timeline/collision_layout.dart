@@ -28,6 +28,7 @@ class CollisionZone {
     required this.bottom,
     required this.width,
     required this.color,
+    this.pillKeys = const [],
   });
 
   final double top;
@@ -37,6 +38,11 @@ class CollisionZone {
   /// (событие 30px, prep-мини-капсула 24px).
   final double width;
   final Color color;
+
+  /// Ключи событий ([TimelineCoordinateMapper.keyFor], CompressOrigin.event),
+  /// чьи пилюли образовали зону (2+ ключей). Нужен тап-цели «!» —
+  /// шторка разрешения коллизии получает id обоих событий.
+  final List<String> pillKeys;
 }
 
 /// Раскладка одного события: кусок карточки (+ prep-карточка, если есть).
@@ -108,6 +114,248 @@ Color collisionZoneColor(List<Color> pillColors) {
       .toColor();
 }
 
+/// Подпись времени у пилюли (старт/конец): видимость решает
+/// [pillLabelVisibility].
+class PillTimeLabel {
+  PillTimeLabel({
+    required this.pillIndex,
+    required this.isEnd,
+    required this.visible,
+    this.dy = 0,
+  });
+
+  /// Индекс пилюли (в порядке времени).
+  final int pillIndex;
+
+  /// true — метка конца (низ пилюли), false — начала (верх).
+  final bool isEnd;
+
+  /// true — метку рисуем, false — НЕ рисуем (наезд на соседнюю подпись
+  /// недопустим). Мутабельно: жадная раскладка [pillLabelVisibility] гасит
+  /// видимость уже созданных меток.
+  bool visible;
+
+  /// Сдвиг по Y от базовой точки (верх/низ пилюли) после развоза с осевой
+  /// меткой времени ([pillLabelLayout]); 0 — метка на базовой точке.
+  double dy;
+}
+
+/// Правило видимости подписей времени пилюль: у КАЖДОЙ пилюли слева
+/// подписаны начало и конец, но подписи близких пилюль наезжать не
+/// могут. Раскладка жадная по Y (сверху вниз): метка, наезжающая на
+/// последнюю размещённую, прячется. Приоритет: метки НАЧАЛА важнее —
+/// если наезжают метка конца (верхней пилюли) и метка начала (нижней),
+/// прячется КОНЕЦ; если наезжают две метки конца — прячется конец
+/// нижней (поздней) пилюли; две метки начала наезжают только у
+/// пилюль с почти равным началом — прячется начало поздней.
+///
+/// Чистая функция: [pills] — вертикальные диапазоны пилюль в Y канвы,
+/// [labelHeight] — вертикальный размер подписи (шрифт 10px ≈ 12px).
+/// Возвращает по одному элементу на каждую метку (start+end каждой
+/// пилюли), в порядке (pillIndex, !isEnd).
+List<PillTimeLabel> pillLabelVisibility(
+  List<({double top, double bottom})> pills, {
+  double labelHeight = 12,
+}) {
+  // Кандидаты: у пилюли с top≈bottom (пилюля почти точки) начало и
+  // конец совпадают — конец всё равно прячется правилом ниже.
+  final candidates = <_LabelCandidate>[
+    for (var i = 0; i < pills.length; i++) ...[
+      _LabelCandidate(pillIndex: i, y: pills[i].top, isEnd: false),
+      _LabelCandidate(pillIndex: i, y: pills[i].bottom, isEnd: true),
+    ],
+  ]..sort((a, b) {
+      final byY = a.y.compareTo(b.y);
+      if (byY != 0) return byY;
+      // Равные Y: метка начала имеет приоритет над меткой конца.
+      return a.isEnd ? 1 : -1;
+    });
+
+  final visible = <_LabelCandidate>[];
+  final result = <PillTimeLabel>[];
+  for (final cand in candidates) {
+    var hidden = false;
+    // Наезд проверяем со всеми видимыми метками (не только последней):
+    // после сокрытия промежуточной метки предыдущие остаются.
+    while (true) {
+      _LabelCandidate? collider;
+      for (final placed in visible) {
+        if ((cand.y - placed.y).abs() < labelHeight) {
+          collider = placed;
+          break;
+        }
+      }
+      final hit = collider;
+      if (hit == null) break;
+      // Приоритет: конец прячется в пользу начала; из двух однотипных
+      // прячется позднейшая (нижняя).
+      if (!cand.isEnd && hit.isEnd) {
+        // Метка конца верхней пилюли уступает место метке начала.
+        visible.remove(hit);
+        result.firstWhere((l) =>
+                l.pillIndex == hit.pillIndex &&
+                l.isEnd == hit.isEnd)
+            .visible = false;
+        continue; // перепроверить cand с новой последней видимой.
+      }
+      // cand прячется (конец против чего угодно, начало против начала).
+      hidden = true;
+      break;
+    }
+    if (!hidden) visible.add(cand);
+    result.add(PillTimeLabel(
+      pillIndex: cand.pillIndex,
+      isEnd: cand.isEnd,
+      visible: !hidden,
+    ));
+  }
+  return result;
+}
+
+/// Итог раскладки меток пилюль с координацией с осевыми метками времени
+/// (часы «Шкалы» / boundary-метки сжатого режима).
+class PillLabelLayout {
+  const PillLabelLayout({required this.labels, required this.suppressedAxis});
+
+  /// Метки пилюль — тот же порядок, что вернёт [pillLabelVisibility].
+  final List<PillTimeLabel> labels;
+
+  /// Индексы осевых меток (в переданном списке [axisLabels]), подавленные
+  /// метками пилюль с СОВПАВШИМ текстом: ось метку не рисует — иначе в
+  /// колонке времени дубли («11:0011:00»). Метка пилюли всегда важнее.
+  final Set<int> suppressedAxis;
+}
+
+/// Раскладка меток времени пилюль с учётом осевых меток (см. [PillLabelLayout]).
+///
+/// 1. Видимость внутри пилюль решает [pillLabelVisibility] (как раньше).
+/// 2. Для каждой осевой метки ищем видимые метки пилюль в пороге
+///    [labelHeight]:
+///    - текст совпал («15:00» у пилюли и у оси) → осевая метка ПОДАВЛЯЕТСЯ,
+///      метка пилюли рисуется на месте;
+///    - тексты разные («15:20» рядом с «15:00») → метка пилюли сдвигается
+///      к ближайшему свободному Y (кандидаты — на [labelHeight] выше/ниже
+///      осевой); если свободного Y нет — метка пилюли прячется.
+/// Сдвинутая/спрятанная метка НЕ подавляет осевую: подавление — только
+/// совпадением текста на базовой точке.
+PillLabelLayout pillLabelLayout(
+  List<({double top, double bottom})> pills, {
+  required List<({String text, double y})> axisLabels,
+  required List<(String, String)> pillTexts,
+  double labelHeight = 12,
+}) {
+  final labels = pillLabelVisibility(pills, labelHeight: labelHeight);
+  final suppressed = <int>{};
+
+  double baseY(PillTimeLabel l) =>
+      l.isEnd ? pills[l.pillIndex].bottom : pills[l.pillIndex].top;
+
+  String textOf(PillTimeLabel l) =>
+      l.isEnd ? pillTexts[l.pillIndex].$2 : pillTexts[l.pillIndex].$1;
+
+  for (final (ai, axis) in axisLabels.indexed) {
+    final onAxis = [
+      for (final l in labels)
+        if (l.visible && (baseY(l) + l.dy - axis.y).abs() < labelHeight) l,
+    ];
+    if (onAxis.isEmpty) continue;
+
+    // Совпадение текста: осевая метка подавляется меткой пилюли.
+    if (onAxis.any((l) => textOf(l) == axis.text)) {
+      suppressed.add(ai);
+      continue;
+    }
+
+    // Разный текст: развозим по Y — наезд недопустим.
+    for (final l in onAxis) {
+      if (!l.visible) continue;
+      final base = baseY(l);
+      final candidates = [axis.y - labelHeight, axis.y + labelHeight]
+        ..sort((p, q) => (p - base).abs().compareTo((q - base).abs()));
+      double? moved;
+      for (final c in candidates) {
+        final clearOfPills = labels.every((other) =>
+            identical(other, l) ||
+            !other.visible ||
+            (baseY(other) + other.dy - c).abs() >= labelHeight);
+        final clearOfAxis = axisLabels.indexed.every((e) {
+          final (j, other) = e;
+          return j == ai ||
+              suppressed.contains(j) ||
+              (other.y - c).abs() >= labelHeight;
+        });
+        if (clearOfPills && clearOfAxis) {
+          moved = c;
+          break;
+        }
+      }
+      if (moved == null) {
+        // Сдвиг невозможен: метка пилюли прячется, осевая остаётся.
+        l.visible = false;
+      } else {
+        l.dy = moved - base;
+      }
+    }
+  }
+  return PillLabelLayout(labels: labels, suppressedAxis: suppressed);
+}
+
+class _LabelCandidate {
+  _LabelCandidate({
+    required this.pillIndex,
+    required this.y,
+    required this.isEnd,
+  });
+
+  final int pillIndex;
+  final double y;
+  final bool isEnd;
+}
+
+/// Свободные интервалы МЕЖДУ занятостью [busy] (объединение) — краевые
+/// интервалы до первого события и после последнего НЕ включаются (их
+/// занимают зона сна и смарт-плашки, дублировать карточками нельзя).
+/// Оставить только интервалы длиннее [minFree] (gap ≥ 30 мин →
+/// free-карточка, gap < 30 мин — обычный blockGap, без карточки).
+/// Занятость может пересекаться — объединяется. Чистая функция —
+/// тестируется юнит-тестами.
+List<TimeRange> freeTimeIntervals(
+  List<TimeRange> busy,
+  DateTime dayStart, {
+  Duration minFree = const Duration(minutes: 30),
+}) {
+  final dayEnd = dayStart.add(const Duration(hours: 24));
+  final sorted = [
+    for (final r in busy)
+      TimeRange(
+        start: r.start.isBefore(dayStart) ? dayStart : r.start,
+        end: r.end.isAfter(dayEnd) ? dayEnd : r.end,
+      ),
+  ]..sort((a, b) => a.start.compareTo(b.start));
+  final merged = <TimeRange>[];
+  for (final r in sorted) {
+    if (r.duration <= Duration.zero) continue;
+    if (merged.isNotEmpty && !r.start.isAfter(merged.last.end)) {
+      final last = merged.removeLast();
+      merged.add(TimeRange(
+        start: last.start,
+        end: r.end.isAfter(last.end) ? r.end : last.end,
+      ));
+    } else {
+      merged.add(r);
+    }
+  }
+  final free = <TimeRange>[];
+  for (var i = 1; i < merged.length; i++) {
+    final gapStart = merged[i - 1].end;
+    final gapEnd = merged[i].start;
+    if (gapEnd.isAfter(gapStart) && gapEnd.difference(gapStart) >= minFree) {
+      free.add(TimeRange(start: gapStart, end: gapEnd));
+    }
+  }
+  return free;
+}
+
 /// Раскладка «Шкалы» (линейное время) с семантикой коллизий.
 ///
 /// [refs] — события дня; [colorFor] — цвет пилюли события. [withPrepCards]
@@ -169,6 +417,10 @@ CollisionLayout resolveScaledCollisions({
   final zonesByPill = <_Pill, List<CollisionZone>>{
     for (final p in pills) p: <CollisionZone>[],
   };
+  String eventKeyOf(_Pill p) => TimelineCoordinateMapper.keyFor(
+        CompressOrigin.event,
+        p.ref.timeRange!.start,
+      );
   for (var i = 0; i < pills.length; i++) {
     for (var j = i + 1; j < pills.length; j++) {
       final a = pills[i];
@@ -185,6 +437,9 @@ CollisionLayout resolveScaledCollisions({
         bottom: y(zEnd),
         width: math.min(a.width, b.width),
         color: collisionZoneColor([a.color, b.color]),
+        // Для prep-пилюли ключ совпадает с её событием; дедуп — зона
+        // prep-пилюли и события одного ref несёт один ключ.
+        pillKeys: {eventKeyOf(a), eventKeyOf(b)}.toList(),
       );
       zones.add(zone);
       zonesByPill[a]!.add(zone);

@@ -389,8 +389,16 @@ void main() {
         await pumpView(tester);
 
         // Смотрим день из будущего: линия Now обязана не рисоваться.
-        stateOf(tester)
-            .debugSetViewedDay(DateTime.now().add(const Duration(days: 3)));
+        // Соседний день В ПРЕДЕЛАХ демо-недели (граф сеется на Пн..Вс
+        // текущей недели): +1 день, а из воскресенья — назад. Фиксированный
+        // today+N уезжает за неделю, когда «сегодня» поздно (в пятницу
+        // +3 — уже понедельник следующей недели, день пустой).
+        final nowDay = DateTime.now();
+        final todayMid = DateTime(nowDay.year, nowDay.month, nowDay.day);
+        final targetDay = todayMid.weekday < DateTime.sunday
+            ? todayMid.add(const Duration(days: 1))
+            : todayMid.subtract(const Duration(days: 1));
+        stateOf(tester).debugSetViewedDay(targetDay);
         await tester.pump(const Duration(seconds: 1));
         await tester.pump(const Duration(seconds: 1));
 
@@ -590,36 +598,91 @@ void main() {
       s.debugPullEnd();
     });
 
-    testWidgets('направление упора: вниз = следующий день, вверх = '
+    testWidgets('направление упора: вверх = следующий день, вниз = '
         'предыдущий (семантика календаря)', (tester) async {
-      // Бизнес-логика пользователя: упор ВНИЗ листает календарь на
-      // следующий день, упор ВВЕРХ — на предыдущий (конец дня тянешь
-      // вниз → завтра; начало дня тянешь вверх → вчера).
+      // Бизнес-логика пользователя (финальная): упор ВВЕРХ листает
+      // календарь на следующий день, упор ВНИЗ — на предыдущий.
+      // Слайд-анимация стартует вместе со сменой дня (direction =
+      // направлению жеста); debugViewedDay читается мгновенно.
       await pumpView(tester);
       final s = stateOf(tester);
       final today = s.debugViewedDay;
 
-      // Упор вниз: следующий день.
-      s.debugPullOverscroll(List.filled(12, 8.0)); // 96px > 60
+      // Упор вверх: следующий день.
+      s.debugPullOverscroll(List.filled(12, -8.0)); // 96px > 60
       await tester.pump(const Duration(seconds: 1));
       expect(
         s.debugViewedDay,
         DateTime(today.year, today.month, today.day + 1),
-        reason: 'упор вниз = следующий день',
+        reason: 'упор вверх = следующий день',
       );
+      // Анимация слайда обязана завершаться: pumpAndSettle проходит.
+      await tester.pumpAndSettle();
       s.debugPullEnd();
 
-      // Упор вверх: предыдущий день.
+      // Упор вниз: предыдущий день.
       s.debugSetViewedDay(today);
       await tester.pump(const Duration(seconds: 1));
-      s.debugPullOverscroll(List.filled(12, -8.0)); // -96px
+      s.debugPullOverscroll(List.filled(12, 8.0)); // 96px
       await tester.pump(const Duration(seconds: 1));
       expect(
         s.debugViewedDay,
         DateTime(today.year, today.month, today.day - 1),
-        reason: 'упор вверх = предыдущий день',
+        reason: 'упор вниз = предыдущий день',
       );
+      await tester.pumpAndSettle();
       s.debugPullEnd();
+    });
+
+    testWidgets('тап по соседнему дню скраббера: слайд + день меняется; '
+        'тап по текущему — ничего', (tester) async {
+      // Скраббер внизу: тап по соседнему дню — тот же слайд, что у упора,
+      // в сторону тапа (день правее = следующий → слайд «вверх»).
+      await pumpView(tester);
+      final s = stateOf(tester);
+      final today = s.debugViewedDay;
+      final todayMid = DateTime(today.year, today.month, today.day);
+
+      // Дни скраббера: неделя от понедельника просматриваемого дня.
+      final monday =
+          todayMid.subtract(Duration(days: todayMid.weekday - 1));
+      final scrubberDays =
+          List.generate(7, (i) => monday.add(Duration(days: i)));
+      final next = todayMid.add(const Duration(days: 1));
+      final prev = todayMid.subtract(const Duration(days: 1));
+      // Если завтра не в скраббере (сегодня воскресенье) — тапаем вчера
+      // (слайд «вниз»), иначе — завтра (слайд «вверх»).
+      final target = scrubberDays.contains(next) ? next : prev;
+      final direction = target == next ? 'up' : 'down';
+
+      // Тап по метке дня скраббера «Вт 3» (label 'weekday day').
+      const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+      final label =
+          '${weekdays[target.weekday - 1]} ${target.day}';
+      await tester.tap(find.text(label));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(
+        s.debugViewedDay,
+        target,
+        reason: 'тап по соседнему дню скраббера меняет debugViewedDay',
+      );
+      // Слайд-анимация обязана завершаться (pumpAndSettle не виснет).
+      await tester.pumpAndSettle();
+      expect(
+        s.debugViewedDay,
+        target,
+        reason: 'после слайда день остаётся $target ($direction)',
+      );
+
+      // Тап по текущему дню — ничего.
+      s.debugSetViewedDay(target);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.text(label));
+      await tester.pump(const Duration(seconds: 1));
+      expect(s.debugViewedDay, target,
+          reason: 'тап по текущему дню ничего не делает');
     });
 
     testWidgets('живой драг за границу: Bouncing не шлёт Overscroll — упор '
@@ -638,6 +701,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
 
       // Живой драг вверх 400px (40 кадров по 10px — как медленная тяга).
+      // Первые 60px упора вверх = следующий день (семантика календаря —
+      // финальная). Смена дня запускает слайд: старый скроллбл уходит из
+      // дерева, живой драг умирает вместе с ним — до порога режима в том
+      // же жесте не дотянуть (слайд «съедает» жест); режим — отдельной тягой.
       final gesture = await tester.startGesture(const Offset(180, 250));
       for (var i = 0; i < 40; i++) {
         await gesture.moveBy(const Offset(0, -10));
@@ -647,9 +714,18 @@ void main() {
       await tester.pump(const Duration(milliseconds: 800));
 
       expect(find.textContaining('Сегодня'), findsNothing,
-          reason: 'первые 60px упора вверх = предыдущий день');
+          reason: 'первые 60px упора вверх = следующий день');
+      expect(s.debugScaleMode, TimelineScaleMode.compressed,
+          reason: 'слайд дня уходит из дерева вместе с драгом — '
+              'режим в этом же жесте не переключается');
+      expectNoLayerErrors();
+
+      // Отдельная тяга: тестовый вход упора — режим «Шкала».
+      s.debugPullOverscroll([for (var i = 0; i < 20; i++) -10.0]);
+      s.debugPullEnd();
+      await tester.pump(const Duration(milliseconds: 100));
       expect(s.debugScaleMode, TimelineScaleMode.scaled,
-          reason: 'далее 140px упора в том же жесте = «Шкала»');
+          reason: 'новая тяга после слайда переключает режим');
       expectNoLayerErrors();
     });
 
@@ -661,9 +737,21 @@ void main() {
       // успевали набрать порог, переключая режим ОБРАТНО (на устройстве
       // это выглядело как «упор не работает вовсе»). Обновления без
       // dragDetails (баллистика/пружина) упором не считаются.
+      //
+      // День = воскресенье демо-недели: смена дня за границу недели
+      // невозможна, слайд не срабатывает — живой драг доживает до порога
+      // режима (в середине недели слайд уводит скроллбл из дерева вместе
+      // с драгом, см. соседний тест).
       await pumpView(tester);
       final s = stateOf(tester);
       expect(s.debugScaleMode, TimelineScaleMode.compressed);
+
+      final nowDay = DateTime.now();
+      final todayMid = DateTime(nowDay.year, nowDay.month, nowDay.day);
+      final sunday =
+          todayMid.add(Duration(days: DateTime.sunday - todayMid.weekday));
+      s.debugSetViewedDay(sunday);
+      await tester.pump(const Duration(seconds: 1));
 
       s.debugScrollToBoundary(bottom: true);
       await tester.pump(const Duration(milliseconds: 100));
@@ -687,4 +775,237 @@ void main() {
       expectNoLayerErrors();
     });
   });
+
+  group('конфликт-иконка «!» и шторка разрешения коллизии', () {
+    dynamic stateOf(WidgetTester tester) =>
+        tester.state(find.byType(LifeTimelineView));
+
+    /// Тап-цель зоны коллизии «!» (Positioned + GestureDetector, гоч §8).
+    Finder conflictZoneFinder() =>
+        find.byKey(const ValueKey('conflict-zone-0'));
+
+    Future<void> pumpView(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.reset);
+      final repo = FakeRepository(User(id: 'me', name: 'Дима'));
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SafeArea(child: LifeTimelineView(repository: repo)),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    testWidgets('тап по «!» открывает шторку с 4 заглушками, тап по '
+        'варианту — SnackBar «Скоро»', (tester) async {
+      await pumpView(tester);
+      final s = stateOf(tester);
+
+      // «Шкала»: зоны коллизий рисует движок (цепочка 14:00–17:00).
+      s.debugApplyPinchScale(1.3);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+
+      // Зона ~14:00 ниже вьюпорта — подскролль к ней (внутри диапазона:
+      // упор-логика не срабатывает).
+      // Подскролль к зоне 15:00 через ensureVisible: drag/fling уходит за
+      // границу скролла и срабатывает упор-смена дня со слайдом — день
+      // становится завтрашним, зоны коллизий исчезают.
+      await tester.ensureVisible(conflictZoneFinder());
+      await tester.pump(const Duration(seconds: 1));
+
+      // Тап-цель зоны существует (Positioned + GestureDetector поверх
+      // карточек) и кликабельна.
+      expect(conflictZoneFinder(), findsOneWidget);
+      await tester.tap(conflictZoneFinder(), warnIfMissed: false);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Разрешить коллизию'), findsOneWidget);
+      expect(find.text('Развести события'), findsOneWidget);
+      expect(find.text('Двигать события'), findsOneWidget);
+      expect(find.text('Отменить событие'), findsOneWidget);
+      expect(find.text('Разбить событие'), findsOneWidget);
+
+      // Тап по варианту-заглушке: шторка закрывается + SnackBar «Скоро».
+      await tester.tap(find.text('Развести события'));
+      await tester.pumpAndSettle();
+      expect(find.text('Скоро'), findsOneWidget);
+      expect(find.text('Разрешить коллизию'), findsNothing,
+          reason: 'шторка закрылась после выбора варианта');
+    });
+  });
+
+  group('Сжатый режим: единая высота карточек + free-карточки', () {
+    Future<void> pumpView(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.reset);
+      final repo = FakeRepository(User(id: 'me', name: 'Дима'));
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SafeArea(child: LifeTimelineView(repository: repo)),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    /// Высота карточки события: ближайший Container-предок текста названия.
+    double cardHeightOf(WidgetTester tester, String title) {
+      final container = tester.widget<Container>(
+        find.ancestor(
+          of: find.text(title),
+          matching: find.byType(Container),
+        ).first,
+      );
+      final margin = container.margin is EdgeInsets
+          ? (container.margin as EdgeInsets).vertical
+          : 0.0;
+      final size = tester.getSize(find.ancestor(
+        of: find.text(title),
+        matching: find.byType(Container),
+      ).first);
+      return size.height + margin;
+    }
+
+    testWidgets('все карточки (включая free) одной высоты', (tester) async {
+      await pumpView(tester);
+
+      // Демо-события сегодняшнего дня в Сжатом (дефолтный режим).
+      final heights = <double>[
+        cardHeightOf(tester, 'Фокус-блок: демо трека'),
+        cardHeightOf(tester, 'Обед с Аней'),
+        cardHeightOf(tester, 'Звонок с продюсером'),
+        cardHeightOf(tester, 'Семейный ужин'),
+        cardHeightOf(tester, 'Репетиция группы'),
+      ];
+
+      // Free-карточка на gap 13:00–14:00 (60 мин) существует.
+      final freeFinder = find.textContaining('Свободно');
+      expect(freeFinder, findsWidgets,
+          reason: 'gap ≥ 30 мин рисуется free-карточкой');
+      for (final element in freeFinder.evaluate()) {
+        final data = (element.widget as Text).data ?? '';
+        if (!data.startsWith('Свободно')) {
+          // «• Свободно …» — смарт-плашка, не free-карточка.
+          continue;
+        }
+        final container = tester.widget<Container>(
+          find.ancestor(
+            of: find.byWidget(element.widget),
+            matching: find.byType(Container),
+          ).first,
+        );
+        final margin = container.margin is EdgeInsets
+            ? (container.margin as EdgeInsets).vertical
+            : 0.0;
+        heights.add(tester.getSize(find.ancestor(
+          of: find.byWidget(element.widget),
+          matching: find.byType(Container),
+        ).first).height + margin);
+      }
+
+      for (final h in heights) {
+        expect(h, closeTo(heights.first, 0.5),
+            reason: 'карточки в Сжатом обязаны быть единой высоты');
+      }
+    });
+
+    testWidgets('gap < 30 мин не даёт free-карточки', (tester) async {
+      await pumpView(tester);
+
+      // Между «Семейный ужин» (конец 18:45) и prep «Репетиции группы»
+      // (18:20, пересекается с ужином) свободного времени нет —
+      // free-карточек с длительностью < 30 мин быть не должно.
+      // «• Свободно …» — смарт-плашка, не free-карточка: берём только
+      // тексты, начинающиеся с «Свободно».
+      final freeLabels = <String>[];
+      for (final element in find.textContaining('Свободно').evaluate()) {
+        final label = (element.widget as Text).data ?? '';
+        if (label.startsWith('Свободно')) freeLabels.add(label);
+      }
+      expect(freeLabels, isNotEmpty);
+      for (final label in freeLabels) {
+        var minutes = 0;
+        final h = RegExp(r'(\d+) ч').firstMatch(label);
+        if (h != null) minutes += int.parse(h.group(1)!) * 60;
+        final m = RegExp(r'(\d+) мин').firstMatch(label);
+        if (m != null) minutes += int.parse(m.group(1)!);
+        expect(minutes, greaterThanOrEqualTo(30),
+            reason: 'free-карточка короче 30 мин недопустима: $label');
+      }
+    });
+  });
+
+  group('prep-карточка не раскрывает событие-родителя', () {
+    Future<void> pumpView(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.reset);
+      final repo = FakeRepository(User(id: 'me', name: 'Дима'));
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SafeArea(child: LifeTimelineView(repository: repo)),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    double rehearsalCardHeight(WidgetTester tester) {
+      final finder = find.ancestor(
+        of: find.text('Репетиция группы'),
+        matching: find.byType(Container),
+      ).first;
+      return tester.getSize(finder).height;
+    }
+
+    testWidgets('тап по «Дорога в студию» не меняет expanded события',
+        (tester) async {
+      await pumpView(tester);
+
+      // Prep-карточка «Дорога в студию · 40 мин» существует (сегодня) —
+      // подскролль к ней (внутри диапазона: упор не срабатывает).
+      final prepFinder = find.textContaining('Дорога в студию');
+      expect(prepFinder, findsOneWidget);
+      await tester.ensureVisible(prepFinder);
+      await tester.pump(const Duration(seconds: 1));
+      final before = rehearsalCardHeight(tester);
+
+      // Тап по prep-карточке: высота карточки события НЕ меняется
+      // (expanded не togglится, детали события не открываются).
+      await tester.tap(prepFinder);
+      await tester.pumpAndSettle();
+      expect(rehearsalCardHeight(tester), before,
+          reason: 'prep-карточка не раскрывает событие-родителя');
+      expect(find.textContaining('Ответственный'), findsNothing,
+          reason: 'детали события по тапу на prep не открываются');
+
+      // Санити: тап по САМОЙ карточке события раскрывает её (>90 мин
+      // в Сжатом — первый тап разворачивает).
+      final cardFinder = find.text('Репетиция группы');
+      await tester.ensureVisible(cardFinder);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(cardFinder);
+      await tester.pumpAndSettle();
+      expect(rehearsalCardHeight(tester), greaterThan(before),
+          reason: 'тап по самой карточке события раскрывает её');
+    });
+  });
 }
+

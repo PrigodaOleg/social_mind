@@ -71,6 +71,43 @@ double timeToY(DateTime dayStart, DateTime time, double pxPerHour) =>
 double energyOf(TimelineSlot slot) =>
     (0.55 + slot.scoreDelta * 1.5).clamp(0.0, 1.0);
 
+/// Диапазоны НАРИСОВАННЫХ пилюль (кламп высоты и упаковщик коллизий
+/// учтены) — единая геометрия пейнтера и экрана: пейнтер рисует по ней
+/// капсулы, экран считает метки времени ([pillLabelLayout]). Без этой
+/// общей функции раскладка меток и рисование расходятся пикселями.
+List<({double top, double bottom})> drawnPillSpans({
+  required TimelineCoordinateMapper? mapper,
+  required DateTime dayStart,
+  required double pxPerHour,
+  required List<TimeRange> ranges,
+}) {
+  final spans = <({double top, double bottom})>[];
+  for (final range in ranges) {
+    double top;
+    double height;
+    if (mapper != null) {
+      final layout = mapper.layoutForRange(range);
+      top = layout.pillTopY;
+      height = layout.pillBottomY - top;
+      if (mapper.mode == TimelineScaleMode.compressed) {
+        // По умолчанию пилюля = карточке; упаковщик коллизий может
+        // растянуть пилюлю навстречу соседней (pillTop/pillBottom).
+        height = layout.pillBottomY - layout.pillTopY;
+        top = layout.pillTopY;
+      }
+    } else {
+      top = timeToY(dayStart, range.start, pxPerHour);
+      height = timeToY(dayStart, range.end, pxPerHour) - top;
+    }
+    height = height.clamp(
+      TimelineGeometry.pillMinHeight,
+      double.infinity,
+    );
+    spans.add((top: top, bottom: top + height));
+  }
+  return spans;
+}
+
 /// Цвет энергии: оранжевый (спад) -> зелёный (подъём).
 Color energyColor(double energy) => Color.lerp(
       const Color(0xFFFF9F0A),
@@ -86,6 +123,7 @@ class EnergyBackgroundPainter extends CustomPainter {
     required this.slots,
     required this.borderColor,
     this.mapper,
+    this.suppressRanges = const <TimeRange>[],
   });
 
   final DateTime dayStart;
@@ -95,6 +133,11 @@ class EnergyBackgroundPainter extends CustomPainter {
 
   /// Сжатая раскладка дня: Y-координаты через маппер.
   final TimelineCoordinateMapper? mapper;
+
+  /// Интервалы, покрытые free-карточками: тонировка свободных слотов внутри
+  /// них не рисуется вовсе — сквозь полупрозрачную карточку и правее её края
+  /// была видна расплывчатая полоса энергии («бежевая полоса»).
+  final List<TimeRange> suppressRanges;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -112,6 +155,15 @@ class EnergyBackgroundPainter extends CustomPainter {
         // Занятые слоты не тонируем: карточки несут свой цвет.
         continue;
       }
+      // Слот покрыт free-карточкой — тонировка не рисуется вообще
+      // (полупрозрачная карточка и край канвы её не перекрывают).
+      final mid = slot.range.start.add(Duration(
+        seconds: slot.range.end.difference(slot.range.start).inSeconds ~/ 2,
+      ));
+      if (suppressRanges
+          .any((r) => !mid.isBefore(r.start) && mid.isBefore(r.end))) {
+        continue;
+      }
       final energy = energyOf(slot);
       // Достаточно заметно для «высокой энергии», тихо для обычных окон.
       final alpha = 0.05 + energy * 0.10;
@@ -125,7 +177,8 @@ class EnergyBackgroundPainter extends CustomPainter {
       dayStart != oldDelegate.dayStart ||
       pxPerHour != oldDelegate.pxPerHour ||
       !identical(mapper, oldDelegate.mapper) ||
-      !identical(slots, oldDelegate.slots);
+      !identical(slots, oldDelegate.slots) ||
+      !identical(suppressRanges, oldDelegate.suppressRanges);
 }
 
 /// Часовые линии (stroke от x = 64) и подписи колонки времени с табличными
@@ -148,6 +201,7 @@ class HoursPainter extends CustomPainter {
     this.hatchColor,
     this.showHourLines = true,
     this.boundaryLabels = const <DateTime>[],
+    this.hideHourLabelsAt = const <double>[],
   });
 
   final DateTime dayStart;
@@ -171,6 +225,14 @@ class HoursPainter extends CustomPainter {
   /// Моменты границ блоков: слева от нити рисуется мелкая метка времени
   /// (транзиентные метки вместо регулярной сетки часов).
   final List<DateTime> boundaryLabels;
+
+  /// Y-координаты часовых меток, ПОДАВЛЕННЫХ метками пилюль с совпадающим
+  /// текстом (дедупликация колонки времени): линия часа рисуется, метка —
+  /// нет (порог 6px, полвысоты шрифта).
+  final List<double> hideHourLabelsAt;
+
+  bool _hourLabelHidden(double y) =>
+      hideHourLabelsAt.any((v) => (v - y).abs() < 6);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -240,7 +302,7 @@ class HoursPainter extends CustomPainter {
       if (hour.hour > 0) {
         canvas.drawLine(Offset(TimelineGeometry.bgLeft, y), Offset(size.width, y), line);
       }
-      if (showLabels) {
+      if (showLabels && !_hourLabelHidden(y)) {
         textPainter.text = TextSpan(
           text: '${hour.hour.toString().padLeft(2, '0')}:00',
           style: TextStyle(
@@ -326,7 +388,7 @@ class HoursPainter extends CustomPainter {
         );
       }
       if (hour == 24) break;
-      if (showLabels) {
+      if (showLabels && !_hourLabelHidden(y)) {
         textPainter.text = TextSpan(
           text: '${hour.toString().padLeft(2, '0')}:00',
           style: TextStyle(
@@ -349,7 +411,8 @@ class HoursPainter extends CustomPainter {
       labelColor != oldDelegate.labelColor ||
       showLabels != oldDelegate.showLabels ||
       mapper != oldDelegate.mapper ||
-      !identical(mapper, oldDelegate.mapper);
+      !identical(mapper, oldDelegate.mapper) ||
+      !identical(hideHourLabelsAt, oldDelegate.hideHourLabelsAt);
 }
 
 /// Вертикальная «ось жизни»: линия 2px на x = 58, цвет плавно меняется
@@ -369,6 +432,8 @@ class LifeAxisPainter extends CustomPainter {
     this.prepPills = const [],
     this.threadStops = const [],
     this.collisionZones = const [],
+    this.labelColor,
+    this.timeLabels,
   });
 
   final DateTime dayStart;
@@ -396,6 +461,16 @@ class LifeAxisPainter extends CustomPainter {
   /// Зоны пересечения пилюль (движок коллизий): общая область коллизии
   /// рисуется контрастно противоположным цветом поверх пилюль.
   final List<CollisionZone> collisionZones;
+
+  /// Цвет подписей времени пилюль (старт/конец слева от оси); null —
+  /// подписи не рисуются (в групповом режиме).
+  final Color? labelColor;
+
+  /// Готовая раскладка меток времени пилюль от экрана (движок
+  /// [pillLabelLayout] из collision_layout.dart, координация с осевыми
+  /// метками часов: дубли подавлены, «15:20» развезён с «15:00»). Non-null —
+  /// рисуется как задано; null — старый внутренний расчёт видимости.
+  final List<({String text, double y})>? timeLabels;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -488,27 +563,15 @@ class LifeAxisPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.5;
     final iconPainter = TextPainter(textDirection: TextDirection.ltr);
-    for (final (range, color, icon) in pills) {
-      double top;
-      double height;
-      if (mapper != null) {
-        final layout = mapper!.layoutForRange(range);
-        top = layout.pillTopY;
-        height = layout.pillBottomY - top;
-        if (mapper!.mode == TimelineScaleMode.compressed) {
-          // По умолчанию пилюля = карточке; упаковщик коллизий может
-          // растянуть пилюлю навстречу соседней (pillTop/pillBottom).
-          height = layout.pillBottomY - layout.pillTopY;
-          top = layout.pillTopY;
-        }
-      } else {
-        top = timeToY(dayStart, range.start, pxPerHour);
-        height = timeToY(dayStart, range.end, pxPerHour) - top;
-      }
-      height = height.clamp(
-        TimelineGeometry.pillMinHeight,
-        double.infinity,
-      );
+    final drawnPills = drawnPillSpans(
+      mapper: mapper,
+      dayStart: dayStart,
+      pxPerHour: pxPerHour,
+      ranges: [for (final (range, _, _) in pills) range],
+    );
+    for (final (i, (_, color, icon)) in pills.indexed) {
+      final top = drawnPills[i].top;
+      final height = drawnPills[i].bottom - top;
       // Зоны пересечения внутри этой пилюли: иконка в головке не должна
       // попадать в зону — спускается ниже неё.
       final ownZones = [
@@ -526,12 +589,80 @@ class LifeAxisPainter extends CustomPainter {
         icon: icon,
         zones: ownZones,
       );
+      // Диапазон НАРИСОВАННОЙ пилюли (клампы учтены) — для меток времени.
+      drawnPills.add((top: top, bottom: top + height));
+    }
+
+    // Подписи времени у пилюль: слева (в колонке времени) начало на верхней
+    // кромке и конец на нижней. Раскладка берётся ИЗВНЕ ([timeLabels] от
+    // экрана: движок [pillLabelLayout] разрулил видимость, дубли с осевыми
+    // метками часов подавлены, близкие разные тексты развезены по Y).
+    // Fallback (null) — старый внутренний расчёт [pillLabelVisibility]:
+    // подписи близких пилюль наезжать не могут — у нижней прячется конец.
+    final lc = labelColor;
+    if (lc != null) {
+      final planned = timeLabels;
+      final labelPainter = TextPainter(textDirection: TextDirection.ltr);
+      if (planned != null) {
+        for (final label in planned) {
+          final y = label.y;
+          if (y < -4 || y > height + 4) continue;
+          labelPainter.text = TextSpan(
+            text: label.text,
+            style: TextStyle(
+              fontSize: 10,
+              color: lc,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          );
+          labelPainter.layout(maxWidth: TimelineGeometry.timeColWidth - 6);
+          labelPainter.paint(
+            canvas,
+            Offset(
+              TimelineGeometry.timeColWidth - 6 - labelPainter.width,
+              y - 6,
+            ),
+          );
+        }
+      } else if (drawnPills.isNotEmpty) {
+        final visibility = pillLabelVisibility(drawnPills);
+        // Данные пилюль по индексу — те же pills (порядок совпадает).
+        final timeTexts = <(String, String)>[
+          for (final (range, _, _) in pills)
+            (_hhmm(range.start), _hhmm(range.end)),
+        ];
+        for (final label in visibility) {
+          if (!label.visible) continue;
+          final y = label.isEnd
+              ? drawnPills[label.pillIndex].bottom
+              : drawnPills[label.pillIndex].top;
+          if (y < -4 || y > height + 4) continue;
+          final timeText = timeTexts[label.pillIndex];
+          labelPainter.text = TextSpan(
+            text: label.isEnd ? timeText.$2 : timeText.$1,
+            style: TextStyle(
+              fontSize: 10,
+              color: lc,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          );
+          labelPainter.layout(maxWidth: TimelineGeometry.timeColWidth - 6);
+          labelPainter.paint(
+            canvas,
+            Offset(
+              TimelineGeometry.timeColWidth - 6 - labelPainter.width,
+              y - 6,
+            ),
+          );
+        }
+      }
     }
 
     // Зоны пересечения пилюль: общая область коллизии — контрастно
     // противоположный цвет поверх обеих капсул (форма линзы: скругление
     // ограничено шириной зоны и её высотой).
     final zoneFill = Paint()..style = PaintingStyle.fill;
+    final zoneIcon = TextPainter(textDirection: TextDirection.ltr);
     for (final zone in collisionZones) {
       final h = zone.bottom - zone.top;
       if (h <= 1) continue;
@@ -547,6 +678,31 @@ class LifeAxisPainter extends CustomPainter {
         RRect.fromRectAndRadius(rect, Radius.circular(radius)),
         zoneFill,
       );
+      // Иконка «!» внутри зоны (как иконки пилюль — TextPainter, размер
+      // вписан в зону). ТОЛЬКО рисование: тап-цель — отдельный
+      // Positioned + GestureDetector в _buildPersonalCanvas (AGENTS.md §8:
+      // CustomPainter не делает хит-тесты).
+      if (h >= 10) {
+        const glyph = '!';
+        zoneIcon.text = TextSpan(
+          text: glyph,
+          style: TextStyle(
+            // Размер вписан в высоту зоны (кап 16), цвет контрастен зоне:
+            // контрастный цвет зоны тёмный/яркий — белый читается на обоих.
+            fontSize: math.min(14.0, h - 3).clamp(9.0, 16.0),
+            fontWeight: FontWeight.w900,
+            color: Colors.white,
+          ),
+        );
+        zoneIcon.layout();
+        zoneIcon.paint(
+          canvas,
+          Offset(
+            rect.center.dx - zoneIcon.width / 2,
+            rect.center.dy - zoneIcon.height / 2,
+          ),
+        );
+      }
     }
     // Контур prep-мини-капсулы читается сквозь зону пересечения:
     // перерисовываем обводку, ограниченную зонами.
@@ -649,11 +805,13 @@ class LifeAxisPainter extends CustomPainter {
       dayStart != oldDelegate.dayStart ||
       widthFree != oldDelegate.widthFree ||
       widthBusy != oldDelegate.widthBusy ||
+      labelColor != oldDelegate.labelColor ||
       !identical(pills, oldDelegate.pills) ||
       !identical(prepPills, oldDelegate.prepPills) ||
       !identical(threadStops, oldDelegate.threadStops) ||
       !identical(mapper, oldDelegate.mapper) ||
-      !identical(slots, oldDelegate.slots);
+      !identical(slots, oldDelegate.slots) ||
+      !identical(timeLabels, oldDelegate.timeLabels);
 }
 
 /// Пунктирная рамка (prep-буферы, тихие плашки).

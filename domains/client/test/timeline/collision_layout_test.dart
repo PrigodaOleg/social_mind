@@ -159,6 +159,227 @@ void main() {
       }
     });
   });
+
+  group('pillLabelVisibility: подписи времени у пилюль без наездов', () {
+    test('у каждой пилюли есть подпись начала', () {
+      final labels = pillLabelVisibility([
+        (top: 100.0, bottom: 176.0),
+        (top: 300.0, bottom: 376.0),
+        (top: 500.0, bottom: 576.0),
+      ]);
+      // По две метки на пилюлю, порядок (start, end) по пилюлям.
+      expect(labels.length, 6);
+      for (var i = 0; i < 3; i++) {
+        final start =
+            labels.firstWhere((l) => l.pillIndex == i && !l.isEnd);
+        expect(start.visible, true,
+            reason: 'метка начала пилюли $i всегда видна');
+      }
+    });
+
+    test('демо-цепочка 14:00–17:00: видимые подписи не пересекаются', () {
+      // Пилюли демо-цепочки при pxPerHour = 30 (20 мин = 10px < labelHeight):
+      // Обед 14:00–15:20, Звонок 15:00–16:20, Закупка 16:00–17:00.
+      double y(int h, int m) => (h * 60 + m) * 30 / 60.0;
+      final pills = [
+        (top: y(14, 0), bottom: y(15, 20)),
+        (top: y(15, 0), bottom: y(16, 20)),
+        (top: y(16, 0), bottom: y(17, 0)),
+      ];
+      final labels = pillLabelVisibility(pills, labelHeight: 12);
+      final visibleYs = <double>[
+        for (final l in labels)
+          if (l.visible)
+            l.isEnd ? pills[l.pillIndex].bottom : pills[l.pillIndex].top,
+      ]..sort();
+      expect(visibleYs, isNotEmpty);
+      for (var i = 1; i < visibleYs.length; i++) {
+        expect(visibleYs[i] - visibleYs[i - 1],
+            greaterThanOrEqualTo(12 - 0.01),
+            reason: 'видимые подписи времени не наезжают друг на друга');
+      }
+    });
+  });
+
+  group('pillLabelLayout: координация меток пилюль с осевыми метками', () {
+    double y(int h, [int m = 0]) => (h * 60 + m) * 76 / 60.0;
+
+    test('пилюля на целом часе: осевая метка подавлена, метка пилюли видима',
+        () {
+      // Пилюля 11:00–12:00 в Шкале: осевые метки 11:00 и 12:00 точно на
+      // базовых точках пилюли — дубли «11:0011:00» недопустимы.
+      final layout = pillLabelLayout(
+        [(top: y(11), bottom: y(12))],
+        axisLabels: [
+          (text: '10:00', y: y(10)),
+          (text: '11:00', y: y(11)),
+          (text: '12:00', y: y(12)),
+          (text: '13:00', y: y(13)),
+        ],
+        pillTexts: [('11:00', '12:00')],
+      );
+      expect(layout.suppressedAxis, {1, 2},
+          reason: '11:00 и 12:00 совпали с метками пилюли');
+      final start = layout.labels.firstWhere((l) => !l.isEnd);
+      final end = layout.labels.firstWhere((l) => l.isEnd);
+      expect(start.visible, true);
+      expect(end.visible, true, reason: ' пилюля высокая, обе метки видимы');
+      expect(start.dy, 0);
+      expect(end.dy, 0);
+    });
+
+    test('15:20 рядом с 15:00: разные тексты — метка пилюли сдвинута', () {
+      // Осевая метка «15:10» в 6px от метки начала «15:00» (близкий boundary
+      // чужого блока): тексты разные — наезд недопустим, метка сдвигается.
+      final pills = [(top: y(15), bottom: y(15, 20))];
+      final layout = pillLabelLayout(
+        pills,
+        axisLabels: [
+          (text: '15:10', y: y(15) + 6),
+        ],
+        pillTexts: [('15:00', '15:20')],
+      );
+      final start = layout.labels.firstWhere((l) => !l.isEnd);
+      expect(layout.suppressedAxis, isEmpty,
+          reason: 'тексты разные — подавления нет');
+      expect(start.visible, true);
+      final finalY = pills.single.top + start.dy;
+      expect((finalY - (y(15) + 6)).abs(), greaterThanOrEqualTo(12 - 0.01),
+          reason: 'после сдвига зазор с осевой меткой >= labelHeight');
+    });
+
+    test('совпадение текста: осевая подавляется, метка пилюли на месте', () {
+      // Пилюля 15:00–15:20, осевые метки 15:00 и 15:20: тексты совпали —
+      // дубли недопустимы, ось прячется, метки пилюли остаются на базе.
+      final layout = pillLabelLayout(
+        [(top: y(15), bottom: y(15, 20))],
+        axisLabels: [
+          (text: '15:00', y: y(15)),
+          (text: '15:20', y: y(15, 20)),
+          (text: '16:00', y: y(16)),
+        ],
+        pillTexts: [('15:00', '15:20')],
+      );
+      expect(layout.suppressedAxis, {0, 1});
+      final start = layout.labels.firstWhere((l) => !l.isEnd);
+      final end = layout.labels.firstWhere((l) => l.isEnd);
+      expect(start.visible, true);
+      expect(start.dy, 0);
+      expect(end.visible, true);
+      expect(end.dy, 0);
+    });
+
+    test('разные тексты в пороге: сдвиг >= labelHeight', () {
+      // Осевая метка «15:10» на 6px ВЫШЕ конца пилюли 15:20; тексты разные —
+      // метка пилюли обязана разъехаться (>= 12) или спрятаться.
+      final axisY = y(15, 20) - 6;
+      final pills = [(top: y(15), bottom: y(15, 20))];
+      final layout = pillLabelLayout(
+        pills,
+        axisLabels: [
+          (text: '15:10', y: axisY),
+        ],
+        pillTexts: [('15:00', '15:20')],
+      );
+      final end = layout.labels.firstWhere((l) => l.isEnd);
+      expect(end.visible, true, reason: 'снизу свободно — сдвиг вниз возможен');
+      expect(layout.suppressedAxis, isEmpty);
+      final finalY = pills.single.bottom + end.dy;
+      expect((finalY - axisY).abs(), greaterThanOrEqualTo(12 - 0.01),
+          reason: 'после сдвига зазор с осевой меткой >= labelHeight');
+    });
+
+    test('скрытая метка пилюли НЕ подавляет осевую метку', () {
+      // Две близкие пилюли: метки конкурируют, часть скрыта — осевые метки
+      // часов с совпавшим текстом скрывать нельзя, если метка пилюли
+      // невидима.
+      final pills = [
+        (top: y(10), bottom: y(10, 10)),
+        (top: y(10, 5), bottom: y(10, 15)),
+      ];
+      final layout = pillLabelLayout(
+        pills,
+        axisLabels: [
+          (text: '10:05', y: y(10, 5)),
+          (text: '10:10', y: y(10, 10)),
+          (text: '10:15', y: y(10, 15)),
+        ],
+        pillTexts: [('10:00', '10:10'), ('10:05', '10:15')],
+      );
+      // Все видимые метки пилюль с совпадающим текстом подавляют ось;
+      // осевые метки, чья метка-пилюля скрыта, остаются (в suppressed нет).
+      // Главная инварианта: каждая подавленная ось имеет ВИДИМУЮ метку
+      // пилюли с тем же текстом на её Y.
+      for (final ai in layout.suppressedAxis) {
+        final axis = [
+          (text: '10:05', y: y(10, 5)),
+          (text: '10:10', y: y(10, 10)),
+          (text: '10:15', y: y(10, 15)),
+        ][ai];
+        expect(
+          layout.labels.any((l) =>
+              l.visible &&
+              ((l.isEnd
+                          ? pills[l.pillIndex].bottom
+                          : pills[l.pillIndex].top) -
+                      axis.y)
+                  .abs() <
+                  0.01),
+          true,
+          reason: 'подавленная ось ${axis.text} без видимой метки пилюли',
+        );
+      }
+    });
+  });
+
+  group('freeTimeIntervals: свободные интервалы МЕЖДУ занятостью ≥ 30 мин', () {
+    final d0 = DateTime(2026, 12, 3);
+    TimeRange tr(DateTime start, DateTime end) =>
+        TimeRange(start: start, end: end);
+    DateTime at(int h, [int m = 0]) => d0.add(Duration(hours: h, minutes: m));
+
+    test('gap ≥ 30 мин — интервал есть (ровно 30 включительно)', () {
+      final free = freeTimeIntervals(
+        [tr(at(10), at(11)), tr(at(11, 30), at(12))],
+        d0,
+      );
+      expect(free, hasLength(1));
+      expect(free.single.start, at(11));
+      expect(free.single.end, at(11, 30));
+    });
+
+    test('gap < 30 мин — интервала нет', () {
+      final free = freeTimeIntervals(
+        [tr(at(10), at(11)), tr(at(11, 15), at(12))],
+        d0,
+      );
+      expect(free, isEmpty);
+    });
+
+    test('краевые интервалы (до первого/после последнего) НЕ включаются', () {
+      final free = freeTimeIntervals(
+        [tr(at(10), at(11)), tr(at(14), at(15))],
+        d0,
+      );
+      // Только внутренний gap 11:00–14:00; хвост после 15:00 — не карточка
+      // (его занимают смарт-плашки).
+      expect(free, hasLength(1));
+      expect(free.single.start, at(11));
+      expect(free.single.end, at(14));
+    });
+
+    test('пересекающиеся события: занятость объединяется, дыр нет', () {
+      final free = freeTimeIntervals(
+        [
+          tr(at(14), at(15, 20)),
+          tr(at(15), at(16, 20)),
+          tr(at(16), at(17)),
+        ],
+        d0,
+      );
+      expect(free, isEmpty);
+    });
+  });
 }
 
 /// Тестовая обёртка: цвет события для colorFor.
