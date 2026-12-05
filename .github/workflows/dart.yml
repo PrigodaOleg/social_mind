@@ -168,7 +168,9 @@ jobs:
 
       - name: 'Build web app'
         run: |
-          flutter build web --release --base-href /social_mind/ \
+          # base-href "/" — сайт живёт в корне кастомного домена web.kinnee.app
+          # (кастомный домен GitHub Pages). Артефакт деплоится deploy-pages.yml.
+          flutter build web --release \
           --dart-define CLOSERS_PROJECT_ID=${{ secrets.CLOSERS_PROJECT_ID }} \
           --dart-define CLOSERS_PROJECT_NUMBER=${{ secrets.CLOSERS_PROJECT_NUMBER }} \
           --dart-define CLOSERS_WEB_API_KEY=${{ secrets.CLOSERS_WEB_API_KEY }} \
@@ -188,7 +190,7 @@ jobs:
           fi
 
       # GitHub Pages не делает SPA-fallback: обновление страницы на вложенном
-      # маршруте (/social_mind/login и т.п.) вернуло бы 404. Копия index.html
+      # маршруте (/login и т.п.) вернуло бы 404. Копия index.html
       # в 404.html служит стандартным SPA-fallback'ом.
       - name: SPA fallback (404.html)
         run: cp ./domains/client/build/web/index.html ./domains/client/build/web/404.html
@@ -359,7 +361,7 @@ jobs:
       - name: 'Build web app'
         working-directory: ./domains/client
         run: |
-          flutter build web --release --base-href /social_mind/ \
+          flutter build web --release \
           --dart-define CLOSERS_PROJECT_ID=${{ secrets.CLOSERS_PROJECT_ID }} \
           --dart-define CLOSERS_PROJECT_NUMBER=${{ secrets.CLOSERS_PROJECT_NUMBER }} \
           --dart-define CLOSERS_WEB_API_KEY=${{ secrets.CLOSERS_WEB_API_KEY }} \
@@ -370,24 +372,21 @@ jobs:
       - name: Serve web build
         working-directory: ./domains/client/build
         run: |
-          # Бандл собран с --base-href /social_mind/ (как на GitHub Pages),
-          # поэтому раздаём каталог build через корень с symlink
-          # social_mind -> web, чтобы путь /social_mind/ резолвился.
-          mkdir -p e2e_root
-          ln -sfn ../web e2e_root/social_mind
+          # Бандл собран с base-href "/" (как на web.kinnee.app — кастомный
+          # домен GitHub Pages), раздаём build/web напрямую.
           nohup python3 -m http.server 8000 --bind 127.0.0.1 \
-            --directory e2e_root >/tmp/web_server.log 2>&1 &
+            --directory web >/tmp/web_server.log 2>&1 &
           for i in $(seq 1 30); do
-            curl -sf http://127.0.0.1:8000/social_mind/ >/dev/null && break
+            curl -sf http://127.0.0.1:8000/ >/dev/null && break
             sleep 1
           done
-          curl -sfI http://127.0.0.1:8000/social_mind/ || (cat /tmp/web_server.log && exit 1)
+          curl -sfI http://127.0.0.1:8000/ || (cat /tmp/web_server.log && exit 1)
 
       - name: Run web e2e (splash -> login screen)
         working-directory: ./domains/client
         run: |
           npm install playwright-core --no-save
-          node tool/web_splash_e2e.mjs http://127.0.0.1:8000/social_mind/
+          node tool/web_splash_e2e.mjs http://127.0.0.1:8000/
 
       - name: Upload web e2e logs on failure
         if: failure()
