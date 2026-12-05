@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f7efe6"/>
+      <stop offset="1" stop-color="#faf6f1"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.35" r="0.65">
+      <stop offset="0" stop-color="#f7e4da"/>
+      <stop offset="1" stop-color="#f7e4da" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="blur18" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+    <filter id="blur26" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="26"/>
+    </filter>
+  </defs>
+
+  <!-- фон -->
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <rect width="1200" height="630" fill="url(#glow)"/>
+
+  <!-- мягкие пятна в углах -->
+  <circle cx="60" cy="590" r="150" fill="#e8a78a" opacity="0.5" filter="url(#blur26)"/>
+  <circle cx="1150" cy="70" r="130" fill="#c96f4a" opacity="0.28" filter="url(#blur26)"/>
+  <circle cx="1080" cy="560" r="90" fill="#e8a78a" opacity="0.4" filter="url(#blur18)"/>
+  <circle cx="130" cy="90" r="70" fill="#c96f4a" opacity="0.2" filter="url(#blur18)"/>
+
+  <!-- две перекрывающиеся фигуры: близость, тепло -->
+  <g transform="translate(600,208)">
+    <circle cx="-46" cy="0" r="72" fill="#c96f4a"/>
+    <circle cx="46" cy="6" r="58" fill="#e8a78a"/>
+  </g>
+
+  <!-- название -->
+  <text x="600" y="352" text-anchor="middle" font-family="'Helvetica Neue', Arial, sans-serif" font-size="104" font-weight="700" letter-spacing="-2" fill="#3a2f27">Kinnee</text>
+  <text x="600" y="414" text-anchor="middle" font-family="'Helvetica Neue', Arial, sans-serif" font-size="44" font-weight="600" fill="#c96f4a">Близкие</text>
+
+  <!-- слоган -->
+  <text x="600" y="478" text-anchor="middle" font-family="'Helvetica Neue', Arial, sans-serif" font-size="27" fill="#6f6a62">Пространство для тех, кто рядом в трудную минуту</text>
+
+  <!-- домен -->
+  <text x="600" y="566" text-anchor="middle" font-family="'Helvetica Neue', Arial, sans-serif" font-size="22" fill="#a39c91">kinnee.app</text>
+</svg>
