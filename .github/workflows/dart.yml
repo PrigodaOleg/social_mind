@@ -3,7 +3,7 @@
 # separate terms of service, privacy policy, and support
 # documentation.
 
-name: Closers Flutter
+name: Kinnee Flutter
 
 on:
   push:
@@ -124,7 +124,7 @@ jobs:
         # [DEFAULT] создаётся FirebaseInitProvider без databaseURL, и RTDB
         # подключается к US-инстансу -> сервер рвёт соединение ("Database
         # lives in a different region"), синк молча умирает.
-        run: echo '{"project_info":{"project_number":"${{ secrets.CLOSERS_PROJECT_NUMBER }}","project_id":"${{ secrets.CLOSERS_PROJECT_ID }}","storage_bucket":"${{ secrets.CLOSERS_PROJECT_ID }}.appspot.com","firebase_url":"${{ secrets.CLOSERS_DATABASE_URL }}"},"client":[{"client_info":{"mobilesdk_app_id":"${{ secrets.CLOSERS_ANDROID_APP_ID }}","android_client_info":{"package_name":"com.example.closers"}},"oauth_client":[],"api_key":[{"current_key":"${{ secrets.CLOSERS_ANDROID_API_KEY }}"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],"configuration_version":"1"}' >> android/app/google-services.json
+        run: echo '{"project_info":{"project_number":"${{ secrets.CLOSERS_PROJECT_NUMBER }}","project_id":"${{ secrets.CLOSERS_PROJECT_ID }}","storage_bucket":"${{ secrets.CLOSERS_PROJECT_ID }}.appspot.com","firebase_url":"${{ secrets.CLOSERS_DATABASE_URL }}"},"client":[{"client_info":{"mobilesdk_app_id":"${{ secrets.CLOSERS_ANDROID_APP_ID }}","android_client_info":{"package_name":"app.kinnee.mobile"}},"oauth_client":[],"api_key":[{"current_key":"${{ secrets.CLOSERS_ANDROID_API_KEY }}"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],"configuration_version":"1"}' >> android/app/google-services.json
 
       # Gradle-зависимости APK-сборки: Maven Central троттлит раннеры
       # (HTTP 429 на kotlin-*.pom, падение Build APK 2026-12-05 в PR #88),
@@ -196,7 +196,7 @@ jobs:
       - name: 'Upload APK'
         uses: 'actions/upload-artifact@v4'
         with:
-          name: 'Closers'
+          name: 'Kinnee'
           path: './domains/client/build/app/outputs/flutter-apk/'
 
       - name: Upload Pages artifact
@@ -210,7 +210,9 @@ jobs:
     # см. комментарий к job build: тяжёлые джобы — только прекоммит (PR) и вручную
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # 45 минут не хватает при холодном Gradle-кеше (lock меняется -> ключ кеша
+    # другой, сборка debug-APK заново; кейс PR #89). 60 мин с запасом.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -288,7 +290,7 @@ jobs:
 
       - name: Generate google-services.json
         working-directory: ./domains/client
-        run: echo '{"project_info":{"project_number":"${{ secrets.CLOSERS_PROJECT_NUMBER }}","project_id":"${{ secrets.CLOSERS_PROJECT_ID }}","storage_bucket":"${{ secrets.CLOSERS_PROJECT_ID }}.appspot.com"},"client":[{"client_info":{"mobilesdk_app_id":"${{ secrets.CLOSERS_ANDROID_APP_ID }}","android_client_info":{"package_name":"com.example.closers"}},"oauth_client":[],"api_key":[{"current_key":"${{ secrets.CLOSERS_ANDROID_API_KEY }}"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],"configuration_version":"1"}' >> android/app/google-services.json
+        run: echo '{"project_info":{"project_number":"${{ secrets.CLOSERS_PROJECT_NUMBER }}","project_id":"${{ secrets.CLOSERS_PROJECT_ID }}","storage_bucket":"${{ secrets.CLOSERS_PROJECT_ID }}.appspot.com"},"client":[{"client_info":{"mobilesdk_app_id":"${{ secrets.CLOSERS_ANDROID_APP_ID }}","android_client_info":{"package_name":"app.kinnee.mobile"}},"oauth_client":[],"api_key":[{"current_key":"${{ secrets.CLOSERS_ANDROID_API_KEY }}"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],"configuration_version":"1"}' >> android/app/google-services.json
 
       # Maven Central троттлит GitHub Actions-раннеры: загрузка kotlin-*.pom
       # падает с HTTP 429, и внутренний ретрай Flutter (7с) упирается в тот же
@@ -451,7 +453,7 @@ jobs:
       - name: 'Upload iOS app'
         uses: 'actions/upload-artifact@v4'
         with:
-          name: 'Closers-iOS'
+          name: 'Kinnee-iOS'
           path: './domains/client/build/ios/iphoneos/Runner.app'
 
   # E2E-тесты авторизации на iOS-симуляторе: Firebase-эмуляторы (auth + database)
@@ -550,7 +552,7 @@ jobs:
       - name: 'Upload Linux app'
         uses: 'actions/upload-artifact@v4'
         with:
-          name: 'Closers-Linux'
+          name: 'Kinnee-Linux'
           path: './domains/client/build/linux/x64/release/bundle/'
 
   # E2E-тесты на linux-раннере: Firebase-эмуляторы (auth + database)
@@ -648,7 +650,7 @@ jobs:
       - name: 'Upload Windows app'
         uses: 'actions/upload-artifact@v4'
         with:
-          name: 'Closers-Windows'
+          name: 'Kinnee-Windows'
           path: './domains/client/build/windows/x64/runner/Release/'
 
   # Тесты схемы/миграции Supabase против локального стека (supabase/migrations).

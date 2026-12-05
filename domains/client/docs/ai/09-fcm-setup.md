@@ -34,8 +34,8 @@ Apple Developer). Код отправки и приема описан в
 
 В кабинете для базовых пушей дополнительно ничего не требуется.
 
-- `android/app/google-services.json` в репозитории отсутствует — это секрет: в `.gitignore` (`git check-ignore` → корневой `.gitignore`), CI генерирует его из секретов перед сборкой — `.github/workflows/dart.yml:58-60`. Для локальной сборки Android: Firebase Console → Project Settings → General → Your apps → Android-приложение (`com.example.closers`) → Download google-services.json → положить в `android/app/`. Без этого файла Gradle-плагин `google-services` падает при сборке.
-- Bundle ID `com.example.closers` должен совпадать с зарегистрированным в Firebase Android-приложении (`android/app/build.gradle:50`).
+- `android/app/google-services.json` в репозитории отсутствует — это секрет: в `.gitignore` (`git check-ignore` → корневой `.gitignore`), CI генерирует его из секретов перед сборкой — `.github/workflows/dart.yml:58-60`. Для локальной сборки Android: Firebase Console → Project Settings → General → Your apps → Android-приложение (`app.kinnee.mobile`) → Download google-services.json → положить в `android/app/`. Без этого файла Gradle-плагин `google-services` падает при сборке.
+- Bundle ID `app.kinnee.mobile` должен совпадать с зарегистрированным в Firebase Android-приложении (`android/app/build.gradle:50`).
 
 ## iOS (и аналогично macOS)
 
@@ -43,7 +43,7 @@ Apple Developer). Код отправки и приема описан в
 
 1. Ключ APNs: developer.apple.com → Certificates, Identifiers & Profiles → Keys → Create Key → отметить Apple Push Notifications service (APNs) → скачать `.p8` (один раз; сохранить Key ID).
 2. Загрузить ключ в Firebase: Firebase Console → Project Settings → Cloud Messaging → Apple app → APNs Authentication Key → загрузить `.p8`, указать Key ID и Team ID.
-3. Bundle ID: `com.example.closers` (`iosBundleId` — `lib/firebase_options.dart:70`) должен быть привязан к iOS-приложению в Project Settings → General → Your apps (если нет — Add app с этим Bundle ID).
+3. Bundle ID: `app.kinnee.mobile` (`iosBundleId` — `lib/firebase_options.dart:70`) должен быть привязан к iOS-приложению в Project Settings → General → Your apps (если нет — Add app с этим Bundle ID).
 4. Xcode: открыть `ios/Runner.xcworkspace` → target Runner → Signing & Capabilities → «+ Capability» → Push Notifications; затем «+ Capability» → Background Modes → отметить Remote notifications. Сейчас capabilities не включены: файлов `*.entitlements` в `ios/Runner` нет, `UIBackgroundModes` в `ios/Runner/Info.plist` нет.
 5. `GoogleService-Info.plist` не нужен: конфигурация берется из `lib/firebase_options.dart` (FlutterFire), файл в `ios/` отсутствует и не требуется.
 

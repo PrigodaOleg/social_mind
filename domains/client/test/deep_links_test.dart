@@ -2,12 +2,12 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:closers/repository/repository.dart';
-import 'package:closers/ui/deep_links.dart';
-import 'package:closers/ui/l10n/app_localizations.dart';
-import 'package:closers/ui/navigation.dart';
-import 'package:closers/ui/pages/invitation.dart';
-import 'package:closers/ui/pages/qr_scanner.dart';
+import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/ui/deep_links.dart';
+import 'package:kinnee/ui/l10n/app_localizations.dart';
+import 'package:kinnee/ui/navigation.dart';
+import 'package:kinnee/ui/pages/invitation.dart';
+import 'package:kinnee/ui/pages/qr_scanner.dart';
 
 import 'fake_local_storage.dart';
 
@@ -30,12 +30,12 @@ String _encodePayload(Map<String, dynamic> json) {
 void main() {
   group('mapInvitationLinkToRouterUri', () {
     test('custom scheme join link maps to /invitations?d=', () {
-      final mapped = mapInvitationLinkToRouterUri(Uri.parse('closers://join?d=abc123'));
+      final mapped = mapInvitationLinkToRouterUri(Uri.parse('kinnee://join?d=abc123'));
       expect(mapped, Uri(path: '/invitations', queryParameters: {'d': 'abc123'}));
     });
 
     test('custom scheme is case-insensitive', () {
-      final mapped = mapInvitationLinkToRouterUri(Uri.parse('CLOSERS://JOIN?d=x1'));
+      final mapped = mapInvitationLinkToRouterUri(Uri.parse('KINNEE://JOIN?d=x1'));
       expect(mapped!.path, '/invitations');
       expect(mapped.queryParameters['d'], 'x1');
     });
@@ -55,8 +55,8 @@ void main() {
     test('other links pass through unchanged (null)', () {
       expect(mapInvitationLinkToRouterUri(Uri.parse('https://example.com/')), isNull);
       expect(mapInvitationLinkToRouterUri(Uri.parse('https://prigodaoleg.github.io/social_mind/other?d=abc')), isNull);
-      expect(mapInvitationLinkToRouterUri(Uri.parse('closers://evil?d=abc')), isNull);
-      expect(mapInvitationLinkToRouterUri(Uri.parse('closers://join')), isNull);
+      expect(mapInvitationLinkToRouterUri(Uri.parse('kinnee://evil?d=abc')), isNull);
+      expect(mapInvitationLinkToRouterUri(Uri.parse('kinnee://join')), isNull);
       expect(mapInvitationLinkToRouterUri(Uri.parse('mailto:a@b.c')), isNull);
     });
   });
@@ -79,7 +79,7 @@ void main() {
       delegate.repository = _testRepository(userId: 'u1');
 
       // Как в DeepLinkHandler: ссылка преобразуется до setNewRoutePath.
-      await delegate.setNewRoutePath(mapInvitationLinkToRouterUri(Uri.parse('closers://join?d=abc123'))!);
+      await delegate.setNewRoutePath(mapInvitationLinkToRouterUri(Uri.parse('kinnee://join?d=abc123'))!);
 
       expect(delegate.navStack.single.path, '/invitations');
       expect(delegate.navStack.single.args['d'], 'abc123');
@@ -89,7 +89,7 @@ void main() {
       delegate.repository = _testRepository();
 
       // Как в DeepLinkHandler: ссылка преобразуется до setNewRoutePath.
-      await delegate.setNewRoutePath(mapInvitationLinkToRouterUri(Uri.parse('closers://join?d=abc123'))!);
+      await delegate.setNewRoutePath(mapInvitationLinkToRouterUri(Uri.parse('kinnee://join?d=abc123'))!);
 
       expect(delegate.navStack.single.path, '/login');
 
@@ -105,7 +105,7 @@ void main() {
       delegate.repository = repo;
 
       // Как в DeepLinkHandler: ссылка преобразуется до setNewRoutePath.
-      await delegate.setNewRoutePath(mapInvitationLinkToRouterUri(Uri.parse('closers://join?d=abc123'))!);
+      await delegate.setNewRoutePath(mapInvitationLinkToRouterUri(Uri.parse('kinnee://join?d=abc123'))!);
 
       expect(delegate.navStack.single.path, '/splash');
 
@@ -178,7 +178,7 @@ void main() {
       await tester.pumpWidget(MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: InvitationPage(repo, d: 'closers://join?d=$d'),
+        home: InvitationPage(repo, d: 'kinnee://join?d=$d'),
       ));
       await tester.pump();
       await tester.pump();

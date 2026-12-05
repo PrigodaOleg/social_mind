@@ -1,9 +1,9 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:closers/repository/models/models.dart';
-import 'package:closers/repository/repository.dart';
-import 'package:closers/local_storage/local_storage.dart';
+import 'package:kinnee/repository/models/models.dart';
+import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/local_storage/local_storage.dart';
 
 void main() {
   group('Location', () {

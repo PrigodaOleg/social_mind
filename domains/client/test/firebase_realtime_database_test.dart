@@ -11,8 +11,8 @@ import 'package:firebase_database_platform_interface/src/pigeon/messages.pigeon.
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:closers/remote_storage/remote_storage.dart' as rs;
-import 'package:closers/repository/models/models.dart' as models;
+import 'package:kinnee/remote_storage/remote_storage.dart' as rs;
+import 'package:kinnee/repository/models/models.dart' as models;
 
 // --- Firebase core mocks ----------------------------------------------------
 

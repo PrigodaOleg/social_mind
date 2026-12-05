@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:closers/repository/repository.dart';
+import 'package:kinnee/repository/repository.dart';
 
 import 'base_href.dart';
 

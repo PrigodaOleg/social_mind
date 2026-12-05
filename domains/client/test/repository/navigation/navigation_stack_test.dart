@@ -1,6 +1,6 @@
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:closers/repository/navigation/navigation_stack.dart';
+import 'package:kinnee/repository/navigation/navigation_stack.dart';
 
 void main() {
   group('NavStackEntry', () {

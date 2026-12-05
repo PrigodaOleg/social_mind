@@ -4,8 +4,8 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:closers/local_storage/local_storage.dart';
-import 'package:closers/remote_storage/remote_storage.dart';
+import 'package:kinnee/local_storage/local_storage.dart';
+import 'package:kinnee/remote_storage/remote_storage.dart';
 import 'package:flutter/widgets.dart';
 import 'package:hashlib/hashlib.dart';
 

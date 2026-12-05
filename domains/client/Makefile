@@ -1,4 +1,4 @@
-# Makefile для Flutter-приложения "Closers" (/workspace/social_mind/domains/client)
+# Makefile для Flutter-приложения "Kinnee (Близкие)" (/workspace/social_mind/domains/client)
 
 # Секреты сборки (KEY=VALUE) — НЕ коммитить, содержимое не показывать
 BUILD_ENV_FILE ?= /tmp/pw-secrets/build.env

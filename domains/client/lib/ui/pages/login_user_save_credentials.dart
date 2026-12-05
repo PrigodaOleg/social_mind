@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import '../l10n/app_localizations.dart';
-import 'package:closers/repository/repository.dart';
+import 'package:kinnee/repository/repository.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class SaveUserCredentialsPage extends StatelessWidget {

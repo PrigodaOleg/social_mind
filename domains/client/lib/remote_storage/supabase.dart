@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'package:closers/remote_storage/remote_storage.dart';
-import 'package:closers/repository/models/models.dart';
+import 'package:kinnee/remote_storage/remote_storage.dart';
+import 'package:kinnee/repository/models/models.dart';
 
 /// Реализация RemoteStorage на Supabase (Postgres).
 /// Структура таблиц (создается миграцией):

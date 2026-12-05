@@ -3,7 +3,7 @@
 ## Установка зависимостей
 
 - Команда: `flutter pub get`, используется в CI с рабочей директорией `./domains/client` — `.github/workflows/dart.yml:38-40`.
-- Пакет — `closers`, SDK-констрейнт `>=3.3.1 <4.0.0` — `pubspec.yaml:1, 21-22`.
+- Пакет — `kinnee`, SDK-констрейнт `>=3.13.0 <4.0.0` — `pubspec.yaml:1, 21-22`.
 
 ## Запуск в режиме разработки
 
@@ -14,7 +14,7 @@
 
 ## Flavors
 
-- Flavor-конфигурации (Android `productFlavors`, iOS/Xcode schemes с суффиксами) в проекте не найдены: в `android/app/build.gradle` секции `productFlavors` нет, единственная конфигурация — `defaultConfig`/`buildTypes.release` с `applicationId "com.example.closers"` — `android/app/build.gradle:46-66`.
+- Flavor-конфигурации (Android `productFlavors`, iOS/Xcode schemes с суффиксами) в проекте не найдены: в `android/app/build.gradle` секции `productFlavors` нет, единственная конфигурация — `defaultConfig`/`buildTypes.release` с `applicationId "app.kinnee.mobile"` — `android/app/build.gradle:46-66`.
 - `buildTypes.release` подписывается debug-ключом: `signingConfig signingConfigs.debug` — `android/app/build.gradle:60-65`.
 
 ## Сборка APK (CI)

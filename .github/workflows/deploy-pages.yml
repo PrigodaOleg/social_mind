@@ -1,7 +1,7 @@
 # Деплой GitHub Pages без повторной сборки при push в main.
 #
 # Схема:
-#   1. В PR (прекоммит) джоба build воркфлоу «Closers Flutter» собирает
+#   1. В PR (прекоммит) джоба build воркфлоу «Kinnee Flutter» собирает
 #      web-бандл и заливает артефакт `github-pages`.
 #   2. После успешного завершения рана этот workflow проверяет, что head-коммит
 #      того рана — это уже замерженный PR, скачивает артефакт именно из того
@@ -10,7 +10,7 @@
 #   3. Проверка «замержен?» делается НА МОМЕНТ Pages-рана, а не прекоммита.
 #      Race «CI завершился до нажатия Merge» (типовой для workflow_run):
 #      check-merged видел PR открытым и деплой навсегда пропускался. Поэтому
-#      push-ран «Closers Flutter» в main тоже триггерит этот workflow:
+#      push-ран «Kinnee Flutter» в main тоже триггерит этот workflow:
 #      push-коммит main — это merge-коммит замерженного PR, для него
 #      commits/{sha}/pulls отдает PR с merged=true, и деплой берет артефакт
 #      последнего успешного PR-рана того же head-коммита (cross-run download).
@@ -18,11 +18,11 @@
 # Прямые push в main больше НЕ запускают сборки/тесты повторно: остаётся только
 # deploy-rules (в dart.yml) и этот деплой собранного ранее.
 
-name: Closers Deploy Pages
+name: Kinnee Deploy Pages
 
 on:
   workflow_run:
-    workflows: ["Closers Flutter"]
+    workflows: ["Kinnee Flutter"]
     types: [completed]
 
 permissions:
@@ -87,7 +87,7 @@ jobs:
             echo "merged PR #${merged_pr} head: ${pr_head_sha}"
             pr_run_id=$(gh api \
               "repos/${{ github.repository }}/actions/runs?event=pull_request&head_sha=${pr_head_sha}&status=success&per_page=100" \
-              --jq '[.workflow_runs[] | select(.name == "Closers Flutter")][0].id // empty')
+              --jq '[.workflow_runs[] | select(.name == "Kinnee Flutter")][0].id // empty')
             if [ -n "$pr_run_id" ]; then
               run_id="$pr_run_id"
             else

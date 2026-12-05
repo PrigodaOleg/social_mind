@@ -170,7 +170,7 @@ curl -s -X PUT -H "Authorization: Bearer owner" \
 # --------------------------------------------------- подготовка устройств ---
 # Force-stop: осиротевший процесс прошлого прогона мог остаться с открытой
 # камерой — новое приложение тогда не сможет её захватить.
-APPLICATION_ID=com.example.closers
+APPLICATION_ID=app.kinnee.mobile
 for serial in "$INITIATOR_SERIAL" "$SCANNER_SERIAL"; do
   "$ADB" -s "$serial" shell am force-stop "$APPLICATION_ID" >/dev/null 2>&1 || true
 done

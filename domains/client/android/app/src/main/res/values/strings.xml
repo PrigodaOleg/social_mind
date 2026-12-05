@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Имя приложения по локали: en (и прочие) — Kinnee, ru — values-ru. -->
+    <string name="app_name">Kinnee</string>
+</resources>

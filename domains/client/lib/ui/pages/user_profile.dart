@@ -1,12 +1,12 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:closers/state/state.dart';
-import 'package:closers/state/user_profile/user_profile.dart';
+import 'package:kinnee/state/state.dart';
+import 'package:kinnee/state/user_profile/user_profile.dart';
 import '../widgets/profile_item_tile.dart';
 import '../widgets.dart';
 import '../l10n/app_localizations.dart';
-import 'package:closers/repository/repository.dart';
+import 'package:kinnee/repository/repository.dart';
 import 'package:pretty_qr_code/pretty_qr_code.dart';
 import 'package:image_picker/image_picker.dart';
 

@@ -4,7 +4,7 @@
 //   final contact = await showContactPickerDialog(context, contacts: contacts);
 //   final picked = await showContactPickerDialog(context, contacts: contacts, multiSelect: true);
 import 'package:flutter/material.dart';
-import 'package:closers/repository/repository.dart';
+import 'package:kinnee/repository/repository.dart';
 import '../ui.dart';
 
 AppLocalizations _l10n(BuildContext context) => AppLocalizations.of(context);

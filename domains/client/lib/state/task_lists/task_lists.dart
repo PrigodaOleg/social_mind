@@ -1,7 +1,7 @@
 ﻿import 'dart:async';
 
 import 'package:bloc/bloc.dart';
-import 'package:closers/repository/repository.dart';
+import 'package:kinnee/repository/repository.dart';
 import 'package:equatable/equatable.dart';
 
 
