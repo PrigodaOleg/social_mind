@@ -210,7 +210,9 @@ jobs:
     # см. комментарий к job build: тяжёлые джобы — только прекоммит (PR) и вручную
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # 45 минут не хватает при холодном Gradle-кеше (lock меняется -> ключ кеша
+    # другой, сборка debug-APK заново; кейс PR #89). 60 мин с запасом.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
