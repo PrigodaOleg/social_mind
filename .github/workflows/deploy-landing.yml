@@ -1,0 +1,39 @@
+# Деплой лендинга kinnee.app в Cloudflare Pages (проект kinnee-landing).
+#
+# Запускается при пуше в main, если изменились файлы лендинга или сам воркфлоу.
+# Требует секреты репозитория: CLOUDFLARE_API_TOKEN (Permissions: Cloudflare
+# Pages: Edit) и CLOUDFLARE_ACCOUNT_ID.
+#
+# Проект kinnee-landing в Cloudflare должен существовать (создаётся при первом
+# деплое автоматически с прямым типом загрузки / direct upload); после первого
+# деплоя привязать кастомный домен kinnee.app в настройках проекта Pages.
+
+name: Deploy Landing
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - "domains/client/landing/**"
+      - ".github/workflows/deploy-landing.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-landing
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      deployments: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy domains/client/landing --project-name=kinnee-landing --branch=main
