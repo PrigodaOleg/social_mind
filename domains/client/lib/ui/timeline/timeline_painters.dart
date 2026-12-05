@@ -59,6 +59,18 @@ abstract final class TimelineGeometry {
   /// Правый отступ контента.
   static const double contentRight = 16;
 
+  /// Метки времени (часовые, boundary, пилюльные) ставятся ровно ПО
+  /// ЦЕНТРУ между краем экрана (x=0) и левой границей пилюли
+  /// (axisX - pillWidth/2 = 43): «метки наезжают на пилюли — ставить их
+  /// ровно по центру между краем экрана и границей пилюли» (device-фидбек
+  /// итерации 5). Правый край метки при этом не доходит до пилюли —
+  /// пересечения физически нет, во всех режимах метки в одной колонке.
+  static double get timeLabelCenterX => (axisX - pillWidth / 2) / 2;
+
+  /// X левого края метки ширины [labelWidth], центрированной в колонке.
+  static double timeLabelX(double labelWidth) =>
+      math.max(0, timeLabelCenterX - labelWidth / 2);
+
   /// Размер круглого бейджа события на оси.
   static const double badgeSize = 32;
 }
@@ -262,7 +274,7 @@ class HoursPainter extends CustomPainter {
   /// Транзитные метки времени: подписи слева от нити только на границах
   /// блоков (начало/конец сжатых интервалов). Типографика ЕДИНАЯ с часовыми
   /// метками и метками пилюль (item 2, iter. 4): fontSize 10, табличные
-  /// цифры, right-align к timeColWidth-6, якорь y-6 — переключение режима
+  /// цифры, центр колонки меток (timeLabelX), якорь y-6 — переключение режима
   /// не двигает метки.
   void _paintBoundaryLabels(Canvas canvas, Size size, TimelineCoordinateMapper m) {
     if (boundaryLabels.isEmpty) return;
@@ -283,7 +295,7 @@ class HoursPainter extends CustomPainter {
       textPainter.paint(
         canvas,
         Offset(
-          TimelineGeometry.timeColWidth - 6 - textPainter.width,
+          TimelineGeometry.timeLabelX(textPainter.width),
           y - 6,
         ),
       );
@@ -313,7 +325,7 @@ class HoursPainter extends CustomPainter {
       }
       if (showLabels && !_hourLabelHidden(y)) {
         // Типографика едина с метками пилюль/boundary (item 2, iter. 4):
-        // fontSize 10, right-align к timeColWidth-6, якорь y-6.
+        // fontSize 10, центр колонки меток (timeLabelX), якорь y-6.
         textPainter.text = TextSpan(
           text: '${hour.hour.toString().padLeft(2, '0')}:00',
           style: TextStyle(
@@ -326,7 +338,7 @@ class HoursPainter extends CustomPainter {
         textPainter.paint(
           canvas,
           Offset(
-            TimelineGeometry.timeColWidth - 6 - textPainter.width,
+            TimelineGeometry.timeLabelX(textPainter.width),
             y - 6,
           ),
         );
@@ -419,7 +431,7 @@ class HoursPainter extends CustomPainter {
         textPainter.paint(
           canvas,
           Offset(
-            TimelineGeometry.timeColWidth - 6 - textPainter.width,
+            TimelineGeometry.timeLabelX(textPainter.width),
             y - 6,
           ),
         );
@@ -643,7 +655,7 @@ class LifeAxisPainter extends CustomPainter {
           labelPainter.paint(
             canvas,
             Offset(
-              TimelineGeometry.timeColWidth - 6 - labelPainter.width,
+              TimelineGeometry.timeLabelX(labelPainter.width),
               y - 6,
             ),
           );
@@ -674,7 +686,7 @@ class LifeAxisPainter extends CustomPainter {
           labelPainter.paint(
             canvas,
             Offset(
-              TimelineGeometry.timeColWidth - 6 - labelPainter.width,
+              TimelineGeometry.timeLabelX(labelPainter.width),
               y - 6,
             ),
           );

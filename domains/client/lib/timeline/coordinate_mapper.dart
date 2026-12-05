@@ -11,6 +11,8 @@
 /// и недельным режимами и тестируется юнит-тестами.
 library;
 
+import 'dart:math' as math;
+
 import 'package:closers/repository/models/models.dart';
 
 /// Режим отображения шкалы времени.
@@ -120,6 +122,7 @@ class TimelineBlockLayout {
     this.prepHeight,
     this.pillTop,
     this.pillBottom,
+    this.flushBottom = false,
   });
 
   /// Y верхней границы карточки (без prep-буфера).
@@ -142,11 +145,51 @@ class TimelineBlockLayout {
   final double? pillTop;
   final double? pillBottom;
 
+  /// Визуальная стыковка с НИЖНИМ соседом: карточка убирает нижний margin,
+  /// иначе container-щель 3px разрывает стык коллайдеров («в Сжатом
+  /// расстояние между карточками при коллизиях должно быть вплотную»).
+  /// Геометрическая стыковка (top == prev.bottom) — уже у упаковщика,
+  /// флаг убирает последнюю визуальную щель.
+  final bool flushBottom;
+
   double get pillTopY => pillTop ?? top;
   double get pillBottomY => pillBottom ?? bottom;
 
   /// Нижняя граница карточки.
   double get bottom => top + height;
+}
+
+/// Геометрия доезда слайда дня — «жёсткий лист» (бесшовный переход по
+/// вертикальным упорам): обе канвы (уходящая и въезжающая) едут ОДНО
+/// расстояние [travel], старт въезжающей [inStart] — ровно на шве уходящей
+/// канвы в момент старта слайда, поэтому шов между ними не расходится весь
+/// слайд, в конце въезжающая встаёт на 0, уходящая уезжает ровно в ноль.
+///
+/// Контекст device-бага: слайд перезапускал движение с нуля — въезжающая
+/// канва «исчезала и приезжала с противоположной стороны». Теперь слайд
+/// продолжает движение пальца: шов = нижняя граница уходящей канвы (motion >
+/// 0) или её верхняя (motion < 0) на момент отпускания.
+///
+/// [motion] — направление контента (+1 — уходит вверх = следующий день,
+/// −1 — уходит вниз = предыдущий). [slideFrom] — scroll-смещение в момент
+/// старта слайда: за границей дня (rubber-band) при живом драге, любое
+/// внутри дня при тапе по скрабберу. [outHeight]/[inHeight] — высоты канв
+/// уходящего/въезжающего дня.
+({double travel, double inStart}) daySheetSlideGeometry({
+  required int motion,
+  required double slideFrom,
+  required double outHeight,
+  required double inHeight,
+}) {
+  // motion > 0: шов = outHeight - slideFrom (низ уходящей), обе едут вверх.
+  // motion < 0: шов = -slideFrom (верх уходящей), въезжающая стартует на
+  // шве своим НИЗОМ: inStart = motion * travel == -(travel) — низ канвы на
+  // шве = верх на шве - inHeight.
+  final travel = math.max(
+    motion > 0 ? outHeight - slideFrom : inHeight + slideFrom,
+    1.0,
+  );
+  return (travel: travel, inStart: motion * travel);
 }
 
 /// Пересчёт времени дня в Y-координаты канвы с учётом сжатия.

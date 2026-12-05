@@ -1498,6 +1498,14 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     final overrides = <String, TimelineBlockLayout>{};
     final freeCards = <_FreeCardLayout>[];
     var cursor = -1.0; // нижняя граница предыдущего блока (карточки)
+    // Конец предыдущего СОБЫТИЯ по времени: коллизия с ним убирает зазор
+    // упаковки — карточки коллайдеров идут ВПЛОТНУЮ («расстояние между
+    // карточками при коллизиях слишком большое — должны быть вплотную»).
+    // Между двумя коллайдерами free-интервала быть не может (free —
+    // дополнение объединённой занятости), поэтому сброс на free-карточке
+    // безопасен.
+    DateTime? prevEventEnd;
+    String? prevEventKey;
     for (final entry in entries) {
       final tr = entry.tr;
       if (entry.isFree) {
@@ -1507,6 +1515,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         final top = math.max(natural, cursor + TimelineBlockMetrics.blockGap);
         freeCards.add(_FreeCardLayout(range: tr, top: top, height: cardH));
         cursor = top + cardH;
+        prevEventEnd = null;
+        prevEventKey = null;
         continue;
       }
       final ref = entry.ref!;
@@ -1520,15 +1530,38 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       // явно развернул) — единственное исключение, там честный масштаб.
       final expanded = mapper.expandedKeys.contains(key);
       final height = expanded ? natural.height : cardH;
-      // Верх карточки: строго после предыдущего блока (+ blockGap).
+      // Верх карточки. Коллайдер с предыдущим событием — ВПЛОТНУЮ к его
+      // нижней границе: зазор blockGap разрывал стык, и граница карточек
+      // переставала совпадать с центром зоны. Неколлидирующая
+      // последовательность — после предыдущего блока с зазором blockGap.
+      final collides =
+          prevEventEnd != null && tr.start.isBefore(prevEventEnd);
       var top = natural.top;
-      if (cursor >= 0 && top < cursor + TimelineBlockMetrics.blockGap) {
-        top = cursor + TimelineBlockMetrics.blockGap;
+      if (cursor >= 0) {
+        top = collides
+            ? cursor
+            : math.max(top, cursor + TimelineBlockMetrics.blockGap);
+        if (collides && prevEventKey != null) {
+          // Предыдущая карточка убирает нижний container-margin (3px):
+          // геометрическая стыковка без этого оставляла визуальную щель
+          // (bug «расстояние слишком большое»).
+          final prev = overrides[prevEventKey]!;
+          overrides[prevEventKey] = TimelineBlockLayout(
+            top: prev.top,
+            height: prev.height,
+            prepTop: prev.prepTop,
+            prepHeight: prev.prepHeight,
+            pillTop: prev.pillTop,
+            pillBottom: prev.pillBottom,
+            flushBottom: true,
+          );
+        }
       }
       var prepTop = hasPrep ? top - TimelineBlockMetrics.prepMinHeight : null;
       if (hasPrep && cursor >= 0 && prepTop! < cursor) {
-        // Prep-буфер не наезжает на предыдущую карточку: сдвигаем весь
-        // блок (prep+карточка) ниже.
+        // Prep-буфер не наезжает на предыдущую карточку: пристыковывается
+        // к ней (у коллайдера — ровно без зазора: prep — полноправный
+        // кусок цепочки, см. инвариант границы ниже).
         prepTop = cursor;
         top = prepTop + TimelineBlockMetrics.prepMinHeight;
       }
@@ -1539,6 +1572,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         prepHeight: hasPrep ? TimelineBlockMetrics.prepMinHeight : null,
       );
       cursor = top + height;
+      prevEventEnd = tr.end;
+      prevEventKey = key;
     }
     // Рост пилюль смежных коллайдеров (семантика коллизий): карточки не
     // наезжают, но пилюли соседних по раскладке событий, пересекающихся по
@@ -1930,23 +1965,41 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
             final slide = _daySlide;
             if (slide == null) return timeline;
             final t = Curves.easeOutCubic.transform(slide.value);
+            // Геометрия «жёсткого листа»: уходящая и въезжающая канвы
+            // склеены швом и едут ОДНО расстояние [travel] — шов не
+            // расходится весь слайд. Старт въезжающей — ровно на шве
+            // уходящей в момент отпускания (_slideFromOffset = scroll-
+            // смещение за границей дня при живом драге, любое при тапе):
+            // сосед, ехавший за пальцем, продолжает движение до места, а
+            // не исчезает и не въезжает заново с противоположной стороны
+            // (device-баг итерации 4). В конце уходящая уезжает ровно в
+            // ноль (низ на 0 при motion>0), въезжающая встаёт на 0.
+            final (:travel, :inStart) = daySheetSlideGeometry(
+              motion: motion,
+              slideFrom: _slideFromOffset,
+              outHeight: _slideOutCanvasHeight ?? canvasHeight,
+              inHeight: canvasHeight,
+            );
             return ClipRect(
               child: Stack(
                 clipBehavior: Clip.none,
                 children: [
-                  // Уходящий день: уезжает в сторону жеста.
+                  // Уходящий день: уезжает в сторону жеста (старт — с
+                  // текущего scroll-смещения, см. Transform.translate в
+                  // _buildSlideOutTimeline — после живого драга это
+                  // rubber-band позиция, канва не прыгает).
                   Positioned(
                     left: 0,
                     right: 0,
-                    top: -motion * t * slideH,
+                    top: -motion * t * travel,
                     height: slideH,
                     child: out,
                   ),
-                  // Входящий день: въезжает с противоположной стороны.
+                  // Въезжающий день: от шва к финальной позиции 0.
                   Positioned(
                     left: 0,
                     right: 0,
-                    top: -motion * (1 - t) * slideH,
+                    top: inStart * (1 - t),
                     height: slideH,
                     child: timeline,
                   ),
@@ -4966,6 +5019,7 @@ class _EventBlock extends StatelessWidget {
                       onTap: onTap,
                       policy: node.asSchedulable.notificationPolicy,
                       onPolicyTap: onNotificationTap,
+                      flushBottom: layout?.flushBottom ?? false,
                     ),
             ),
           ),
@@ -5056,6 +5110,7 @@ class _EventCard extends StatelessWidget {
     this.onTap,
     this.policy,
     this.onPolicyTap,
+    this.flushBottom = false,
   });
 
   final SchedulableRef node;
@@ -5066,6 +5121,11 @@ class _EventCard extends StatelessWidget {
   final VoidCallback? onTap;
   final NotificationPolicy? policy;
   final VoidCallback? onPolicyTap;
+
+  /// Визуальная стыковка с нижним коллайдером: нижний margin 3 → 0
+  /// («карточки коллизий вплотную»). Иначе геометрическая стыковка
+  /// оставляла container-щель.
+  final bool flushBottom;
 
   @override
   Widget build(BuildContext context) {
@@ -5079,7 +5139,7 @@ class _EventCard extends StatelessWidget {
     final card = Opacity(
       opacity: 1,
       child: Container(
-        margin: const EdgeInsets.only(left: 12, right: 4, bottom: 3),
+        margin: EdgeInsets.only(left: 12, right: 4, bottom: flushBottom ? 0 : 3),
         padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(
           color: palette.card,

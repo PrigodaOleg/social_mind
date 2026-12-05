@@ -387,4 +387,55 @@ void main() {
       }
     });
   });
+
+  group('daySheetSlideGeometry: бесшовный доезд слайда дня', () {
+    test('motion > 0: travel = outHeight - slideFrom, шов = низ уходящей',
+        () {
+      final g = daySheetSlideGeometry(
+        motion: 1,
+        slideFrom: 40,
+        outHeight: 2000,
+        inHeight: 1800,
+      );
+      expect(g.travel, 1960);
+      // Въезжающая стартует ровно на шве — travel от финальной позиции 0.
+      expect(g.inStart, 1960);
+    });
+
+    test('motion < 0: travel = inHeight + slideFrom, шов = верх уходящей',
+        () {
+      final g = daySheetSlideGeometry(
+        motion: -1,
+        slideFrom: -40,
+        outHeight: 2000,
+        inHeight: 1800,
+      );
+      expect(g.travel, 1760);
+      // Въезжающая стартует своим низом на шве: inStart = -travel.
+      expect(g.inStart, -1760);
+    });
+
+    test('жёсткость листа: |inStart| == travel в обоих направлениях', () {
+      const cases = [
+        (1, 0.0),
+        (1, 200.0),
+        (1, -150.0),
+        (-1, 0.0),
+        (-1, -120.0),
+        (-1, 90.0),
+      ];
+      for (final (motion, slideFrom) in cases) {
+        final g = daySheetSlideGeometry(
+          motion: motion,
+          slideFrom: slideFrom,
+          outHeight: 2000,
+          inHeight: 1840,
+        );
+        expect(g.travel, greaterThan(0));
+        expect(g.inStart.abs(), g.travel,
+            reason: 'шов жёсткий: старт въезжающей == travel от финальной '
+                'позиции (motion $motion, slideFrom $slideFrom)');
+      }
+    });
+  });
 }

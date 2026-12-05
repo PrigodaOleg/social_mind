@@ -4,7 +4,7 @@ import 'package:closers/local_storage/local_storage.dart';
 import 'package:closers/repository/models/models.dart';
 import 'package:closers/repository/repository.dart';
 import 'package:closers/timeline/coordinate_mapper.dart'
-    show TimelineScaleMode;
+    show TimelineBlockMetrics, TimelineScaleMode;
 import 'package:closers/timeline/context_evaluators.dart';
 import 'package:closers/timeline/graph_resolver.dart';
 import 'package:closers/timeline/schedule_engine.dart';
@@ -1117,6 +1117,35 @@ void main() {
         expect(d, closeTo(deltas.first, 0.5),
             reason: 'граница карточек == центр нарисованной зоны '
                 '(было $deltas — зона съехала с границы)');
+      }
+    });
+
+    testWidgets('item 1b: коллайдеры вплотную — верх следующей карточки == '
+        'низ предыдущей, щель > 0.5px запрещена', (tester) async {
+      await pumpView(tester);
+      final s = stateOf(tester);
+      expect(s.debugScaleMode, TimelineScaleMode.compressed);
+      await tester.pump(const Duration(seconds: 1));
+
+      // Прямоугольники карточек событий (глобальные), сортировка по top.
+      final rects = eventCardFinder()
+          .evaluate()
+          .map((e) => tester.getRect(find.byWidget(e.widget)))
+          .toList()
+        ..sort((a, b) => a.top.compareTo(b.top));
+      expect(rects.length, greaterThanOrEqualTo(2));
+
+      // Пары «визуально сомкнутых» карточек (стык без блочного зазора):
+      // если следующая начинается ровно на нижней границе предыдущей
+      // (допуск 0.5px) — это коллайдер-стык, зазор обязан быть нулевым
+      // (без container-щели 3px, bug «слишком большое расстояние»).
+      for (var i = 0; i + 1 < rects.length; i++) {
+        final gap = rects[i + 1].top - rects[i].bottom;
+        if (gap > 0.5 && gap < TimelineBlockMetrics.blockGap - 0.5) {
+          fail('карточки $i и ${i + 1} имеют щель $gap px: коллайдеры '
+              'обязаны быть вплотную (0 px), неколлайдеры — blockGap '
+              '${TimelineBlockMetrics.blockGap} px');
+        }
       }
     });
 
