@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:closers/repository/repository.dart';
-import 'package:closers/ui/navigation.dart';
+import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/ui/navigation.dart';
 
 import 'fake_local_storage.dart';
 

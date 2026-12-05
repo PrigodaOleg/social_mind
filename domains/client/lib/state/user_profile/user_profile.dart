@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 import 'package:bloc/bloc.dart';
 import 'package:equatable/equatable.dart';
-import 'package:closers/repository/repository.dart';
+import 'package:kinnee/repository/repository.dart';
 
 class ProfilePageBloc extends Bloc<ProfileEvent, ProfilePageState> {
   ProfilePageBloc({required this.repository, required this.userId})

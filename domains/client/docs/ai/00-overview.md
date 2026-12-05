@@ -135,7 +135,7 @@ DomainContentPage.routeName, TaskListPage.routeName, ContactListPage.routeName
 
 ## 6. `pubspec.yaml` — ключевые зависимости
 
-Путь: `pubspec.yaml` (`domains/client/pubspec.yaml`). Версия проекта: `1.0.0+1`, SDK: `>=3.3.1 <4.0.0` (`pubspec.yaml:19-22`). Имя пакета — `closers` (`pubspec.yaml:1`), что подтверждается импортами `package:closers/...` во всех файлах.
+Путь: `pubspec.yaml` (`domains/client/pubspec.yaml`). Версия проекта: `1.0.0+1`, SDK: `>=3.13.0 <4.0.0`. Имя пакета — `kinnee` (`pubspec.yaml:1`), импорты `package:kinnee/...`.
 
 | Пакет | Версия (constraint) | Резолвнутая версия (pubspec.lock) | Назначение (по комментарию в pubspec.yaml) |
 |---|---|---|---|

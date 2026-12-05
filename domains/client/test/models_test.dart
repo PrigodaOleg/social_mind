@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:closers/repository/models/models.dart';
+import 'package:kinnee/repository/models/models.dart';
 
 
 void main() {

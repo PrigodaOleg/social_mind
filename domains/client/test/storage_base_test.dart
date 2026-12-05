@@ -1,9 +1,9 @@
 
 import 'dart:typed_data';
 
-import 'package:closers/local_storage/local_storage.dart';
-import 'package:closers/remote_storage/remote_storage.dart';
-import 'package:closers/repository/models/models.dart';
+import 'package:kinnee/local_storage/local_storage.dart';
+import 'package:kinnee/remote_storage/remote_storage.dart';
+import 'package:kinnee/repository/models/models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Concrete subclass exercising all default implementations of the abstract

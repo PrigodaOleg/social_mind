@@ -51,7 +51,7 @@
 
 ## Deeplinks
 
-- Отдельного парсинга deeplink-схем (например `closers://...`) не реализовано: `AppRouteInformationParser.parseRouteInformation` возвращает входной `Uri` без изменений — `lib/ui/navigation.dart:43-52`.
+- Отдельного парсинга deeplink-схем (например `kinnee://...`) не реализовано: `AppRouteInformationParser.parseRouteInformation` возвращает входной `Uri` без изменений — `lib/ui/navigation.dart:43-52`.
 - Deeplink из веб-адресной строки распознаётся стандартным механизмом `MaterialApp.router` + `usePathUrlStrategy()`: путь `Uri` берётся из адресной строки браузера, `restoreRouteInformation` отображает текущий `_routePath` обратно в адресную строку без изменений — `lib/ui/navigation.dart:53-57`, `lib/main.dart:12`.
 - Комментарий в коде фиксирует, что анализ входящего URL из браузера — предполагаемое, но нереализованное место: `// Здесь мы как будто бы и должны навернуть логику с анализом маршрута, который приезжает из адресной строки браузера` — `lib/ui/navigation.dart:47-49`.
 - При переходе по прямой ссылке на несуществующий в локальном хранилище домен `DomainContentPage.build` обрабатывает случай `domain == null`, показывая кнопку перехода на `HomePage.routeName`, с комментарием `// Пока я не разобрался, что делать, мы пришли в это окно по прямой ссылке из WEB на домен, а его нет в репозитории` — `lib/ui/pages/domain_content.dart:23-31`.

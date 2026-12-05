@@ -1,8 +1,8 @@
 import 'dart:async' show Completer, unawaited;
 import 'dart:io';
-import 'package:closers/local_storage/local_storage.dart';
-import 'package:closers/remote_storage/remote_storage.dart';
-import 'package:closers/repository/repository.dart';
+import 'package:kinnee/local_storage/local_storage.dart';
+import 'package:kinnee/remote_storage/remote_storage.dart';
+import 'package:kinnee/repository/repository.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isar_plus/isar_plus.dart';

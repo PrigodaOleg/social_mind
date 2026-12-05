@@ -4,7 +4,7 @@ export 'isar/isar_storage.dart';
 
 import 'dart:typed_data';
 
-import 'package:closers/repository/models/models.dart';
+import 'package:kinnee/repository/models/models.dart';
 
 
 abstract class LocalStorage {

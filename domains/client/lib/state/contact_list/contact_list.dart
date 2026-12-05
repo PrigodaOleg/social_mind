@@ -1,6 +1,6 @@
 import 'package:bloc/bloc.dart';
 import 'package:equatable/equatable.dart';
-import 'package:closers/repository/repository.dart';
+import 'package:kinnee/repository/repository.dart';
 
 /// Bloc for the user's own contact list: shows contacts stored in the
 /// current user's [ContactList] and allows adding, editing and deleting them.

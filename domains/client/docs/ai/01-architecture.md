@@ -12,13 +12,13 @@
 
 ## Направление зависимостей (импорты)
 
-- `lib/ui/pages/*.dart` импортирует `package:closers/state/state.dart` и `package:closers/repository/repository.dart` — пример: `lib/ui/pages/task_list.dart:3-7`.
-- `lib/state/task_list/task_list.dart` импортирует `package:closers/repository/repository.dart` (`bloc` + `Repository`) — `lib/state/task_list/task_list.dart:1-3`.
-- `lib/state/contact_list/contact_list.dart` импортирует `package:closers/repository/repository.dart` — `lib/state/contact_list/contact_list.dart:2`.
-- `lib/repository/repository/repository.dart` импортирует `package:closers/local_storage/local_storage.dart` и `package:closers/remote_storage/remote_storage.dart` — `lib/repository/repository/repository.dart:6-7`.
-- `lib/local_storage/local_storage.dart` импортирует `package:closers/repository/models/models.dart` — `lib/local_storage/local_storage.dart:6`.
-- `lib/remote_storage/remote_storage.dart` импортирует `package:closers/repository/models/models.dart` — `lib/remote_storage/remote_storage.dart:3`.
-- `lib/repository/models/models.dart` импортирует `package:closers/repository/repository/repository.dart` (обратная зависимость модели → `Repository.instance`) — `lib/repository/models/models.dart:6`.
+- `lib/ui/pages/*.dart` импортирует `package:kinnee/state/state.dart` и `package:kinnee/repository/repository.dart` — пример: `lib/ui/pages/task_list.dart:3-7`.
+- `lib/state/task_list/task_list.dart` импортирует `package:kinnee/repository/repository.dart` (`bloc` + `Repository`) — `lib/state/task_list/task_list.dart:1-3`.
+- `lib/state/contact_list/contact_list.dart` импортирует `package:kinnee/repository/repository.dart` — `lib/state/contact_list/contact_list.dart:2`.
+- `lib/repository/repository/repository.dart` импортирует `package:kinnee/local_storage/local_storage.dart` и `package:kinnee/remote_storage/remote_storage.dart` — `lib/repository/repository/repository.dart:6-7`.
+- `lib/local_storage/local_storage.dart` импортирует `package:kinnee/repository/models/models.dart` — `lib/local_storage/local_storage.dart:6`.
+- `lib/remote_storage/remote_storage.dart` импортирует `package:kinnee/repository/models/models.dart` — `lib/remote_storage/remote_storage.dart:3`.
+- `lib/repository/models/models.dart` импортирует `package:kinnee/repository/repository/repository.dart` (обратная зависимость модели → `Repository.instance`) — `lib/repository/models/models.dart:6`.
 - `Model.linkTo`/`Model.linkFrom`/`Model.unlinkFrom` вызывают `Repository.instance.saveModels(...)` / `Repository.instance.deleteModel(...)` — `lib/repository/models/models.dart:122-153`.
 
 UI не импортирует `local_storage`/`remote_storage` напрямую ни в одном файле `lib/ui/pages/*.dart` — доступ к данным всегда идёт через объект `Repository`, переданный в конструктор страницы (например `TaskListPage(this.repository, ...)` — `lib/ui/pages/task_list.dart:15-21`).

@@ -1,8 +1,8 @@
 import 'dart:io';
 
-import 'package:closers/local_storage/isar/isar_storage.dart';
-import 'package:closers/repository/models/models.dart';
-import 'package:closers/repository/navigation/navigation_stack.dart';
+import 'package:kinnee/local_storage/isar/isar_storage.dart';
+import 'package:kinnee/repository/models/models.dart';
+import 'package:kinnee/repository/navigation/navigation_stack.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isar_plus/isar_plus.dart';

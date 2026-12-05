@@ -1,8 +1,8 @@
 import 'dart:typed_data';
 
-import 'package:closers/local_storage/local_storage.dart';
-import 'package:closers/repository/repository.dart';
-import 'package:closers/state/state.dart';
+import 'package:kinnee/local_storage/local_storage.dart';
+import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/state/state.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// In-memory LocalStorage fake: keeps everything in maps so blocs and

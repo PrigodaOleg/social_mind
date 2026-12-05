@@ -4,8 +4,8 @@ import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:pretty_qr_code/pretty_qr_code.dart';
 
-import 'package:closers/state/state.dart';
-import 'package:closers/repository/repository.dart';
+import 'package:kinnee/state/state.dart';
+import 'package:kinnee/repository/repository.dart';
 import '../ui.dart';
 
 class InvitationPage extends StatelessWidget {

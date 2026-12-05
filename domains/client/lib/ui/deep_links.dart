@@ -7,13 +7,13 @@ import 'dart:async';
 import 'package:app_links/app_links.dart';
 import 'package:flutter/services.dart' show MissingPluginException;
 
-import 'package:closers/repository/repository/invitations.dart';
+import 'package:kinnee/repository/repository/invitations.dart';
 import 'pages/invitation.dart';
 
 /// Преобразовать входящую ссылку приглашения в каноническую форму маршрута.
 ///
 /// Принимаются:
-/// - кастомная схема приложения: `closers://join?d=<payload>` ->
+/// - кастомная схема приложения: `kinnee://join?d=<payload>` ->
 ///   `/invitations?d=<payload>`;
 /// - https-ссылка, последний сегмент пути которой 'join' или 'join.html'
 ///   (лендинг web/join.html и будущие App Links вида https://closee.app/join)

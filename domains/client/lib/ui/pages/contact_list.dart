@@ -2,8 +2,8 @@
 // allows adding, editing and deleting them.
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:closers/repository/repository.dart';
-import 'package:closers/state/state.dart';
+import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/state/state.dart';
 import '../ui.dart';
 
 class ContactListPage extends StatelessWidget {

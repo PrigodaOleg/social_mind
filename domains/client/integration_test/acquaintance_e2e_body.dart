@@ -26,12 +26,12 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
-import 'package:closers/local_storage/local_storage.dart';
-import 'package:closers/remote_storage/firebase_realtime_database.dart';
-import 'package:closers/repository/repository.dart';
-import 'package:closers/state/invitation/invitation.dart';
-import 'package:closers/ui/l10n/app_localizations.dart';
-import 'package:closers/ui/pages/invitation.dart';
+import 'package:kinnee/local_storage/local_storage.dart';
+import 'package:kinnee/remote_storage/firebase_realtime_database.dart';
+import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/state/invitation/invitation.dart';
+import 'package:kinnee/ui/l10n/app_localizations.dart';
+import 'package:kinnee/ui/pages/invitation.dart';
 
 const project = 'closers-test';
 const authPort = 9099;

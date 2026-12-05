@@ -1,13 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
-import 'package:closers/repository/navigation/navigation_stack.dart';
+import 'package:kinnee/repository/navigation/navigation_stack.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'package:isar_plus/isar_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
-import 'package:closers/repository/models/models.dart';
+import 'package:kinnee/repository/models/models.dart';
 
 import '../local_storage.dart';
 

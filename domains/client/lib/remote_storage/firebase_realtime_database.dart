@@ -1,7 +1,7 @@
 import 'dart:async';
 
-import 'package:closers/remote_storage/remote_storage.dart';
-import 'package:closers/repository/models/models.dart';
+import 'package:kinnee/remote_storage/remote_storage.dart';
+import 'package:kinnee/repository/models/models.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart'; // https://firebase.google.com/docs/database/flutter/start

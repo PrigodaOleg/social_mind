@@ -4,7 +4,7 @@
     <!-- Камера: сканирование QR-кодов приглашений (mobile_scanner) -->
     <uses-permission android:name="android.permission.CAMERA"/>
     <application
-        android:label="closers"
+        android:label="@string/app_name"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
@@ -27,13 +27,13 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-            <!-- Кастомная схема приглашений closers://join?d=... (лендинг
+            <!-- Кастомная схема приглашений kinnee://join?d=... (лендинг
                  web/join.html открывает её для возврата в приложение) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
-                <data android:scheme="closers"/>
+                <data android:scheme="kinnee"/>
             </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.

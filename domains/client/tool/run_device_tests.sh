@@ -196,7 +196,7 @@ android_reset_stay_awake() {
 # пароля; с паролем (или если телефон уже залочен) — нужно разблокировать
 # вручную, иначе launch падает с ошибкой про trust/signature. Отказ не
 # фатален: flutter test сам ставит и запускает приложение своим механизмом.
-IOS_BUNDLE_ID=com.example.closers
+IOS_BUNDLE_ID=app.kinnee.mobile
 ios_wake_by_launch() {
   local device_id="$1"
   echo "== [ios $device_id] wake attempt: launching $IOS_BUNDLE_ID =="

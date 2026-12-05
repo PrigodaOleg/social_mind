@@ -1,12 +1,12 @@
 import 'dart:typed_data';
 
-import 'package:closers/local_storage/local_storage.dart';
-import 'package:closers/repository/repository.dart';
-import 'package:closers/state/contact_list/contact_list.dart';
+import 'package:kinnee/local_storage/local_storage.dart';
+import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/state/contact_list/contact_list.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/material.dart';
-import 'package:closers/ui/widgets/contact_picker_dialog.dart';
-import 'package:closers/ui/l10n/app_localizations.dart';
+import 'package:kinnee/ui/widgets/contact_picker_dialog.dart';
+import 'package:kinnee/ui/l10n/app_localizations.dart';
 
 /// In-memory LocalStorage fake: keeps everything in maps so the bloc and
 /// repository can be exercised without any native database.
