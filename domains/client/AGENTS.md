@@ -24,6 +24,16 @@
 - Мерж PR с branch protection: CI зелёный ещё не значит «мержится» — protection
   может требовать approving review (автор сам себе апрув оставить не может).
   Решение о мерже с `--admin` или ожидание ревью — согласуется с пользователем.
+- Cloudflare Pages через `wrangler pages deploy`: проект НЕ создаётся
+  автоматически — первый деплой падает с `Project not found [8000007]`.
+  Перед деплоем нужен идемпотентный шаг `pages project create <имя>
+  --production-branch=main` с `continue-on-error: true` (см.
+  `.github/workflows/deploy-landing.yml`, `deploy-web.yml`). Секреты
+  `CLOUDFLARE_API_TOKEN` (Pages: Edit) + `CLOUDFLARE_ACCOUNT_ID`.
+- Ветка для PR должна отходить от свежего `origin/main` (сначала `git fetch`
+  + проверка `merge-base`): воркфлоу по заданию пользователя может стоять в
+  корне монорепо, а локальный HEAD содержать чужую незакоммиченную в main
+  работу — иначе в PR уедут чужие коммиты (кейс PR #85, починено ребейзом).
 
 Кодогенерация: команда запуска `build_runner` в репозитории не найдена (пакет есть в
 `pubspec.yaml:89`, но скрипта вызова нет). Существующий `lib/local_storage/isar/isar_storage.g.dart`

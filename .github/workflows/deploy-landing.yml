@@ -31,9 +31,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Wrangler pages deploy НЕ создаёт проект автоматически (ошибка 8000007
+      # "Project not found"). Создаём идемпотентно: при повторных запусках шаг
+      # падает с "already exists" — глотаем через continue-on-error.
+      - name: Ensure Pages project exists
+        uses: cloudflare/wrangler-action@v3
+        continue-on-error: true
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages project create kinnee-landing --production-branch=main
+
       - name: Deploy to Cloudflare Pages
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy domains/client/landing --project-name=kinnee-landing --branch=main
+          # commit-dirty: репо-чекоут всегда "dirty" для wrangler — глушим warning
+          command: pages deploy domains/client/landing --project-name=kinnee-landing --branch=main --commit-dirty=true
