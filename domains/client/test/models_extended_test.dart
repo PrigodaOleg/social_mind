@@ -227,7 +227,7 @@ void main() {
       expect(user.name, 'alice');
       expect(user.domainsIds, isEmpty);
       expect(user.registryId, '');
-      expect(user.avatarUrl, '');
+      expect(user.avatarId, 'avatarId+${user.id}');
       expect(user.firstName, '');
       expect(user.lastName, '');
       expect(user.description, '');
@@ -243,7 +243,7 @@ void main() {
         'name': 'alice',
         'domainsIds': ['d1', 'd2'],
         'registryId': 'r1',
-        'avatarUrl': 'http://x',
+        'avatarId': 'http://x',
         'firstName': 'A',
         'lastName': 'B',
         'description': 'desc',
@@ -252,7 +252,7 @@ void main() {
       expect(user.name, 'alice');
       expect(user.domainsIds, ['d1', 'd2']);
       expect(user.registryId, 'r1');
-      expect(user.avatarUrl, 'http://x');
+      expect(user.avatarId, 'http://x');
       expect(user.firstName, 'A');
       expect(user.lastName, 'B');
       expect(user.description, 'desc');
@@ -271,7 +271,7 @@ void main() {
       expect(user.name, 'bob');
       expect(user.domainsIds, isEmpty);
       expect(user.registryId, '');
-      expect(user.avatarUrl, '');
+      expect(user.avatarId, '');
     });
 
     test('toJson roundtrip', () {
@@ -352,7 +352,7 @@ void main() {
       expect(
           props.map((p) => p['propId']),
           containsAll(
-              ['name', 'avatarUrl', 'firstName', 'lastName', 'description']));
+              ['name', 'avatarId', 'firstName', 'lastName', 'description']));
     });
 
     test('copyWithList updates provided props', () {
@@ -362,19 +362,19 @@ void main() {
           firstName: 'A',
           lastName: 'B',
           description: 'd',
-          avatarUrl: 'url');
+          avatarId: 'url');
       final updated = user.copyWithList([
         {'propId': 'name', 'value': 'bob'},
         {'propId': 'firstName', 'value': 'F'},
         {'propId': 'lastName', 'value': 'L'},
         {'propId': 'description', 'value': 'new desc'},
-        {'propId': 'avatarUrl', 'value': 'newurl'},
+        {'propId': 'avatarId', 'value': 'newurl'},
       ]);
       expect(updated.name, 'bob');
       expect(updated.firstName, 'F');
       expect(updated.lastName, 'L');
       expect(updated.description, 'new desc');
-      expect(updated.avatarUrl, 'newurl');
+      expect(updated.avatarId, 'newurl');
       expect(updated.id, 'u1');
     });
 

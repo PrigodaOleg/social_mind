@@ -33,6 +33,8 @@ abstract class LocalStorage {
 
   Future<void> storeImage(String id, Uint8List imageBytes) async {}
 
+  Future<void> deleteImage(String id) async {}
+
   dynamic getOpItem(String id) {}
 
   Future<void> storeOpItem(String id, dynamic item) async {}

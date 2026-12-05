@@ -44,6 +44,11 @@ class FakeLocalStorage extends LocalStorage {
   }
 
   @override
+  Future<void> deleteImage(String id) async {
+    images.remove(id);
+  }
+
+  @override
   dynamic getOpItem(String id) => opItems[id];
 
   @override

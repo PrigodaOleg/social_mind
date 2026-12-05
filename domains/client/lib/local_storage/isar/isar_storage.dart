@@ -297,6 +297,14 @@ class IsarStorage extends LocalStorage {
       );
     });
   }
+
+@override
+  Future<void> deleteImage(String id) async {
+    if (!_ready) return;
+    isar.write((isar) {
+      isar.imageBoxs.where().nameEqualTo(id).deleteAll();
+    });
+  }
   @override
   dynamic getOpItem(String id) {
     if (!_ready) return null;

@@ -33,6 +33,9 @@ class BareLocalStorage extends LocalStorage {
       images[id] = imageBytes;
 
   @override
+  Future<void> deleteImage(String id) async => images.remove(id);
+
+  @override
   dynamic getOpItem(String id) => store['opitem:$id'];
 
   @override

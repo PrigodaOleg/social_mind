@@ -92,6 +92,25 @@ class UserProfileView extends StatelessWidget {
                             }, //todo need a bloc event here
                           ),
                         ),
+                        // Delete Image Button (Top Left) - shown only
+                        // when an avatar was stored before (not null in repo)
+                        if (state.avatarBytes != null)
+                          Positioned(
+                            top: 5,
+                            left: 5,
+                            child: _buildCircularButton(
+                              icon: Icons.delete_outline,
+                              backgroundColor: Colors.white,
+                              iconColor: Colors.red,
+                              onPressed: () {
+                                context.read<ProfilePageBloc>().add(
+                                      ProfileAvatarDeleteRequested(
+                                        avatarDBName: state.avatarDBName,
+                                      ),
+                                    );
+                              },
+                            ),
+                          ),
                         // 3. Show QR Code Button (Top Right / Alternative Side)
                         Positioned(
                           top: 5,

@@ -1427,6 +1427,10 @@ class Repository {
 Uint8List? getImage(String name) {
   return _localStorage.getImage(name);
 }
+
+Future<void> deleteImage(String name) async {
+  await _localStorage.deleteImage(name);
+}
   // Get user associated with this instance of application
   // User must be set already
   // Синхронный кеш локального пользователя. Чтение из локального хранилища
