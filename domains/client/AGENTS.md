@@ -217,3 +217,26 @@
   краем пилюли (axisX − pillWidth/2 = 43). Старый right-align к
   timeColWidth−6 = 46 заходил на пилюлю на 3px (device-баг «метки наезжают
   на пилюли»). Дедуп pillLabelLayout (Y-логика) не тронут.
+- Сжатие free-слотов (итерация 6): порог сжатия личного Сжатого канваса —
+  30 мин (`_makeMapper(personalCanvas:)` → `compressThreshold: 30`), слоты
+  30–90 мин («Свободно 1 ч 10 мин») сжимаются в сегмент 56px, как события;
+  групповой вид и Шкала — прежние 90 мин. Два разных порога: у маппера
+  (`compressThreshold`) и у селектора слотов (`freeTimeIntervals` minFree 30) —
+  править ВМЕСТЕ с `_boundaryMoments` (личный 30 / групповой 90), иначе
+  boundary-метки расходятся с сегментами.
+- Упаковщик Сжатого — курсор = истина: top блока = `cursor + blockGap`
+  (коллайдер — `cursor`), НЕ `max(natural.top, cursor + blockGap)`.
+  max подпускал real-scale огрызки busy (recovery 20 мин) между сжатыми
+  сегментами — после free-карточки оставался зазор ~22px вместо 10.
+  Canvas подрастает через `extra = (cursor − naturalBottom).clamp(0, ∞)`.
+- Коммит дня — на отпускании пальца (onPointerUp в Listener, ветка
+  `_handlePinchPointerUp` при `_activePointers.isEmpty`): `_settleDayDrag`
+  ДО `_settleOverscrolledControllers` (шов = scroll-смещение за границей
+  до отката). ScrollEnd приходит только после баллистики/отката (~0.5 c) —
+  коммит по нему давал device-лаг «страница возвращается, потом соседняя
+  выезжает». `_settleDayDrag` сам сбрасывает аккумуляторы — повторный вызов
+  из debugPullEnd/ScrollEnd безвреден.
+- Тесты упоров/дней НЕ привязывать к дню хоста: «вверх = следующий день»
+  у края недели отказывает гард `_switchDayTo` (в Вс — Пн за границей).
+  Якорить `debugSetViewedDay` на середину недели (оба соседа) или на Сб
+  (Сб→Вс→край), направление живого драга выбирать от `weekday != sunday`.

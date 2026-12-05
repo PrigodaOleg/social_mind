@@ -626,6 +626,13 @@ void main() {
       // направлению жеста); debugViewedDay читается мгновенно.
       await pumpView(tester);
       final s = stateOf(tester);
+      // Якорь — середина недели: у обоих направлений есть сосед. Тест
+      // писался на Сб и в Вс падал: «вверх» у края недели отказывает
+      // гард _switchDayTo (Пн за границей).
+      final nowMid = _todayMid();
+      final wednesday = nowMid.add(Duration(days: 3 - nowMid.weekday));
+      s.debugSetViewedDay(wednesday);
+      await tester.pump(const Duration(seconds: 1));
       final today = s.debugViewedDay;
 
       // Упор вверх: следующий день.
@@ -716,18 +723,25 @@ void main() {
       final s = stateOf(tester);
       expect(s.debugScaleMode, TimelineScaleMode.compressed);
 
-      // Пользователь дотянул скролл до нижней границы.
-      s.debugScrollToBoundary(bottom: true);
+      // Направление с местом для соседа: «вверх» у края недели отказывает
+      // гард _switchDayTo (тест писался на Сб, в Вс падал) — в Вс тянем
+      // вниз. Части 2–3 (Сб→Вс, затем край недели) якорим на Сб явно.
+      final todayMid = _todayMid();
+      final dragUp = todayMid.weekday != DateTime.sunday;
+      final dy = dragUp ? -10.0 : 10.0;
+
+      // Пользователь дотянул скролл до границы по направлению тяги.
+      s.debugScrollToBoundary(bottom: dragUp);
       await tester.pump(const Duration(milliseconds: 100));
 
-      // Живой драг вверх 400px (40 кадров по 10px — как медленная тяга).
-      // Первые 60px упора вверх = следующий день (семантика календаря —
+      // Живой драг 400px (40 кадров по 10px — как медленная тяга).
+      // Первые 60px упора = соседний день (семантика календаря —
       // финальная). Смена дня запускает слайд: старый скроллбл уходит из
       // дерева, живой драг умирает вместе с ним — до порога режима в том
       // же жесте не дотянуть (слайд «съедает» жест); режим — отдельной тягой.
       final gesture = await tester.startGesture(const Offset(180, 250));
       for (var i = 0; i < 40; i++) {
-        await gesture.moveBy(const Offset(0, -10));
+        await gesture.moveBy(Offset(0, dy));
         await tester.pump(const Duration(milliseconds: 16));
       }
       await gesture.up();
@@ -738,11 +752,17 @@ void main() {
       await tester.pump(const Duration(milliseconds: 800));
 
       expect(find.textContaining('Сегодня'), findsNothing,
-          reason: 'первые 60px упора вверх = следующий день');
+          reason: 'первые 60px упора = соседний день (день сменился)');
       expect(s.debugScaleMode, TimelineScaleMode.compressed,
           reason: 'слайд дня уходит из дерева вместе с драгом — '
               'режим в этом же жесте не переключается');
       expectNoLayerErrors();
+
+      // Части 2–3: якорь Сб — у «вверх» есть сосед (Вс), после него край
+      // недели (режим по упору достижим только на краях).
+      final monday = todayMid.subtract(Duration(days: todayMid.weekday - 1));
+      s.debugSetViewedDay(monday.add(const Duration(days: 5)));
+      await tester.pump(const Duration(milliseconds: 100));
 
       // Отдельная тяга: тестовый вход упора — смена дня (Сб→Вс, слайд;
       // одно действие за тягу — режим в ней не переключается).
@@ -1286,6 +1306,68 @@ void main() {
       expect(s.debugViewedDay, expected,
           reason: 'после отпускания за порогом день доседживается и '
               'коммитится в момент доседживания');
+    });
+    testWidgets('итерация 6: свободный слот 30–90 мин сжат — после карточки '
+        'сразу следующее событие', (tester) async {
+      await pumpView(tester);
+      final s = stateOf(tester);
+      expect(s.debugScaleMode, TimelineScaleMode.compressed);
+      await tester.pump(const Duration(seconds: 1));
+
+      // Предки по тексту: в дне несколько free-карточек и _EventBlock —
+      // голые .first по runtimeType ловят не ту пару (07:00–08:00 и
+      // Спортзал). Предок вернёт ближайший: текст → сама карточка.
+      Rect rectOfCard(String text, String type) => tester.getRect(
+              find.ancestor(
+                of: find.text(text),
+                matching: find.byWidgetPredicate(
+                  (w) => '${w.runtimeType}' == type,
+                ),
+              )
+                  .first);
+      final free = rectOfCard('Свободно 1 ч 10 мин', '_FreeTimeCard');
+      final next = rectOfCard('Фокус-блок: демо трека', '_EventBlock');
+      // Слот 70 мин в реальном масштабе оставлял после карточки 56px
+      // пустоту (остаток слота); сжатый сегмент стыкуется с blockGap:
+      // зазор = 10 (pack) + 3 (margin) ≈ 13px.
+      final gap = next.top - free.bottom;
+      expect(gap, lessThan(20.0),
+          reason: 'free-слот 30–90 мин обязан подчиняться сжатию: после '
+              'карточки сразу blockGap и следующее событие (было $gap — '
+              'слот рисовался в реальном масштабе)');
+    });
+
+    testWidgets('итерация 6: день коммитится СРАЗУ на отпускании пальца '
+        '(не после отката пружины)', (tester) async {
+      await pumpView(tester);
+      final s = stateOf(tester);
+      final todayMid = _todayMid();
+      final upIsNext = todayMid.weekday != DateTime.sunday;
+
+      s.debugScrollToBoundary(bottom: !upIsNext ? false : true);
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final dayBefore = s.debugViewedDay as DateTime;
+      final dayBeforeMid =
+          DateTime(dayBefore.year, dayBefore.month, dayBefore.day);
+      final dy = upIsNext ? -10.0 : 10.0;
+      final gesture = await tester.startGesture(const Offset(200, 500));
+      for (var i = 0; i < 14; i++) {
+        await gesture.moveBy(Offset(0, dy));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      // Отпускание пальца: коммит обязан произойти на onPointerUp, ДО
+      // баллистики/отката пружины (ScrollEnd в fake_async не приходит —
+      // раньше день «возвращался на место и только потом выезжал»).
+      await gesture.up();
+      await tester.pump(const Duration(milliseconds: 32));
+
+      final expected = upIsNext
+          ? dayBeforeMid.add(const Duration(days: 1))
+          : dayBeforeMid.subtract(const Duration(days: 1));
+      expect(s.debugViewedDay, expected,
+          reason: 'день коммитится сразу на отпускании пальца — слайд '
+              'стартует в тот же кадр, без ожидания ScrollEnd');
     });
   });
 }

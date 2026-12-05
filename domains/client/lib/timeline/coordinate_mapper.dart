@@ -339,10 +339,12 @@ class TimelineCoordinateMapper {
             },
         expanded: expandedKeys.contains(keyFor(origin, range.start)),
         pxPerHour: pxPerHour,
-        // Событие занимает блок не ниже minCardHeight: карточка события
-        // клампится в ту же высоту (layoutForRange), иначе она вылезает
-        // за свой сегмент и наползает на соседний блок.
-        compressedHeight: origin == CompressOrigin.event &&
+        // Событие и free-слот занимают блок не ниже minCardHeight:
+        // карточка клампится в ту же высоту (layoutForRange / упаковщик),
+        // иначе она вылезает за свой сегмент и наползает на соседний
+        // блок. Сон остаётся 48px — карточки у него нет.
+        compressedHeight: (origin == CompressOrigin.event ||
+                    origin == CompressOrigin.freeGap) &&
                 compressedHeight < TimelineBlockMetrics.minCardHeight
             ? TimelineBlockMetrics.minCardHeight
             : compressedHeight,

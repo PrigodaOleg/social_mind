@@ -805,7 +805,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       focusUserId: widget.repository.me.id,
     );
     final dayStart = _dayStart();
-    final mapper = _makeMapper(resolved, plan, dayStart);
+    final mapper = _makeMapper(resolved, plan, dayStart,
+        personalCanvas: _activePageKey == 'personal');
     if (_activePageKey == 'personal') {
       return _packPersonalBlocks(resolved, plan, mapper, dayStart).$1;
     }
@@ -884,7 +885,16 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       _pinchFocalY = null;
       _pinchStartScrollOffset = null;
       if (wasPinching) setState(() {});
-      if (_activePointers.isEmpty) _settleOverscrolledControllers();
+      if (_activePointers.isEmpty) {
+        // Коммит дня СРАЗУ на отпускании пальца (device-фидбек: «сперва
+        // упор, потом страничка возвращается на место, и через некоторое
+        // время выезжает соседняя»): ScrollEnd приходит только после
+        // баллистики/отката пружины (~0.5 c) — слайд стартовал поздно.
+        // Порядок ВАЖЕН: _settleDayDrag захватывает scroll-смещение (шов)
+        // ДО сеттла контроллеров, который откатит позицию к границе.
+        if (_dayDragOffset > 0 || _dayDragMotion != 0) _settleDayDrag();
+        _settleOverscrolledControllers();
+      }
     }
   }
 
@@ -1389,6 +1399,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     TimelinePlan plan,
     DateTime dayStart, {
     DateTime? from,
+    bool personalCanvas = false,
   }) {
     final dayEnd = dayStart.add(const Duration(hours: 24));
     final labels = <String, String>{};
@@ -1407,7 +1418,14 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         sleep.add(range);
         labels[TimelineCoordinateMapper.keyFor(
             CompressOrigin.sleep, range.start)] = 'Сон';
-      } else if (gap.isFree && gap.duration > const Duration(minutes: 90)) {
+      } else if (gap.isFree &&
+          gap.duration >= const Duration(minutes: 30)) {
+        // Free-слоты сжимаются уже с 30 минут (device-фидбек: окно 70 мин
+        // «Свободно 1 ч 10 мин» рисовалось в реальном масштабе — вокруг
+        // карточки 56px висела пустота в пол-слота; «промежутки между
+        // карточками должны подчиняться правилу сжатия»). Порог совпадает
+        // с minFree карточек freeTimeIntervals: каждый слот-карточка
+        // занимает ровно один сжатый сегмент.
         free.add(range);
         labels[TimelineCoordinateMapper.keyFor(
             CompressOrigin.freeGap, range.start)] = gap.title;
@@ -1425,10 +1443,19 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       labels[TimelineCoordinateMapper.keyFor(
           CompressOrigin.event, clipped.start)] = ref.model.title;
     }
+    // Порог сжатия: личный Сжатый канвас — 30 мин (свободные слоты и
+    // события 30–90 мин становятся карточками/сегментами 56px; device-фидбек:
+    // окно 70 мин рисовалось в реальном масштабе — вокруг карточки висела
+    // пустота в пол-слота). Групповой вид и Шкала — прежние 90 мин.
+    final compressThreshold =
+        personalCanvas && _scaleMode == TimelineScaleMode.compressed
+            ? const Duration(minutes: 30)
+            : const Duration(minutes: 90);
     return TimelineCoordinateMapper(
       mode: _scaleMode,
       dayStart: from ?? dayStart,
       pxPerHour: _pxPerHour,
+      compressThreshold: compressThreshold,
       typed: {
         CompressOrigin.sleep: sleep,
         CompressOrigin.event: events,
@@ -1510,9 +1537,15 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       final tr = entry.tr;
       if (entry.isFree) {
         // Free-карточка: та же единая высота, muted, БЕЗ пилюли, не
-        // кликается. top по времени (с клампом к курсору упаковки).
+        // кликается. Последовательная упаковка: после первого блока курсор
+        // — единственная истина (max с natural.top подпускал реальный
+        // масштаб огрызков busy между сжатыми сегментами — recovery 20 мин
+        // оставлял лишние ~10px зазора после карточки; device-фидбек
+        // «промежутки между карточками должны подчиняться сжатию»).
         final natural = mapper.yFor(tr.start);
-        final top = math.max(natural, cursor + TimelineBlockMetrics.blockGap);
+        final top = cursor >= 0
+            ? cursor + TimelineBlockMetrics.blockGap
+            : natural;
         freeCards.add(_FreeCardLayout(range: tr, top: top, height: cardH));
         cursor = top + cardH;
         prevEventEnd = null;
@@ -1538,9 +1571,13 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           prevEventEnd != null && tr.start.isBefore(prevEventEnd);
       var top = natural.top;
       if (cursor >= 0) {
+        // Последовательная упаковка: курсор — истина (см. free-ветку:
+        // max с natural.top подпускал real-scale огрызки между сжатыми
+        // сегментами — лишний зазор после free-карточки). Коллайдер —
+        // вплотную к курсору.
         top = collides
             ? cursor
-            : math.max(top, cursor + TimelineBlockMetrics.blockGap);
+            : cursor + TimelineBlockMetrics.blockGap;
         if (collides && prevEventKey != null) {
           // Предыдущая карточка убирает нижний container-margin (3px):
           // геометрическая стыковка без этого оставляла визуальную щель
@@ -1657,13 +1694,19 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   }
 
   /// Моменты границ блоков для транзиентных меток в сжатом режиме:  /// начало/конец сжатых интервалов (сон, события > 90 мин, окна).
-  List<DateTime> _boundaryMoments(ResolvedContext resolved, TimelinePlan plan) {
+  /// Порог совпадает с compressThreshold маппера: личный Сжатый — 30 мин,
+  /// групповой — 90.
+  List<DateTime> _boundaryMoments(ResolvedContext resolved, TimelinePlan plan,
+      {bool personalCanvas = false}) {
     if (_scaleMode != TimelineScaleMode.compressed) return const [];
+    final threshold = personalCanvas
+        ? const Duration(minutes: 30)
+        : const Duration(minutes: 90);
     final dayStart = _dayStart();
     final dayEnd = dayStart.add(const Duration(hours: 24));
     final moments = <DateTime>{};
     void addRange(TimeRange range) {
-      if (range.duration <= const Duration(minutes: 90)) return;
+      if (range.duration <= threshold) return;
       if (range.end.isBefore(dayStart) || range.start.isAfter(dayEnd)) return;
       moments.add(range.start.isBefore(dayStart) ? dayStart : range.start);
       moments.add(range.end.isAfter(dayEnd) ? dayEnd : range.end);
@@ -1671,7 +1714,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
 
     for (final gap in plan.smartGaps) {
       if (gap.kind == SmartGapKind.sleep ||
-          (gap.isFree && gap.duration > const Duration(minutes: 90))) {
+          (gap.isFree && gap.duration >= const Duration(minutes: 30))) {
         final clipped = TimeRange(
           start: gap.start.isBefore(dayStart) ? dayStart : gap.start,
           end: gap.end.isAfter(dayEnd) ? dayEnd : gap.end,
@@ -1697,7 +1740,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   }) {
     final now = DateTime.now();
     final dayStart = _dayStart();
-    final mapper = _makeMapper(resolved, plan, dayStart);
+    final mapper = _makeMapper(resolved, plan, dayStart, personalCanvas: !group);
     // Раскладка карточек поверх маппера:
     // - «Сжатый» (личный): последовательная упаковка (prep+карточка строго
     //   друг за другом, без наложений) — ручные раскладки блока, их берут и
@@ -2542,7 +2585,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         (_hm(ref.timeRange!.start), _hm(ref.timeRange!.end)),
     ];
     final boundaryMoments =
-        compressed ? _boundaryMoments(resolved, plan) : const <DateTime>[];
+        compressed ? _boundaryMoments(resolved, plan, personalCanvas: true) : const <DateTime>[];
     final axisLabels = <({String text, double y})>[
       if (!compressed)
         for (var h = 0; h < 24; h++)
@@ -2958,7 +3001,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                       },
                 showHourLines: !compressed,
                 boundaryLabels:
-                    compressed ? _boundaryMoments(resolved, plan) : const [],
+                    compressed
+                        ? _boundaryMoments(resolved, plan)
+                        : const [],
               ),
             ),
           ),
