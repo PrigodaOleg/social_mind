@@ -44,6 +44,17 @@
   кэш alt-svc (живёт до суток) продолжает вести клиентов по h3-маршруту,
   и сайт «висит» даже после выключения. Не включать обратно без проверки
   из РФ-сетей; ECH тоже выключен (диагностика 05.12, кейс web.kinnee.app).
+- deploy-pages.yml + перезапуск упавшего деплоя: шаг «Re-upload artifact»
+  повторно заливает артефакт `github-pages` в тот же ран — при rerun
+  `--failed` появляются ДУБЛИКАТЫ с одним именем, и все последующие
+  перезапуски падают («Multiple artifacts named github-pages»). Лечение:
+  удалить все артефакты `github-pages` рана
+  (`gh api -X DELETE .../actions/artifacts/<id>`) и rerun `--failed`
+  (кейс 06.12: два пропущенных деплоя до мержа + упавший после → на проде
+  оставалась старая сборка, web.kinnee.app — белый экран: bootstrap.js 404).
+- web.kinnee.app живёт на GitHub Pages (кастомный домен, base-href "/"):
+  сети РФ рвут крупные ответы Cloudflare. Лендинг kinnee.app — на
+  Cloudflare Pages (там файлы мелкие, проходит).
 
 Кодогенерация: команда запуска `build_runner` в репозитории не найдена (пакет есть в
 `pubspec.yaml:89`, но скрипта вызова нет). Существующий `lib/local_storage/isar/isar_storage.g.dart`
