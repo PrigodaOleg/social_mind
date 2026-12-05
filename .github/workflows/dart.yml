@@ -102,6 +102,11 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
 
       - name: Install dependencies
         working-directory: ./domains/client
@@ -189,6 +194,11 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
 
       # Кеш Gradle (включая wrapper и downloaded артефакты) сокращает сетевые
       # запросы к Maven Central - который троттлит GitHub Actions-раннеров
@@ -301,6 +311,11 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -366,6 +381,11 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
 
       - name: Install dependencies
         working-directory: ./domains/client
@@ -425,6 +445,11 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
 
       - name: Install dependencies
         working-directory: ./domains/client
@@ -473,6 +498,11 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
 
       - name: Install dependencies
         working-directory: ./domains/client
@@ -517,6 +547,11 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
 
       - name: Install dependencies
         working-directory: ./domains/client
@@ -564,6 +599,11 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
 
       - name: Install dependencies
         working-directory: ./domains/client
@@ -596,6 +636,11 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
 
       - name: Install dependencies
         working-directory: ./domains/client

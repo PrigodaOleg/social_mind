@@ -8,6 +8,11 @@
 
 ## 2. Команды
 
+- Версия Flutter: **stable 3.50.2** (Dart 3.13). Пинится в CI (`flutter-version:
+  3.50.2` во всех воркфлоу с subosito/flutter-action) и floor'ом `sdk` в
+  `pubspec.yaml` (>=3.13.0). Подъём версии — осознанный шаг: обновить
+  `flutter-version` во всех воркфлоу, floor в pubspec, прогнать `flutter pub
+  upgrade`, закоммитить новый `pubspec.lock` и прогнать тесты локально.
 - Установка зависимостей: `flutter pub get` — `.github/workflows/dart.yml:40`
 - Тесты: `flutter test` — `.github/workflows/dart.yml:56`
 - Сборка APK: `flutter build apk --split-per-abi --dart-define ...` — `.github/workflows/dart.yml:66-72`
