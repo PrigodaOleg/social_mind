@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Поддержка — Kinnee</title>
+  <meta name="description" content="Поддержка приложения Kinnee («Близкие»): FAQ, подключение собственного бэкенда (Firestore, Supabase, Appwrite), контакты.">
+  <link rel="canonical" href="https://kinnee.app/support">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Kinnee — Support">
+  <meta property="og:url" content="https://kinnee.app/support">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%23c96f4a'/%3E%3Ctext x='50' y='66' font-size='52' text-anchor='middle' fill='white' font-family='sans-serif'%3EК%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-active-lang="ru">
+
+<header>
+  <div class="container nav">
+    <a class="logo" href="/">Kinnee<span> · Близкие</span></a>
+    <nav class="nav-links">
+      <a href="privacy.html" data-lang-ru-text="Приватность" data-lang-en-text="Privacy">Приватность</a>
+      <a href="support.html" data-lang-ru-text="Поддержка" data-lang-en-text="Support">Поддержка</a>
+      <div class="lang-switch" role="group" aria-label="Language">
+        <button type="button" id="lang-ru" onclick="setLang('ru')">RU</button>
+        <button type="button" id="lang-en" onclick="setLang('en')">EN</button>
+      </div>
+    </nav>
+  </div>
+</header>
+
+<main class="page container">
+
+  <!-- ==================== RU ==================== -->
+  <div data-lang="ru">
+    <h1>Поддержка</h1>
+    <p class="updated">Ответы на частые вопросы и инструкция по подключению собственного бэкенда.</p>
+
+    <h2>Как подключить собственный бэкенд (BYOB)</h2>
+    <p>Kinnee позволяет продвинутым пользователям и закрытым группам хранить данные на собственной инфраструктуре — вы полностью контролируете свои данные.</p>
+
+    <div class="faq-item">
+      <h3>Supabase</h3>
+      <ol>
+        <li>Создайте проект на <strong>supabase.com</strong> (или разверните self-hosted инстанс).</li>
+        <li>Скопируйте <strong>Project URL</strong> и <strong>anon key</strong> из раздела Settings → API.</li>
+        <li>В Kinnee откройте Настройки → Хранилище → Supabase и введите URL и ключ.</li>
+        <li>Данные начнут синхронизироваться с вашим проектом; стандартное облако Firebase при этом не используется.</li>
+      </ol>
+    </div>
+
+    <div class="faq-item">
+      <h3>Appwrite</h3>
+      <ol>
+        <li>Разверните Appwrite (облачный или self-hosted) и создайте проект.</li>
+        <li>Создайте коллекции согласно схеме из документации Kinnee.</li>
+        <li>В Kinnee укажите адрес сервера и идентификатор проекта в разделе Настройки → Хранилище.</li>
+      </ol>
+    </div>
+
+    <div class="faq-item">
+      <h3>Firebase (собственный инстанс)</h3>
+      <ol>
+        <li>Создайте свой проект в Firebase Console и включите Firestore и Authentication.</li>
+        <li>Получите конфигурацию веб-приложения в настройках проекта.</li>
+        <li>Укажите параметры своего проекта в Kinnee в разделе Настройки → Хранилище.</li>
+      </ol>
+    </div>
+
+    <h2>Частые вопросы</h2>
+
+    <div class="faq-item">
+      <h3>Где хранятся мои данные по умолчанию?</h3>
+      <p>В стандартном облаке Firebase (Firestore). Вы можете в любой момент переключиться на собственный сервер — Supabase, Appwrite или свой Firebase.</p>
+    </div>
+
+    <div class="faq-item">
+      <h3>Можно ли переключить хранилище для существующих данных?</h3>
+      <p>Да, но данные не переносятся автоматически. Сначала настройте новое хранилище, затем войдите в него тем же способом — локальные данные устройства синхронизируются с новым бэкендом. Рекомендуем перед переключением сделать резервную копию.</p>
+    </div>
+
+    <div class="faq-item">
+      <h3>Кто видит мои данные в закрытой группе?</h3>
+      <p>Только участники группы. Если группа использует ваш собственный бэкенд, данные лежат на вашей инфраструктуре, и мы не имеем к ним доступа.</p>
+    </div>
+
+    <div class="faq-item">
+      <h3>Как удалить аккаунт и все данные?</h3>
+      <p>Настройки → Аккаунт → Удалить аккаунт, либо письмо на <a href="mailto:support@kinnee.app">support@kinnee.app</a>. Подробнее — в <a href="privacy.html">Политике конфиденциальности</a>.</p>
+    </div>
+
+    <div class="faq-item">
+      <h3>Работают ли push-уведомления на собственном бэкенде?</h3>
+      <p>Push-уведомления доставляются через Firebase Cloud Messaging. При использовании собственного бэкенда уведомления работают, если ваш проект Firebase настроен для этого приложения.</p>
+    </div>
+
+    <div class="contact-card">
+      <p>Не нашли ответ? Напишите нам:</p>
+      <a href="mailto:support@kinnee.app">support@kinnee.app</a>
+    </div>
+  </div>
+
+  <!-- ==================== EN ==================== -->
+  <div data-lang="en">
+    <h1>Support</h1>
+    <p class="updated">FAQ and a guide for connecting your own backend.</p>
+
+    <h2>Connecting your own backend (BYOB)</h2>
+    <p>Kinnee lets advanced users and private groups keep their data on their own infrastructure — you stay in full control.</p>
+
+    <div class="faq-item">
+      <h3>Supabase</h3>
+      <ol>
+        <li>Create a project at <strong>supabase.com</strong> (or deploy a self-hosted instance).</li>
+        <li>Copy the <strong>Project URL</strong> and <strong>anon key</strong> from Settings → API.</li>
+        <li>In Kinnee, open Settings → Storage → Supabase and enter the URL and key.</li>
+        <li>Data will sync with your project; the default Firebase cloud will not be used.</li>
+      </ol>
+    </div>
+
+    <div class="faq-item">
+      <h3>Appwrite</h3>
+      <ol>
+        <li>Deploy Appwrite (cloud or self-hosted) and create a project.</li>
+        <li>Create collections following the schema in the Kinnee documentation.</li>
+        <li>Enter the server address and project ID in Kinnee under Settings → Storage.</li>
+      </ol>
+    </div>
+
+    <div class="faq-item">
+      <h3>Firebase (own instance)</h3>
+      <ol>
+        <li>Create your own project in the Firebase Console and enable Firestore and Authentication.</li>
+        <li>Get the web app configuration in the project settings.</li>
+        <li>Enter your project's parameters in Kinnee under Settings → Storage.</li>
+      </ol>
+    </div>
+
+    <h2>FAQ</h2>
+
+    <div class="faq-item">
+      <h3>Where is my data stored by default?</h3>
+      <p>In the standard Firebase cloud (Firestore). You can switch to your own server — Supabase, Appwrite or your own Firebase — at any time.</p>
+    </div>
+
+    <div class="faq-item">
+      <h3>Can I switch storage for existing data?</h3>
+      <p>Yes, but data is not migrated automatically. Set up the new storage first, then sign in to it the same way — your device's local data will sync with the new backend. We recommend making a backup before switching.</p>
+    </div>
+
+    <div class="faq-item">
+      <h3>Who can see my data in a private group?</h3>
+      <p>Only group members. If the group uses your own backend, the data lives on your infrastructure and we have no access to it.</p>
+    </div>
+
+    <div class="faq-item">
+      <h3>How do I delete my account and all data?</h3>
+      <p>Settings → Account → Delete account, or email <a href="mailto:support@kinnee.app">support@kinnee.app</a>. See the <a href="privacy.html">Privacy Policy</a> for details.</p>
+    </div>
+
+    <div class="faq-item">
+      <h3>Do push notifications work with my own backend?</h3>
+      <p>Push notifications are delivered via Firebase Cloud Messaging. With your own backend, notifications work if your Firebase project is configured for the app.</p>
+    </div>
+
+    <div class="contact-card">
+      <p>Didn't find an answer? Write to us:</p>
+      <a href="mailto:support@kinnee.app">support@kinnee.app</a>
+    </div>
+  </div>
+
+</main>
+
+<footer>
+  <div class="container footer-inner">
+    <nav>
+      <a href="privacy.html" data-lang-ru-text="Политика конфиденциальности" data-lang-en-text="Privacy Policy">Политика конфиденциальности</a>
+      <a href="support.html" data-lang-ru-text="Поддержка" data-lang-en-text="Support">Поддержка</a>
+      <a href="mailto:support@kinnee.app">support@kinnee.app</a>
+    </nav>
+    <span class="copyright">© 2026 Kinnee · kinnee.app · близкие.рус</span>
+  </div>
+</footer>
+
+<script>
+function setLang(lang) {
+  localStorage.setItem("kinnee-lang", lang);
+  document.body.dataset.activeLang = lang;
+  document.documentElement.lang = lang;
+  document.querySelectorAll("[data-lang-ru-text]").forEach(el => {
+    el.textContent = lang === "en" ? el.dataset.langEnText : el.dataset.langRuText;
+  });
+}
+setLang(localStorage.getItem("kinnee-lang") || "ru");
+</script>
+</body>
+</html>

@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Политика конфиденциальности — Kinnee</title>
+  <meta name="description" content="Политика конфиденциальности приложения Kinnee («Близкие»): где хранятся данные, как удалить аккаунт и данные.">
+  <link rel="canonical" href="https://kinnee.app/privacy">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Kinnee — Privacy Policy">
+  <meta property="og:url" content="https://kinnee.app/privacy">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%23c96f4a'/%3E%3Ctext x='50' y='66' font-size='52' text-anchor='middle' fill='white' font-family='sans-serif'%3EК%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-active-lang="ru">
+
+<header>
+  <div class="container nav">
+    <a class="logo" href="/">Kinnee<span> · Близкие</span></a>
+    <nav class="nav-links">
+      <a href="privacy.html" data-lang-ru-text="Приватность" data-lang-en-text="Privacy">Приватность</a>
+      <a href="support.html" data-lang-ru-text="Поддержка" data-lang-en-text="Support">Поддержка</a>
+      <div class="lang-switch" role="group" aria-label="Language">
+        <button type="button" id="lang-ru" onclick="setLang('ru')">RU</button>
+        <button type="button" id="lang-en" onclick="setLang('en')">EN</button>
+      </div>
+    </nav>
+  </div>
+</header>
+
+<main class="page container">
+
+  <!-- ==================== RU ==================== -->
+  <div data-lang="ru">
+    <h1>Политика конфиденциальности</h1>
+    <p class="updated">Дата последнего обновления: 5 декабря 2026 г.</p>
+
+    <p>Настоящая Политика конфиденциальности описывает, какие данные обрабатываются в мобильном и веб-приложении <strong>Kinnee («Близкие»)</strong> (далее — «Приложение»), как они хранятся и какими правами вы обладаете.</p>
+
+    <h2>1. Какие данные мы обрабатываем</h2>
+    <ul>
+      <li><strong>Данные учётной записи:</strong> адрес электронной почты (или иная учётная запись, используемая для входа).</li>
+      <li><strong>Пользовательский контент:</strong> задачи, планы, записи и сообщения, которые вы и участники ваших групп создаёте в Приложении.</li>
+      <li><strong>Технические данные:</strong> идентификаторы устройств и токены push-уведомлений (используются для доставки уведомлений).</li>
+    </ul>
+    <p>Мы <strong>не продаём и не передаём</strong> ваши данные третьим лицам в маркетинговых целях.</p>
+
+    <h2>2. Где хранятся ваши данные</h2>
+    <p>Kinnee построена по принципу выбора хранилища, и у вас есть полный контроль:</p>
+    <ul>
+      <li><strong>Стандартное облако (по умолчанию):</strong> данные синхронизируются через <strong>Firebase (Google Cloud)</strong> — аутентификация, база Firestore и push-уведомления. Обработка данных выполняется в соответствии с политикой Google Cloud.</li>
+      <li><strong>Собственный сервер (BYOB — Bring Your Own Backend):</strong> продвинутые пользователи и закрытые группы могут подключить <strong>собственный self-hosted инстанс Firestore, Supabase или Appwrite</strong>. В этом случае все данные хранятся исключительно на вашей инфраструктуре, и вы самостоятельно управляете ими, доступом и резервным копированием. Мы не имеем доступа к таким данным.</li>
+    </ul>
+
+    <h2>3. Основания и цели обработки</h2>
+    <p>Данные обрабатываются, чтобы обеспечить работу Приложения: синхронизацию между вашими устройствами и устройствами участников ваших групп, доставку уведомлений и поддержку пользователей. Основание обработки — исполнение соглашения с пользователем (использование сервиса).</p>
+
+    <h2>4. Дети</h2>
+    <p>Приложение не предназначено для детей младше 13 лет (в ЕЭЗ — младше 16 лет), и мы не собираем их данные осознанно. Если вы считаете, что ребёнок предоставил нам данные, свяжитесь с нами — мы удалим их.</p>
+
+    <h2>5. Хранение данных</h2>
+    <p>Пользовательский контент хранится, пока существует ваша учётная запись. Удалённые вами данные удаляются из хранилища в течение разумного срока; резервные копии удаляются по расписанию ротации резервных копий вашего облака или вашего сервера.</p>
+
+    <h2>6. Удаление аккаунта и данных</h2>
+    <ul>
+      <li>Вы можете удалить учётную запись внутри Приложения (Настройки → Аккаунт → Удалить аккаунт) либо направить запрос на <a href="mailto:support@kinnee.app">support@kinnee.app</a> с адреса, привязанного к учётной записи.</li>
+      <li>При удалении аккаунта удаляются ваш профиль и ваши данные в выбранном хранилище (стандартное облако Firebase или ваш собственный сервер).</li>
+      <li>Запросы на удаление обрабатываются в течение 30 дней.</li>
+    </ul>
+
+    <h2>7. Ваши права</h2>
+    <p>В зависимости от вашего местоположения (например, GDPR в ЕС, CCPA в Калифорнии) вы имеете право на доступ к данным, их исправление, удаление, ограничение обработки и переносимость. Для реализации прав обращайтесь на <a href="mailto:support@kinnee.app">support@kinnee.app</a>.</p>
+
+    <h2>8. Изменения политики</h2>
+    <p>Мы можем обновлять эту Политику. Актуальная версия всегда доступна на этой странице; при существенных изменениях мы уведомим пользователей внутри Приложения.</p>
+
+    <h2>9. Контакты</h2>
+    <p>Вопросы о конфиденциальности: <a href="mailto:support@kinnee.app">support@kinnee.app</a>.</p>
+  </div>
+
+  <!-- ==================== EN ==================== -->
+  <div data-lang="en">
+    <h1>Privacy Policy</h1>
+    <p class="updated">Last updated: December 5, 2026</p>
+
+    <p>This Privacy Policy describes what data is processed in the <strong>Kinnee</strong> mobile and web application (the "App"), how it is stored, and what rights you have.</p>
+
+    <h2>1. Data we process</h2>
+    <ul>
+      <li><strong>Account data:</strong> your email address (or another identity you use to sign in).</li>
+      <li><strong>User content:</strong> tasks, plans, notes and messages that you and members of your groups create in the App.</li>
+      <li><strong>Technical data:</strong> device identifiers and push notification tokens (used to deliver notifications).</li>
+    </ul>
+    <p>We do <strong>not sell or share</strong> your data with third parties for marketing purposes.</p>
+
+    <h2>2. Where your data is stored</h2>
+    <p>Kinnee is built around storage choice, and you stay in full control:</p>
+    <ul>
+      <li><strong>Standard cloud (default):</strong> data is synced via <strong>Firebase (Google Cloud)</strong> — authentication, the Firestore database and push notifications. Data is processed in accordance with Google Cloud policies.</li>
+      <li><strong>Your own server (BYOB — Bring Your Own Backend):</strong> advanced users and private groups can connect <strong>their own self-hosted Firestore, Supabase or Appwrite instance</strong>. In that case all data is stored solely on your infrastructure, and you control it, access to it and backups. We have no access to such data.</li>
+    </ul>
+
+    <h2>3. Purpose and legal basis</h2>
+    <p>Data is processed to operate the App: syncing between your devices and the devices of members of your groups, delivering notifications, and providing support. The legal basis is performance of the agreement with you (use of the service).</p>
+
+    <h2>4. Children</h2>
+    <p>The App is not intended for children under 13 (under 16 in the EEA), and we do not knowingly collect their data. If you believe a child provided us with data, contact us and we will delete it.</p>
+
+    <h2>5. Data retention</h2>
+    <p>User content is stored for as long as your account exists. Data you delete is removed from storage within a reasonable period; backups are removed according to the backup rotation schedule of your cloud or your own server.</p>
+
+    <h2>6. Account and data deletion</h2>
+    <ul>
+      <li>You can delete your account inside the App (Settings → Account → Delete account) or send a request to <a href="mailto:support@kinnee.app">support@kinnee.app</a> from the email linked to your account.</li>
+      <li>Deleting your account removes your profile and your data in the selected storage (the standard Firebase cloud or your own server).</li>
+      <li>Deletion requests are processed within 30 days.</li>
+    </ul>
+
+    <h2>7. Your rights</h2>
+    <p>Depending on your location (e.g. GDPR in the EU, CCPA in California), you have the right to access, correct, delete and port your data, and to restrict its processing. To exercise these rights, contact <a href="mailto:support@kinnee.app">support@kinnee.app</a>.</p>
+
+    <h2>8. Changes to this policy</h2>
+    <p>We may update this Policy. The current version is always available on this page; for material changes we will notify users inside the App.</p>
+
+    <h2>9. Contact</h2>
+    <p>Privacy questions: <a href="mailto:support@kinnee.app">support@kinnee.app</a>.</p>
+  </div>
+
+</main>
+
+<footer>
+  <div class="container footer-inner">
+    <nav>
+      <a href="privacy.html" data-lang-ru-text="Политика конфиденциальности" data-lang-en-text="Privacy Policy">Политика конфиденциальности</a>
+      <a href="support.html" data-lang-ru-text="Поддержка" data-lang-en-text="Support">Поддержка</a>
+      <a href="mailto:support@kinnee.app">support@kinnee.app</a>
+    </nav>
+    <span class="copyright">© 2026 Kinnee · kinnee.app · близкие.рус</span>
+  </div>
+</footer>
+
+<script>
+function setLang(lang) {
+  localStorage.setItem("kinnee-lang", lang);
+  document.body.dataset.activeLang = lang;
+  document.documentElement.lang = lang;
+  document.querySelectorAll("[data-lang-ru-text]").forEach(el => {
+    el.textContent = lang === "en" ? el.dataset.langEnText : el.dataset.langRuText;
+  });
+}
+setLang(localStorage.getItem("kinnee-lang") || "ru");
+</script>
+</body>
+</html>
