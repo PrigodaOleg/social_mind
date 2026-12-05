@@ -102,6 +102,11 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
 
       - name: Install dependencies
         working-directory: ./domains/client
@@ -120,6 +125,34 @@ jobs:
         # подключается к US-инстансу -> сервер рвёт соединение ("Database
         # lives in a different region"), синк молча умирает.
         run: echo '{"project_info":{"project_number":"${{ secrets.CLOSERS_PROJECT_NUMBER }}","project_id":"${{ secrets.CLOSERS_PROJECT_ID }}","storage_bucket":"${{ secrets.CLOSERS_PROJECT_ID }}.appspot.com","firebase_url":"${{ secrets.CLOSERS_DATABASE_URL }}"},"client":[{"client_info":{"mobilesdk_app_id":"${{ secrets.CLOSERS_ANDROID_APP_ID }}","android_client_info":{"package_name":"com.example.closers"}},"oauth_client":[],"api_key":[{"current_key":"${{ secrets.CLOSERS_ANDROID_API_KEY }}"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],"configuration_version":"1"}' >> android/app/google-services.json
+
+      # Gradle-зависимости APK-сборки: Maven Central троттлит раннеры
+      # (HTTP 429 на kotlin-*.pom, падение Build APK 2026-12-05 в PR #88),
+      # поэтому кешируем ~/.gradle и прогреваем зависимости debug-сборкой
+      # с ретраями — те же шаги, что и в e2e-android.
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('domains/client/android/**/*.gradle', 'domains/client/android/gradle*', 'domains/client/pubspec.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Warm up Gradle dependencies
+        working-directory: ./domains/client
+        run: |
+          for i in 1 2 3 4; do
+            if flutter build apk --debug; then
+              echo "Gradle dependencies resolved (attempt $i)"
+              exit 0
+            fi
+            echo "::warning::gradle warm-up failed (attempt $i), retrying..."
+            sleep 30
+          done
+          echo "::error::gradle warm-up failed after 4 attempts"
+          exit 1
 
       - name: 'Build APK'
         working-directory: ./domains/client
@@ -189,6 +222,11 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
 
       # Кеш Gradle (включая wrapper и downloaded артефакты) сокращает сетевые
       # запросы к Maven Central - который троттлит GitHub Actions-раннеров
@@ -301,6 +339,11 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -366,6 +409,11 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
 
       - name: Install dependencies
         working-directory: ./domains/client
@@ -425,6 +473,11 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
 
       - name: Install dependencies
         working-directory: ./domains/client
@@ -473,6 +526,11 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
 
       - name: Install dependencies
         working-directory: ./domains/client
@@ -517,6 +575,11 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
 
       - name: Install dependencies
         working-directory: ./domains/client
@@ -564,6 +627,11 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
 
       - name: Install dependencies
         working-directory: ./domains/client
@@ -596,6 +664,11 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
 
       - name: Install dependencies
         working-directory: ./domains/client
