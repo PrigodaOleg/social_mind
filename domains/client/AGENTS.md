@@ -33,7 +33,7 @@
   автоматически — первый деплой падает с `Project not found [8000007]`.
   Перед деплоем нужен идемпотентный шаг `pages project create <имя>
   --production-branch=main` с `continue-on-error: true` (см.
-  `.github/workflows/deploy-landing.yml`, `deploy-web.yml`). Секреты
+  `.github/workflows/deploy-landing.yml`). Секреты
   `CLOUDFLARE_API_TOKEN` (Pages: Edit) + `CLOUDFLARE_ACCOUNT_ID`.
 - Ветка для PR должна отходить от свежего `origin/main` (сначала `git fetch`
   + проверка `merge-base`): воркфлоу по заданию пользователя может стоять в
@@ -44,17 +44,16 @@
   кэш alt-svc (живёт до суток) продолжает вести клиентов по h3-маршруту,
   и сайт «висит» даже после выключения. Не включать обратно без проверки
   из РФ-сетей; ECH тоже выключен (диагностика 05.12, кейс web.kinnee.app).
-- deploy-pages.yml + перезапуск упавшего деплоя: шаг «Re-upload artifact»
-  повторно заливает артефакт `github-pages` в тот же ран — при rerun
-  `--failed` появляются ДУБЛИКАТЫ с одним именем, и все последующие
-  перезапуски падают («Multiple artifacts named github-pages»). Лечение:
-  удалить все артефакты `github-pages` рана
-  (`gh api -X DELETE .../actions/artifacts/<id>`) и rerun `--failed`
-  (кейс 06.12: два пропущенных деплоя до мержа + упавший после → на проде
-  оставалась старая сборка, web.kinnee.app — белый экран: bootstrap.js 404).
-- web.kinnee.app живёт на GitHub Pages (кастомный домен, base-href "/"):
-  сети РФ рвут крупные ответы Cloudflare. Лендинг kinnee.app — на
-  Cloudflare Pages (там файлы мелкие, проходит).
+- Деплой web.kinnee.app — `deploy-pages.yml`, самодостаточный: собирает
+  web-бандл заново при push в main и деплоит в одном ране (custom domain
+  GitHub Pages, base-href "/"; сети РФ рвут крупные ответы Cloudflare,
+  поэтому Pages/Fastly, лендинг kinnee.app остался на Cloudflare).
+  НЕ возвращаться к cross-run схеме «артефакт из PR-рана + re-upload»:
+  там и race «CI завершился до Merge» (деплой навсегда скипался — кейс
+  05.12), и дубликаты артефакта github-pages при rerun упавшего рана
+  («Multiple artifacts named github-pages» — кейс 06.12). В текущей схеме
+  перезапуск безопасен (`overwrite: true` у upload-artifact), транзиентные
+  фейлы deploy-pages ретраятся в том же ране (3 попытки).
 
 Кодогенерация: команда запуска `build_runner` в репозитории не найдена (пакет есть в
 `pubspec.yaml:89`, но скрипта вызова нет). Существующий `lib/local_storage/isar/isar_storage.g.dart`

@@ -81,8 +81,8 @@ jobs:
 
   # Тяжёлые джобы (сборки + e2e) запускаются ТОЛЬКО на прекоммите (PR) и
   # вручную. При push в main повторно гонять те же джобы бессмысленно —
-  # код уже проверен в PR-ране; деплой при этом переиспользует артефакты
-  # того рана (см. deploy-pages.yml: деплой по факту мержа PR).
+  # код уже проверен в PR-ране; деплой Pages собирает бандл заново
+  # независимо (см. deploy-pages.yml).
   build:
     runs-on: ubuntu-latest
     if: github.event_name != 'push'
@@ -169,7 +169,8 @@ jobs:
       - name: 'Build web app'
         run: |
           # base-href "/" — сайт живёт в корне кастомного домена web.kinnee.app
-          # (кастомный домен GitHub Pages). Артефакт деплоится deploy-pages.yml.
+          # (кастомный домен GitHub Pages). Сборка здесь — прекоммит-проверка
+          # секретов; сам деплой собирает бандл заново (deploy-pages.yml).
           flutter build web --release \
           --dart-define CLOSERS_PROJECT_ID=${{ secrets.CLOSERS_PROJECT_ID }} \
           --dart-define CLOSERS_PROJECT_NUMBER=${{ secrets.CLOSERS_PROJECT_NUMBER }} \
@@ -189,22 +190,15 @@ jobs:
             exit 1
           fi
 
-      # GitHub Pages не делает SPA-fallback: обновление страницы на вложенном
-      # маршруте (/login и т.п.) вернуло бы 404. Копия index.html
-      # в 404.html служит стандартным SPA-fallback'ом.
-      - name: SPA fallback (404.html)
-        run: cp ./domains/client/build/web/index.html ./domains/client/build/web/404.html
-
       - name: 'Upload APK'
         uses: 'actions/upload-artifact@v4'
         with:
           name: 'Kinnee'
           path: './domains/client/build/app/outputs/flutter-apk/'
 
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v4
-        with:
-          path: ./domains/client/build/web/
+  # Деплой Pages: deploy-pages.yml собирает web-бандл заново при push в main
+  # и деплоит его же в одном ране (без cross-run артефактов — см. памятку в
+  # AGENTS.md про отказы прежней схемы).
 
   # E2E-тесты авторизации на android-эмуляторе (Firebase Local Emulator Suite).
   # Запускается при PR и push в main (paths: domains/client/**).
@@ -396,9 +390,9 @@ jobs:
           path: /tmp/web_server.log
           if-no-files-found: ignore
 
-  # Деплой Pages переехал в deploy-pages.yml: артефакт github-pages
-  # собирается в прекоммит-ране (джоба build), а деплоится из workflow_run
-  # после мержа PR — без повторной пересборки при push в main.
+  # Деплой Pages: deploy-pages.yml сам собирает web-бандл при push в main
+  # и деплоит в одном ране (см. комментарий у воркфлоу — почему без
+  # cross-run артефактов).
 
   build-ios:
     # см. комментарий к job build: тяжёлые джобы — только прекоммит (PR) и вручную
