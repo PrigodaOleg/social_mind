@@ -1690,10 +1690,17 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         final zoneTop = bc - overlap;
         final zoneBottom = bc + overlap;
         if (zoneBottom > zoneTop) {
+          // Ширина зоны = ширина самой УЗКОЙ из встретившихся пилюль: при
+          // prep-коллизии с пилюлей A встречается prep-мини-капсула B
+          // (24px) — зона её ширины, а не 30px события (device-фидбек:
+          // зона «вылезала» за узкую прозрачную пилюлю дороги).
+          final prepCollision = !b.start.isBefore(a.end);
           zones.add(CollisionZone(
             top: zoneTop,
             bottom: zoneBottom,
-            width: TimelineGeometry.pillWidth,
+            width: prepCollision
+                ? TimelineGeometry.prepPillWidth
+                : TimelineGeometry.pillWidth,
             color: collisionZoneColor([
               domainColorFor(
                 prevRef.model,
@@ -2100,6 +2107,11 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 slideFrom: _slideFromOffset,
                 outHeight: _slideOutCanvasHeight ?? canvasHeight,
                 inHeight: inBoxH,
+                // Пробег не меньше вьюпорта/канвы: уходящая уезжает ЦЕЛИКОМ
+                // за границу экрана (не исчезает резко посреди вьюпорта),
+                // въезжающая стартует за экраном и доезжает до 0 — device-
+                // фидбек «страница резко исчезает / появляется скачком».
+                minTravel: math.max(viewportH, slideH),
               );
               return ClipRect(
                 child: Stack(
@@ -2696,6 +2708,27 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     ];
     final boundaryMoments =
         compressed ? _boundaryMoments(resolved, plan, personalCanvas: true) : const <DateTime>[];
+    // Осевые метки Сжатого — по УПАКОВАННЫМ позициям, а не по сетке
+    // маппера: упаковщик сдвигает блоки вниз (коллизии, prep-буферы), и
+    // сеточная yFor расходится с нарисованной пилюлей > 12px — дедуп
+    // меток не срабатывал, осевая «19:00» рисовалась рядом с пилюлей в
+    // чужой позиции (device-фидбек «метка 19:00 после пилюли репетиции»).
+    // Событие — верх/низ пилюли (совпадает с базой меток пилюль), free-
+    // карточка — её границы, остальное (сон) — сетка.
+    double yForMoment(DateTime m) {
+      for (var i = 0; i < dayRefs.length; i++) {
+        final tr = dayRefs[i].timeRange!;
+        if (m == tr.start) return pillSpans[i].top;
+        if (m == tr.end) return pillSpans[i].bottom;
+      }
+      for (final f in freeCards) {
+        if (m == f.range.start) return f.top;
+        if (m == f.range.end) return f.top + f.height;
+      }
+      return mapper.yFor(m);
+    }
+
+    final dayEnd = dayStart.add(const Duration(hours: 24));
     final axisLabels = <({String text, double y})>[
       if (!compressed)
         for (var h = 0; h < 24; h++)
@@ -2704,7 +2737,17 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
             y: h * _pxPerHour,
           )
       else
-        for (final m in boundaryMoments) (text: _hm(m), y: mapper.yFor(m)),
+        for (final m in boundaryMoments)
+          (
+            text: _hm(m),
+            // Метка КОНЦА дня «00:00»: сеточная позиция конца суток всегда
+            // ниже контентного низа канвы (контент сжат), paintLimit её
+            // обрезал — день «заканчивался в 21:30 вместо 00:00» (device-
+            // фидбек). Кламп к низу контента: конец дня виден всегда.
+            y: m == dayEnd && threadBottom != null
+                ? math.min(yForMoment(m), threadBottom)
+                : yForMoment(m),
+          ),
     ];
     final labelLayout = pillLabelLayout(
       pillSpans,
@@ -2726,9 +2769,14 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     ];
     // Подавленные осевые метки: в Шкале — часовые метки (линия остаётся),
     // в Сжатом — boundary-метки (фильтруются из списка моментов).
-    final visibleBoundaryMoments = [
+    // Готовые (текст, y) с УПАКОВАННОЙ позицией: HoursPainter больше не
+    // считает y сам (см. _paintBoundaryLabels) — упаковщик сдвинул блоки,
+    // сеточный yFor расходился с пилюлями, и финальная «00:00» терялась за
+    // paintLimit (device-фидбек «день заканчивается в 21:30»).
+    final visibleBoundaryLabels = [
       for (final (i, m) in boundaryMoments.indexed)
-        if (!labelLayout.suppressedAxis.contains(i)) m,
+        if (!labelLayout.suppressedAxis.contains(i))
+          (text: _hm(m), y: axisLabels[i].y),
     ];
 
     return Stack(
@@ -2754,7 +2802,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 // Умный сжатый режим: без регулярной сетки, только
                 // транзиентные метки на границах блоков.
                 showHourLines: !compressed,
-                boundaryLabels: visibleBoundaryMoments,
+                boundaryLabels: visibleBoundaryLabels,
                 // Метки/линии ниже конца контента не рисуются: канва
                 // заканчивается вместе с контентом (device-фидбек).
                 paintLimit: threadBottom,
@@ -3104,7 +3152,10 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 showHourLines: !compressed,
                 boundaryLabels:
                     compressed
-                        ? _boundaryMoments(resolved, plan)
+                        ? [
+                            for (final m in _boundaryMoments(resolved, plan))
+                              (text: _hm(m), y: mapper.yFor(m)),
+                          ]
                         : const [],
               ),
             ),

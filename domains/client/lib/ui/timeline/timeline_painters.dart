@@ -218,7 +218,7 @@ class HoursPainter extends CustomPainter {
     },
     this.hatchColor,
     this.showHourLines = true,
-    this.boundaryLabels = const <DateTime>[],
+    this.boundaryLabels = const <({String text, double y})>[],
     this.hideHourLabelsAt = const <double>[],
     this.paintLimit,
   });
@@ -243,7 +243,7 @@ class HoursPainter extends CustomPainter {
 
   /// Моменты границ блоков: слева от нити рисуется мелкая метка времени
   /// (транзиентные метки вместо регулярной сетки часов).
-  final List<DateTime> boundaryLabels;
+  final List<({String text, double y})> boundaryLabels;
 
   /// Y-координаты часовых меток, ПОДАВЛЕННЫХ метками пилюль с совпадающим
   /// текстом (дедупликация колонки времени): линия часа рисуется, метка —
@@ -285,20 +285,23 @@ class HoursPainter extends CustomPainter {
   }
 
   /// Транзитные метки времени: подписи слева от нити только на границах
-  /// блоков (начало/конец сжатых интервалов). Типографика ЕДИНАЯ с часовыми
-  /// метками и метками пилюль (item 2, iter. 4): fontSize 10, табличные
-  /// цифры, центр колонки меток (timeLabelX), якорь y-6 — переключение режима
-  /// не двигает метки.
+  /// блоков (начало/конец сжатых интервалов). Готовые (текст, y): в Сжатом
+  /// упаковщик сдвигает блоки вниз, сеточный mapper.yFor расходится с
+  /// нарисованными пилюлями — экран считает позиции по упакованным блокам
+  /// и раздаёт их сюда (иначе осевая «19:00» рисовалась на сеточном месте,
+  /// а метка конца дня «00:00» клампилась к контенту и терялась за
+  /// paintLimit). Типографика ЕДИНАЯ с часовыми метками и метками пилюль
+  /// (item 2, iter. 4): fontSize 10, табличные цифры, центр колонки меток
+  /// (timeLabelX), якорь y-6 — переключение режима не двигает метки.
   void _paintBoundaryLabels(Canvas canvas, Size size, TimelineCoordinateMapper m) {
     if (boundaryLabels.isEmpty) return;
     final textPainter = TextPainter(textDirection: TextDirection.ltr);
-    for (final moment in boundaryLabels) {
-      final y = m.yFor(moment);
+    for (final label in boundaryLabels) {
+      final y = label.y;
       if (y < -4 || y > size.height + 4) continue;
       if (paintLimit != null && y > paintLimit! + 4) continue;
       textPainter.text = TextSpan(
-        text: '${moment.hour.toString().padLeft(2, '0')}:'
-            '${moment.minute.toString().padLeft(2, '0')}',
+        text: label.text,
         style: TextStyle(
           fontSize: 10,
           color: labelColor,

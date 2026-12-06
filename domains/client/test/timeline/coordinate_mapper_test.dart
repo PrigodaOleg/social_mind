@@ -437,5 +437,33 @@ void main() {
                 'позиции (motion $motion, slideFrom $slideFrom)');
       }
     });
+
+    test('minTravel: малый шов — уходящая уезжает за границу экрана, '
+        'въезжающая стартует за экраном (device-фидбек «страница резко '
+        'исчезает / появляется скачком»)', () {
+      // Мелкий упор при короткой канве (Сжатый): шов 430px, вьюпорт 800.
+      // Без minTravel пробег 430 — уходящая остаётся ВНУТРИ вьюпорта и
+      // исчезает резко, въезжающая появляется скачком у границы.
+      final g = daySheetSlideGeometry(
+        motion: -1,
+        slideFrom: -30,
+        outHeight: 500,
+        inHeight: 460,
+        minTravel: 800,
+      );
+      expect(g.travel, 800,
+          reason: 'пробег не меньше вьюпорта: уходящая уезжает целиком');
+      expect(g.inStart, -800,
+          reason: 'въезжающая стартует своим низом за верхней границей');
+      // Большой шов — берётся шов (продолжение движения пальца).
+      final g2 = daySheetSlideGeometry(
+        motion: 1,
+        slideFrom: 40,
+        outHeight: 2000,
+        inHeight: 1800,
+        minTravel: 800,
+      );
+      expect(g2.travel, 1960);
+    });
   });
 }

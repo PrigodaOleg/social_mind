@@ -1233,6 +1233,9 @@ void main() {
       // полноправный кусок цепочки, её верх == центр зоны.
       expect((zone.top + zone.bottom) / 2, closeTo(rehearsal.prepTop!, 0.5),
           reason: 'зона пересекает prep-пилюлю «Дорога в студию»');
+      // Ширина зоны = ширина самой узкой пилюли пары: prep-мини-капсула
+      // 24px (device-фидбек «зона шире пилюли дороги»).
+      expect(zone.width, TimelineGeometry.prepPillWidth);
     });
 
     testWidgets('item 1b: коллайдеры вплотную — верх следующей карточки == '

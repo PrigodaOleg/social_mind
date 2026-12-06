@@ -174,21 +174,29 @@ class TimelineBlockLayout {
 /// −1 — уходит вниз = предыдущий). [slideFrom] — scroll-смещение в момент
 /// старта слайда: за границей дня (rubber-band) при живом драге, любое
 /// внутри дня при тапе по скрабберу. [outHeight]/[inHeight] — высоты канв
-/// уходящего/въезжающего дня.
+/// уходящего/въезжающего дня. [minTravel] — минимальный пробег: при малом
+/// шве (мелкий упор / тап в начале дня) слайд со швом-пробегом оставлял
+/// уходящую канву ВНУТРИ вьюпорта — она исчезала резко на конце слайда, а
+/// въезжающая появлялась скачком у границы (device-фидбек). Пробег не
+/// меньше вьюпорта/канвы: уходящая уезжает ЦЕЛИКОМ за границу экрана,
+/// въезжающая стартует за экраном и доезжает до 0; канвы едут одним
+/// расстоянием с одной скоростью — «едут вместе».
 ({double travel, double inStart}) daySheetSlideGeometry({
   required int motion,
   required double slideFrom,
   required double outHeight,
   required double inHeight,
+  double minTravel = 0,
 }) {
   // motion > 0: шов = outHeight - slideFrom (низ уходящей), обе едут вверх.
   // motion < 0: шов = -slideFrom (верх уходящей), въезжающая стартует на
   // шве своим НИЗОМ: inStart = motion * travel == -(travel) — низ канвы на
   // шве = верх на шве - inHeight.
-  final travel = math.max(
+  final seam = math.max(
     motion > 0 ? outHeight - slideFrom : inHeight + slideFrom,
     1.0,
   );
+  final travel = math.max(seam, minTravel);
   return (travel: travel, inStart: motion * travel);
 }
 
