@@ -199,28 +199,60 @@ void main() {
     expect(y, closeTo(300 + 56 * 26.0 / 70.0, 0.5));
   });
 
-  test('форма зоны коллизии — линза (не круг): вершины на середине ширины',
+  test('форма зоны — честное пересечение реальных капсул (разных ширин)',
       () {
-    // Prep-зона 24×24: RRect с радиусом w/2 был идеальным кругом
-    // (device-фидбек «выглядит как круг»); линза — веретено с вершинами
-    // на серединах горизонтальных сторон.
-    final path = lensPath(const Rect.fromLTWH(0, 0, 24, 24));
+    // Prep-коллизия «Дорога в студию»: пилюля 30px ∩ prep-капсула 24px.
+    // Прежняя линза ОДИНАКОВЫХ капсул при 24×24 вырождалась в идеальный
+    // КРУГ (device-фидбек), а синтетика не совпадала с капсулами
+    // пиксель-в-пиксель — выглядывали каёмки. Честное пересечение RRect
+    // капсул даёт веретено шириной УЗКОЙ капсулы.
+    const zoneRect = Rect.fromLTWH(0, 0, 24, 24);
+    // Событие: капсула 30px (радиус 16 → стадион 15), центр x=12,
+    // y ∈ [-30, 24] (низ пилюли на верхней границе зоны).
+    final eventPill = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(-3, -30, 30, 54),
+      const Radius.circular(16),
+    );
+    // Prep: капсула 24px (радиус 12), y ∈ [0, 30] (верх на границе зоны).
+    final prepPill = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(0, 0, 24, 30),
+      const Radius.circular(12),
+    );
+    final path = collisionZonePath(zoneRect, [eventPill, prepPill]);
     final bounds = path.getBounds();
+    // Пересечение = зона 24×24 (не круг: у круга те же bounds, поэтому
+    // ниже проверяется ФОРМА — вершина и бока).
     expect(bounds.left, closeTo(0, 0.01));
     expect(bounds.top, closeTo(0, 0.01));
     expect(bounds.width, closeTo(24, 0.01));
     expect(bounds.height, closeTo(24, 0.01));
-    // Вершина линзы: точка (центр, верх) принадлежит пути.
-    final centerTop = Offset(12, 0.01);
-    final centerSide = Offset(0.01, 12);
-    final corner = Offset(1, 1);
-    expect(path.contains(centerTop), isTrue,
-        reason: 'верхняя вершина линзы — на середине ширины, а не срезана '
-            'углом круга');
-    expect(path.contains(centerSide), isTrue,
-        reason: 'бок линзы доходит до края зоны');
-    // Углы зоны линзой НЕ покрываются (там дуги).
-    expect(path.contains(corner), isFalse);
+    // Вершина линзы (центр, верх) принадлежит пути; углы — нет (дуги).
+    expect(path.contains(const Offset(12, 0.5)), isTrue);
+    expect(path.contains(const Offset(12, 23.5)), isTrue,
+        reason: 'нижняя вершина — на середине ширины, не срезана');
+    expect(path.contains(const Offset(0.5, 12)), isTrue,
+        reason: 'бок линзы доходит до края зоны (prep-капсула — самая '
+            'узкая, её бока = бока зоны)');
+    expect(path.contains(const Offset(1, 1)), isFalse,
+        reason: 'углы зоны не покрыты — там дуги капсул, а не круг');
+    // Зона НЕ должна вылезать за узкую prep-капсулу по горизонтали.
+    expect(path.contains(const Offset(23.5, 12)), isTrue);
+  });
+
+  test('collisionZonePath: одиночная капсула — fallback-линза, не перекраска',
+      () {
+    // Без пары пересечение не строится: одиночная капсула НЕ перекрашивается
+    // цветом зоны целиком — рисуется страховочная линза зоны.
+    const zoneRect = Rect.fromLTWH(0, 0, 24, 24);
+    final lone = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(-30, -100, 30, 300),
+      const Radius.circular(16),
+    );
+    final path = collisionZonePath(zoneRect, [lone]);
+    final bounds = path.getBounds();
+    expect(bounds.width, closeTo(24, 0.01),
+        reason: 'fallback-линза ограничена шириной зоны');
+    expect(path.contains(const Offset(12, 12)), isTrue);
   });
 
   test('слайд дня: пробег = шов (склейка при отпускании живого драга)',

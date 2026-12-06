@@ -1439,13 +1439,21 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
       }
 
-      // Сжатый (дефолт): конец дня у нижней границы вьюпорта.
+      // Сжатый (дефолт): конец дня у нижней границы вьюпорта. Полировка 6:
+      // motion<0-коммит ставит день end-shown — REVERSE-канва
+      // (_dayShownFromEnd): offset 0 = конец контента у нижней кромки
+      // (без постфрейм-прыжков, дававших кадр-вспышку «кусок страницы»).
       await pullPrevDay();
       expect(s.debugViewedDay, wed.subtract(const Duration(days: 1)),
           reason: 'упор коммитит предыдущий день');
       ScrollController c() => s.debugPersonalScrollController as ScrollController;
-      expect(c().offset, closeTo(c().position.maxScrollExtent, 2.0),
-          reason: 'Сжатый: конец дня виден (непрерывный холст)');
+      expect(c().offset, closeTo(c().position.minScrollExtent, 2.0),
+          reason: 'Сжатый: конец дня виден (reverse-канва, offset 0 = '
+              'конец контента)');
+      // Флаг end-shown живёт после слайда (день остаётся склеен швом).
+      expect(s.debugDayShownFromEnd, isTrue,
+          reason: 'после motion<0-коммита день показывается концом '
+              '(reverse), а не прыжком на maxScrollExtent');
 
       // Шкала: то же самое (device-фидбек — в Шкале открывалось НАЧАЛО дня).
       s.debugSetViewedDay(wed);
@@ -1455,8 +1463,9 @@ void main() {
       expect(s.debugScaleMode, TimelineScaleMode.scaled);
       await pullPrevDay();
       expect(s.debugViewedDay, wed.subtract(const Duration(days: 1)));
-      expect(c().offset, closeTo(c().position.maxScrollExtent, 2.0),
-          reason: 'Шкала: конец дня виден, как и в Сжатом');
+      expect(s.debugDayShownFromEnd, isTrue);
+      expect(c().offset, closeTo(c().position.minScrollExtent, 2.0),
+          reason: 'Шкала: конец дня виден (reverse-канва), как и в Сжатом');
     });
     testWidgets('итерация 6: свободный слот 30–90 мин сжат — после карточки '
         'сразу следующее событие', (tester) async {

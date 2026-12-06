@@ -120,12 +120,37 @@ List<({double top, double bottom})> drawnPillSpans({
   return spans;
 }
 
-/// Форма зоны коллизии — пересечение двух вертикальных капсул одинаковой
-/// ширины (пилюля A снизу растянута в зону, пилюля B сверху): верхняя граница
-/// — полукруглая шапка B (дуга вниз к краям), нижняя — полукруглая шапка A
-/// (дуга вверх к краям). При width == height капсула-кап-радиус w/2 даёт
-/// веретено (линзу), а не круг — форма честного пересечения пилюль.
-Path lensPath(Rect rect) {
+/// Зона коллизии — ЧЕСТНОЕ пересечение двух НАРИСОВАННЫХ капсул: пейнтер
+/// знает реальную геометрию каждой пилюли (стянутый top/bottom, ширина 30/
+/// 24, радиус), ключи зоны указывают на события. Синтетическая линза
+/// ([lensPath] из одинаковых капсул) не совпадала с капсулами пиксель-в-
+/// пиксель — выглядывали каёмки, а при капсулах РАЗНЫХ ширин (пилюля 30 +
+/// prep 24, «Дорога в студию») вырождалась в КРУГ (device-фидбек).
+/// Пересечение реальных RRect капсул решает обе проблемы: форма и края
+/// совпадают с капсулами ровно, круг невозможен по построению.
+Path collisionZonePath(
+  Rect zoneRect,
+  Iterable<RRect> pills,
+) {
+  final capsules = pills.toList();
+  Path? acc;
+  if (capsules.length >= 2) {
+    for (final r in capsules) {
+      final p = Path()..addRRect(r);
+      acc = acc == null ? p : Path.combine(PathOperation.intersect, acc, p);
+    }
+  }
+  // Страховка: капсулы не заданы (<2) или не пересекаются — прежняя линза
+  // (одиночная капсула без пары перекрасила бы себя целиком цветом зоны).
+  if (acc == null || !acc.getBounds().overlaps(zoneRect)) {
+    return _fallbackLens(zoneRect);
+  }
+  return acc;
+}
+
+/// Прежняя линза одинаковых капсул — только как страховка пустого
+/// пересечения (капсулы не заданы/не пересекаются).
+Path _fallbackLens(Rect rect) {
   final w = rect.width;
   final h = rect.height;
   final cap = Radius.circular(w / 2);
@@ -621,6 +646,10 @@ class LifeAxisPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.1;
     final prepRects = <(RRect, Color)>[];
+    // Ключи событий ([TimelineCoordinateMapper.keyFor], CompressOrigin.event)
+    // → нарисованная капсула: зоны коллизий пересекают РЕАЛЬНЫЕ капсулы
+    // (форма зоны = честное пересечение, без синтетических дуг).
+    final prepRectByKey = <String, RRect>{};
     for (final (range, color) in prepPills) {
       double top;
       double bottom;
@@ -653,6 +682,11 @@ class LifeAxisPainter extends CustomPainter {
         const Radius.circular(TimelineGeometry.prepPillWidth / 2),
       );
       prepRects.add((rrect, color));
+      // Prep-капсула принадлежит событию, начинающемуся в range.end.
+      prepRectByKey[TimelineCoordinateMapper.keyFor(
+        CompressOrigin.event,
+        range.end,
+      )] = rrect;
       prepStroke.color = color.withValues(alpha: 0.5);
       canvas.drawRRect(rrect, prepStroke);
     }
@@ -670,15 +704,28 @@ class LifeAxisPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.5;
     final iconPainter = TextPainter(textDirection: TextDirection.ltr);
+    final pillRectByKey = <String, RRect>{};
     final drawnPills = drawnPillSpans(
       mapper: mapper,
       dayStart: dayStart,
       pxPerHour: pxPerHour,
       ranges: [for (final (range, _, _) in pills) range],
     );
-    for (final (i, (_, color, icon)) in pills.indexed) {
+    for (final (i, (range, color, icon)) in pills.indexed) {
       final top = drawnPills[i].top;
       final height = drawnPills[i].bottom - top;
+      pillRectByKey[TimelineCoordinateMapper.keyFor(
+        CompressOrigin.event,
+        range.start,
+      )] = RRect.fromRectAndRadius(
+        Rect.fromLTWH(
+          TimelineGeometry.axisX - TimelineGeometry.pillWidth / 2,
+          top,
+          TimelineGeometry.pillWidth,
+          height,
+        ),
+        const Radius.circular(TimelineGeometry.pillRadius),
+      );
       // Зоны пересечения внутри этой пилюли: иконка в головке не должна
       // попадать в зону — спускается ниже неё.
       final ownZones = [
@@ -766,13 +813,12 @@ class LifeAxisPainter extends CustomPainter {
     }
 
     // Зоны пересечения пилюль: общая область коллизии — контрастно
-    // противоположный цвет поверх обеих капсул. ФОРМА — линза (две дуги
-    // окружностей, пересечение капсул), не RRect: при ширине зоны = высоте
-    // (24×24, prep-коллизия) RRect с радиусом w/2 = идеальный КРУГ
-    // (device-фидбек «выглядит как круг»), а не пересечение пилюль.
-    // Линза: горизонтальная дуга правого края вертикальной капсулы (радиус
-    // pillWidth/2) слева/справа, радиус под высоту зоны — «выпуклые бока»,
-    // как у честного пересечения двух капсул.
+    // противоположный цвет поверх обеих капсул. ФОРМА — ЧЕСТНОЕ пересечение
+    // НАРИСОВАННЫХ капсул по ключам зоны ([collisionZonePath]): совпадает
+    // с капсулами пиксель-в-пиксель (нет выглядывающих каёмок) и не
+    // вырождается в круг при капсулах разных ширин (пилюля 30 + prep 24).
+    // Цвет — инверсия цвета капсулы ([collisionZoneColor], движок);
+    // потерянная строка zoneFill.color давала ЧЁРНУЮ зону (device-фидбек).
     final zoneFill = Paint()..style = PaintingStyle.fill;
     final zoneIcon = TextPainter(textDirection: TextDirection.ltr);
     for (final zone in collisionZones) {
@@ -784,7 +830,22 @@ class LifeAxisPainter extends CustomPainter {
         zone.width,
         h,
       );
-      canvas.drawPath(lensPath(rect), zoneFill);
+      // Капсулы зоны: обе пилюли (или пилюля + prep-капсула) по ключам.
+      // Строгий допуск 0.5px: prep-капсула B и событие B касаются зоны
+      // КРАЕМ (prep.bottom == event.top == граница зоны) — не включать,
+      // иначе пересечение выродится в линию.
+      final zonePills = <RRect>[];
+      for (final key in zone.pillKeys) {
+        for (final pill in [pillRectByKey[key], prepRectByKey[key]]) {
+          if (pill != null &&
+              pill.top < zone.bottom - 0.5 &&
+              pill.bottom > zone.top + 0.5) {
+            zonePills.add(pill);
+          }
+        }
+      }
+      zoneFill.color = zone.color;
+      canvas.drawPath(collisionZonePath(rect, zonePills), zoneFill);
       // Иконка «!» внутри зоны (как иконки пилюль — TextPainter, размер
       // вписан в зону). ТОЛЬКО рисование: тап-цель — отдельный
       // Positioned + GestureDetector в _buildPersonalCanvas (AGENTS.md §8:
