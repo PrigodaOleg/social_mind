@@ -9,6 +9,8 @@ import 'package:closers/timeline/context_evaluators.dart';
 import 'package:closers/timeline/graph_resolver.dart';
 import 'package:closers/timeline/schedule_engine.dart';
 import 'package:closers/ui/l10n/app_localizations.dart';
+import 'package:closers/timeline/collision_layout.dart';
+import 'package:closers/timeline/coordinate_mapper.dart';
 import 'package:closers/ui/timeline/life_timeline_screen.dart';
 import 'package:closers/ui/timeline/timeline_painters.dart';
 import 'package:flutter/material.dart';
@@ -1193,6 +1195,46 @@ void main() {
       }
     });
 
+    testWidgets('итерация 7: prep-коллизия «ужин ↔ дорога в студию» — '
+        'пилюля репетиции НЕ растянута в зону', (tester) async {
+      await pumpView(tester);
+      final s = stateOf(tester);
+      expect(s.debugScaleMode, TimelineScaleMode.compressed);
+      await tester.pump(const Duration(seconds: 1));
+
+      final day = _todayMid();
+      final rehearsalKey = TimelineCoordinateMapper.keyFor(
+        CompressOrigin.event,
+        day.add(const Duration(hours: 19)),
+      );
+      final dinnerKey = TimelineCoordinateMapper.keyFor(
+        CompressOrigin.event,
+        day.add(const Duration(hours: 17, minutes: 30)),
+      );
+      final zone = (s.debugLastZones as List<CollisionZone>).firstWhere(
+        (z) => z.pillKeys.contains(rehearsalKey),
+        orElse: () => fail('зоны ужин↔репетиция нет — коллизия замаскирована'),
+      );
+      final layouts = s.debugPillLayouts;
+      final rehearsal = layouts[rehearsalKey]!;
+      final dinner = layouts[dinnerKey]!;
+
+      // Прежде пилюля репетиции растягивалась вверх до bc-overlap и
+      // накрывала prep-пилюлю «Дорога в студию» — коллизия выглядела как
+      // «Репетиция ∩ Ужин» (device-фидбек). Теперь при prep-коллизии
+      // (события не пересекаются, prep B заходит в A) пилюля B не
+      // растягивается: с ужином встречается prep-пилюля.
+      expect(rehearsal.pillTop, isNull,
+          reason: 'пилюля репетиции не растягивается вверх в зону');
+      // Пилюля ужина растянута вниз до дальнего края зоны.
+      expect(dinner.pillBottom, closeTo(zone.bottom, 0.5),
+          reason: 'пилюля ужина доходит до низа зоны');
+      // Зона сидит ровно на prep-пилюле репетиции: prep-карточка —
+      // полноправный кусок цепочки, её верх == центр зоны.
+      expect((zone.top + zone.bottom) / 2, closeTo(rehearsal.prepTop!, 0.5),
+          reason: 'зона пересекает prep-пилюлю «Дорога в студию»');
+    });
+
     testWidgets('item 1b: коллайдеры вплотную — верх следующей карточки == '
         'низ предыдущей, щель > 0.5px запрещена', (tester) async {
       await pumpView(tester);
@@ -1360,6 +1402,59 @@ void main() {
           reason: 'после отпускания за порогом день доседживается и '
               'коммитится в момент доседживания');
     });
+
+    testWidgets('итерация 7: переход к предыдущему дню открывает его КОНЕЦ '
+        'в обоих режимах', (tester) async {
+      await pumpView(tester);
+      final s = stateOf(tester);
+      // Якорь на середину недели: оба соседа существуют (гоч §8).
+      final today = _todayMid();
+      final wed = today.subtract(Duration(days: today.weekday - 4));
+      s.debugSetViewedDay(wed);
+      await tester.pump(const Duration(seconds: 1));
+
+      Future<double> scrollOffsetOf() async {
+        final c =
+            (s._verticalControllers as Map)['personal'] as ScrollController;
+        return c.offset;
+      }
+
+      Future<void> pullPrevDay() async {
+        // Живой драг ВНИЗ у ВЕРХНЕЙ границы → предыдущий день (упор):
+        // у нижней границы тягой вниз позиция уходит ВНУТРЬ диапазона,
+        // а не за границу (overscroll = только за min/max).
+        s.debugScrollToBoundary(bottom: false);
+        await tester.pump(const Duration(milliseconds: 100));
+        final gesture = await tester.startGesture(const Offset(200, 500));
+        for (var i = 0; i < 14; i++) {
+          await gesture.moveBy(const Offset(0, 10));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await gesture.up();
+        s.debugPullEnd();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump(const Duration(seconds: 1));
+      }
+
+      // Сжатый (дефолт): конец дня у нижней границы вьюпорта.
+      await pullPrevDay();
+      expect(s.debugViewedDay, wed.subtract(const Duration(days: 1)),
+          reason: 'упор коммитит предыдущий день');
+      ScrollController c() => s.debugPersonalScrollController as ScrollController;
+      expect(c().offset, closeTo(c().position.maxScrollExtent, 2.0),
+          reason: 'Сжатый: конец дня виден (непрерывный холст)');
+
+      // Шкала: то же самое (device-фидбек — в Шкале открывалось НАЧАЛО дня).
+      s.debugSetViewedDay(wed);
+      await tester.pump(const Duration(seconds: 1));
+      s.debugSwitchScaleModeByPull(-1);
+      await tester.pump(const Duration(seconds: 1));
+      expect(s.debugScaleMode, TimelineScaleMode.scaled);
+      await pullPrevDay();
+      expect(s.debugViewedDay, wed.subtract(const Duration(days: 1)));
+      expect(c().offset, closeTo(c().position.maxScrollExtent, 2.0),
+          reason: 'Шкала: конец дня виден, как и в Сжатом');
+    });
     testWidgets('итерация 6: свободный слот 30–90 мин сжат — после карточки '
         'сразу следующее событие', (tester) async {
       await pumpView(tester);
@@ -1429,4 +1524,6 @@ DateTime _todayMid() {
   final n = DateTime.now();
   return DateTime(n.year, n.month, n.day);
 }
+
+DateTime _mid(DateTime d) => DateTime(d.year, d.month, d.day);
 

@@ -136,6 +136,7 @@ class EnergyBackgroundPainter extends CustomPainter {
     required this.borderColor,
     this.mapper,
     this.suppressRanges = const <TimeRange>[],
+    this.paintLimit,
   });
 
   final DateTime dayStart;
@@ -150,6 +151,10 @@ class EnergyBackgroundPainter extends CustomPainter {
   /// них не рисуется вовсе — сквозь полупрозрачную карточку и правее её края
   /// была видна расплывчатая полоса энергии («бежевая полоса»).
   final List<TimeRange> suppressRanges;
+
+  /// Нижняя граница контента дня: тонировка ниже не рисуется. null — без
+  /// ограничения.
+  final double? paintLimit;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -167,6 +172,7 @@ class EnergyBackgroundPainter extends CustomPainter {
         // Занятые слоты не тонируем: карточки несут свой цвет.
         continue;
       }
+      if (paintLimit != null && top > paintLimit!) continue;
       // Слот покрыт free-карточкой — тонировка не рисуется вообще
       // (полупрозрачная карточка и край канвы её не перекрывают).
       final mid = slot.range.start.add(Duration(
@@ -214,6 +220,7 @@ class HoursPainter extends CustomPainter {
     this.showHourLines = true,
     this.boundaryLabels = const <DateTime>[],
     this.hideHourLabelsAt = const <double>[],
+    this.paintLimit,
   });
 
   final DateTime dayStart;
@@ -242,6 +249,12 @@ class HoursPainter extends CustomPainter {
   /// текстом (дедупликация колонки времени): линия часа рисуется, метка —
   /// нет (порог 6px, полвысоты шрифта).
   final List<double> hideHourLabelsAt;
+
+  /// Нижняя граница контента дня: линии/метки ниже не рисуются — канва
+  /// заканчивается вместе с последним контентом, тянуть сетку в пустоту
+  /// нельзя (device-фидбек: «метки тянутся в пустоту до конца экрана»).
+  /// null — без ограничения.
+  final double? paintLimit;
 
   bool _hourLabelHidden(double y) =>
       hideHourLabelsAt.any((v) => (v - y).abs() < 6);
@@ -282,6 +295,7 @@ class HoursPainter extends CustomPainter {
     for (final moment in boundaryLabels) {
       final y = m.yFor(moment);
       if (y < -4 || y > size.height + 4) continue;
+      if (paintLimit != null && y > paintLimit! + 4) continue;
       textPainter.text = TextSpan(
         text: '${moment.hour.toString().padLeft(2, '0')}:'
             '${moment.minute.toString().padLeft(2, '0')}',
@@ -320,6 +334,7 @@ class HoursPainter extends CustomPainter {
     if (hour.isBefore(from)) hour = hour.add(const Duration(hours: 1));
     while (hour.isBefore(to)) {
       final y = segTop + hour.difference(from).inMinutes / 60.0 * pxPerHour;
+      if (paintLimit != null && y > paintLimit! + 1) break;
       if (hour.hour > 0) {
         canvas.drawLine(Offset(TimelineGeometry.bgLeft, y), Offset(size.width, y), line);
       }

@@ -734,6 +734,14 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   List<CollisionZone> get debugLastZones => _debugLastZones;
   List<CollisionZone> _debugLastZones = const [];
 
+  /// Финальная раскладка блоков (ключ события → layout с растяжением
+  /// пилюль) последней сборки упаковщика Сжатого — зеркало для регресс-
+  /// теста prep-коллизии «пилюля B не растягивается в зону».
+  @visibleForTesting
+  Map<String, TimelineBlockLayout> get debugPillLayouts =>
+      _debugLastPillLayouts;
+  Map<String, TimelineBlockLayout> _debugLastPillLayouts = const {};
+
   @visibleForTesting
   TimelineScaleMode get debugScaleMode => _scaleMode;
 
@@ -1662,8 +1670,15 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           height: bLayout.height,
           prepTop: bLayout.prepTop,
           prepHeight: bLayout.prepHeight,
-          // Головка с иконкой B спускается в свою карточку ниже зоны.
-          pillTop: bc - overlap,
+          // Головка с иконкой B спускается в свою карточку ниже зоны —
+          // только при ПЕРЕСЕЧЕНИИ СОБЫТИЙ. При prep-коллизии (события не
+          // пересекаются, prep B заходит в A) растягивать пилюлю B вверх
+          // НЕЛЬЗЯ: она накрывала prep-пилюлю «Дорога в студию», и
+          // коллизия выглядела как «Репетиция ∩ Ужин» (device-фидбек).
+          // В prep-случае встречаются пилюля A и prep-пилюля B: пилюля A
+          // растянута вниз до bc+overlap, prep-пилюля B начинается ровно
+          // на границе (prepTop == cursor == bc) и уходит ниже зоны.
+          pillTop: b.start.isBefore(a.end) ? bc - overlap : bLayout.pillTop,
           pillBottom: bLayout.pillBottom,
         );
         // Зона пересечения растянутых пилюль: ровно [bc-overlap, bc+overlap] —
@@ -1699,6 +1714,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     }
     // Прибавка к высоте дня: упаковка сдвинула блоки ниже естественной
     // сетки — последняя карточка не должна вылезать за канву.
+    _debugLastPillLayouts = overrides;
     final naturalBottom = mapper.heightForRange();
     final extra = (cursor - naturalBottom).clamp(0.0, double.infinity);
     // Маппер с переопределениями: переиспользуем базовый, дописав overrides
@@ -1875,7 +1891,41 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     final dayHeight = packedMapper.heightForRange() + packExtra;
     // Без запаса снизу: высота канвы = высота дня (+ верхний inset лично);
     // последняя карточка при упоре скролла останавливается у границы вьюпорта.
-    final canvasHeight = (group ? 0 : _threadsTopInset) + dayHeight;
+    // Конец контента дня (личный): низ последней пилюли/карточки/свободной
+    // карточки/зоны сна. Канва и вся графика (нить, сетка, тонировка)
+    // заканчиваются вместе с ним — «метки и линия не тянутся в пустоту»
+    // (device-фидбек). Пустой контент — прежняя высота дня.
+    final visibleRefs = _visibleDayRefs(resolved);
+    double contentBottom = 0;
+    if (!group) {
+      for (final span in drawnPillSpans(
+        mapper: packedMapper,
+        dayStart: dayStart,
+        pxPerHour: _pxPerHour,
+        ranges: [for (final ref in visibleRefs) ref.timeRange!],
+      )) {
+        contentBottom = math.max(contentBottom, span.bottom);
+      }
+      for (final ref in visibleRefs) {
+        contentBottom = math.max(
+          contentBottom,
+          packedMapper.layoutForRange(ref.timeRange!).bottom,
+        );
+      }
+      for (final free in freeCards) {
+        contentBottom = math.max(contentBottom, free.top + free.height);
+      }
+      for (final gap
+          in plan.smartGaps.where((g) => g.kind == SmartGapKind.sleep)) {
+        contentBottom = math.max(contentBottom, packedMapper.yFor(gap.end));
+      }
+    }
+    final double? threadBottom = !group && contentBottom > 0 ? contentBottom : null;
+    // Высота дня: контентная (нить/сетка/тонировка обрезаны по контенту,
+    // «конец дня» у нижней границы вьюпорта), для пустого дня и группы —
+    // полная высота суток.
+    final canvasHeight = (group ? 0 : _threadsTopInset) +
+        (group || contentBottom <= 0 ? dayHeight : contentBottom);
     // Высота канвы уходящего дня (для высоты слайд-стека).
     if (pageKey == 'slide-out') _slideOutMeasuredHeight = canvasHeight;
 
@@ -1931,6 +1981,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         dayStart: dayStart,
         collisionZones: collisionZones,
         neighborOverlay: neighborOverlay,
+        threadBottom: threadBottom,
       );
     }
 
@@ -2010,60 +2061,75 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       _slideOutCanvas ??= _buildSlideOutTimeline(palette, brightness);
       final out = _slideOutCanvas;
       if (out != null) {
-        final slideH = math.max(
-          canvasHeight,
-          _slideOutCanvasHeight ?? canvasHeight,
-        );
         final motion = _slideMotion;
-        return AnimatedBuilder(
-          animation: _daySlide!,
-          builder: (context, _) {
-            final slide = _daySlide;
-            if (slide == null) return timeline;
-            final t = Curves.easeOutCubic.transform(slide.value);
-            // Геометрия «жёсткого листа»: уходящая и въезжающая канвы
-            // склеены швом и едут ОДНО расстояние [travel] — шов не
-            // расходится весь слайд. Старт въезжающей — ровно на шве
-            // уходящей в момент отпускания (_slideFromOffset = scroll-
-            // смещение за границей дня при живом драге, любое при тапе):
-            // сосед, ехавший за пальцем, продолжает движение до места, а
-            // не исчезает и не въезжает заново с противоположной стороны
-            // (device-баг итерации 4). В конце уходящая уезжает ровно в
-            // ноль (низ на 0 при motion>0), въезжающая встаёт на 0.
-            final (:travel, :inStart) = daySheetSlideGeometry(
-              motion: motion,
-              slideFrom: _slideFromOffset,
-              outHeight: _slideOutCanvasHeight ?? canvasHeight,
-              inHeight: canvasHeight,
-            );
-            return ClipRect(
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  // Уходящий день: уезжает в сторону жеста (старт — с
-                  // текущего scroll-смещения, см. Transform.translate в
-                  // _buildSlideOutTimeline — после живого драга это
-                  // rubber-band позиция, канва не прыгает).
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    top: -motion * t * travel,
-                    height: slideH,
-                    child: out,
-                  ),
-                  // Въезжающий день: от шва к финальной позиции 0.
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    top: inStart * (1 - t),
-                    height: slideH,
-                    child: timeline,
-                  ),
-                ],
-              ),
-            );
-          },
-        );
+        return LayoutBuilder(builder: (context, box) {
+          // Въезжающая канва (motion < 0, предыдущий день) живёт в боксе
+          // высотой min(вьюпорт, контент), а НЕ с высоту канвы: бокс с
+          // высоту контента убивает scroll range скролл-вью (max = 24px
+          // паддингов) — jumpTo(max) в _startDaySlide не мог открыть день
+          // концом (device-баг: в Шкале предыдущий день открывался началом;
+          // в Сжатом незаметно — контент короче вьюпорта, max = 0). В боксе
+          // min(вьюпорт, контент) maxScrollExtent = реальный хвост контента,
+          // низ контента клеится к шву весь слайд (content bottom = низ
+          // бокса при offset = max), конец дня виден и после слайда.
+          final viewportH = box.maxHeight;
+          final inBoxH = motion < 0
+              ? math.min(viewportH, canvasHeight)
+              : math.max(canvasHeight, _slideOutCanvasHeight ?? canvasHeight);
+          final slideH = math.max(
+            canvasHeight,
+            _slideOutCanvasHeight ?? canvasHeight,
+          );
+          return AnimatedBuilder(
+            animation: _daySlide!,
+            builder: (context, _) {
+              final slide = _daySlide;
+              if (slide == null) return timeline;
+              final t = Curves.easeOutCubic.transform(slide.value);
+              // Геометрия «жёсткого листа»: уходящая и въезжающая канвы
+              // склеены швом и едут ОДНО расстояние [travel] — шов не
+              // расходится весь слайд. Старт въезжающей — ровно на шве
+              // уходящей в момент отпускания (_slideFromOffset = scroll-
+              // смещение за границей дня при живом драге, любое при тапе):
+              // сосед, ехавший за пальцем, продолжает движение до места, а
+              // не исчезает и не въезжает заново с противоположной стороны
+              // (device-баг итерации 4). В конце уходящая уезжает ровно в
+              // ноль (низ на 0 при motion>0), въезжающая встаёт на 0.
+              final (:travel, :inStart) = daySheetSlideGeometry(
+                motion: motion,
+                slideFrom: _slideFromOffset,
+                outHeight: _slideOutCanvasHeight ?? canvasHeight,
+                inHeight: inBoxH,
+              );
+              return ClipRect(
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    // Уходящий день: уезжает в сторону жеста (старт — с
+                    // текущего scroll-смещения, см. Transform.translate в
+                    // _buildSlideOutTimeline — после живого драга это
+                    // rubber-band позиция, канва не прыгает).
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      top: -motion * t * travel,
+                      height: slideH,
+                      child: out,
+                    ),
+                    // Въезжающий день: от шва к финальной позиции 0.
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      top: inStart * (1 - t),
+                      height: inBoxH,
+                      child: timeline,
+                    ),
+                  ],
+                ),
+              );
+            },
+          );
+        });
       }
     }
     return timeline;
@@ -2306,10 +2372,14 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     }
   }
 
+  /// Тестовый доступ к скролл-контроллеру личной канвы (offset/extent).
+  @visibleForTesting
+  ScrollController get debugPersonalScrollController =>
+      _verticalControllers['personal']!;
+
   /// Тестовый конец упор-жеста (отпускание пальца): флаги жеста сбрасываются.
   @visibleForTesting
-  void debugPullEnd() {
-    // Живой драг дня (item 7): конец жеста — доседить/откатить как на
+  void debugPullEnd() {    // Живой драг дня (item 7): конец жеста — доседить/откатить как на
     // устройстве (ScrollEnd-путь), чтобы тесты шли тем же флоу.
     if (_dayDragOffset > 0 || _dayDragMotion != 0) {
       _settleDayDrag();
@@ -2438,6 +2508,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// дня посреди того же жеста и второй упор сменит день ещё раз.
   void _endDaySlide() {
     if (_daySlide == null && _slideFromDay == null) return;
+    final motion = _slideMotion;
     _daySlide?.dispose();
     _daySlide = null;
     _slideFromDay = null;
@@ -2446,6 +2517,18 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     _slideOutCanvasHeight = null;
     _slideFromOffset = 0;
     if (mounted) setState(() {});
+    if (motion < 0) {
+      // Предыдущий день открывается КОНЦОМ. После снятия слайд-обёртки
+      // канва живёт в обычном вьюпорте — ставим позицию на реальный
+      // maxScrollExtent (Сжатый: 0 — контент весь виден; Шкала: хвост
+      // контента). Постфреймом: к этому кадру обёртка уже снята.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final c = _activeVerticalController;
+        if (c != null && c.hasClients) {
+          c.jumpTo(c.position.maxScrollExtent);
+        }
+      });
+    }
   }
 
   // --- Бесшовный «бесконечный лист» (item 7, итерация 4): живой драг за
@@ -2592,6 +2675,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     required DateTime dayStart,
     required List<CollisionZone> collisionZones,
     Widget? neighborOverlay,
+    double? threadBottom,
   }) {
     final compressed = _scaleMode == TimelineScaleMode.compressed;
 
@@ -2610,27 +2694,6 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       for (final ref in dayRefs)
         (_hm(ref.timeRange!.start), _hm(ref.timeRange!.end)),
     ];
-    // Конец нити состояний = низ последнего контента (карточка/пилюля/
-    // свободная карточка/зона сна): нить не тянется по пустому хвосту дня
-    // (device-фидбек: «линия должна закончиться вместе с последней
-    // карточкой или пилюлей»). Пустой день — нить на всю высоту.
-    double contentBottom = 0;
-    for (final span in pillSpans) {
-      contentBottom = math.max(contentBottom, span.bottom);
-    }
-    for (final ref in dayRefs) {
-      contentBottom = math.max(
-        contentBottom,
-        mapper.layoutForRange(ref.timeRange!).bottom,
-      );
-    }
-    for (final free in freeCards) {
-      contentBottom = math.max(contentBottom, free.top + free.height);
-    }
-    for (final gap in sleepGaps) {
-      contentBottom = math.max(contentBottom, mapper.yFor(gap.end));
-    }
-    final double? threadBottom = contentBottom > 0 ? contentBottom : null;
     final boundaryMoments =
         compressed ? _boundaryMoments(resolved, plan, personalCanvas: true) : const <DateTime>[];
     final axisLabels = <({String text, double y})>[
@@ -2692,6 +2755,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 // транзиентные метки на границах блоков.
                 showHourLines: !compressed,
                 boundaryLabels: visibleBoundaryMoments,
+                // Метки/линии ниже конца контента не рисуются: канва
+                // заканчивается вместе с контентом (device-фидбек).
+                paintLimit: threadBottom,
                 hideHourLabelsAt: [
                   for (final i in labelLayout.suppressedAxis) axisLabels[i].y,
                 ],
@@ -2713,6 +2779,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 // полупрозрачную карточку и правее её края была видна
                 // расплывчатая полоса энергии.
                 suppressRanges: [for (final f in freeCards) f.range],
+                paintLimit: threadBottom,
               ),
             ),
           ),
@@ -2896,6 +2963,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           left: TimelineGeometry.bgLeft,
           withDot: true,
           dotBorderColor: palette.background,
+          paintLimit: threadBottom,
         ),
         // Слой 5.5: тап-цели иконок «!» зон коллизий. Слой ПОВЕРХ карточек
         // (список детей Stack: позже = выше) — тап по «!» приоритетнее тапа
@@ -4255,6 +4323,7 @@ class _NowLine extends StatefulWidget {
     required this.left,
     this.withDot = false,
     this.dotBorderColor,
+    this.paintLimit,
   });
 
   final TimelineCoordinateMapper mapper;
@@ -4264,6 +4333,10 @@ class _NowLine extends StatefulWidget {
   /// Личный режим: яркая точка-маячок на оси + линия на всю ширину.
   final bool withDot;
   final Color? dotBorderColor;
+
+  /// Нижняя граница контента: линия «сейчас» ниже неё не рисуется
+  /// (канва заканчивается вместе с контентом). null — без ограничения.
+  final double? paintLimit;
 
   @override
   State<_NowLine> createState() => _NowLineState();
@@ -4304,10 +4377,20 @@ class _NowLineState extends State<_NowLine> {
         child: SizedBox.shrink(),
       );
     }
+    final nowY = widget.mapper.yFor(_now);
+    final limit = widget.paintLimit;
+    if (limit != null && nowY > limit) {
+      // «Сейчас» ниже конца контента: линию в пустой хвост не рисуем.
+      return const Positioned(
+        left: 0,
+        top: 0,
+        child: SizedBox.shrink(),
+      );
+    }
     return Positioned(
       left: widget.left,
       right: 0,
-      top: widget.mapper.yFor(_now),
+      top: nowY,
       // IgnorePointer (item 8): полоса линии — фоновая графика, её
       // непрозрачные Container'ы не должны глотать тапы у тап-целей «!»
       // и карточек под ней.
