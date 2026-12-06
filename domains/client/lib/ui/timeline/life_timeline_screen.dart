@@ -1567,8 +1567,15 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       // нижней границе: зазор blockGap разрывал стык, и граница карточек
       // переставала совпадать с центром зоны. Неколлидирующая
       // последовательность — после предыдущего блока с зазором blockGap.
+      // Коллизия: пересечение по времени ИЛИ пересечение prep-буфера с
+      // предыдущим событием (prep «Дорога в студию» 18:20–19:00 ↔ «Семейный
+      // ужин» до 18:45). Маскировать коллизию нельзя (device-фидбек): в
+      // Шкале её режет движок, в Сжатом — вплотную упаковка + зона ниже.
+      final prepStart = hasPrep
+          ? tr.start.subtract(ref.prepBuffer!.duration)
+          : tr.start;
       final collides =
-          prevEventEnd != null && tr.start.isBefore(prevEventEnd);
+          prevEventEnd != null && prepStart.isBefore(prevEventEnd);
       var top = natural.top;
       if (cursor >= 0) {
         // Последовательная упаковка: курсор — истина (см. free-ветку:
@@ -1621,13 +1628,19 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       final ref = refs[i];
       final a = prevRef.timeRange!;
       final b = ref.timeRange!;
+      // Зона коллизии и для prep-пересечения (b.start может быть ПОСЛЕ
+      // a.end, но prep-буфер B заходит в A — маскировать нельзя).
+      final bPrep = ref.prepBuffer;
+      final bPrepStart = bPrep != null && bPrep.duration > Duration.zero
+          ? b.start.subtract(bPrep.duration)
+          : b.start;
       final aKey =
           TimelineCoordinateMapper.keyFor(CompressOrigin.event, a.start);
       final bKey =
           TimelineCoordinateMapper.keyFor(CompressOrigin.event, b.start);
       final aLayout = overrides[aKey]!;
       final bLayout = overrides[bKey]!;
-      if (b.start.isBefore(a.end)) {
+      if (b.start.isBefore(a.end) || bPrepStart.isBefore(a.end)) {
         // bc — СЕРЕДИНА ВИЗУАЛЬНОЙ границы между блоками A и B: у B блоком
         // считается и prep-карточка (она часть блока, гоч «prep-карточка —
         // полноправный кусок цепочки»). Инвариант: граница карточек ==
@@ -2403,6 +2416,19 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         }
       });
     });
+    // Непрерывность холста (device-фидбек): переход к ПРЕДЫДУЩЕМУ дню
+    // показывает его КОНЕЦ — канвы дней склеены швами в «бесконечный лист»,
+    // предыдущий день примыкает к верхнему краю текущего своей нижней
+    // границей, поэтому въезжать он должен с прокруткой до конца. Переход
+    // к следующему дню — как раньше, с начала (шов на верхних краях).
+    if (motion < 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final c = _activeVerticalController;
+        if (c != null && c.hasClients) {
+          c.jumpTo(c.position.maxScrollExtent);
+        }
+      });
+    }
   }
 
   /// Конец слайда: поля сброшены, обычный рендер нового дня. Гест-флаги
@@ -2584,6 +2610,27 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       for (final ref in dayRefs)
         (_hm(ref.timeRange!.start), _hm(ref.timeRange!.end)),
     ];
+    // Конец нити состояний = низ последнего контента (карточка/пилюля/
+    // свободная карточка/зона сна): нить не тянется по пустому хвосту дня
+    // (device-фидбек: «линия должна закончиться вместе с последней
+    // карточкой или пилюлей»). Пустой день — нить на всю высоту.
+    double contentBottom = 0;
+    for (final span in pillSpans) {
+      contentBottom = math.max(contentBottom, span.bottom);
+    }
+    for (final ref in dayRefs) {
+      contentBottom = math.max(
+        contentBottom,
+        mapper.layoutForRange(ref.timeRange!).bottom,
+      );
+    }
+    for (final free in freeCards) {
+      contentBottom = math.max(contentBottom, free.top + free.height);
+    }
+    for (final gap in sleepGaps) {
+      contentBottom = math.max(contentBottom, mapper.yFor(gap.end));
+    }
+    final double? threadBottom = contentBottom > 0 ? contentBottom : null;
     final boundaryMoments =
         compressed ? _boundaryMoments(resolved, plan, personalCanvas: true) : const <DateTime>[];
     final axisLabels = <({String text, double y})>[
@@ -2742,6 +2789,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 // дубли с осевыми метками подавлены, близкие развезены.
                 labelColor: palette.textSecondary,
                 timeLabels: timeLabels,
+                // Нить обрывается на нижней границе последнего контента.
+                threadBottom: threadBottom,
               ),
             ),
           ),
@@ -2776,10 +2825,15 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           ),
         // Слой 4.5: free-карточки свободного времени (gap ≥ 30 мин) —
         // та же единая высота, muted, БЕЗ пилюли на оси, не кликается
-        // (Positioned — прямой ребёнок канвы Stack, гоч §8).
+        // (Positioned — прямой ребёнок канвы Stack, гоч §8). Левый край —
+        // как у карточек событий (contentLeft − badgeSize/2 + 1): прежний
+        // left (contentLeft − axisX) ставил карточку на 43px левее — она
+        // наезжала на нить состояний (device-фидбек).
         for (final free in freeCards)
           Positioned(
-            left: TimelineGeometry.contentLeft - TimelineGeometry.axisX,
+            left: TimelineGeometry.contentLeft -
+                TimelineGeometry.badgeSize / 2 +
+                1,
             top: free.top,
             height: free.height,
             child: SizedBox(
@@ -2821,32 +2875,12 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
               domainsById: resolved.domainsById,
               geoTasks: _geoTasksFor(resolved, ref),
               visibility: null,
-              onTap: () {
-                final tr = ref.timeRange!;
-                final key = TimelineCoordinateMapper.keyFor(
-                  CompressOrigin.event,
-                  tr.start,
-                );
-                if (compressed &&
-                    tr.duration > const Duration(minutes: 90) &&
-                    !_expandedSegments.contains(key)) {
-                  // Сжатый блок: первый тап разворачивает.
-                  setState(() => _expandedSegments.add(key));
-                } else {
-                  _showEventDetails(ref, resolved);
-                }
-              },
-              onToggleExpanded: compressed
-                  ? () => setState(() {
-                        final key = TimelineCoordinateMapper.keyFor(
-                          CompressOrigin.event,
-                          ref.timeRange!.start,
-                        );
-                        if (!_expandedSegments.add(key)) {
-                          _expandedSegments.remove(key);
-                        }
-                      })
-                  : null,
+              // Тап по карточке ВСЕГДА открывает шторку деталей (device-
+              // фидбек: разворот по тапу работал только на «Репетициии
+              // группы» (>90 мин), остальные карточки открывали шторку —
+              // шторка и есть правильное поведение, карточку не удлинять).
+              onTap: () => _showEventDetails(ref, resolved),
+              onToggleExpanded: null,
               onNotificationTap: () => _showPolicyEditor(ref),
             ),
         // Линия «сейчас»: сама тикает (30 с) — позиция следует реальному
@@ -3327,13 +3361,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
             expanded: !compressed || _expandedSegments.contains(key),
             onTap: visibility != SlotVisibility.full
                 ? null
-                : compressed && tr.duration > const Duration(minutes: 90)
-                    ? () => setState(() {
-                          if (!_expandedSegments.add(key)) {
-                            _expandedSegments.remove(key);
-                          }
-                        })
-                    : () => _showEventDetails(ref, resolved),
+                // Тап всегда открывает шторку деталей — разворачивать
+                // карточку по тапу больше не нужно (device-фидбек).
+                : () => _showEventDetails(ref, resolved),
             onNotificationTap: () => _showPolicyEditor(ref),
           ),
         ),
@@ -4356,16 +4386,35 @@ class _FreeTimeCard extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: palette.textSecondary,
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
+            // Две строки, как у карточек событий: название + временной
+            // интервал (device-фидбек: «на этих карточках нужно написать
+            // временной интервал, как на остальных»).
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: palette.textSecondary,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                Text(
+                  '${_hm(range.start)}–${_hm(range.end)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: palette.textSecondary.withValues(alpha: 0.75),
+                    fontSize: 11,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
             ),
           ),
           if (onAddTask != null)
@@ -4612,7 +4661,15 @@ class _SleepZoneBlock extends StatelessWidget {
       final blockHeight = isExpandedBlock
           ? height
           : TimelineCoordinateMapper.compressedHeightDefault;
-      final Widget inner = Container(
+      final Widget inner = CustomPaint(
+        // Штриховка зоны сна и в Сжатом — единый язык с «Шкалой»
+        // (device-фидбек: в Сжатом штриховка пропадала). Штриховка = время
+        // сна: отдых, подсказки задач здесь не предлагаются.
+        foregroundPainter: DiagonalHatchPainter(
+          color: indigo.withValues(alpha: subtle ? 0.10 : 0.20),
+          radius: 12,
+        ),
+        child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         decoration: BoxDecoration(
           color: indigo.withValues(alpha: subtle ? 0.06 : 0.12),
@@ -4637,6 +4694,7 @@ class _SleepZoneBlock extends StatelessWidget {
               ),
             ),
           ],
+        ),
         ),
       );
       final pos = cardLeft != null

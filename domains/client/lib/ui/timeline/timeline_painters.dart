@@ -470,6 +470,7 @@ class LifeAxisPainter extends CustomPainter {
     this.collisionZones = const [],
     this.labelColor,
     this.timeLabels,
+    this.threadBottom,
   });
 
   final DateTime dayStart;
@@ -508,6 +509,10 @@ class LifeAxisPainter extends CustomPainter {
   /// рисуется как задано; null — старый внутренний расчёт видимости.
   final List<({String text, double y})>? timeLabels;
 
+  /// Нижняя граница нити (низ последнего контента дня): нить не тянется по
+  /// пустому хвосту дня. null — вся высота.
+  final double? threadBottom;
+
   @override
   void paint(Canvas canvas, Size size) {
     if (slots.isEmpty) return;
@@ -519,6 +524,25 @@ class LifeAxisPainter extends CustomPainter {
     final shaderColors = threadStops.isEmpty
         ? <Color>[for (final slot in slots) energyColor(energyOf(slot))]
         : <Color>[for (final stop in threadStops) stop.color];
+    // Остановки градиента — в координатах канвы: в сжатой раскладке часовые
+    // метки должны ехать через mapper.yFor, иначе цвет нити расходится с
+    // карточками (device-фидбек: «синий тянется далеко после карточки сна»).
+    // Дубли stop'ов дают резкую смену цвета на границе сжатого сегмента.
+    final List<double>? shaderStops;
+    if (threadStops.isEmpty) {
+      shaderStops = null;
+    } else {
+      double yForHour(int hour) =>
+          mapper?.yFor(dayStart.add(Duration(hours: hour))) ??
+              hour * pxPerHour;
+      final stops = [
+        for (final stop in threadStops)
+          (yForHour(stop.hour) / height).clamp(0.0, 1.0),
+      ];
+      stops[0] = 0.0;
+      stops[stops.length - 1] = 1.0;
+      shaderStops = stops;
+    }
     final paint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
@@ -526,16 +550,21 @@ class LifeAxisPainter extends CustomPainter {
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
         colors: shaderColors,
+        stops: shaderStops,
       ).createShader(Rect.fromLTWH(x, 0, widthFree, height));
 
+    // Нить обрывается на нижней границе последнего контента ([threadBottom]).
+    final threadLimit = threadBottom ?? height;
     for (final slot in slots) {
       final top = mapper?.yFor(slot.range.start) ??
           timeToY(dayStart, slot.range.start, pxPerHour);
       final bottom = mapper?.yFor(slot.range.end) ??
           timeToY(dayStart, slot.range.end, pxPerHour);
-      if (bottom - top <= 0) continue;
+      if (top >= threadLimit) continue;
+      final segBottom = math.min(bottom, threadLimit);
+      if (segBottom - top <= 0) continue;
       paint.strokeWidth = widthFree;
-      canvas.drawLine(Offset(x, top), Offset(x, bottom), paint);
+      canvas.drawLine(Offset(x, top), Offset(x, segBottom), paint);
     }
 
     // Мини-капсулы prep-буферов: узкая обводка без заливки над пилюлей.
@@ -1028,7 +1057,26 @@ class ParticipantThreadPainter extends CustomPainter {
     if (mapper != null) {
       _paintMapped(canvas, x, height);
     } else {
-      _paintGradient(canvas, x, height, 0, height);
+      // Без сжатой раскладки: нить целиком, остановки градиента равномерны
+      // по суткам (24 часа), факт/прогноз не разделяется.
+      final w = widthFree;
+      final colors = [for (final s in stops) s.color];
+      if (colors.length >= 2) {
+        final paint = Paint()
+          ..style = PaintingStyle.fill
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: colors,
+          ).createShader(Rect.fromLTWH(x - w / 2, 0, w, height));
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(x - w / 2, 0, w, height),
+            Radius.circular(w / 2),
+          ),
+          paint,
+        );
+      }
     }
 
     // Mini-капсулы prep-буферов: пунктирный контур, ширина prepPillWidth.
@@ -1147,69 +1195,85 @@ class ParticipantThreadPainter extends CustomPainter {
   void _paintMapped(Canvas canvas, double x, double totalHeight) {
     final m = mapper!;
     final nowY = nowMoment == null ? null : m.yFor(nowMoment!);
-    for (final seg in m.segments()) {
-      final top = m.yFor(seg.start);
-      final bottom = m.yFor(seg.end);
-      if (seg is CompressedSegment && !seg.expanded) {
-        final dashed = nowY != null && seg.start.isAfter(nowMoment!);
-        _paintGradient(canvas, x, bottom - top, top, bottom, dashed: dashed);
-      } else if (nowY != null && nowY > top && nowY < bottom) {
-        // Честный сегмент, разрезаемый линией «сейчас» на факт/прогноз.
-        _paintGradient(canvas, x, nowY - top, top, nowY, dashed: false);
-        _paintGradient(canvas, x, bottom - nowY, nowY, bottom, dashed: true);
-      } else {
-        final dashed = nowY != null && top >= nowY;
-        _paintGradient(canvas, x, bottom - top, top, bottom, dashed: dashed);
-      }
-    }
-  }
-
-  /// Рисует градиентную нить на участке [top]..[bottom]; [dashed] - пунктир
-  /// с пониженной прозрачностью (прогноз будущего).
-  void _paintGradient(
-    Canvas canvas,
-    double x,
-    double height,
-    double top,
-    double bottom, {
-    bool dashed = false,
-  }) {
-    if (height <= 0 || stops.length < 2) return;
-    final colors = stops.map((s) => s.color).toList();
-    // Градиент нормирован на участок: цвет верхней границы участка = цвет
-    // соответствующего часа (остановки равномерны по суткам 0..24).
+    // Градиент нити — ОДИН на сутки, с остановками, выровненными через
+    // mapper.yFor: в сжатой раскладке часовые stop'ы едут по сегментам, и
+    // цвет синхронен карточкам (device-фидбек: «синий тянется далеко после
+    // карточки сна»). Дубли stop'ов дают резкую смену цвета на границе.
     final w = widthFree;
+    final colors = [for (final s in stops) s.color];
+    final aligned = [
+      for (final s in stops)
+        (m.yFor(dayStart.add(Duration(hours: s.hour))) / totalHeight)
+            .clamp(0.0, 1.0),
+    ];
+    aligned[0] = 0.0;
+    aligned[aligned.length - 1] = 1.0;
+    final shader = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: colors,
+      stops: aligned,
+    ).createShader(Rect.fromLTWH(x - w / 2, 0, w, totalHeight));
     final paint = Paint()
+      ..style = PaintingStyle.fill
+      ..shader = shader;
+    final faded = Paint()
       ..style = PaintingStyle.fill
       ..shader = LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
-        colors: colors,
-      ).createShader(Rect.fromLTWH(x - w / 2, top, w, bottom - top));
-    final rect = Rect.fromLTWH(x - w / 2, top, w, bottom - top);
-    final rrect = RRect.fromRectAndRadius(rect, Radius.circular(w / 2));
+        colors: [for (final c in colors) c.withValues(alpha: c.a * 0.55)],
+        stops: aligned,
+      ).createShader(Rect.fromLTWH(x - w / 2, 0, w, totalHeight));
 
-    if (dashed) {
+    void paintDashed(RRect clip, double from) {
       // Пунктир прогноза: полоски 5px с шагом 9px, прозрачность 0.55.
       canvas.save();
-      canvas.clipRRect(rrect);
-      final faded = Paint()
-        ..style = PaintingStyle.fill
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [for (final c in colors) c.withValues(alpha: c.a * 0.55)],
-        ).createShader(rect);
-      var y = top;
-      while (y < bottom) {
-        final end = (y + 5).clamp(0.0, bottom);
+      canvas.clipRRect(clip);
+      var y = from;
+      while (y < clip.bottom) {
+        final end = (y + 5).clamp(0.0, clip.bottom);
         canvas.drawRect(Rect.fromLTWH(x - w / 2, y, w, end - y), faded);
         y += 9;
       }
       canvas.restore();
-      return;
     }
-    canvas.drawRRect(rrect, paint);
+
+    for (final seg in m.segments()) {
+      final top = m.yFor(seg.start);
+      final bottom = m.yFor(seg.end);
+      final dashed = nowY != null &&
+          (seg is CompressedSegment && !seg.expanded
+              ? seg.start.isAfter(nowMoment!)
+              : top >= nowY);
+      final rect = Rect.fromLTWH(x - w / 2, top, w, bottom - top);
+      if (dashed) {
+        paintDashed(
+          RRect.fromRectAndRadius(rect, Radius.circular(w / 2)),
+          top,
+        );
+        continue;
+      }
+      if (nowY != null && nowY > top && nowY < bottom) {
+        // Честный сегмент, разрезаемый линией «сейчас» на факт/прогноз.
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(x - w / 2, top, w, nowY - top),
+            Radius.circular(w / 2),
+          ),
+          paint,
+        );
+        paintDashed(
+          RRect.fromRectAndRadius(rect, Radius.circular(w / 2)),
+          nowY,
+        );
+        continue;
+      }
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, Radius.circular(w / 2)),
+        paint,
+      );
+    }
   }
 
   @override

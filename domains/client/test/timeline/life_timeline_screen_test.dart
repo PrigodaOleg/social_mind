@@ -10,6 +10,7 @@ import 'package:closers/timeline/graph_resolver.dart';
 import 'package:closers/timeline/schedule_engine.dart';
 import 'package:closers/ui/l10n/app_localizations.dart';
 import 'package:closers/ui/timeline/life_timeline_screen.dart';
+import 'package:closers/ui/timeline/timeline_painters.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -998,6 +999,55 @@ void main() {
             reason: 'free-карточка короче 30 мин недопустима: $label');
       }
     });
+
+    testWidgets('free-карточка выровнена с карточками событий '
+        '(не наезжает на нить состояний)', (tester) async {
+      await pumpView(tester);
+
+      double visualLeftOf(Finder labelFinder) {
+        // Визуальный край карточки: первый Container-предок текста
+        // (у карточек внутренний container-margin 12px).
+        final container = find.ancestor(
+          of: labelFinder,
+          matching: find.byType(Container),
+        ).first;
+        return tester.getRect(container).left;
+      }
+
+      final eventLeft = visualLeftOf(find.text('Фокус-блок: демо трека'));
+      final freeLeft = visualLeftOf(find.textContaining('Свободно').first);
+      expect(freeLeft, closeTo(eventLeft, 1.0),
+          reason: 'free-карточка стоит на одной линии с карточками событий, '
+              'а не наезжает на нить (ось x=$eventLeft, было левее)');
+    });
+
+    testWidgets('free-карточка показывает временной интервал', (tester) async {
+      await pumpView(tester);
+
+      // Вторая строка карточки — интервал «09:50–11:00», как у событий.
+      final intervals = find.byWidgetPredicate(
+        (w) =>
+            w is Text &&
+            (w.data != null) &&
+            RegExp(r'^\d{2}:\d{2}–\d{2}:\d{2}$').hasMatch(w.data!),
+      );
+      expect(intervals, findsWidgets,
+          reason: 'на free-карточках нужен интервал времени');
+    });
+
+    testWidgets('зона сна в Сжатом заштрихована (как в Шкале)', (tester) async {
+      await pumpView(tester);
+
+      // Сжатый — дефолтный режим: блок сна обязан нести штриховку
+      // (DiagonalHatchPainter foregroundPainter'ом, единый язык с Шкалой).
+      final hatched = find.byWidgetPredicate(
+        (w) =>
+            w is CustomPaint &&
+            w.foregroundPainter is DiagonalHatchPainter,
+      );
+      expect(hatched, findsWidgets,
+          reason: 'штриховка сна есть и в Сжатом, не только в Шкале');
+    });
   });
 
   group('prep-карточка не раскрывает событие-родителя', () {
@@ -1048,15 +1098,18 @@ void main() {
       expect(find.textContaining('Ответственный'), findsNothing,
           reason: 'детали события по тапу на prep не открываются');
 
-      // Санити: тап по САМОЙ карточке события раскрывает её (>90 мин
-      // в Сжатом — первый тап разворачивает).
+      // Тап по САМОЙ карточке события открывает шторку деталей — карточку
+      // по тапу НЕ удлинять (device-фидбек: разворачивалась только
+      // «Репетиция группы», у остальных была шторка, и это правильно).
       final cardFinder = find.text('Репетиция группы');
       await tester.ensureVisible(cardFinder);
       await tester.pump(const Duration(seconds: 1));
       await tester.tap(cardFinder);
       await tester.pumpAndSettle();
-      expect(rehearsalCardHeight(tester), greaterThan(before),
-          reason: 'тап по самой карточке события раскрывает её');
+      expect(rehearsalCardHeight(tester), before,
+          reason: 'тап по карточке не удлиняет её');
+      expect(find.textContaining('Ответственный'), findsOneWidget,
+          reason: 'тап по карточке открывает шторку деталей');
     });
   });
 
