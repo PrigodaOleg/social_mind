@@ -218,9 +218,8 @@ CI: GitHub Actions, файл `.github/workflows/dart.yml` (в корне реп�
 5. `flutter test` (workdir `./domains/client`) — `:54-56`
 6. Генерация `android/app/google-services.json` из секретов — `:58-60`
 7. `flutter build apk --split-per-abi` с `--dart-define` из секретов — `:62-72`
-8. `flutter build web --release --base-href /social_mind/` с `--dart-define` из секретов — `:75-83`
+8. `flutter build web --release` (base-href "/") с `--dart-define` из секретов — `:75-83`
 9. Загрузка APK-артефакта (`actions/upload-artifact@v4`) — `:85-89`
-10. Публикация на GitHub Pages (`actions/upload-pages-artifact@v4`, `actions/deploy-pages@v4`) — `:92-100`
 
 Шаги `dart format` и `flutter analyze` присутствуют в файле, но закомментированы — `.github/workflows/dart.yml:42-49`.
 

@@ -1,130 +1,167 @@
-# Деплой GitHub Pages без повторной сборки при push в main.
+# Сборка и деплой веб-версии Kinnee на GitHub Pages (web.kinnee.app).
 #
-# Схема:
-#   1. В PR (прекоммит) джоба build воркфлоу «Kinnee Flutter» собирает
-#      web-бандл и заливает артефакт `github-pages`.
-#   2. После успешного завершения рана этот workflow проверяет, что head-коммит
-#      того рана — это уже замерженный PR, скачивает артефакт именно из того
-#      рана (без пересборки) и деплоит его через actions/deploy-pages@v4.
+# Самодостаточный конвейер: воркфлоу собирает web-бандл ЗАНОВО при push в main
+# и деплоит его же в этом же ране — без передачи артефакта из прекоммит-ранов
+# через промежуточное хранилище. Прежняя схема (артефакт из PR-рана «Kinnee
+# Flutter» + cross-run download + re-upload) создала класс отказов:
+#   - деплой пропускался, если CI завершился до нажатия Merge (race), и не
+#     запускался повторно — на проде оставалась старая сборка (кейс 05.12);
+#   - rerun упавшего деплоя повторно заливал артефакт github-pages и делал
+#     ДУБЛИКАТЫ, после чего все последующие rerun падали навсегда
+#     («Multiple artifacts named github-pages», кейс 06.12).
+# Дубликаты невозможны в этой схеме: upload-artifact с overwrite: true
+# перезаписывает артефакт при перезапусках рана, а deploy-pages всегда видит
+# ровно один артефакт своего рана.
 #
-#   3. Проверка «замержен?» делается НА МОМЕНТ Pages-рана, а не прекоммита.
-#      Race «CI завершился до нажатия Merge» (типовой для workflow_run):
-#      check-merged видел PR открытым и деплой навсегда пропускался. Поэтому
-#      push-ран «Kinnee Flutter» в main тоже триггерит этот workflow:
-#      push-коммит main — это merge-коммит замерженного PR, для него
-#      commits/{sha}/pulls отдает PR с merged=true, и деплой берет артефакт
-#      последнего успешного PR-рана того же head-коммита (cross-run download).
+# Гейт «деплоить только замерженное» обеспечивает branch protection (merge
+# возможен только после зелёного CI; прямые push в main — осознанный admin-
+# bypass). Поэтому триггер push без проверки «PR замержен» безопасен.
 #
-# Прямые push в main больше НЕ запускают сборки/тесты повторно: остаётся только
-# deploy-rules (в dart.yml) и этот деплой собранного ранее.
+# Требует секреты репозитория CLOSERS_* — конфигурация Firebase web (те же,
+# что и в dart.yml); dart-define'ы зашиваются в бандл на этапе компиляции
+# (lib/firebase_options.dart). Пустые CLOSERS_WEB_* дают неработающее
+# приложение — шаг «Verify Firebase config» роняет деплой вместо выкладки.
 
 name: Kinnee Deploy Pages
 
 on:
-  workflow_run:
-    workflows: ["Kinnee Flutter"]
-    types: [completed]
-
-permissions:
-  # actions: read — нужен actions/download-artifact@v4 для скачивания артефакта
-  # `github-pages` из рана прекоммита (cross-run download). Без него шаг падает
-  # с "Resource not accessible by integration".
-  actions: read
-  contents: read
-  # pull-requests: read — для gh api commits/{sha}/pulls и pulls/{n} в check-merged
-  pull-requests: read
-  pages: write
-  id-token: write
+  push:
+    branches: [ "main" ]
+    paths:
+      - "domains/client/lib/**"
+      - "domains/client/web/**"
+      - "domains/client/assets/**"
+      - "domains/client/pubspec.yaml"
+      - "domains/client/pubspec.lock"
+      - ".github/workflows/deploy-pages.yml"
+  workflow_dispatch:
 
 concurrency:
   group: pages
   cancel-in-progress: false
 
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
 jobs:
-  # Деплоим если:
-  #   a) ран был PR-раном и этот PR уже замержен в main; или
-  #   b) ран был push-раном в main (merge-коммит замерженного PR): деплой
-  #      артефакта последнего успешного PR-рана того же head-коммита.
-  check-merged:
-    runs-on: ubuntu-latest
-    outputs:
-      merged: ${{ steps.check.outputs.merged }}
-      run-id: ${{ steps.check.outputs.run-id }}
-    if: >-
-      github.event.workflow_run.conclusion == 'success' &&
-      (github.event.workflow_run.event == 'pull_request' ||
-       (github.event.workflow_run.event == 'push' &&
-        github.event.workflow_run.head_branch == 'main'))
-    steps:
-      - name: Check that the PR of the triggering run is merged
-        id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          TRIGGER_RUN_ID: ${{ github.event.workflow_run.id }}
-        run: |
-          merged=false
-          run_id="$TRIGGER_RUN_ID"
-          merged_pr=""
-
-          # PR(-ы) head-коммита рана. Для push-рана в main это merge-коммит PR.
-          prs=$(gh api "repos/${{ github.repository }}/commits/${HEAD_SHA}/pulls" --jq '.[].number' || true)
-          echo "prs: $prs"
-
-          for pr in $prs; do
-            if [ "$(gh api "repos/${{ github.repository }}/pulls/${pr}" --jq '.merged')" = "true" ]; then
-              merged=true
-              merged_pr="$pr"
-            fi
-          done
-
-          if [ "$merged" = "true" ] && [ "${{ github.event.workflow_run.event }}" = "push" ]; then
-            # Артефакт github-pages собирается только в PR-ранах (build в
-            # dart.yml: if github.event_name != 'push'), и head_sha у них -
-            # коммит ветки PR, а не merge-коммит в main. Разрешаем PR ->
-            # head.sha и ищем последний успешный PR-ран по нему.
-            pr_head_sha=$(gh api "repos/${{ github.repository }}/pulls/${merged_pr}" --jq '.head.sha')
-            echo "merged PR #${merged_pr} head: ${pr_head_sha}"
-            pr_run_id=$(gh api \
-              "repos/${{ github.repository }}/actions/runs?event=pull_request&head_sha=${pr_head_sha}&status=success&per_page=100" \
-              --jq '[.workflow_runs[] | select(.name == "Kinnee Flutter")][0].id // empty')
-            if [ -n "$pr_run_id" ]; then
-              run_id="$pr_run_id"
-            else
-              # Нет успешного PR-рана с артефактом - деплоить нечего.
-              echo "no successful pull_request run for ${pr_head_sha}, skip deploy"
-              merged=false
-            fi
-          fi
-
-          echo "merged=$merged" >> "$GITHUB_OUTPUT"
-          echo "run-id=$run_id" >> "$GITHUB_OUTPUT"
-
-  deploy:
-    needs: check-merged
-    if: needs.check-merged.outputs.merged == 'true'
+  build-deploy:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment-3.outputs.page_url || steps.deployment-2.outputs.page_url || steps.deployment-1.outputs.page_url }}
     steps:
-      # Скачиваем артефакт из рана прекоммита (артефакт содержит
-      # artifact.tar, подготовленный upload-pages-artifact@v4).
-      - name: Download web artifact from precommit run
-        uses: actions/download-artifact@v4
-        with:
-          name: github-pages
-          run-id: ${{ needs.check-merged.outputs.run-id }}
-          github-token: ${{ github.token }}
-          path: ./site
+      - uses: actions/checkout@v4
 
-      # deploy-pages@v4 видит только артефакты текущего рана — перезаливаем.
-      - name: Re-upload artifact for deployment
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно (см. domains/client/AGENTS.md).
+          flutter-version: 3.50.2
+          cache: true
+
+      - name: Install dependencies
+        working-directory: ./domains/client
+        run: flutter pub get
+
+      # Сборка с базовым href "/": сайт живёт в корне кастомного домена
+      # web.kinnee.app (GitHub Pages).
+      - name: Build web app
+        working-directory: ./domains/client
+        run: |
+          flutter build web --release \
+          --dart-define CLOSERS_PROJECT_ID=${{ secrets.CLOSERS_PROJECT_ID }} \
+          --dart-define CLOSERS_PROJECT_NUMBER=${{ secrets.CLOSERS_PROJECT_NUMBER }} \
+          --dart-define CLOSERS_WEB_API_KEY=${{ secrets.CLOSERS_WEB_API_KEY }} \
+          --dart-define CLOSERS_WEB_APP_ID=${{ secrets.CLOSERS_WEB_APP_ID }} \
+          --dart-define CLOSERS_WEB_MEASUREMENT_ID=${{ secrets.CLOSERS_WEB_MEASUREMENT_ID }} \
+          --dart-define CLOSERS_DATABASE_URL=${{ secrets.CLOSERS_DATABASE_URL }}
+
+      # Пустые CLOSERS_WEB_* секреты дают неработающее приложение с пустым
+      # экраном (ошибка инициализации Firebase проглатывается) — проверяем,
+      # что web-конфиг реально попал в бандл (та же проверка, что в dart.yml).
+      - name: Verify Firebase config in web bundle
+        run: |
+          if ! grep -q "AIzaSy" ./domains/client/build/web/main.dart.js; then
+            echo "::error::CLOSERS_WEB_API_KEY not found in web bundle - check CLOSERS_WEB_* secrets"
+            exit 1
+          fi
+
+      # GitHub Pages не делает SPA-fallback: обновление страницы на вложенном
+      # маршруте (/login и т.п.) вернуло бы 404. Копия index.html в 404.html
+      # служит стандартным SPA-fallback'ом.
+      - name: SPA fallback (404.html)
+        run: cp ./domains/client/build/web/index.html ./domains/client/build/web/404.html
+
+      # Пакуем сами вместо actions/upload-pages-artifact: тот ожидаемо не
+      # пробрасывает overwrite в upload-artifact, а без него rerun рана
+      # создаёт второй артефакт github-pages, и deploy-pages падает навсегда
+      # («Multiple artifacts named github-pages», кейс 06.12).
+      - name: Archive site
+        run: |
+          tar \
+            --dereference --hard-dereference \
+            --directory ./domains/client/build/web \
+            --exclude=.git \
+            --exclude=.github \
+            -cvf "$RUNNER_TEMP/artifact.tar" \
+            .
+
+      - name: Upload artifact for deployment
         uses: actions/upload-artifact@v4
         with:
           name: github-pages
-          path: ./site
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
 
-      - name: Deploy to GitHub Pages
-        id: deployment
+      # deploy-pages@v4 периодически падает транзиентно («Deployment failed,
+      # try again later», кейс 06.12) — ретраим в том же ране: артефакт один,
+      # повторный вызов ничего не дублирует. continue-on-error + финальный
+      # гейт: неудачная попытка не красит джобу, если следующая удалась.
+      - name: Deploy to GitHub Pages (attempt 1)
+        id: deployment-1
         uses: actions/deploy-pages@v4
+        continue-on-error: true
+
+      - name: Wait 60s before retry
+        if: steps.deployment-1.outcome == 'failure'
+        run: sleep 60
+
+      - name: Deploy to GitHub Pages (attempt 2)
+        id: deployment-2
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+        if: steps.deployment-1.outcome == 'failure'
+
+      - name: Wait 300s before retry
+        if: steps.deployment-2.outcome == 'failure'
+        run: sleep 300
+
+      - name: Deploy to GitHub Pages (attempt 3)
+        id: deployment-3
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+        if: steps.deployment-2.outcome == 'failure'
+
+      # Гейт: джоба зелёная, если хотя бы одна попытка задеплоила.
+      - name: Deploy result gate
+        if: always()
+        env:
+          A1: ${{ steps.deployment-1.outcome }}
+          A2: ${{ steps.deployment-2.outcome }}
+          A3: ${{ steps.deployment-3.outcome }}
+        run: |
+          if [ "$A1" = "skipped" ]; then
+            echo "::error::Deploy not reached - an earlier step (build/verify/upload) failed."
+            exit 1
+          fi
+          if [ "$A1" = success ] || [ "$A2" = success ] || [ "$A3" = success ]; then
+            echo "Deployment succeeded (attempt outcomes: $A1 / $A2 / $A3)"
+            exit 0
+          fi
+          echo "::error::All 3 deploy attempts failed ($A1 / $A2 / $A3). Check https://www.githubstatus.com (Pages/API) and re-run this job; do NOT re-run previous Pages runs manually."
+          exit 1
