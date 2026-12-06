@@ -2080,9 +2080,16 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           // низ контента клеится к шву весь слайд (content bottom = низ
           // бокса при offset = max), конец дня виден и после слайда.
           final viewportH = box.maxHeight;
-          final inBoxH = motion < 0
-              ? math.min(viewportH, canvasHeight)
-              : math.max(canvasHeight, _slideOutCanvasHeight ?? canvasHeight);
+          // Въезжающая канва (motion < 0, предыдущий день) живёт в боксе
+          // ВЬЮПОРТА (не min(вьюпорт, контент)): travel = шов (см. ниже)
+          // выводит уходящую за экран только если inHeight == вьюпорт —
+          // при inHeight < вьюпорта под въезжающей оставалась полоса
+          // уходящего дня, исчезавшая скачком на конце слайда. В боксе
+          // вьюпорта maxScrollExtent = реальный хвост контента
+          // (jumpTo(max) в _startDaySlide/_endDaySlide открывает день
+          // концом; в Сжатом max ≈ 0 — день весь виден).
+          final inBoxH =
+              motion < 0 ? viewportH : math.max(canvasHeight, _slideOutCanvasHeight ?? canvasHeight);
           final slideH = math.max(
             canvasHeight,
             _slideOutCanvasHeight ?? canvasHeight,
@@ -2098,20 +2105,18 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
               // расходится весь слайд. Старт въезжающей — ровно на шве
               // уходящей в момент отпускания (_slideFromOffset = scroll-
               // смещение за границей дня при живом драге, любое при тапе):
-              // сосед, ехавший за пальцем, продолжает движение до места, а
-              // не исчезает и не въезжает заново с противоположной стороны
-              // (device-баг итерации 4). В конце уходящая уезжает ровно в
-              // ноль (низ на 0 при motion>0), въезжающая встаёт на 0.
+              // сосед, ехавший за пальцем, продолжает движение до места.
+              // minTravel (Полировка 4) ЛОМАЛ склейку: travel > шва ставил
+              // въезжающую за экраном, между канвами дыра travel − шов —
+              // сосед исчезал у шва и переезжал с края экрана («резкое
+              // появление страницы», device-фидбек). Пробег = шов: уходящая
+              // (шов = её видимая часть) уезжает ровно за экран, въезжающая
+              // едет прижатой к ней. Гоча: шов включает высоту канвы.
               final (:travel, :inStart) = daySheetSlideGeometry(
                 motion: motion,
                 slideFrom: _slideFromOffset,
                 outHeight: _slideOutCanvasHeight ?? canvasHeight,
                 inHeight: inBoxH,
-                // Пробег не меньше вьюпорта/канвы: уходящая уезжает ЦЕЛИКОМ
-                // за границу экрана (не исчезает резко посреди вьюпорта),
-                // въезжающая стартует за экраном и доезжает до 0 — device-
-                // фидбек «страница резко исчезает / появляется скачком».
-                minTravel: math.max(viewportH, slideH),
               );
               return ClipRect(
                 child: Stack(
@@ -3006,7 +3011,15 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         // сам «!» (пейнтер) поверх неё не перекрашивается — точка остаётся
         // красной, зона рисуется раньше и ниже в z-порядке стека.
         _NowLine(
-          mapper: mapper,
+          yFor: (m) => packedNowY(
+            m,
+            eventRanges: [for (final ref in dayRefs) ref.timeRange!],
+            pillSpans: pillSpans,
+            freeCards: [
+              for (final f in freeCards) (f.range, f.top, f.height),
+            ],
+            mapper: mapper,
+          ),
           dayStart: dayStart,
           left: TimelineGeometry.bgLeft,
           withDot: true,
@@ -3232,8 +3245,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
             ),
           ),
         // Линия «сейчас» в зоне нитей (тикает сама, как в личном режиме).
+        // Групповая канва без упаковки — сетка маппера.
         _NowLine(
-          mapper: mapper,
+          yFor: mapper.yFor,
           dayStart: dayStart,
           left: TimelineGeometry.timeAxisWidth,
         ),
@@ -4363,21 +4377,62 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
 
 /// Умное окно: тихая плашка «Свободно 2ч 30м · Окно фокуса» с кнопкой
 /// «+ Задача» и предложением из бэклога. В сжатом режиме Y через [mapper].
+/// Упакованная Y-позиция «сейчас» в личном Сжатом: момент внутри события —
+/// интерполяция по нарисованному спану пилюли ([pillSpans]), внутри
+/// free-карточки — по её границам, иначе (сон, хвосты) — сетка маппера.
+/// Курсор упаковщика сдвигает блоки относительно сетки, поэтому сеточная
+/// yFor для момента внутри события расходится с нарисованной пилюлей
+/// (device-фидбек: линия «сейчас» на 19:46 стояла на позиции ~18:45).
+double packedNowY(
+  DateTime m, {
+  required List<TimeRange> eventRanges,
+  required List<({double top, double bottom})> pillSpans,
+  required List<(TimeRange, double top, double height)> freeCards,
+  required TimelineCoordinateMapper mapper,
+}) {
+  for (var i = 0; i < eventRanges.length; i++) {
+    final tr = eventRanges[i];
+    if (!m.isBefore(tr.start) && !m.isAfter(tr.end)) {
+      final span = pillSpans[i];
+      final duration = tr.end.difference(tr.start).inMilliseconds;
+      final fraction = duration > 0
+          ? m.difference(tr.start).inMilliseconds / duration
+          : 0.0;
+      return span.top + (span.bottom - span.top) * fraction;
+    }
+  }
+  for (final (range, top, height) in freeCards) {
+    if (!m.isBefore(range.start) && !m.isAfter(range.end)) {
+      final duration = range.end.difference(range.start).inMilliseconds;
+      final fraction = duration > 0
+          ? m.difference(range.start).inMilliseconds / duration
+          : 0.0;
+      return top + height * fraction;
+    }
+  }
+  return mapper.yFor(m);
+}
+
 /// Линия «сейчас»: тикает собственным таймером (30 с), поэтому позиция
 /// следует реальному времени между пересборками экрана. День начинается
-/// с y=0 канвы: координата — mapper.yFor, та же система, что у карточек
-/// и пейнтеров (никакого дополнительного смещения сверху).
+/// с y=0 канвы: координата даётся [_yFor] (личный Сжатый — упакованный
+/// маппинг [packedNowY], группы — сетка mapper.yFor).
 class _NowLine extends StatefulWidget {
   const _NowLine({
-    required this.mapper,
+    required double Function(DateTime) yFor,
     required this.dayStart,
     required this.left,
     this.withDot = false,
     this.dotBorderColor,
     this.paintLimit,
-  });
+  }) : _yFor = yFor;
 
-  final TimelineCoordinateMapper mapper;
+  /// Преобразование момента дня → Y канвы. Личный Сжатый передаёт
+  /// УПАКОВАННЫЙ маппинг ([packedNowY]): контент нарисован в упакованных
+  /// позициях (курсор упаковщика), сеточная yFor расходится с пилюлями
+  /// на ~130px — линия «сейчас» оказывалась в чужом месте (device-фидбек
+  /// «красная линия позже фактического времени»).
+  final double Function(DateTime) _yFor;
   final DateTime dayStart;
   final double left;
 
@@ -4428,7 +4483,7 @@ class _NowLineState extends State<_NowLine> {
         child: SizedBox.shrink(),
       );
     }
-    final nowY = widget.mapper.yFor(_now);
+    final nowY = widget._yFor(_now);
     final limit = widget.paintLimit;
     if (limit != null && nowY > limit) {
       // «Сейчас» ниже конца контента: линию в пустой хвост не рисуем.

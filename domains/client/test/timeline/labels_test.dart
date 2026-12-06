@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:closers/local_storage/local_storage.dart';
 import 'package:closers/repository/models/models.dart';
 import 'package:closers/repository/repository.dart';
+import 'package:closers/timeline/coordinate_mapper.dart';
 import 'package:closers/ui/l10n/app_localizations.dart';
 import 'package:closers/ui/timeline/life_timeline_screen.dart';
 import 'package:closers/ui/timeline/timeline_painters.dart';
@@ -126,5 +127,126 @@ void main() {
           reason: 'текст «${label.text}» показан и осью (@${label.y}), '
               'и меткой пилюли — момент времени задвоен');
     }
+  });
+
+  test('линия «сейчас» Сжатого: внутри события — по нарисованной пилюле',
+      () {
+    final day = DateTime(2026, 12, 4);
+    final mapper = TimelineCoordinateMapper(
+      mode: TimelineScaleMode.compressed,
+      dayStart: day,
+      pxPerHour: 40,
+      compressible: [
+        TimeRange(start: DateTime(2026, 12, 4, 0), end: DateTime(2026, 12, 4, 7, 30)),
+        TimeRange(start: DateTime(2026, 12, 4, 21, 30), end: DateTime(2026, 12, 5, 0)),
+      ],
+    );
+    // Событие 19:00–21:30, нарисовано в упакованном спане [692, 748]
+    // (сетка маппера дала бы другие координаты после упаковки).
+    const span = (top: 692.0, bottom: 748.0);
+    final event = TimeRange(
+      start: day.add(const Duration(hours: 19)),
+      end: day.add(const Duration(hours: 21, minutes: 30)),
+    );
+    // 20:06 — 43% внутрь события: интерполяция по спану пилюли.
+    final inside = day
+        .add(const Duration(hours: 20, minutes: 6));
+    final y = packedNowY(
+      inside,
+      eventRanges: [event],
+      pillSpans: [span],
+      freeCards: const [],
+      mapper: mapper,
+    );
+    expect(y, closeTo(692 + (748 - 692) * 66.0 / 150.0, 0.5),
+        reason: 'линия «сейчас» едет по УПАКОВАННОМУ спану пилюли, '
+            'а не по сетке маппера (device-фидбек: линия на 19:46 '
+            'стояла на позиции ~18:45)');
+    // Вне событий и free-карточек (сон 22:30) — сетка маппера.
+    final inSleep = day.add(const Duration(hours: 22, minutes: 30));
+    expect(
+      packedNowY(
+        inSleep,
+        eventRanges: [event],
+        pillSpans: [span],
+        freeCards: const [],
+        mapper: mapper,
+      ),
+      mapper.yFor(inSleep),
+    );
+  });
+
+  test('линия «сейчас» Сжатого: внутри free-карточки — по её границам',
+      () {
+    final day = DateTime(2026, 12, 4);
+    final mapper = TimelineCoordinateMapper(
+      mode: TimelineScaleMode.compressed,
+      dayStart: day,
+      pxPerHour: 40,
+    );
+    final range = TimeRange(
+      start: day.add(const Duration(hours: 9, minutes: 50)),
+      end: day.add(const Duration(hours: 11)),
+    );
+    final y = packedNowY(
+      day.add(const Duration(hours: 10, minutes: 16)),
+      eventRanges: const [],
+      pillSpans: const [],
+      freeCards: [(range, 300.0, 56.0)],
+      mapper: mapper,
+    );
+    // 10:16 — 38.7% внутрь интервала 09:50–11:00.
+    expect(y, closeTo(300 + 56 * 26.0 / 70.0, 0.5));
+  });
+
+  test('форма зоны коллизии — линза (не круг): вершины на середине ширины',
+      () {
+    // Prep-зона 24×24: RRect с радиусом w/2 был идеальным кругом
+    // (device-фидбек «выглядит как круг»); линза — веретено с вершинами
+    // на серединах горизонтальных сторон.
+    final path = lensPath(const Rect.fromLTWH(0, 0, 24, 24));
+    final bounds = path.getBounds();
+    expect(bounds.left, closeTo(0, 0.01));
+    expect(bounds.top, closeTo(0, 0.01));
+    expect(bounds.width, closeTo(24, 0.01));
+    expect(bounds.height, closeTo(24, 0.01));
+    // Вершина линзы: точка (центр, верх) принадлежит пути.
+    final centerTop = Offset(12, 0.01);
+    final centerSide = Offset(0.01, 12);
+    final corner = Offset(1, 1);
+    expect(path.contains(centerTop), isTrue,
+        reason: 'верхняя вершина линзы — на середине ширины, а не срезана '
+            'углом круга');
+    expect(path.contains(centerSide), isTrue,
+        reason: 'бок линзы доходит до края зоны');
+    // Углы зоны линзой НЕ покрываются (там дуги).
+    expect(path.contains(corner), isFalse);
+  });
+
+  test('слайд дня: пробег = шов (склейка при отпускании живого драга)',
+      () {
+    // Отпускание живого драга (упор за нижнюю границу, Сжатый):
+    // шов = outHeight − slideFrom мал (вьюпорт больше), но travel == шов —
+    // иначе въезжающая канва стартует за экраном, сосед исчезает у шва и
+    // переезжает с края («резкое появление страницы», device-фидбек).
+    final next = daySheetSlideGeometry(
+      motion: 1,
+      slideFrom: 74.0, // rubber-band за границей
+      outHeight: 814.0,
+      inHeight: 780.0,
+    );
+    expect(next.travel, closeTo(814.0 - 74.0, 0.001),
+        reason: 'пробег = шов: в t=0 въезжающая стоит на шве уходящей');
+    expect(next.inStart, next.travel);
+    // motion < 0: шов = inHeight + slideFrom (slideFrom отрицательный за
+    // верхней границей).
+    final prev = daySheetSlideGeometry(
+      motion: -1,
+      slideFrom: -50.0,
+      outHeight: 814.0,
+      inHeight: 780.0,
+    );
+    expect(prev.travel, closeTo(780.0 - 50.0, 0.001));
+    expect(prev.inStart, -prev.travel);
   });
 }

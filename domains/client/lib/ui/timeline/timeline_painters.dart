@@ -120,6 +120,30 @@ List<({double top, double bottom})> drawnPillSpans({
   return spans;
 }
 
+/// Форма зоны коллизии — пересечение двух вертикальных капсул одинаковой
+/// ширины (пилюля A снизу растянута в зону, пилюля B сверху): верхняя граница
+/// — полукруглая шапка B (дуга вниз к краям), нижняя — полукруглая шапка A
+/// (дуга вверх к краям). При width == height капсула-кап-радиус w/2 даёт
+/// веретено (линзу), а не круг — форма честного пересечения пилюль.
+Path lensPath(Rect rect) {
+  final w = rect.width;
+  final h = rect.height;
+  final cap = Radius.circular(w / 2);
+  final topCapsule = RRect.fromRectAndRadius(
+    Rect.fromLTWH(rect.left, rect.top, w, h + w),
+    cap,
+  );
+  final bottomCapsule = RRect.fromRectAndRadius(
+    Rect.fromLTWH(rect.left, rect.top - w, w, h + w),
+    cap,
+  );
+  return Path.combine(
+    PathOperation.intersect,
+    Path()..addRRect(topCapsule),
+    Path()..addRRect(bottomCapsule),
+  );
+}
+
 /// Цвет энергии: оранжевый (спад) -> зелёный (подъём).
 Color energyColor(double energy) => Color.lerp(
       const Color(0xFFFF9F0A),
@@ -742,8 +766,13 @@ class LifeAxisPainter extends CustomPainter {
     }
 
     // Зоны пересечения пилюль: общая область коллизии — контрастно
-    // противоположный цвет поверх обеих капсул (форма линзы: скругление
-    // ограничено шириной зоны и её высотой).
+    // противоположный цвет поверх обеих капсул. ФОРМА — линза (две дуги
+    // окружностей, пересечение капсул), не RRect: при ширине зоны = высоте
+    // (24×24, prep-коллизия) RRect с радиусом w/2 = идеальный КРУГ
+    // (device-фидбек «выглядит как круг»), а не пересечение пилюль.
+    // Линза: горизонтальная дуга правого края вертикальной капсулы (радиус
+    // pillWidth/2) слева/справа, радиус под высоту зоны — «выпуклые бока»,
+    // как у честного пересечения двух капсул.
     final zoneFill = Paint()..style = PaintingStyle.fill;
     final zoneIcon = TextPainter(textDirection: TextDirection.ltr);
     for (final zone in collisionZones) {
@@ -755,12 +784,7 @@ class LifeAxisPainter extends CustomPainter {
         zone.width,
         h,
       );
-      final radius = math.min(zone.width / 2, math.min(h / 2, 12.0));
-      zoneFill.color = zone.color;
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(rect, Radius.circular(radius)),
-        zoneFill,
-      );
+      canvas.drawPath(lensPath(rect), zoneFill);
       // Иконка «!» внутри зоны (как иконки пилюль — TextPainter, размер
       // вписан в зону). ТОЛЬКО рисование: тап-цель — отдельный
       // Positioned + GestureDetector в _buildPersonalCanvas (AGENTS.md §8:
