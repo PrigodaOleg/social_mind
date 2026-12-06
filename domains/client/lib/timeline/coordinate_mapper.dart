@@ -181,23 +181,36 @@ class TimelineBlockLayout {
 /// меньше вьюпорта/канвы: уходящая уезжает ЦЕЛИКОМ за границу экрана,
 /// въезжающая стартует за экраном и доезжает до 0; канвы едут одним
 /// расстоянием с одной скоростью — «едут вместе».
-({double travel, double inStart}) daySheetSlideGeometry({
+({double travel, double inStart, double travel2}) daySheetSlideGeometry({
   required int motion,
   required double slideFrom,
   required double outHeight,
   required double inHeight,
+  required double viewportH,
   double minTravel = 0,
 }) {
-  // motion > 0: шов = outHeight - slideFrom (низ уходящей), обе едут вверх.
-  // motion < 0: шов = -slideFrom (верх уходящей), въезжающая стартует на
-  // шве своим НИЗОМ: inStart = motion * travel == -(travel) — низ канвы на
-  // шве = верх на шве - inHeight.
-  final seam = math.max(
+  // motion > 0 (жест ВВЕРХ, следующий день выезжает СНИЗУ, обе едут
+  // ВВЕРХ): шов = низ уходящей = outHeight - slideFrom; финал — верх
+  // въезжающей у верха экрана (offset 0). Одна фаза.
+  // motion < 0 (жест ВНИЗ, предыдущий день выезжает СВЕРХУ, обе едут
+  // ВНИЗ): шов = верх уходящей = -slideFrom (slideFrom ≤ 0 — rubber-band
+  // за верхнюю границу); въезжающая стартует низом на шве: inStart =
+  // motion * travel. Финал фазы 1 — верх въезжающей у ВЕРХА экрана
+  // (top = 0): при inHeight ≥ вьюпорта внутри бокса-вьюпорта стоит
+  // offset = max (низ контента у низа — низ примагничен), при inHeight <
+  // вьюпорта offset = 0 (весь день у верха — верх примагничен).
+  // Фаза 2 (только короткая въезжающая): старая страница, видимая ниже
+  // шва, плавно уезжает вниз при стоящей новой: travel2 = вьюпорт −
+  // высота новой (верх уходящей доедет до низа экрана).
+  final travel = math.max(
     motion > 0 ? outHeight - slideFrom : inHeight + slideFrom,
     1.0,
   );
-  final travel = math.max(seam, minTravel);
-  return (travel: travel, inStart: motion * travel);
+  final travel2 = motion < 0
+      ? math.max(0.0, viewportH - inHeight)
+      : 0.0;
+  final t = math.max(travel, minTravel);
+  return (travel: t, inStart: motion * t, travel2: travel2);
 }
 
 /// Пересчёт времени дня в Y-координаты канвы с учётом сжатия.

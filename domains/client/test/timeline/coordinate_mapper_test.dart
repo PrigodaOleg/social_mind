@@ -396,6 +396,7 @@ void main() {
         slideFrom: 40,
         outHeight: 2000,
         inHeight: 1800,
+viewportH: 800,
       );
       expect(g.travel, 1960);
       // Въезжающая стартует ровно на шве — travel от финальной позиции 0.
@@ -409,6 +410,7 @@ void main() {
         slideFrom: -40,
         outHeight: 2000,
         inHeight: 1800,
+viewportH: 800,
       );
       expect(g.travel, 1760);
       // Въезжающая стартует своим низом на шве: inStart = -travel.
@@ -430,6 +432,7 @@ void main() {
           slideFrom: slideFrom,
           outHeight: 2000,
           inHeight: 1840,
+viewportH: 800,
         );
         expect(g.travel, greaterThan(0));
         expect(g.inStart.abs(), g.travel,
@@ -450,6 +453,7 @@ void main() {
         outHeight: 500,
         inHeight: 460,
         minTravel: 800,
+viewportH: 800,
       );
       expect(g.travel, 800,
           reason: 'пробег не меньше вьюпорта: уходящая уезжает целиком');
@@ -462,6 +466,7 @@ void main() {
         outHeight: 2000,
         inHeight: 1800,
         minTravel: 800,
+viewportH: 800,
       );
       expect(g2.travel, 1960);
     });

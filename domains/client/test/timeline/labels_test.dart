@@ -266,6 +266,7 @@ void main() {
       slideFrom: 74.0, // rubber-band за границей
       outHeight: 814.0,
       inHeight: 780.0,
+      viewportH: 800,
     );
     expect(next.travel, closeTo(814.0 - 74.0, 0.001),
         reason: 'пробег = шов: в t=0 въезжающая стоит на шве уходящей');
@@ -277,8 +278,36 @@ void main() {
       slideFrom: -50.0,
       outHeight: 814.0,
       inHeight: 780.0,
+      viewportH: 800,
     );
     expect(prev.travel, closeTo(780.0 - 50.0, 0.001));
     expect(prev.inStart, -prev.travel);
+  });
+
+  test('слайд дня: фаза 2 для короткой въезжающей (motion<0)', () {
+    // Новая страница 380px, вьюпорт 600: после фазы 1 верх новой у верха
+    // (offset 0 — весь день у верха), видимый ниже шва хвост старой
+    // уезжает вниз на travel2 = 600 − 380 = 220 (device-фидбек «часть
+    // старой страницы плавно уезжает вниз»).
+    final short = daySheetSlideGeometry(
+      motion: -1,
+      slideFrom: -40.0,
+      outHeight: 814.0,
+      inHeight: 380.0,
+      viewportH: 600,
+    );
+    expect(short.travel, closeTo(380.0 - 40.0, 0.001));
+    expect(short.travel2, closeTo(600.0 - 380.0, 0.001),
+        reason: 'хвост старой уезжает ровно за нижний край');
+    // Длинная въезжающая (720 > 600): низ примагничен к низу —
+    // фаза 2 не нужна.
+    final long = daySheetSlideGeometry(
+      motion: -1,
+      slideFrom: -40.0,
+      outHeight: 814.0,
+      inHeight: 720.0,
+      viewportH: 600,
+    );
+    expect(long.travel2, 0.0);
   });
 }

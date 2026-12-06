@@ -717,9 +717,6 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     _dayDragMotion = 0;
     _dayDragNeighborCanvas = null;
     _dayDragNeighborDay = null;
-    // Тестовый вход нейтрален: день с начала (сброс end-shown ориентации
-    // после motion<0-коммитов в других тестах).
-    _dayShownFromEnd = false;
     setState(() => _viewedDay = day);
   }
 
@@ -730,11 +727,6 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// Рассматриваемый день (для проверки направления упор-смены дня).
   @visibleForTesting
   DateTime get debugViewedDay => _viewedDay;
-
-  /// День показывается КОНЦОМ (reverse-канва, шов «бесконечного листа»):
-  /// после motion<0-коммита — true до следующей смены дня.
-  @visibleForTesting
-  bool get debugDayShownFromEnd => _dayShownFromEnd;
 
   /// Зоны коллизий последней сборки личной канвы (зеркало для регресс-теста
   /// инварианта «граница карточек == центр зоны», пункт 1 итерации 4).
@@ -1030,9 +1022,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                           palette,
                           brightness,
                           group: false,
-                          // motion<0-коммит: день остаётся end-shown
-                          // (reverse-канва, шов «бесконечного листа»).
-                          contentFromEnd: _dayShownFromEnd,
+                          viewportH: constraints.maxHeight,
                         );
                       } else {
                         // Listener над PageView: считает активные пальцы и
@@ -1075,10 +1065,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                                   brightness,
                                   group: domain != null,
                                   pageKey: domain?.id ?? 'personal',
-                                  // Только «Лично»: групповые страницы
-                                  // меняются мгновенно, end-shown не нужен.
-                                  contentFromEnd:
-                                      domain == null && _dayShownFromEnd,
+                                  viewportH: constraints.maxHeight,
                                 );
                               }),
                             ],
@@ -1789,6 +1776,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     required bool group,
     String pageKey = 'personal',
     bool contentFromEnd = false,
+    double viewportH = 0,
   }) {
     final now = DateTime.now();
     final dayStart = _dayStart();
@@ -1955,6 +1943,24 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     final sleepGaps =
         plan.smartGaps.where((g) => g.kind == SmartGapKind.sleep).toList();
 
+    // Ride-компенсация живого драга motion>0 (device-фидбек «старая
+    // стоит»): overscroll за нижней границей компенсируется сдвигом
+    // контента ВНИЗ на ride = min(overscroll, стык) — скролл едет вверх,
+    // translate вниз, старая страница стоит; после стыка (overscroll >
+    // стык) обе страницы едут вместе вверх. motion<0 — нативный
+    // rubber-band (обе едут вниз), ride = 0.
+    double dragRide = 0;
+    if (!group &&
+        pageKey == 'personal' &&
+        viewportH > 0 &&
+        _daySlide == null &&
+        _dayDragMotion > 0) {
+      final vc = _verticalController(pageKey);
+      if (vc.hasClients) {
+        final ov = math.max(0.0, vc.offset - vc.position.maxScrollExtent);
+        dragRide = math.min(ov, math.max(0.0, viewportH - canvasHeight));
+      }
+    }
     final Widget canvas;
     if (group) {
       canvas = _buildGroupCanvas(resolved, plan, palette, mapper);
@@ -1973,15 +1979,26 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         final neighbor = _dayDragNeighborCanvas;
         if (neighbor != null) {
           final down = _dayDragMotion > 0;
+          // Позиция оверлея (device-фидбек «бесшовный лист», Полировка 7):
+          // motion<0 — сосед СВЕРХУ приклеен к верхнему краю канвы (едет
+          // вниз нативным rubber-band вместе с канвой). motion>0 — сосед
+          // СНИЗУ поднимается ОТ НИЗА ЭКРАНА (старая стоит, ride выше);
+          // после стыка max() клеит его к низу канвы — обе едут вместе.
+          double ov = 0;
+          if (down && viewportH > 0) {
+            final vc = _verticalController(pageKey);
+            if (vc.hasClients) {
+              ov = math.max(0.0, vc.offset - vc.position.maxScrollExtent);
+            }
+          }
           neighborOverlay = Positioned(
             left: 0,
             right: 0,
-            // Стык непрерывен: 00:00 соседа = 24:00 текущего (движение
-            // вниз за нижнюю границу) или 24:00 соседа = 00:00 текущего
-            // (движение вверх за верхнюю). Интринсик-высота соседа
-            // отличается от canvasHeight только при разной насыщенности
-            // дней — якорение на границе это покрывает.
-            top: down ? canvasHeight : null,
+            top: down
+                ? (viewportH > 0
+                    ? math.max(canvasHeight, viewportH - ov)
+                    : canvasHeight)
+                : null,
             bottom: down ? null : canvasHeight,
             // Явная высота: канва соседа — Column с Expanded, при unbounded
             // height Positioned'а это краш; высота дня одинакова в режиме
@@ -2040,10 +2057,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
               // Пока на экране два пальца (пинч) - скролл не перехватывает жест.
               key: _viewportKey(pageKey),
               controller: _verticalController(pageKey),
-              // contentFromEnd (_dayShownFromEnd): день показывается КОНЦОМ
-              // (шов «бесконечного листа»). reverse ставит offset 0 на
-              // конец контента — без постфрейм-прыжков, дававших кадр-
-              // вспышку начала дня на шве («кусок страницы», device-фидбек).
+              // contentFromEnd (только оверлей соседа СВЕРХУ): соседний
+              // день показывается КОНЦОМ (шов = 24:00 соседа на верхнем
+              // крае текущего), reverse ставит offset 0 на конец контента.
               reverse: contentFromEnd,
               physics: _activePointers.length >= 2
                   ? const NeverScrollableScrollPhysics()
@@ -2070,7 +2086,15 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                   // схлопывал бы канву в нулевую ширину.
                   width: double.infinity,
                   height: canvasHeight,
-                  child: canvas,
+                  // Ride-компенсация (motion>0, живой драг): контент едет
+                  // ВНИЗ на ride, скролл вверх на overscroll — старая
+                  // короткая страница стоит, новая поднимается от низа.
+                  child: dragRide > 0
+                      ? Transform.translate(
+                          offset: Offset(0, dragRide),
+                          child: canvas,
+                        )
+                      : canvas,
                 ),
               ),
             ),
@@ -2091,14 +2115,11 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         final motion = _slideMotion;
         return LayoutBuilder(builder: (context, box) {
           // Въезжающая канва (motion < 0, предыдущий день) живёт в боксе
-          // высотой min(вьюпорт, контент), а НЕ с высоту канвы: бокс с
-          // высоту контента убивает scroll range скролл-вью (max = 24px
-          // паддингов) — jumpTo(max) в _startDaySlide не мог открыть день
-          // концом (device-баг: в Шкале предыдущий день открывался началом;
-          // в Сжатом незаметно — контент короче вьюпорта, max = 0). В боксе
-          // min(вьюпорт, контент) maxScrollExtent = реальный хвост контента,
-          // низ контента клеится к шву весь слайд (content bottom = низ
-          // бокса при offset = max), конец дня виден и после слайда.
+          // ВЬЮПОРТА: travel = шов выводит уходящую за экран, въезжающая
+          // доезжает до top = 0 (верх у верха). Внутри бокса скролл-вью:
+          // offset = max (motion<0, _startDaySlide) — низ контента у низа
+          // бокса («низ примагничен», длинный день); при коротком дне
+          // max = 0 — весь день у верха («верх примагничен»).
           final viewportH = box.maxHeight;
           // Въезжающая канва (motion < 0, предыдущий день) живёт в боксе
           // ВЬЮПОРТА (не min(вьюпорт, контент)): travel = шов (см. ниже)
@@ -2119,45 +2140,76 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
             builder: (context, _) {
               final slide = _daySlide;
               if (slide == null) return timeline;
-              final t = Curves.easeOutCubic.transform(slide.value);
-              // Геометрия «жёсткого листа»: уходящая и въезжающая канвы
-              // склеены швом и едут ОДНО расстояние [travel] — шов не
-              // расходится весь слайд. Старт въезжающей — ровно на шве
-              // уходящей в момент отпускания (_slideFromOffset = scroll-
-              // смещение за границей дня при живом драге, любое при тапе):
-              // сосед, ехавший за пальцем, продолжает движение до места.
-              // minTravel (Полировка 4) ЛОМАЛ склейку: travel > шва ставил
-              // въезжающую за экраном, между канвами дыра travel − шов —
-              // сосед исчезал у шва и переезжал с края экрана («резкое
-              // появление страницы», device-фидбек). Пробег = шов: уходящая
-              // (шов = её видимая часть) уезжает ровно за экран, въезжающая
-              // едет прижатой к ней. Гоча: шов включает высоту канвы.
-              final (:travel, :inStart) = daySheetSlideGeometry(
+              // Геометрия слайда (device-фидбек «бесшовный лист», Полировка 7):
+              //
+              // motion < 0 (жест ВНИЗ, предыдущий день СВЕРХУ): фаза 1 —
+              // канвы СКЛЕЕНЫ швом и едут вниз вместе ([daySheetSlideGeometry],
+              // travel = шов) до места новой (top = 0); фаза 2 (только
+              // КОРОТКАЯ новая) — старая, видимая ниже шва, плавно уезжает
+              // вниз при стоящей новой (travel2 = вьюпорт − новая).
+              //
+              // motion > 0 (жест ВВЕРХ, следующий день СНИЗУ): «стык» —
+              // dDock = вьюпорт − высота старой. Во время ЖИВОГО драга
+              // короткая старая стоит (ride-компенсация rubber-band, см.
+              // оверлей), новая поднимается от низа экрана. На отпускании:
+              // фаза 1 — новая едет ДО СТЫКА со старой (старая стоит),
+              // фаза 2 — состыковавшись, обе вместе уезжают вверх, новая
+              // магнитится верхом к верху (top = 0). Для ДЛИННОЙ старой
+              // dDock = 0: p1 = 0, одна фаза — новая выезжает и едет на
+              // место, старая штатно скрывается вверху (как раньше).
+              final outH = _slideOutCanvasHeight ?? canvasHeight;
+              final (:travel, :inStart, :travel2) = daySheetSlideGeometry(
                 motion: motion,
                 slideFrom: _slideFromOffset,
-                outHeight: _slideOutCanvasHeight ?? canvasHeight,
+                outHeight: outH,
                 inHeight: inBoxH,
+                viewportH: viewportH,
               );
+              // motion>0: p1 — добегание новой до стыка (старая стоит),
+              // p2 — совместный выезд (новая магнитится верхом).
+              final dDock = math.max(0.0, viewportH - outH);
+              final rideRel = math.min(_slideOverscroll, dDock);
+              final dock = rideRel - _slideFromOffset + outH;
+              final newTopStart = motion > 0
+                  ? math.max(outH, viewportH - _slideOverscroll) + rideRel - _slideFromOffset
+                  : inStart;
+              final p1 = motion > 0 ? math.max(0.0, newTopStart - dock) : travel;
+              final p2 = motion > 0 ? dock : travel2;
+              final t1 = p1 > 0
+                  ? Curves.easeOutCubic.transform((slide.value / 0.65).clamp(0.0, 1.0))
+                  : 1.0;
+              final t2 = p1 > 0
+                  ? Curves.easeOutCubic.transform(
+                      ((slide.value - 0.65) / 0.35).clamp(0.0, 1.0))
+                  : Curves.easeOutCubic.transform(slide.value);
               return ClipRect(
                 child: Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    // Уходящий день: уезжает в сторону жеста (старт — с
-                    // текущего scroll-смещения, см. Transform.translate в
-                    // _buildSlideOutTimeline — после живого драга это
-                    // rubber-band позиция, канва не прыгает).
+                    // Уходящий день. motion>0: base translate (−slideFrom,
+                    // в _buildSlideOutTimeline) + rideRel ставит его в
+                    // позицию живого драга; −t2·p2 — совместный выезд.
+                    // motion<0: +t1·travel (едет вниз со швом), +t2·travel2
+                    // (хвост ниже шва уезжает при стоящей новой).
                     Positioned(
                       left: 0,
                       right: 0,
-                      top: -motion * t * travel,
+                      top: motion > 0
+                          ? rideRel - t2 * p2
+                          : t1 * travel + t2 * travel2,
                       height: slideH,
                       child: out,
                     ),
-                    // Въезжающий день: от шва к финальной позиции 0.
+                    // Въезжающий день: от позиции оверлея на отпускании к
+                    // стыку (фаза 1), затем совместный выезд до top = 0
+                    // (фаза 2, магнит верхом). motion<0: от шва к 0 в
+                    // фазе 1 и СТОИТ в фазе 2 (едет только старая).
                     Positioned(
                       left: 0,
                       right: 0,
-                      top: inStart * (1 - t),
+                      top: motion > 0
+                          ? newTopStart - t1 * p1 - t2 * p2
+                          : newTopStart + t1 * p1,
                       height: inBoxH,
                       child: timeline,
                     ),
@@ -2235,18 +2287,12 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         brightness,
         group: false,
         pageKey: 'slide-out',
-        // Уходящий день — в той ориентации, в какой его видели (end-shown
-        // после motion<0-коммита): база offset 0 reverse = конец у нижней
-        // кромки.
-        contentFromEnd: _slideOutFromEnd,
       );
       _slideOutCanvasHeight = _slideOutMeasuredHeight;
       // Воспроизведение живой позиции: delta от базы (offset 0) к
-      // rubber-band позиции [slideFrom]. reverse меняет знак маппинга
-      // pixels→позиция контента: non-reverse top edge = −p, reverse = +p,
-      // поэтому знак компенсации противоположен.
+      // rubber-band позиции [slideFrom] — top edge = −slideFrom.
       return Transform.translate(
-        offset: Offset(0, _slideOutFromEnd ? _slideFromOffset : -_slideFromOffset),
+        offset: Offset(0, -(_slideFromOffset)),
         child: out,
       );
     } finally {
@@ -2504,24 +2550,13 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// Высота канвы уходящего дня (для высоты слайд-стека).
   double? _slideOutCanvasHeight;
 
-  /// Уходящий день показывался КОНЦОМ (reverse-канва, см.
-  /// [_dayShownFromEnd]): фиксируется в [_startDaySlide] ДО перезаписи
-  /// флага — слайд-канва уходящего дня строится лениво позже, а её база
-  /// (offset 0) и компенсирующий Transform.translate зависят от
-  /// ориентации уходящего дня.
-  bool _slideOutFromEnd = false;
-
-  /// Текущий день показывается КОНЦОМ (шов «бесконечного листа»): true
-  /// после перехода к ПРЕДЫДУЩЕМУ дню (motion<0) — канва строится со
-  /// скролл-вью `reverse: true` (offset 0 = конец контента). Держится true
-  /// и после конца слайда до постфрейм-прыжка на maxScrollExtent, затем
-  /// сбрасывается В ТОМ ЖЕ постфрейме: иначе пересборка без reverse при
-  /// offset 0 давала кадр-вспышку НАЧАЛА дня («кусок страницы», device-
-  /// фидбек) перед прыжком на конец.
-  bool _dayShownFromEnd = false;
-
   /// Высота канвы, измеренная при сборке pageKey 'slide-out'.
   double _slideOutMeasuredHeight = 0;
+
+  /// Overscroll (rubber-band за границей дня) на момент старта слайда:
+  /// стартовая позиция новой страницы = вьюпорт − overscroll (видимая
+  /// часть оверлея-соседа при отпускании), чтобы слайд не прыгал.
+  double _slideOverscroll = 0;
 
   /// Запуск слайда: запоминаем уходящий день и его скролл-смещение,
   /// сбрасываем смещение основного контроллера (новый день въезжает с
@@ -2533,23 +2568,33 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     final controller = _activeVerticalController;
     if (controller != null && controller.hasClients) {
       _slideFromOffset = controller.offset;
-      controller.jumpTo(controller.position.minScrollExtent);
+      // Overscroll на момент отпускания (rubber-band за границей дня):
+      // геометрия стыка motion>0 (см. слайд-обёртку) стартует новую
+      // страницу с позиции оверлея = viewport − overscroll.
+      _slideOverscroll = math.max(
+        0.0,
+        controller.offset - controller.position.maxScrollExtent,
+      );
+      // motion<0 (предыдущий день): въезжающая канва открывается КОНЦОМ —
+      // offset = max СИНХРОННО, до первого кадра слайда (jumpTo(min) давал
+      // первый кадр с НАЧАЛОМ дня на шве — «кусок страницы», device-фидбек;
+      // постфрейм опаздывал на кадр). extent ещё старого дня — постфрейм
+      // ниже уточняет после пересборки. Для короткого дня max ≈ 0 — день
+      // весь виден у верха (примагничен верхом).
+      controller.jumpTo(
+        motion < 0
+            ? controller.position.maxScrollExtent
+            : controller.position.minScrollExtent,
+      );
     } else {
       _slideFromOffset = 0;
+      _slideOverscroll = 0;
     }
     setState(() {
       _slideFromDay = fromDay;
       _slideMotion = motion;
       _slideOutCanvas = null;
       _slideOutCanvasHeight = null;
-      // Ориентация уходящего дня — для слайд-канвы (строится лениво позже).
-      _slideOutFromEnd = _dayShownFromEnd;
-      // Предыдущий день въезжает КОНЦОМ (шов «бесконечного листа»):
-      // канва строится reverse — offset 0 = конец контента у нижней кромки
-      // бокса, шов везёт конец дня без постфрейм-прыжков. После слайда
-      // день ОСТАЁТСЯ end-shown (reverse): переход к следующему/предыдущему
-      // перезадаёт флаг от motion.
-      _dayShownFromEnd = motion < 0;
       _daySlide?.dispose();
       _daySlide = AnimationController(vsync: this, duration: _daySlideDuration)
         ..forward();
@@ -2560,6 +2605,16 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         }
       });
     });
+    // Уточнение offset после пересборки: extent въезжающего дня мог
+    // отличаться от уходящего (jumpTo выше брал старый max).
+    if (motion < 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final c = _activeVerticalController;
+        if (c != null && c.hasClients) {
+          c.jumpTo(c.position.maxScrollExtent);
+        }
+      });
+    }
   }
 
   /// Конец слайда: поля сброшены, обычный рендер нового дня. Гест-флаги
@@ -2577,11 +2632,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     _slideOutCanvasHeight = null;
     _slideFromOffset = 0;
     if (mounted) setState(() {});
-    // Предыдущий день (motion<0) остаётся end-shown (_dayShownFromEnd):
-    // reverse-канва держит конец контента у нижней кромки вьюпорта сама.
-    // Бывший постфрейм jumpTo(maxScrollExtent) УДАЛЁН: он требовал кадра
-    // на offset 0 (= НАЧАЛО дня) до прыжка — кадр-вспышка «кусок страницы»
-    // (device-фидбек), а у reverse-канвы offset 0 и есть конец.
+    // Предыдущий день (motion<0) открывается концом — offset = max уже
+    // поставлен синхронно в _startDaySlide (и уточнён постфреймом): здесь
+    // прыжки НЕ нужны. Короткий день: max ≈ 0 — примагничен верхом.
   }
 
   // --- Бесшовный «бесконечный лист» (item 7, итерация 4): живой драг за

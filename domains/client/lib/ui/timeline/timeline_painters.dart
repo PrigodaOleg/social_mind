@@ -671,6 +671,24 @@ class LifeAxisPainter extends CustomPainter {
         bottom = mapper!.yFor(range.end);
       }
       if (bottom - top < 10) continue;
+      // Prep-коллизия (Сжатый): prep-пилюля начинается ровно на границе
+      // блоков (bc) — пересечение с растянутой пилюлёй A всего ~11px,
+      // иконка «!» не влезала (device-фидбек «удлинить пилюлю»). Удлиняем
+      // ПИЛЮЛЮ вверх до верха зоны (карточка остаётся на месте — карточки
+      // пакованы вплотную и не наезжают): пересечение становится полным
+      // зоном [zoneTop, zoneBottom], иконка влезает.
+      final key = TimelineCoordinateMapper.keyFor(
+        CompressOrigin.event,
+        range.end,
+      );
+      for (final zone in collisionZones) {
+        if (zone.width == TimelineGeometry.prepPillWidth &&
+            zone.pillKeys.contains(key) &&
+            zone.bottom > top + 1 &&
+            zone.top < top) {
+          top = zone.top;
+        }
+      }
       final rect = Rect.fromLTWH(
         x - TimelineGeometry.prepPillWidth / 2,
         top + 1,
@@ -845,19 +863,23 @@ class LifeAxisPainter extends CustomPainter {
         }
       }
       zoneFill.color = zone.color;
-      canvas.drawPath(collisionZonePath(rect, zonePills), zoneFill);
-      // Иконка «!» внутри зоны (как иконки пилюль — TextPainter, размер
-      // вписан в зону). ТОЛЬКО рисование: тап-цель — отдельный
-      // Positioned + GestureDetector в _buildPersonalCanvas (AGENTS.md §8:
-      // CustomPainter не делает хит-тесты).
-      if (h >= 10) {
+      final zonePath = collisionZonePath(rect, zonePills);
+      canvas.drawPath(zonePath, zoneFill);
+      // Иконка «!» внутри ФАКТИЧЕСКОГО пересечения капсул (центр границ
+      // пути, не зоны: у prep-коллизии пересечение уже зоны — иконка на
+      // зоне вылезала за дуги, device-фидбек). ТОЛЬКО рисование: тап-цель —
+      // отдельный Positioned + GestureDetector в _buildPersonalCanvas
+      // (AGENTS.md §8: CustomPainter не делает хит-тесты).
+      final pathBounds = zonePath.getBounds();
+      final pathH = pathBounds.height;
+      if (pathH >= 10) {
         const glyph = '!';
         zoneIcon.text = TextSpan(
           text: glyph,
           style: TextStyle(
-            // Размер вписан в высоту зоны (кап 16), цвет контрастен зоне:
-            // контрастный цвет зоны тёмный/яркий — белый читается на обоих.
-            fontSize: math.min(14.0, h - 3).clamp(9.0, 16.0),
+            // Размер вписан в высоту пересечения (кап 16), цвет контрастен
+            // зоне: контрастный цвет зоны тёмный/яркий — белый на обоих.
+            fontSize: math.min(14.0, pathH - 3).clamp(9.0, 16.0),
             fontWeight: FontWeight.w900,
             color: Colors.white,
           ),
@@ -866,8 +888,8 @@ class LifeAxisPainter extends CustomPainter {
         zoneIcon.paint(
           canvas,
           Offset(
-            rect.center.dx - zoneIcon.width / 2,
-            rect.center.dy - zoneIcon.height / 2,
+            pathBounds.center.dx - zoneIcon.width / 2,
+            pathBounds.center.dy - zoneIcon.height / 2,
           ),
         );
       }
