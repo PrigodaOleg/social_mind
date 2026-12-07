@@ -1,5 +1,5 @@
-import 'package:closers/repository/repository.dart';
-import 'package:closers/state/state.dart';
+import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/state/state.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_local_storage.dart';

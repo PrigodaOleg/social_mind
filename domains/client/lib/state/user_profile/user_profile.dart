@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 import 'package:bloc/bloc.dart';
 import 'package:equatable/equatable.dart';
-import 'package:closers/repository/repository.dart';
+import 'package:kinnee/repository/repository.dart';
 
 class ProfilePageBloc extends Bloc<ProfileEvent, ProfilePageState> {
   ProfilePageBloc({required this.repository, required this.userId})
@@ -11,6 +11,7 @@ class ProfilePageBloc extends Bloc<ProfileEvent, ProfilePageState> {
     on<ProfileRecordChangingRequested>(_onChanged);
     on<ProfileRecordSubmitRequested>(_onRecordSubmit);
     on<ProfileAvatarUpdateRequested>(_onAvatarUpdate);
+    on<ProfileAvatarDeleteRequested>(_onAvatarDelete);
   }
 
   final Repository repository;
@@ -24,15 +25,17 @@ class ProfilePageBloc extends Bloc<ProfileEvent, ProfilePageState> {
     if (user != null) {
       List<Map<String, dynamic>> userProfileRecords = user.propsList();
       List<Map<String, dynamic>> visibleUserProfileRecords = userProfileRecords
-          .where((property) => property['propId'] != 'avatarUrl')
+          .where((property) => property['propId'] != 'avatarId')
           .toList();
       final String avatarDBRecordName = userProfileRecords
-          .firstWhere((record) => record['propId'] == 'avatarUrl')['value'];
+          .firstWhere((record) => record['propId'] == 'avatarId')['value'];
       final Uint8List? avatarBytes = repository.getImage(avatarDBRecordName);
       emit(state.copyWith(
           userProfileRecords: visibleUserProfileRecords,
           avatarBytes: avatarBytes,
-          avatarDBName: avatarDBRecordName));
+          avatarDBName: avatarDBRecordName,
+          // no stored image in repository -> avatar was never stored (or deleted)
+          avatarDeleted: avatarBytes == null));
     }
   }
 
@@ -70,7 +73,15 @@ class ProfilePageBloc extends Bloc<ProfileEvent, ProfilePageState> {
     final avatarDBName = event.avatarDBName;
     final Uint8List avatarBytes = event.avatarBytes;
     repository.saveImage(avatarDBName, avatarBytes);
-    emit(state.copyWith(avatarBytes: avatarBytes));
+    emit(state.copyWith(avatarBytes: avatarBytes, avatarDeleted: false));
+  }
+
+  Future<void> _onAvatarDelete(
+    ProfileAvatarDeleteRequested event,
+    Emitter<ProfilePageState> emit,
+  ) async {
+    await repository.deleteImage(event.avatarDBName);
+    emit(state.copyWith(avatarDeleted: true));
   }
 }
 
@@ -78,21 +89,30 @@ class ProfilePageState {
   const ProfilePageState(
       {this.userProfileRecords = const [],
       this.avatarBytes,
-      this.avatarDBName = ''});
+      this.avatarDBName = '',
+      this.avatarDeleted = false});
 
   final List<Map<String, dynamic>> userProfileRecords;
   final Uint8List? avatarBytes;
   final String avatarDBName;
 
+  /// true when there is no stored avatar in the repository
+  /// (was never stored, or was deleted by the user)
+  final bool avatarDeleted;
+
   ProfilePageState copyWith({
     List<Map<String, dynamic>>? userProfileRecords,
     Uint8List? avatarBytes,
     String? avatarDBName,
+    bool? avatarDeleted,
   }) {
     return ProfilePageState(
       userProfileRecords: userProfileRecords ?? this.userProfileRecords,
-      avatarBytes: avatarBytes ?? this.avatarBytes,
+      // reset stored bytes when avatar is (being) deleted
+      avatarBytes:
+          avatarDeleted == true ? null : (avatarBytes ?? this.avatarBytes),
       avatarDBName: avatarDBName ?? this.avatarDBName,
+      avatarDeleted: avatarDeleted ?? this.avatarDeleted,
     );
   }
 }
@@ -134,4 +154,9 @@ final class ProfileAvatarUpdateRequested extends ProfileEvent {
   });
   final String avatarDBName;
   final Uint8List avatarBytes;
+}
+
+final class ProfileAvatarDeleteRequested extends ProfileEvent {
+  const ProfileAvatarDeleteRequested({required this.avatarDBName});
+  final String avatarDBName;
 }

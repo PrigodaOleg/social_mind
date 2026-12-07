@@ -31,7 +31,7 @@ import 'package:firebase_auth_web/firebase_auth_web.dart' as fb_auth_web;
 import 'package:firebase_core_web/firebase_core_web.dart' as fb_core_web;
 import 'package:firebase_database_web/firebase_database_web.dart' as fb_db_web;
 
-import 'package:closers/remote_storage/remote_storage.dart';
+import 'package:kinnee/remote_storage/remote_storage.dart';
 
 import 'auth_e2e_scenarios.dart';
 

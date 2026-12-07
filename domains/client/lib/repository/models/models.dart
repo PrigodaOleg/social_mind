@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'package:equatable/equatable.dart';
-import 'package:closers/repository/repository/repository.dart';
+import 'package:kinnee/repository/repository/repository.dart';
 import 'package:uuid/uuid.dart';
 import 'package:hashlib/hashlib.dart';
 

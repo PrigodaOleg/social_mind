@@ -1,9 +1,9 @@
 
 import 'dart:typed_data';
 
-import 'package:closers/local_storage/local_storage.dart';
-import 'package:closers/remote_storage/remote_storage.dart';
-import 'package:closers/repository/models/models.dart';
+import 'package:kinnee/local_storage/local_storage.dart';
+import 'package:kinnee/remote_storage/remote_storage.dart';
+import 'package:kinnee/repository/models/models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Concrete subclass exercising all default implementations of the abstract
@@ -31,6 +31,9 @@ class BareLocalStorage extends LocalStorage {
   @override
   Future<void> storeImage(String id, Uint8List imageBytes) async =>
       images[id] = imageBytes;
+
+  @override
+  Future<void> deleteImage(String id) async => images.remove(id);
 
   @override
   dynamic getOpItem(String id) => store['opitem:$id'];

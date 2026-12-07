@@ -1,6 +1,6 @@
 import 'package:bloc/bloc.dart';
 import 'package:equatable/equatable.dart';
-import 'package:closers/repository/repository.dart';
+import 'package:kinnee/repository/repository.dart';
 
 class TaskListBloc extends Bloc<TaskEvent, TaskListState> {
   TaskListBloc({required this.repository, required this.parentId})

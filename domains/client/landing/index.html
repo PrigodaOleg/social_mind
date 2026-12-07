@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kinnee — «Близкие». Пространство для тех, кто рядом</title>
+  <meta name="description" content="Kinnee («Близкие») — тёплый органайзер и пространство общения для небольших групп близких людей: закрытые группы поддержки, совместные планы, полный контроль над данными.">
+  <link rel="canonical" href="https://kinnee.app/">
+  <!-- Open Graph -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Kinnee">
+  <meta property="og:title" content="Kinnee — «Близкие»">
+  <meta property="og:description" content="Пространство для тех, кто рядом в трудную минуту: закрытые группы поддержки, совместный органайзер, полный контроль над данными.">
+  <meta property="og:url" content="https://kinnee.app/">
+  <meta property="og:image" content="https://kinnee.app/og-cover.png">
+  <meta property="og:locale" content="ru_RU">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%23c96f4a'/%3E%3Ctext x='50' y='66' font-size='52' text-anchor='middle' fill='white' font-family='sans-serif'%3EК%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header>
+  <div class="container nav">
+    <a class="logo" href="/">Kinnee<span> · Близкие</span></a>
+    <nav class="nav-links">
+      <a href="#features" data-i18n="nav.features">Возможности</a>
+      <a href="privacy.html" data-i18n="nav.privacy">Приватность</a>
+      <a href="support.html" data-i18n="nav.support">Поддержка</a>
+      <div class="lang-switch" role="group" aria-label="Language">
+        <button type="button" id="lang-ru" onclick="setLang('ru')">RU</button>
+        <button type="button" id="lang-en" onclick="setLang('en')">EN</button>
+      </div>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="container">
+      <h1>Kinnee</h1>
+      <p class="tagline" data-i18n="hero.tagline">Пространство для тех, кто рядом в трудную минуту. Тёплый органайзер и общение для небольших групп близких людей.</p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://web.kinnee.app" data-i18n="hero.openWeb">Открыть веб-версию</a>
+        <span class="store-badges">
+          <svg viewBox="0 0 384 512" xmlns="http://www.w3.org/2000/svg"><path d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z"/></svg>
+          <span data-i18n="hero.appStore">App Store — скоро</span>
+        </span>
+        <span class="store-badges">
+          <svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg"><path d="M325.3 32.9l-193.6 183.7-56.9-44.6c-10.9-8.5-11.9-24.6-2.2-34.4l62.1-61.8c11.4-11.3 27.6-16.5 43.4-14L325.3 32.9zM54.4 260.3l-9.8-7.7c-13.6-10.7-13.6-31.3 0-42l9.8-7.7 61.7 48.7-61.7 48.7zM131.7 359.9L325.3 479.1l-341.2-28.9c-15.8-1.3-27.4-15.2-22.3-30.4l169.9-60zM461.7 226.9c18.7 12.6 18.7 45.6 0 58.2l-58.7 39.7-70.6-55.4-54.6-43-56.9-44.6 70.6-55.5 56.9-44.6 58.7 39.7c1.5 1 3 2.1 4.6 3.5z"/></svg>
+          <span data-i18n="hero.googlePlay">Google Play — скоро</span>
+        </span>
+        <span class="store-badges">
+          <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><rect x="1" y="1" width="22" height="22" rx="6" fill="currentColor"/><text x="12" y="16.5" font-size="13" font-weight="700" text-anchor="middle" fill="#fff" font-family="sans-serif">R</text></svg>
+          <span data-i18n="hero.rustore">RuStore — скоро</span>
+        </span>
+      </div>
+    </div>
+  </section>
+
+  <section id="features" class="section-alt">
+    <div class="container">
+      <h2 data-i18n="features.title">Ключевые возможности</h2>
+      <p class="section-sub" data-i18n="features.subtitle">Всё, что нужно, чтобы быть рядом — и в ежедневных делах, и в трудную минуту.</p>
+      <div class="cards">
+        <div class="card">
+          <div class="icon">🤝</div>
+          <h3 data-i18n="f1.title">Закрытые группы поддержки</h3>
+          <p data-i18n="f1.text">Небольшие круги доверия для семьи и близких друзей: только те, кто может поддержать и к кому можно обратиться с проблемой.</p>
+        </div>
+        <div class="card">
+          <div class="icon">🗓️</div>
+          <h3 data-i18n="f2.title">Совместный органайзер и планы</h3>
+          <p data-i18n="f2.text">Задачи, планы и напоминания, которые видны всей группе. Договориться о важных вещах становится просто.</p>
+        </div>
+        <div class="card">
+          <div class="icon">🔒</div>
+          <h3 data-i18n="f3.title">Полная приватность и выбор бэкенда</h3>
+          <p data-i18n="f3.text">Данные хранятся в облаке Firebase по умолчанию — или на вашем собственном сервере (Firestore, Supabase, Appwrite). BYOB: ваш бэкенд — ваши данные.</p>
+        </div>
+        <div class="card">
+          <div class="icon">🌱</div>
+          <h3 data-i18n="f4.title">Взгляд в будущее</h3>
+          <p data-i18n="f4.text">Мы растём в платформу коллективного интеллекта: поиск единомышленников, совместная работа над идеями и децентрализованная сеть устройств.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="container footer-inner">
+    <nav>
+      <a href="privacy.html" data-i18n="footer.privacy">Политика конфиденциальности</a>
+      <a href="support.html" data-i18n="footer.support">Поддержка</a>
+      <a href="mailto:support@kinnee.app">support@kinnee.app</a>
+    </nav>
+    <span class="copyright">© 2026 Kinnee · kinnee.app · близкие.рус</span>
+  </div>
+</footer>
+
+<script>
+const I18N = {
+  ru: {
+    "nav.features": "Возможности",
+    "nav.privacy": "Приватность",
+    "nav.support": "Поддержка",
+    "hero.tagline": "Пространство для тех, кто рядом в трудную минуту. Тёплый органайзер и общение для небольших групп близких людей.",
+    "hero.openWeb": "Открыть веб-версию",
+    "hero.appStore": "App Store — скоро",
+    "hero.googlePlay": "Google Play — скоро",
+    "hero.rustore": "RuStore — скоро",
+    "features.title": "Ключевые возможности",
+    "features.subtitle": "Всё, что нужно, чтобы быть рядом — и в ежедневных делах, и в трудную минуту.",
+    "f1.title": "Закрытые группы поддержки",
+    "f1.text": "Небольшие круги доверия для семьи и близких друзей: только те, кто может поддержать и к кому можно обратиться с проблемой.",
+    "f2.title": "Совместный органайзер и планы",
+    "f2.text": "Задачи, планы и напоминания, которые видны всей группе. Договориться о важных вещах становится просто.",
+    "f3.title": "Полная приватность и выбор бэкенда",
+    "f3.text": "Данные хранятся в облаке Firebase по умолчанию — или на вашем собственном сервере (Firestore, Supabase, Appwrite). BYOB: ваш бэкенд — ваши данные.",
+    "f4.title": "Взгляд в будущее",
+    "f4.text": "Мы растём в платформу коллективного интеллекта: поиск единомышленников, совместная работа над идеями и децентрализованная сеть устройств.",
+    "footer.privacy": "Политика конфиденциальности",
+    "footer.support": "Поддержка"
+  },
+  en: {
+    "nav.features": "Features",
+    "nav.privacy": "Privacy",
+    "nav.support": "Support",
+    "hero.tagline": "A space for those who are there in hard times. A warm organizer and shared space for small groups of close people.",
+    "hero.openWeb": "Open the web app",
+    "hero.appStore": "App Store — coming soon",
+    "hero.googlePlay": "Google Play — coming soon",
+    "hero.rustore": "RuStore — coming soon",
+    "features.title": "Key features",
+    "features.subtitle": "Everything you need to stay close — in everyday plans and in hard times.",
+    "f1.title": "Private support groups",
+    "f1.text": "Small circles of trust for family and close friends: only those who can support you and whom you can turn to with a problem.",
+    "f2.title": "Shared organizer and plans",
+    "f2.text": "Tasks, plans and reminders visible to the whole group. Agreeing on what matters becomes simple.",
+    "f3.title": "Full privacy and your choice of backend",
+    "f3.text": "Data is stored in the Firebase cloud by default — or on your own server (Firestore, Supabase, Appwrite). BYOB: your backend, your data.",
+    "f4.title": "Looking ahead",
+    "f4.text": "We are growing into a collective intelligence platform: finding like-minded people, working on ideas together, and a decentralized network of devices.",
+    "footer.privacy": "Privacy Policy",
+    "footer.support": "Support"
+  }
+};
+
+function setLang(lang) {
+  localStorage.setItem("kinnee-lang", lang);
+  document.documentElement.lang = lang;
+  document.querySelectorAll("[data-i18n]").forEach(el => {
+    const v = I18N[lang][el.dataset.i18n];
+    if (v !== undefined) el.textContent = v;
+  });
+  document.getElementById("lang-ru").classList.toggle("active", lang === "ru");
+  document.getElementById("lang-en").classList.toggle("active", lang === "en");
+}
+
+setLang(localStorage.getItem("kinnee-lang") || "ru");
+</script>
+</body>
+</html>

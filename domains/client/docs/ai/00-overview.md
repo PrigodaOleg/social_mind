@@ -135,7 +135,7 @@ DomainContentPage.routeName, TaskListPage.routeName, ContactListPage.routeName
 
 ## 6. `pubspec.yaml` — ключевые зависимости
 
-Путь: `pubspec.yaml` (`domains/client/pubspec.yaml`). Версия проекта: `1.0.0+1`, SDK: `>=3.3.1 <4.0.0` (`pubspec.yaml:19-22`). Имя пакета — `closers` (`pubspec.yaml:1`), что подтверждается импортами `package:closers/...` во всех файлах.
+Путь: `pubspec.yaml` (`domains/client/pubspec.yaml`). Версия проекта: `1.0.0+1`, SDK: `>=3.13.0 <4.0.0`. Имя пакета — `kinnee` (`pubspec.yaml:1`), импорты `package:kinnee/...`.
 
 | Пакет | Версия (constraint) | Резолвнутая версия (pubspec.lock) | Назначение (по комментарию в pubspec.yaml) |
 |---|---|---|---|
@@ -218,9 +218,8 @@ CI: GitHub Actions, файл `.github/workflows/dart.yml` (в корне реп�
 5. `flutter test` (workdir `./domains/client`) — `:54-56`
 6. Генерация `android/app/google-services.json` из секретов — `:58-60`
 7. `flutter build apk --split-per-abi` с `--dart-define` из секретов — `:62-72`
-8. `flutter build web --release --base-href /social_mind/` с `--dart-define` из секретов — `:75-83`
+8. `flutter build web --release` (base-href "/") с `--dart-define` из секретов — `:75-83`
 9. Загрузка APK-артефакта (`actions/upload-artifact@v4`) — `:85-89`
-10. Публикация на GitHub Pages (`actions/upload-pages-artifact@v4`, `actions/deploy-pages@v4`) — `:92-100`
 
 Шаги `dart format` и `flutter analyze` присутствуют в файле, но закомментированы — `.github/workflows/dart.yml:42-49`.
 

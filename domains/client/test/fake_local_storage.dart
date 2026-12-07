@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
-import 'package:closers/local_storage/local_storage.dart';
-import 'package:closers/repository/repository.dart';
+import 'package:kinnee/local_storage/local_storage.dart';
+import 'package:kinnee/repository/repository.dart';
 
 // Упрощенная версия мока локального хранилища (из collaboration_test.dart):
 // хранит модели/оперативные настройки в памяти, без Isar.
@@ -41,6 +41,11 @@ class FakeLocalStorage extends LocalStorage {
   @override
   Future<void> storeImage(String id, Uint8List imageBytes) async {
     images[id] = imageBytes;
+  }
+
+  @override
+  Future<void> deleteImage(String id) async {
+    images.remove(id);
   }
 
   @override

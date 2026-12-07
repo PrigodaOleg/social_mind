@@ -1,4 +1,4 @@
-import 'package:closers/repository/repository.dart';
+import 'package:kinnee/repository/repository.dart';
 import 'package:flutter/material.dart';
 
 import '../ui.dart';

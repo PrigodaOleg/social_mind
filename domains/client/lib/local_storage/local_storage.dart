@@ -4,7 +4,7 @@ export 'isar/isar_storage.dart';
 
 import 'dart:typed_data';
 
-import 'package:closers/repository/models/models.dart';
+import 'package:kinnee/repository/models/models.dart';
 
 
 abstract class LocalStorage {
@@ -32,6 +32,8 @@ abstract class LocalStorage {
   Uint8List? getImage(String id);
 
   Future<void> storeImage(String id, Uint8List imageBytes) async {}
+
+  Future<void> deleteImage(String id) async {}
 
   dynamic getOpItem(String id) {}
 

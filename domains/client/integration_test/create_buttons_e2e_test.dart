@@ -27,19 +27,19 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart' as pp;
 
-import 'package:closers/local_storage/local_storage.dart';
-import 'package:closers/repository/repository.dart';
-import 'package:closers/ui/l10n/app_localizations.dart';
-import 'package:closers/ui/navigation.dart';
-import 'package:closers/ui/pages/home.dart';
-import 'package:closers/ui/pages/login.dart';
-import 'package:closers/ui/pages/domain_list.dart';
-import 'package:closers/ui/pages/domain_content.dart';
-import 'package:closers/ui/pages/task_list.dart';
-import 'package:closers/ui/pages/task_lists.dart';
-import 'package:closers/ui/pages/splash_screen.dart';
-import 'package:closers/ui/pages/unknown_page.dart';
-import 'package:closers/ui/widgets/task_list_tile.dart';
+import 'package:kinnee/local_storage/local_storage.dart';
+import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/ui/l10n/app_localizations.dart';
+import 'package:kinnee/ui/navigation.dart';
+import 'package:kinnee/ui/pages/home.dart';
+import 'package:kinnee/ui/pages/login.dart';
+import 'package:kinnee/ui/pages/domain_list.dart';
+import 'package:kinnee/ui/pages/domain_content.dart';
+import 'package:kinnee/ui/pages/task_list.dart';
+import 'package:kinnee/ui/pages/task_lists.dart';
+import 'package:kinnee/ui/pages/splash_screen.dart';
+import 'package:kinnee/ui/pages/unknown_page.dart';
+import 'package:kinnee/ui/widgets/task_list_tile.dart';
 
 // Builds the routes table mirroring lib/app.dart's App.build, for the
 // subset of pages this test exercises (plus the unknown-route fallback).

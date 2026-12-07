@@ -2,17 +2,58 @@
 
 ## 1. Проект
 
-Клиентское Flutter-приложение "Closers" (пакет `closers`) — таск-менеджер с доменами,
+Клиентское Flutter-приложение "Kinnee" — на русском «Близкие» (пакет `kinnee`) — таск-менеджер с доменами,
 пользователями и задачами. Хранит данные локально (Isar) и синхронизирует их с удалённым
 хранилищем (Firebase Realtime Database) через собственный слой `Repository`.
 
 ## 2. Команды
 
+- Версия Flutter: **stable 3.50.2** (Dart 3.13). Пинится в CI (`flutter-version:
+  3.50.2` во всех воркфлоу с subosito/flutter-action) и floor'ом `sdk` в
+  `pubspec.yaml` (>=3.13.0). Подъём версии — осознанный шаг: обновить
+  `flutter-version` во всех воркфлоу, floor в pubspec, прогнать `flutter pub
+  upgrade`, закоммитить новый `pubspec.lock` и прогнать тесты локально.
 - Установка зависимостей: `flutter pub get` — `.github/workflows/dart.yml:40`
 - Тесты: `flutter test` — `.github/workflows/dart.yml:56`
 - Сборка APK: `flutter build apk --split-per-abi --dart-define ...` — `.github/workflows/dart.yml:66-72`
 - Сборка web: `flutter build web --release --base-href /social_mind/ --dart-define ...` — `.github/workflows/dart.yml:77-82`
 - Настройка Firebase/FlutterFire (разово, локально): `firebase_setup.ps1`
+
+## CI/мерж (памятка)
+
+- Maven Central троттлит GitHub Actions-раннеры (HTTP 429 на kotlin-*.pom):
+  тяжёлые Gradle-джобы (e2e-android и т.п.) нуждаются в прогреве кеша Gradle
+  (`flutter build apk --debug` с ретраями) и кешировании `~/.gradle` между
+  запусками — см. шаги «Warm up Gradle dependencies» и «Cache Gradle» в
+  `.github/workflows/dart.yml`.
+- Мерж PR с branch protection: CI зелёный ещё не значит «мержится» — protection
+  может требовать approving review (автор сам себе апрув оставить не может).
+  Решение о мерже с `--admin` или ожидание ревью — согласуется с пользователем.
+- Cloudflare Pages через `wrangler pages deploy`: проект НЕ создаётся
+  автоматически — первый деплой падает с `Project not found [8000007]`.
+  Перед деплоем нужен идемпотентный шаг `pages project create <имя>
+  --production-branch=main` с `continue-on-error: true` (см.
+  `.github/workflows/deploy-landing.yml`). Секреты
+  `CLOUDFLARE_API_TOKEN` (Pages: Edit) + `CLOUDFLARE_ACCOUNT_ID`.
+- Ветка для PR должна отходить от свежего `origin/main` (сначала `git fetch`
+  + проверка `merge-base`): воркфлоу по заданию пользователя может стоять в
+  корне монорепо, а локальный HEAD содержать чужую незакоммиченную в main
+  работу — иначе в PR уедут чужие коммиты (кейс PR #85, починено ребейзом).
+- Cloudflare-зона kinnee.app: **HTTP/3 (QUIC) выключен специально** — часть
+  сетей РФ (bliz.co, мобильные операторы) блокирует UDP 443, а браузерный
+  кэш alt-svc (живёт до суток) продолжает вести клиентов по h3-маршруту,
+  и сайт «висит» даже после выключения. Не включать обратно без проверки
+  из РФ-сетей; ECH тоже выключен (диагностика 05.12, кейс web.kinnee.app).
+- Деплой web.kinnee.app — `deploy-pages.yml`, самодостаточный: собирает
+  web-бандл заново при push в main и деплоит в одном ране (custom domain
+  GitHub Pages, base-href "/"; сети РФ рвут крупные ответы Cloudflare,
+  поэтому Pages/Fastly, лендинг kinnee.app остался на Cloudflare).
+  НЕ возвращаться к cross-run схеме «артефакт из PR-рана + re-upload»:
+  там и race «CI завершился до Merge» (деплой навсегда скипался — кейс
+  05.12), и дубликаты артефакта github-pages при rerun упавшего рана
+  («Multiple artifacts named github-pages» — кейс 06.12). В текущей схеме
+  перезапуск безопасен (`overwrite: true` у upload-artifact), транзиентные
+  фейлы deploy-pages ретраятся в том же ране (3 попытки).
 
 Кодогенерация: команда запуска `build_runner` в репозитории не найдена (пакет есть в
 `pubspec.yaml:89`, но скрипта вызова нет). Существующий `lib/local_storage/isar/isar_storage.g.dart`
@@ -38,7 +79,30 @@
   нужно зеркалить и туда, и в `isar_storage.dart` — рассинхрон маскирует баги
   (rename домена не доезжал до второй стороны, хотя Isar-версия уже была исправлена).
 - Стиль: `flutter_test`, `group('...', () { test('...', () async {...}); });`.
-- Новый тест — файл `test/<name>_test.dart`, импорт кода через `package:closers/...`.
+- Новый тест — файл `test/<name>_test.dart`, импорт кода через `package:kinnee/...`.
+
+### Web-e2e флоу руками (playwright-core)
+
+Сборка: `flutter build web --release --base-href /social_mind/ --dart-define ...` (флаги —
+в memory «Прод-Firebase e2e рецепт»). Локальная раздача с base href: каталог
+`build/webroot/social_mind` — симлинк на `build/web`, сервер из `build/webroot`.
+Драйвер: playwright-core (`npm i playwright-core --no-save` в `/tmp/web-e2e`),
+`chromium.launch({channel: 'chrome'})`, клики по координатам bounding box
+семантических узлов (`flt-semantics`, включаются кликом по `flt-semantics-placeholder`;
+CanvasKit-текст в DOM не попадает). IconButton в семантике без подписи — искать по
+позиции/размеру. Крашдерево: `[pageerror] DartError: ...` в консоли playwright.
+Так же работает и против прод-Pages (URL `https://prigodaoleg.github.io/social_mind/`).
+
+### Миграция Isar-схемы на web
+
+Isar НЕ мигрирует старые БД: `Isar.open` падает (`no such index: ...`), если схема
+изменилась (напр., добавился индекс `ModelBox_historyIdx`). Ловить исключение
+снаружи недостаточно: коннект упавшего open остаётся жить, и `deleteDatabase`
+из той же сессии блокируется (onblocked) — пересоздать БД в том же запуске нельзя.
+Рабочий путь (isar_storage.dart init): флаг в sessionStorage → `deleteDatabase` →
+`window.location.reload()`; на свежей загрузке open проходит. Вне web — guard'ы
+`_ready` (деградация в офлайн). Утилиты — `web_idb_web.dart`/`web_idb_stub.dart`
+(условный импорт: `package:web` ломает VM-тесты через dart:js_interop).
 
 ## 4. Правила правки кода
 

@@ -1,12 +1,12 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:closers/state/state.dart';
-import 'package:closers/state/user_profile/user_profile.dart';
+import 'package:kinnee/state/state.dart';
+import 'package:kinnee/state/user_profile/user_profile.dart';
 import '../widgets/profile_item_tile.dart';
 import '../widgets.dart';
 import '../l10n/app_localizations.dart';
-import 'package:closers/repository/repository.dart';
+import 'package:kinnee/repository/repository.dart';
 import 'package:pretty_qr_code/pretty_qr_code.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -92,6 +92,25 @@ class UserProfileView extends StatelessWidget {
                             }, //todo need a bloc event here
                           ),
                         ),
+                        // Delete Image Button (Top Left) - shown only
+                        // when an avatar was stored before (not null in repo)
+                        if (state.avatarBytes != null)
+                          Positioned(
+                            top: 5,
+                            left: 5,
+                            child: _buildCircularButton(
+                              icon: Icons.delete_outline,
+                              backgroundColor: Colors.white,
+                              iconColor: Colors.red,
+                              onPressed: () {
+                                context.read<ProfilePageBloc>().add(
+                                      ProfileAvatarDeleteRequested(
+                                        avatarDBName: state.avatarDBName,
+                                      ),
+                                    );
+                              },
+                            ),
+                          ),
                         // 3. Show QR Code Button (Top Right / Alternative Side)
                         Positioned(
                           top: 5,

@@ -4,8 +4,8 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:closers/local_storage/local_storage.dart';
-import 'package:closers/remote_storage/remote_storage.dart';
+import 'package:kinnee/local_storage/local_storage.dart';
+import 'package:kinnee/remote_storage/remote_storage.dart';
 import 'package:flutter/widgets.dart';
 import 'package:hashlib/hashlib.dart';
 
@@ -1426,6 +1426,10 @@ class Repository {
 
 Uint8List? getImage(String name) {
   return _localStorage.getImage(name);
+}
+
+Future<void> deleteImage(String name) async {
+  await _localStorage.deleteImage(name);
 }
   // Get user associated with this instance of application
   // User must be set already

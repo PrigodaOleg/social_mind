@@ -2,7 +2,7 @@ library remote_storage;
 
 import 'dart:async';
 
-import 'package:closers/repository/models/models.dart';
+import 'package:kinnee/repository/models/models.dart';
 
 export 'firebase_realtime_database.dart';
 export 'cloud_firestore.dart';

@@ -27,10 +27,10 @@ import 'package:firebase_database_web/firebase_database_web.dart' as fb_db_web;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_web_plugins/flutter_web_plugins.dart';
 
-import 'package:closers/local_storage/local_storage.dart';
-import 'package:closers/remote_storage/remote_storage.dart';
-import 'package:closers/repository/models/models.dart';
-import 'package:closers/repository/repository/repository.dart';
+import 'package:kinnee/local_storage/local_storage.dart';
+import 'package:kinnee/remote_storage/remote_storage.dart';
+import 'package:kinnee/repository/models/models.dart';
+import 'package:kinnee/repository/repository/repository.dart';
 
 const project = 'closers-test';
 const authPort = 9099;

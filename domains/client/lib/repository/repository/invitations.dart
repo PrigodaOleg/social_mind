@@ -1,7 +1,7 @@
 import 'dart:convert';
 
-import 'package:closers/repository/models/models.dart';
-import 'package:closers/remote_storage/remote_storage.dart';
+import 'package:kinnee/repository/models/models.dart';
+import 'package:kinnee/remote_storage/remote_storage.dart';
 import 'package:hashlib/hashlib.dart';
 
 import 'repository.dart';
@@ -13,9 +13,9 @@ import 'repository.dart';
 const String acquaintanceLinkBaseUrl = 'https://prigodaoleg.github.io/social_mind/join.html';
 
 /// Кастомная схема приложения для deeplink-перехода с лендинга в приложение.
-/// Каноническая форма ссылки: `closers://join?d=<payload>` (host 'join',
+/// Каноническая форма ссылки: `kinnee://join?d=<payload>` (host 'join',
 /// путь пустой или '/'), тот же параметр `d`, что и у https-лендинга.
-const String acquaintanceAppScheme = 'closers';
+const String acquaintanceAppScheme = 'kinnee';
 
 /// Host кастомной схемы [acquaintanceAppScheme].
 const String acquaintanceAppSchemeHost = 'join';
@@ -58,7 +58,7 @@ String _buildInvitationUrl(Map<String, dynamic> payload) {
 /// Принимаются ровно две формы (с одинаковым параметром `d`):
 /// - https-URL лендинга [acquaintanceLinkBaseUrl]: scheme https, host и path
 ///   должны точно совпадать с лендингом;
-/// - кастомная схема приложения: `closers://join?d=<payload>` (host 'join',
+/// - кастомная схема приложения: `kinnee://join?d=<payload>` (host 'join',
 ///   путь пустой или '/') - такую ссылку отдает лендинг и доставляют
 ///   app_links/in-app сканер.
 /// Все прочие данные (в т.ч. legacy raw JSON) отклоняются.

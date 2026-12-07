@@ -3,7 +3,7 @@
 # separate terms of service, privacy policy, and support
 # documentation.
 
-name: Closers Flutter
+name: Kinnee Flutter
 
 on:
   push:
@@ -81,8 +81,8 @@ jobs:
 
   # Тяжёлые джобы (сборки + e2e) запускаются ТОЛЬКО на прекоммите (PR) и
   # вручную. При push в main повторно гонять те же джобы бессмысленно —
-  # код уже проверен в PR-ране; деплой при этом переиспользует артефакты
-  # того рана (см. deploy-pages.yml: деплой по факту мержа PR).
+  # код уже проверен в PR-ране; деплой Pages собирает бандл заново
+  # независимо (см. deploy-pages.yml).
   build:
     runs-on: ubuntu-latest
     if: github.event_name != 'push'
@@ -102,6 +102,11 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
 
       - name: Install dependencies
         working-directory: ./domains/client
@@ -113,7 +118,41 @@ jobs:
 
       - name: Generate google-services.json
         working-directory: ./domains/client
-        run: echo '{"project_info":{"project_number":"${{ secrets.CLOSERS_PROJECT_NUMBER }}","project_id":"${{ secrets.CLOSERS_PROJECT_ID }}","storage_bucket":"${{ secrets.CLOSERS_PROJECT_ID }}.appspot.com"},"client":[{"client_info":{"mobilesdk_app_id":"${{ secrets.CLOSERS_ANDROID_APP_ID }}","android_client_info":{"package_name":"com.example.closers"}},"oauth_client":[],"api_key":[{"current_key":"${{ secrets.CLOSERS_ANDROID_API_KEY }}"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],"configuration_version":"1"}' >> android/app/google-services.json
+        # NB: ключ обязан называться именно firebase_url (не database_url):
+        # google-services плагин 4.3.15 маппит в ресурс firebase_database_url
+        # только project_info.firebase_url. Без него нативный FirebaseApp
+        # [DEFAULT] создаётся FirebaseInitProvider без databaseURL, и RTDB
+        # подключается к US-инстансу -> сервер рвёт соединение ("Database
+        # lives in a different region"), синк молча умирает.
+        run: echo '{"project_info":{"project_number":"${{ secrets.CLOSERS_PROJECT_NUMBER }}","project_id":"${{ secrets.CLOSERS_PROJECT_ID }}","storage_bucket":"${{ secrets.CLOSERS_PROJECT_ID }}.appspot.com","firebase_url":"${{ secrets.CLOSERS_DATABASE_URL }}"},"client":[{"client_info":{"mobilesdk_app_id":"${{ secrets.CLOSERS_ANDROID_APP_ID }}","android_client_info":{"package_name":"app.kinnee.mobile"}},"oauth_client":[],"api_key":[{"current_key":"${{ secrets.CLOSERS_ANDROID_API_KEY }}"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],"configuration_version":"1"}' >> android/app/google-services.json
+
+      # Gradle-зависимости APK-сборки: Maven Central троттлит раннеры
+      # (HTTP 429 на kotlin-*.pom, падение Build APK 2026-12-05 в PR #88),
+      # поэтому кешируем ~/.gradle и прогреваем зависимости debug-сборкой
+      # с ретраями — те же шаги, что и в e2e-android.
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('domains/client/android/**/*.gradle', 'domains/client/android/gradle*', 'domains/client/pubspec.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Warm up Gradle dependencies
+        working-directory: ./domains/client
+        run: |
+          for i in 1 2 3 4; do
+            if flutter build apk --debug; then
+              echo "Gradle dependencies resolved (attempt $i)"
+              exit 0
+            fi
+            echo "::warning::gradle warm-up failed (attempt $i), retrying..."
+            sleep 30
+          done
+          echo "::error::gradle warm-up failed after 4 attempts"
+          exit 1
 
       - name: 'Build APK'
         working-directory: ./domains/client
@@ -129,7 +168,10 @@ jobs:
 
       - name: 'Build web app'
         run: |
-          flutter build web --release --base-href /social_mind/ \
+          # base-href "/" — сайт живёт в корне кастомного домена web.kinnee.app
+          # (кастомный домен GitHub Pages). Сборка здесь — прекоммит-проверка
+          # секретов; сам деплой собирает бандл заново (deploy-pages.yml).
+          flutter build web --release \
           --dart-define CLOSERS_PROJECT_ID=${{ secrets.CLOSERS_PROJECT_ID }} \
           --dart-define CLOSERS_PROJECT_NUMBER=${{ secrets.CLOSERS_PROJECT_NUMBER }} \
           --dart-define CLOSERS_WEB_API_KEY=${{ secrets.CLOSERS_WEB_API_KEY }} \
@@ -148,22 +190,15 @@ jobs:
             exit 1
           fi
 
-      # GitHub Pages не делает SPA-fallback: обновление страницы на вложенном
-      # маршруте (/social_mind/login и т.п.) вернуло бы 404. Копия index.html
-      # в 404.html служит стандартным SPA-fallback'ом.
-      - name: SPA fallback (404.html)
-        run: cp ./domains/client/build/web/index.html ./domains/client/build/web/404.html
-
       - name: 'Upload APK'
         uses: 'actions/upload-artifact@v4'
         with:
-          name: 'Closers'
+          name: 'Kinnee'
           path: './domains/client/build/app/outputs/flutter-apk/'
 
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v4
-        with:
-          path: ./domains/client/build/web/
+  # Деплой Pages: deploy-pages.yml собирает web-бандл заново при push в main
+  # и деплоит его же в одном ране (без cross-run артефактов — см. памятку в
+  # AGENTS.md про отказы прежней схемы).
 
   # E2E-тесты авторизации на android-эмуляторе (Firebase Local Emulator Suite).
   # Запускается при PR и push в main (paths: domains/client/**).
@@ -171,7 +206,9 @@ jobs:
     # см. комментарий к job build: тяжёлые джобы — только прекоммит (PR) и вручную
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # 45 минут не хватает при холодном Gradle-кеше (lock меняется -> ключ кеша
+    # другой, сборка debug-APK заново; кейс PR #89). 60 мин с запасом.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -183,6 +220,24 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
+
+      # Кеш Gradle (включая wrapper и downloaded артефакты) сокращает сетевые
+      # запросы к Maven Central - который троттлит GitHub Actions-раннеров
+      # (HTTP 429 на kotlin-*.pom, падение e2e-android 2026-11-29).
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('domains/client/android/**/*.gradle', 'domains/client/android/gradle*', 'domains/client/pubspec.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
 
       - name: Enable KVM
         run: |
@@ -231,7 +286,26 @@ jobs:
 
       - name: Generate google-services.json
         working-directory: ./domains/client
-        run: echo '{"project_info":{"project_number":"${{ secrets.CLOSERS_PROJECT_NUMBER }}","project_id":"${{ secrets.CLOSERS_PROJECT_ID }}","storage_bucket":"${{ secrets.CLOSERS_PROJECT_ID }}.appspot.com"},"client":[{"client_info":{"mobilesdk_app_id":"${{ secrets.CLOSERS_ANDROID_APP_ID }}","android_client_info":{"package_name":"com.example.closers"}},"oauth_client":[],"api_key":[{"current_key":"${{ secrets.CLOSERS_ANDROID_API_KEY }}"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],"configuration_version":"1"}' >> android/app/google-services.json
+        run: echo '{"project_info":{"project_number":"${{ secrets.CLOSERS_PROJECT_NUMBER }}","project_id":"${{ secrets.CLOSERS_PROJECT_ID }}","storage_bucket":"${{ secrets.CLOSERS_PROJECT_ID }}.appspot.com"},"client":[{"client_info":{"mobilesdk_app_id":"${{ secrets.CLOSERS_ANDROID_APP_ID }}","android_client_info":{"package_name":"app.kinnee.mobile"}},"oauth_client":[],"api_key":[{"current_key":"${{ secrets.CLOSERS_ANDROID_API_KEY }}"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],"configuration_version":"1"}' >> android/app/google-services.json
+
+      # Maven Central троттлит GitHub Actions-раннеры: загрузка kotlin-*.pom
+      # падает с HTTP 429, и внутренний ретрай Flutter (7с) упирается в тот же
+      # 429 - assembleDebug в e2e failing (падение e2e-android 2026-11-29).
+      # Прогреваем кеш Gradle до старта эмулятора: сборка debug-APK скачивает
+      # все артефакты, повторам помогают кеш и паузы между попытками.
+      - name: Warm up Gradle dependencies
+        working-directory: ./domains/client
+        run: |
+          for i in 1 2 3 4; do
+            if flutter build apk --debug; then
+              echo "Gradle dependencies resolved (attempt $i)"
+              exit 0
+            fi
+            echo "::warning::gradle warm-up failed (attempt $i), retrying..."
+            sleep 30
+          done
+          echo "::error::gradle warm-up failed after 4 attempts"
+          exit 1
 
       - name: Run android emulator e2e tests
         working-directory: ./domains/client
@@ -263,6 +337,11 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -276,7 +355,7 @@ jobs:
       - name: 'Build web app'
         working-directory: ./domains/client
         run: |
-          flutter build web --release --base-href /social_mind/ \
+          flutter build web --release \
           --dart-define CLOSERS_PROJECT_ID=${{ secrets.CLOSERS_PROJECT_ID }} \
           --dart-define CLOSERS_PROJECT_NUMBER=${{ secrets.CLOSERS_PROJECT_NUMBER }} \
           --dart-define CLOSERS_WEB_API_KEY=${{ secrets.CLOSERS_WEB_API_KEY }} \
@@ -287,24 +366,21 @@ jobs:
       - name: Serve web build
         working-directory: ./domains/client/build
         run: |
-          # Бандл собран с --base-href /social_mind/ (как на GitHub Pages),
-          # поэтому раздаём каталог build через корень с symlink
-          # social_mind -> web, чтобы путь /social_mind/ резолвился.
-          mkdir -p e2e_root
-          ln -sfn ../web e2e_root/social_mind
+          # Бандл собран с base-href "/" (как на web.kinnee.app — кастомный
+          # домен GitHub Pages), раздаём build/web напрямую.
           nohup python3 -m http.server 8000 --bind 127.0.0.1 \
-            --directory e2e_root >/tmp/web_server.log 2>&1 &
+            --directory web >/tmp/web_server.log 2>&1 &
           for i in $(seq 1 30); do
-            curl -sf http://127.0.0.1:8000/social_mind/ >/dev/null && break
+            curl -sf http://127.0.0.1:8000/ >/dev/null && break
             sleep 1
           done
-          curl -sfI http://127.0.0.1:8000/social_mind/ || (cat /tmp/web_server.log && exit 1)
+          curl -sfI http://127.0.0.1:8000/ || (cat /tmp/web_server.log && exit 1)
 
       - name: Run web e2e (splash -> login screen)
         working-directory: ./domains/client
         run: |
           npm install playwright-core --no-save
-          node tool/web_splash_e2e.mjs http://127.0.0.1:8000/social_mind/
+          node tool/web_splash_e2e.mjs http://127.0.0.1:8000/
 
       - name: Upload web e2e logs on failure
         if: failure()
@@ -314,9 +390,9 @@ jobs:
           path: /tmp/web_server.log
           if-no-files-found: ignore
 
-  # Деплой Pages переехал в deploy-pages.yml: артефакт github-pages
-  # собирается в прекоммит-ране (джоба build), а деплоится из workflow_run
-  # после мержа PR — без повторной пересборки при push в main.
+  # Деплой Pages: deploy-pages.yml сам собирает web-бандл при push в main
+  # и деплоит в одном ране (см. комментарий у воркфлоу — почему без
+  # cross-run артефактов).
 
   build-ios:
     # см. комментарий к job build: тяжёлые джобы — только прекоммит (PR) и вручную
@@ -328,6 +404,11 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
 
       - name: Install dependencies
         working-directory: ./domains/client
@@ -365,7 +446,7 @@ jobs:
       - name: 'Upload iOS app'
         uses: 'actions/upload-artifact@v4'
         with:
-          name: 'Closers-iOS'
+          name: 'Kinnee-iOS'
           path: './domains/client/build/ios/iphoneos/Runner.app'
 
   # E2E-тесты авторизации на iOS-симуляторе: Firebase-эмуляторы (auth + database)
@@ -387,6 +468,11 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
 
       - name: Install dependencies
         working-directory: ./domains/client
@@ -435,6 +521,11 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
 
       - name: Install dependencies
         working-directory: ./domains/client
@@ -454,7 +545,7 @@ jobs:
       - name: 'Upload Linux app'
         uses: 'actions/upload-artifact@v4'
         with:
-          name: 'Closers-Linux'
+          name: 'Kinnee-Linux'
           path: './domains/client/build/linux/x64/release/bundle/'
 
   # E2E-тесты на linux-раннере: Firebase-эмуляторы (auth + database)
@@ -479,6 +570,11 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
 
       - name: Install dependencies
         working-directory: ./domains/client
@@ -526,6 +622,11 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
 
       - name: Install dependencies
         working-directory: ./domains/client
@@ -542,7 +643,7 @@ jobs:
       - name: 'Upload Windows app'
         uses: 'actions/upload-artifact@v4'
         with:
-          name: 'Closers-Windows'
+          name: 'Kinnee-Windows'
           path: './domains/client/build/windows/x64/runner/Release/'
 
   # Тесты схемы/миграции Supabase против локального стека (supabase/migrations).
@@ -558,6 +659,11 @@ jobs:
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
 
       - name: Install dependencies
         working-directory: ./domains/client

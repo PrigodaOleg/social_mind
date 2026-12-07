@@ -1,4 +1,4 @@
-name: closers
+name: kinnee
 description: "A new Flutter project."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
@@ -19,7 +19,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 version: 1.0.0+1
 
 environment:
-  sdk: '>=3.3.1 <4.0.0'
+  sdk: '>=3.13.0 <4.0.0'
 
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions
@@ -32,6 +32,9 @@ dependencies:
     sdk: flutter
   flutter_web_plugins:
     sdk: flutter
+
+  # JS-интероп для web (base href в base_href_web.dart)
+  web: ^1.1.1
 
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
@@ -79,6 +82,10 @@ dependencies:
   mobile_scanner: ^7.5.0
   app_links: ^7.0.0
 
+  # local_storage
+  # isar_generator: ^3.1.0
+  isar_plus_flutter_libs: ^1.2.6 # Includes native binaries
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -94,10 +101,6 @@ dev_dependencies:
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
-
-  # local_storage
-  # isar_generator: ^3.1.0
-  isar_plus_flutter_libs: ^1.2.6 # Includes native binaries
 
   # repository
   build_runner: ^2.4.9

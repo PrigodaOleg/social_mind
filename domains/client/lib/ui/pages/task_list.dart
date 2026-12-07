@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:closers/state/task_list/task_list.dart';
-import 'package:closers/repository/repository.dart';
-import 'package:closers/ui/widgets/task_list_tile.dart';
+import 'package:kinnee/state/task_list/task_list.dart';
+import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/ui/widgets/task_list_tile.dart';
 import '../l10n/app_localizations.dart';
 
 class TaskListPage extends StatelessWidget {

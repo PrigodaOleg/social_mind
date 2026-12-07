@@ -1,8 +1,8 @@
-import 'package:closers/local_storage/local_storage.dart';
-import 'package:closers/remote_storage/remote_storage.dart';
-import 'package:closers/repository/repository.dart';
-import 'package:closers/state/notifications/event_interpreter.dart';
-import 'package:closers/state/notifications/notifications.dart';
+import 'package:kinnee/local_storage/local_storage.dart';
+import 'package:kinnee/remote_storage/remote_storage.dart';
+import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/state/notifications/event_interpreter.dart';
+import 'package:kinnee/state/notifications/notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -250,7 +250,7 @@ void main() {
       expect(parsed!.userId, r.me.id);
       expect(parsed.name, r.me.name);
       // Каноническая кастомная схема принимается с тем же payload
-      final parsedScheme = InvitationService.parseAcquaintanceQr('closers://join?d=$d');
+      final parsedScheme = InvitationService.parseAcquaintanceQr('kinnee://join?d=$d');
       expect(parsedScheme, isNotNull);
       expect(parsedScheme!.userId, r.me.id);
       expect(parsedScheme.name, r.me.name);
@@ -267,7 +267,7 @@ void main() {
       expect(InvitationService.parseAcquaintanceQr('https://evil.example.com/join.html?d=abc'), isNull);
       expect(InvitationService.parseAcquaintanceQr('https://prigodaoleg.github.io/other/page?d=abc'), isNull);
       expect(InvitationService.parseAcquaintanceQr('http://prigodaoleg.github.io/social_mind/join.html?d=abc'), isNull);
-      expect(InvitationService.parseAcquaintanceQr('closers://evil?d=abc'), isNull);
+      expect(InvitationService.parseAcquaintanceQr('kinnee://evil?d=abc'), isNull);
       // Отсутствующий или мусорный параметр d
       expect(InvitationService.parseAcquaintanceQr(acquaintanceLinkBaseUrl), isNull);
       expect(InvitationService.parseAcquaintanceQr('$acquaintanceLinkBaseUrl?d=!!!garbage!!!'), isNull);

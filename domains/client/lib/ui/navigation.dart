@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:closers/repository/repository.dart';
+import 'package:kinnee/repository/repository.dart';
+
+import 'base_href.dart';
 
 
 // Изменяем штатный навигатор, чтобы переопределить вызовы pushNamed для совмещения
@@ -159,6 +161,17 @@ AppRouterDelegate({
 
   @override
   Future<void> setNewRoutePath(Uri path) async {
+    // Ссылки на web приходят от app_links как полный location.href страницы,
+    // т.е. с путем деплоя (<base href>, например /social_mind/). Router же
+    // оперирует маршрутами без этого префикса, а стратегия путей добавит его
+    // при выводе в адресную строку - без срезания путь задваивается
+    // (/social_mind/social_mind/login на GitHub Pages).
+    var basePath = Uri.tryParse(appBaseHref() ?? '')?.path ?? '';
+    if (basePath.isNotEmpty && !basePath.endsWith('/')) basePath = '$basePath/';
+    if (basePath.length > 1 && path.path.startsWith(basePath)) {
+      final stripped = path.path.substring(basePath.length);
+      path = path.replace(path: stripped.isEmpty ? '/' : stripped);
+    }
     // Защита стартового сплеша: '/' и '/splash' не перестраивают стек.
     if (path.path == '/' || path.path == initialRoute.path || path.path.isEmpty) {
       _routePath = path;

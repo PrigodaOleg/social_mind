@@ -1,4 +1,5 @@
 part of 'models.dart';
+
 // ignore: must_be_immutable
 class User extends Model {
   User({
@@ -6,19 +7,20 @@ class User extends Model {
     required this.name,
     registryId,
     List<String>? domainsIds,
-    avatarUrl,
+    avatarId,
     firstName,
     lastName,
     description,
     this.storageKey = '',
   })  : domainsIds = domainsIds ?? <String>[],
         registryId = registryId ?? '',
-        avatarUrl = avatarUrl ?? '',
         firstName = firstName ?? '',
         lastName = lastName ?? '',
         description = description ?? '',
         settings = defaultSettings(),
-        secrets = defaultSecrets();
+        secrets = defaultSecrets() {
+    this.avatarId = avatarId ?? 'avatarId+$id';
+  }
 
   User.fromJson(super.json)
       : name = json['name'] as String,
@@ -26,7 +28,7 @@ class User extends Model {
             ? json['domainsIds']
             : (json['domainsIds'] as Map?)?.keys ?? []),
         registryId = (json['registryId'] ?? '') as String,
-        avatarUrl = (json['avatarUrl'] ?? '') as String,
+        avatarId = (json['avatarId'] ?? '') as String,
         firstName = (json['firstName'] ?? '') as String,
         lastName = (json['lastName'] ?? '') as String,
         description = (json['description'] ?? '') as String,
@@ -51,12 +53,16 @@ class User extends Model {
   /// (remote_storages.<storageKey> в настройках).
   String storageKey;
 
-  String avatarUrl;
+  late final String avatarId;
   String firstName;
   String lastName;
   String description;
 
-  Map<String, dynamic> settings;
+(??)  Map<String, dynamic> settings = {
+(??)    'remote_storages': <String, dynamic>{
+(??)      'FirebaseRealtimeDatabase': <String, dynamic>{'instance': 'closers-cd24f'}
+(??)    }
+(??)  };
 
   Map<String, dynamic> secrets;
 
@@ -64,16 +70,18 @@ class User extends Model {
   // заготовка для нового пользователя - теперь они перезаписываются настройками
   // из локального хранилища (getUserSettings) и выбором на экране логина.
   static Map<String, dynamic> defaultSettings() => {
-    'remote_storages': <String, dynamic>{
-      'FirebaseRealtimeDatabase': <String, dynamic>{'instance': 'closers-cd24f'}
-    }
-  };
+        'remote_storages': <String, dynamic>{
+          'FirebaseRealtimeDatabase': <String, dynamic>{
+            'instance': 'closers-cd24f'
+          }
+        }
+      };
 
   static Map<String, dynamic> defaultSecrets() => {
-    'remote_storages': <String, dynamic>{
-      'FirebaseRealtimeDatabase': <String, dynamic>{'hashed_password': null}
-    }
-  };
+        'remote_storages': <String, dynamic>{
+          'FirebaseRealtimeDatabase': <String, dynamic>{'hashed_password': null}
+        }
+      };
 
   // Введенный человеком секрет храним в оперативной памяти до завершения сессии или до экспорта учетных данных во вне.
   // Да, пока выглядит ужасно, нужно полностью отказаться от хранения секрета.
@@ -86,7 +94,7 @@ class User extends Model {
       "name": name,
       "domainsIds": domainsIds,
       "registryId": registryId,
-      'avatarUrl': avatarUrl,
+      'avatarId': avatarId,
       'firstName': firstName,
       'lastName': lastName,
       'description': description,
@@ -120,7 +128,7 @@ class User extends Model {
     String? name,
     String? registryId,
     List<String>? domainsIds,
-    String? avatarUrl,
+    String? avatarId,
     String? firstName,
     String? lastName,
     String? description,
@@ -134,7 +142,7 @@ class User extends Model {
       name: name ?? this.name,
       registryId: registryId ?? this.registryId,
       domainsIds: domainsIds ?? this.domainsIds,
-      avatarUrl: avatarUrl ?? this.avatarUrl,
+      avatarId: avatarId ?? this.avatarId,
       firstName: firstName ?? this.firstName,
       lastName: lastName ?? this.lastName,
       description: description ?? this.description,
@@ -146,7 +154,7 @@ class User extends Model {
     return [
       {'propId': 'id', 'value': id, 'isEditable': false},
       {'propId': 'name', 'value': name, 'isEditable': true},
-      {'propId': 'avatarUrl', 'value': avatarUrl, 'isEditable': true},
+      {'propId': 'avatarId', 'value': avatarId, 'isEditable': true},
       {'propId': 'firstName', 'value': firstName, 'isEditable': true},
       {'propId': 'lastName', 'value': lastName, 'isEditable': true},
       {'propId': 'description', 'value': description, 'isEditable': true},
@@ -156,7 +164,7 @@ class User extends Model {
   //todo
   User copyWithList(List<Map<String, dynamic>> list) {
     String? name;
-    String? avatarUrl;
+    String? avatarId;
     String? firstName;
     String? lastName;
     String? description;
@@ -166,8 +174,8 @@ class User extends Model {
       switch (propId) {
         case 'name':
           name = record['value'];
-        case 'avatarUrl':
-          avatarUrl = record['value'];
+        case 'avatarId':
+          avatarId = record['value'];
         case 'firstName':
           firstName = record['value'];
         case 'lastName':
@@ -178,7 +186,7 @@ class User extends Model {
     }
     return copyWith(
       name: name,
-      avatarUrl: avatarUrl,
+      avatarId: avatarId,
       firstName: firstName,
       lastName: lastName,
       description: description,
@@ -186,5 +194,6 @@ class User extends Model {
   }
 
   @override
-  List<Object> get props => super.props + [name, domainsIds, registryId, storageKey];
+  List<Object> get props =>
+      super.props + [name, domainsIds, registryId, storageKey];
 }

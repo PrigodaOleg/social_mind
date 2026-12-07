@@ -1,8 +1,8 @@
 import 'dart:typed_data';
 
-import 'package:closers/local_storage/local_storage.dart';
-import 'package:closers/repository/repository.dart';
-import 'package:closers/state/state.dart';
+import 'package:kinnee/local_storage/local_storage.dart';
+import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/state/state.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// In-memory LocalStorage fake: keeps everything in maps so blocs and
@@ -32,6 +32,11 @@ class FakeLocalStorage extends LocalStorage {
   @override
   Future<void> storeImage(String id, Uint8List imageBytes) async {
     images[id] = imageBytes;
+  }
+
+  @override
+  Future<void> deleteImage(String id) async {
+    images.remove(id);
   }
 
   @override
@@ -474,7 +479,7 @@ void main() {
     });
 
     test('init loads records excluding avatarUrl and reads avatar', () async {
-      me = User(id: 'me', name: 'me', avatarUrl: 'me-avatar');
+      me = User(id: 'me', name: 'me', avatarId: 'me-avatar');
       await repo.saveModel(me);
       repo.me = me;
       final bytes = Uint8List.fromList([1, 2, 3]);
@@ -485,7 +490,7 @@ void main() {
       await expectLater(bloc.stream, emits(isA<dynamic>()));
 
       final props = bloc.state.userProfileRecords;
-      expect(props.map((r) => r['propId']), isNot(contains('avatarUrl')));
+      expect(props.map((r) => r['propId']), isNot(contains('avatarId')));
       expect(props.map((r) => r['propId']),
           containsAll(['id', 'name', 'firstName', 'lastName', 'description']));
       expect(bloc.state.avatarBytes, bytes);

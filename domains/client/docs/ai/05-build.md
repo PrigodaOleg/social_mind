@@ -3,7 +3,7 @@
 ## Установка зависимостей
 
 - Команда: `flutter pub get`, используется в CI с рабочей директорией `./domains/client` — `.github/workflows/dart.yml:38-40`.
-- Пакет — `closers`, SDK-констрейнт `>=3.3.1 <4.0.0` — `pubspec.yaml:1, 21-22`.
+- Пакет — `kinnee`, SDK-констрейнт `>=3.13.0 <4.0.0` — `pubspec.yaml:1, 21-22`.
 
 ## Запуск в режиме разработки
 
@@ -14,7 +14,7 @@
 
 ## Flavors
 
-- Flavor-конфигурации (Android `productFlavors`, iOS/Xcode schemes с суффиксами) в проекте не найдены: в `android/app/build.gradle` секции `productFlavors` нет, единственная конфигурация — `defaultConfig`/`buildTypes.release` с `applicationId "com.example.closers"` — `android/app/build.gradle:46-66`.
+- Flavor-конфигурации (Android `productFlavors`, iOS/Xcode schemes с суффиксами) в проекте не найдены: в `android/app/build.gradle` секции `productFlavors` нет, единственная конфигурация — `defaultConfig`/`buildTypes.release` с `applicationId "app.kinnee.mobile"` — `android/app/build.gradle:46-66`.
 - `buildTypes.release` подписывается debug-ключом: `signingConfig signingConfigs.debug` — `android/app/build.gradle:60-65`.
 
 ## Сборка APK (CI)
@@ -45,8 +45,15 @@
     --dart-define CLOSERS_DATABASE_URL=${{ secrets.CLOSERS_DATABASE_URL }}
   ```
   выполняется с `working-directory: ./domains/client` — `.github/workflows/dart.yml:75-83`.
-- Результат публикуется на GitHub Pages: `actions/upload-pages-artifact@v4` с `path: ./domains/client/build/web/`, затем `actions/deploy-pages@v4` — `.github/workflows/dart.yml:92-100`.
-- Для веб-сборки в CI используются только `CLOSERS_ANDROID_API_KEY`/`CLOSERS_ANDROID_APP_ID` (не `CLOSERS_WEB_*`), несмотря на то что `DefaultFirebaseOptions.web` в коде читает отдельные переменные `CLOSERS_WEB_API_KEY`/`CLOSERS_WEB_APP_ID`/`CLOSERS_WEB_MEASUREMENT_ID` — сравните набор `--dart-define` в `.github/workflows/dart.yml:77-82` с полями `FirebaseOptions web` в `lib/firebase_options.dart:43-52`.
+- Публикация на GitHub Pages (домен `web.kinnee.app`) — отдельный самодостаточный
+  воркфлоу `.github/workflows/deploy-pages.yml`: при push в main (paths:
+  `domains/client/**`) собирает web-бандл заново (base-href "/", `CLOSERS_WEB_*`
+  секреты), проверяет `AIzaSy` в бандле, копирует `index.html` → `404.html`
+  (SPA-fallback), пакует в артефакт `github-pages` (`upload-artifact@v4` с
+  `overwrite: true` — безопасно к перезапускам) и деплоит `deploy-pages@v4`
+  с ретраями (3 попытки). Сборка web в dart.yml — только прекоммит-проверка
+  секретов, артефакт туда-сюда не передаётся.
+- Веб-сборка в CI использует `CLOSERS_WEB_API_KEY`/`CLOSERS_WEB_APP_ID`/`CLOSERS_WEB_MEASUREMENT_ID` (+ `CLOSERS_PROJECT_ID`/`CLOSERS_PROJECT_NUMBER`/`CLOSERS_DATABASE_URL`) — тот же набор, что читает `DefaultFirebaseOptions.web` в `lib/firebase_options.dart`; обе сборки (dart.yml и deploy-pages.yml) проверяют `AIzaSy` в бандле, чтобы пустые секреты роняли джобу, а не выкладывали нерабочее приложение.
 
 ## Кодогенерация
 
@@ -73,10 +80,10 @@
 
 ## CI: полный пайплайн
 
-- Файл: `.github/workflows/dart.yml` (в корне репозитория `social_mind`, не в `domains/client`), имя воркфлоу — `Closers Flutter` — `.github/workflows/dart.yml:6`.
+- Файл: `.github/workflows/dart.yml` (в корне репозитория `social_mind`, не в `domains/client`), имя воркфлоу — `Kinnee Flutter` — `.github/workflows/dart.yml:6`.
 - Триггеры: `push`/`pull_request` в ветку `main` с фильтром `paths: [ "domains/client/**" ]`, а также `workflow_dispatch` — `.github/workflows/dart.yml:8-15`.
 - Джоба `build` выполняется на `ubuntu-latest` с правами `contents: write`, `pages: write`, `id-token: write` — `.github/workflows/dart.yml:18-23`.
-- Шаги по порядку: `actions/checkout@v4` (`:26`) → `actions/setup-java@v2` с `distribution: "temurin"`, `java-version: '17'` (`:28-32`) → `subosito/flutter-action@v2` (`:35-36`) → `flutter pub get` (`:38-40`) → `flutter test` (`:54-56`) → генерация `google-services.json` (`:58-60`) → `flutter build apk --split-per-abi ...` (`:62-72`) → `flutter build web --release --base-href /social_mind/ ...` (`:75-83`) → `actions/upload-artifact@v4` (`:85-89`) → `actions/upload-pages-artifact@v4` (`:92-95`) → `actions/deploy-pages@v4` (`:97-99`).
+- Шаги по порядку: `actions/checkout@v4` → `actions/setup-java@v2` с `distribution: "temurin"`, `java-version: '17'` → `subosito/flutter-action@v2` (пин 3.50.2) → `flutter pub get` → `flutter test` → генерация `google-services.json` → `flutter build apk --split-per-abi ...` → `flutter build web --release` (base-href "/") + проверка `AIzaSy` в бандле → `actions/upload-artifact@v4` (APK-артефакт `Kinnee`). Публикации Pages здесь нет — деплой в отдельном `deploy-pages.yml` (см. выше).
 
 ## Разовая настройка Firebase/FlutterFire (локально)
 

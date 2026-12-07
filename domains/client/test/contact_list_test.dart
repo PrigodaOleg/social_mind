@@ -1,9 +1,9 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:closers/repository/models/models.dart';
-import 'package:closers/local_storage/local_storage.dart';
-import 'package:closers/remote_storage/remote_storage.dart';
+import 'package:kinnee/repository/models/models.dart';
+import 'package:kinnee/local_storage/local_storage.dart';
+import 'package:kinnee/remote_storage/remote_storage.dart';
 
 // Базовые классы абстрактны, поэтому для проверки карт десериализации
 // используем пустые заглушки (по аналогии с моками из repository_test.dart).
