@@ -1525,6 +1525,62 @@ void main() {
               'стартует в тот же кадр, без ожидания ScrollEnd');
     });
   });
+
+  group('Улучшение 3: сингл-пальцевый свайп вкладок коммитит вкладку', () {
+    // Регрессия: onPointerUp вызывал _settleOverscrolledControllers на
+    // КАЖДОМ отпускании; его постфрейм-снап animateTo(ближайшая страница)
+    // убивал баллистику _TabSnapPhysics — коммит по порогу 60px умирал в
+    // тот же кадр, свайп снова требовал пол-экрана (device-фидбек A15:
+    // свайп 100px вкладку не менял). Сеттл остаётся только после пинча.
+    dynamic stateOf(WidgetTester tester) =>
+        tester.state(find.byType(LifeTimelineView));
+
+    Future<void> pumpView(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.reset);
+      // Косметические overflow узкой тестовой раскладки не утверждаем:
+      // проверяем только коммит вкладки (см. соседнюю группу).
+      final previousHandler = FlutterError.onError;
+      FlutterError.onError = (details) => FlutterError.dumpErrorToConsole(details);
+      addTearDown(() => FlutterError.onError = previousHandler);
+      final repo = FakeRepository(User(id: 'me', name: 'Дима'));
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SafeArea(child: LifeTimelineView(repository: repo)),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    testWidgets('свайп 100px по порогу меняет вкладку', (tester) async {
+      await pumpView(tester);
+      final pageView = tester.widget<PageView>(find.byType(PageView).first);
+      final pos = pageView.controller!.position;
+
+      // Горизонтальный свайп посреди канвы. Гоча арены: горизонтальный
+      // распознаватель пейджера принимает драг только после slop (~18px) и
+      // теряет ходы, сделанные до решения арены, — свайп пальцем 140px
+      // даёт ~100px отслеженных, уверенно выше порога 60 (свайп 100px —
+      // на грани, ~52–66px отслеженных).
+      final gesture = await tester.startGesture(const Offset(180, 300));
+      for (var i = 0; i < 8; i++) {
+        await gesture.moveBy(const Offset(-17, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await gesture.up();
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+
+      expect(pos.pixels, pos.viewportDimension,
+          reason: 'свайп коммитит соседнюю вкладку: сеттл-хук '
+              'не обрывает баллистику физики пейджера');
+    });
+  });
 }
 
 DateTime _todayMid() {

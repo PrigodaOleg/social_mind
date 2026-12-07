@@ -803,8 +803,11 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
 
   /// Маппер активной страницы для якорных расчётов пинча/упора: та же
   /// сборка, что в _buildTimeline (личная канва — с упаковкой блоков).
+  /// Активная страница может быть групповой (ключ = id домена) — контекст
+  /// берётся по ней; упаковка/порог сжатия теперь едины для всех страниц.
   TimelineCoordinateMapper _anchorMapper() {
-    final resolved = _resolve();
+    final domainId = _activePageKey == 'personal' ? null : _activePageKey;
+    final resolved = domainId == null ? _resolve() : _resolveFor(domainId);
     final plan = _engine.evaluateDay(
       day: _dayStart(),
       activeNodes: resolved.schedulables,
@@ -813,12 +816,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       focusUserId: widget.repository.me.id,
     );
     final dayStart = _dayStart();
-    final mapper = _makeMapper(resolved, plan, dayStart,
-        personalCanvas: _activePageKey == 'personal');
-    if (_activePageKey == 'personal') {
-      return _packPersonalBlocks(resolved, plan, mapper, dayStart).$1;
-    }
-    return mapper;
+    final mapper = _makeMapper(resolved, plan, dayStart, personalCanvas: true);
+    return _packPersonalBlocks(resolved, plan, mapper, dayStart).$1;
   }
 
   /// Ставит момент [moment] на [viewportY] пикселей от верха вьюпорта
@@ -901,7 +900,14 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         // Порядок ВАЖЕН: _settleDayDrag захватывает scroll-смещение (шов)
         // ДО сеттла контроллеров, который откатит позицию к границе.
         if (_dayDragOffset > 0 || _dayDragMotion != 0) _settleDayDrag();
-        _settleOverscrolledControllers();
+        // Принудительный снап — ТОЛЬКО после пинча: он обрывал баллистику
+        // физик (день, вкладки) посреди жеста. Свайп вкладок с порогом 60px
+        // (_TabSnapPhysics) коммитил соседнюю вкладку, а постфрейм-снап
+        // возвращал позицию на БЛИЖАЙШУЮ страницу — коммит умирал в тот же
+        // кадр, свайп снова требовал пол-экрана (device-фидбек). Обычное
+        // отпускание сеттлят сами физики: _TabSnapPhysics тянет к выбранной
+        // вкладке, Bouncing откатывает резинку за границами.
+        if (wasPinching) _settleOverscrolledControllers();
       }
     }
   }
@@ -1063,14 +1069,15 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                                         focusUserId: widget.repository.me.id,
                                       );
                                 return _buildTimeline(
-                                  pageResolved,
-                                  pagePlan,
-                                  palette,
-                                  brightness,
-                                  group: domain != null,
-                                  pageKey: domain?.id ?? 'personal',
-                                  viewportH: constraints.maxHeight,
-                                );
+                                   pageResolved,
+                                   pagePlan,
+                                   palette,
+                                   brightness,
+                                   group: domain != null,
+                                   pageKey: domain?.id ?? 'personal',
+                                   domainId: domain?.id,
+                                   viewportH: constraints.maxHeight,
+                                 );
                               }),
                             ],
                           ),
@@ -1457,10 +1464,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       labels[TimelineCoordinateMapper.keyFor(
           CompressOrigin.event, clipped.start)] = ref.model.title;
     }
-    // Порог сжатия: личный Сжатый канвас — 30 мин (свободные слоты и
-    // события 30–90 мин становятся карточками/сегментами 56px; device-фидбек:
-    // окно 70 мин рисовалось в реальном масштабе — вокруг карточки висела
-    // пустота в пол-слота). Групповой вид и Шкала — прежние 90 мин.
+    // Порог сжатия: 30 мин ЕДИН для всех страниц (личный Сжатый и групповой;
+    // device-фидбек: групповые страницы — те же сегменты, что у личного).
     final compressThreshold =
         personalCanvas && _scaleMode == TimelineScaleMode.compressed
             ? const Duration(minutes: 30)
@@ -1499,8 +1504,12 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     ResolvedContext resolved,
     TimelinePlan plan,
     TimelineCoordinateMapper mapper,
-    DateTime dayStart,
-  ) {
+    DateTime dayStart, {
+    // Групповой вид: free-куски ВЫБРАННОГО участника (разрезанные окнами
+    // «все свободны») вместо свободных интервалов всего resolved-контекста.
+    // Задан — свободные карточки берутся отсюда (с флагом общей карточки).
+    List<({TimeRange range, bool common})>? freeSlots,
+  }) {
     if (mapper.mode != TimelineScaleMode.compressed) {
       return (mapper, 0, const [], const []);
     }
@@ -1508,7 +1517,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         .where((r) => r.timeRange != null)
         .toList()
       ..sort((a, b) => a.timeRange!.start.compareTo(b.timeRange!.start));
-    if (refs.isEmpty) return (mapper, 0, const [], const []);
+    if (refs.isEmpty && (freeSlots == null || freeSlots.isEmpty)) {
+      return (mapper, 0, const [], const []);
+    }
 
     final cardH = TimelineBlockMetrics.minCardHeight;
 
@@ -1519,20 +1530,30 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     // времени: события + free-карточки, отсортированные по началу. У событий,
     // пересекающихся по времени, свободного времени между ними нет —
     // объединённая занятость это гарантирует.
-    final busy = [
+    final List<({TimeRange range, bool common})> slots;
+    if (freeSlots != null) {
+      // Групповой вид: куски выбранного участника уже вычислены вызывающим.
+      slots = freeSlots;
+    } else {
+      final busy = [
+        for (final ref in refs)
+          if (ref.occupiedRange.duration > Duration.zero) ref.occupiedRange,
+        for (final gap in plan.smartGaps)
+          if (gap.kind == SmartGapKind.sleep) TimeRange(
+            start: gap.start,
+            end: gap.end,
+          ),
+      ];
+      slots = [
+        for (final free in freeTimeIntervals(busy, dayStart))
+          (range: free, common: false),
+      ];
+    }
+    final entries = <({TimeRange tr, SchedulableRef? ref, bool isFree, bool common})>[
+      for (final slot in slots)
+        (tr: slot.range, ref: null, isFree: true, common: slot.common),
       for (final ref in refs)
-        if (ref.occupiedRange.duration > Duration.zero) ref.occupiedRange,
-      for (final gap in plan.smartGaps)
-        if (gap.kind == SmartGapKind.sleep) TimeRange(
-          start: gap.start,
-          end: gap.end,
-        ),
-    ];
-    final freeIntervals = freeTimeIntervals(busy, dayStart);
-    final entries = <({TimeRange tr, SchedulableRef? ref, bool isFree})>[
-      for (final free in freeIntervals)
-        (tr: free, ref: null, isFree: true),
-      for (final ref in refs) (tr: ref.timeRange!, ref: ref, isFree: false),
+        (tr: ref.timeRange!, ref: ref, isFree: false, common: false),
     ]..sort((a, b) => a.tr.start.compareTo(b.tr.start));
 
     final zones = <CollisionZone>[];
@@ -1560,7 +1581,12 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         final top = cursor >= 0
             ? cursor + TimelineBlockMetrics.blockGap
             : natural;
-        freeCards.add(_FreeCardLayout(range: tr, top: top, height: cardH));
+        freeCards.add(_FreeCardLayout(
+          range: tr,
+          top: top,
+          height: cardH,
+          commonFree: entry.common,
+        ));
         cursor = top + cardH;
         prevEventEnd = null;
         prevEventKey = null;
@@ -1637,8 +1663,10 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     // наезжают, но пилюли соседних по раскладке событий, пересекающихся по
     // времени, растягиваются навстречу друг другу вокруг середины зазора —
     // пересечение пилюль показывает коллизию (зоны красит _buildTimeline).
-    var prevRef = refs.first;
-    for (var i = 1; i < refs.length; i++) {
+    // Групповой день без событий (только free-куски): пилюли не растягиваются.
+    if (refs.isNotEmpty) {
+      var prevRef = refs.first;
+      for (var i = 1; i < refs.length; i++) {
       final ref = refs[i];
       final a = prevRef.timeRange!;
       final b = ref.timeRange!;
@@ -1724,6 +1752,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         }
       }
       prevRef = ref;
+      }
     }
     // Прибавка к высоте дня: упаковка сдвинула блоки ниже естественной
     // сетки — последняя карточка не должна вылезать за канву.
@@ -1781,10 +1810,16 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     String pageKey = 'personal',
     bool contentFromEnd = false,
     double viewportH = 0,
+    // Групповая страница: id домена (null — личная). Нужен соседней канве
+    // бесшовного листа и канве слайда: они строят контекст ЭТОЙ страницы.
+    String? domainId,
   }) {
     final now = DateTime.now();
     final dayStart = _dayStart();
-    final mapper = _makeMapper(resolved, plan, dayStart, personalCanvas: !group);
+    // Порог сжатия 30 мин ЕДИН для всех страниц (device-фидбек: групповые
+    // страницы — те же пилюли/карточки, что у личного режима; прежний
+    // групповой порог 90 давал другие сегменты и расхождение с личным).
+    final mapper = _makeMapper(resolved, plan, dayStart, personalCanvas: true);
     // Раскладка карточек поверх маппера:
     // - «Сжатый» (личный): последовательная упаковка (prep+карточка строго
     //   друг за другом, без наложений) — ручные раскладки блока, их берут и
@@ -1799,10 +1834,39 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         .toList();
     var packedMapper = mapper;
     var packExtra = 0.0;
-    if (!group) {
-      // Свободные интервалы (события + prep + СОН в busy, краевые
-      // включительно) — карточками в ОБОИХ режимах (баг «слоты-облака»):
-      // в Сжатом — через упаковку, в Шкале — время-истинные позиции.
+    // Данные нитей групповой страницы: занятость участников нужна ДО
+    // раскладки — свободные интервалы ВЫБРАННОГО и окна «все свободны»
+    // задают его free-карточки (те же слоты, что у личного режима).
+    _GroupThreadsData? threads;
+    if (group) {
+      threads = _collectGroupThreads(resolved);
+    }
+    final selectedId = _selectedUserId ?? widget.repository.me.id;
+    // Свободные интервалы — карточками в ОБОИХ режимах (баг «слоты-облака»):
+    // в Сжатом — через упаковку, в Шкале — время-истинные позиции.
+    // Личный: события + prep + СОН контекста. Групповой: свободное время
+    // выбранного участника, разрезанное окнами «все свободны» (общие куски
+    // — зеленоватые карточки).
+    final List<({TimeRange range, bool common})> freeSlots;
+    if (group) {
+      final syncWindows = groupSyncWindows(
+        threads!.busyByUser,
+        window: TimeRange(
+          start: dayStart,
+          end: dayStart.add(const Duration(hours: 24)),
+        ),
+      );
+      freeSlots = [
+        for (final (tr, common) in splitFreeBySyncWindows(
+          freeTimeIntervals(
+            threads.busyByUser[selectedId] ?? const <TimeRange>[],
+            dayStart,
+          ),
+          syncWindows,
+        ))
+          (range: tr, common: common),
+      ];
+    } else {
       final dayEnd = dayStart.add(const Duration(hours: 24));
       final freeBusy = [
         for (final ref in _visibleDayRefs(resolved))
@@ -1814,95 +1878,102 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
               end: gap.end.isAfter(dayEnd) ? dayEnd : gap.end,
             ),
       ];
-      if (_scaleMode == TimelineScaleMode.compressed) {
-        (packedMapper, packExtra, collisionZones, freeCards) =
-            _packPersonalBlocks(resolved, plan, mapper, dayStart);
-      } else {
-        // Порядок ВАЖЕН (item 5): движок коллизий СНАЧАЛА — его карточки с
-        // min-height растягиваются ВНИЗ за naturalBottom free-интервала;
-        // free-карточки строим после движка и клампим их top/bottom между
-        // фактическими границами карточек движка.
-        final layout = resolveScaledCollisions(
-          refs: _visibleDayRefs(resolved),
-          dayStart: dayStart,
-          pxPerHour: _pxPerHour,
-          colorFor: (ref) => domainColorFor(
-            ref.model,
-            resolved.domainsById,
-            const Color(0xFF7C5CFF),
-          ),
-        );
-        collisionZones = layout.zones;
-        packExtra = layout.extraHeight;
-        packedMapper = mapper.withLayoutOverrides({
-          for (final entry in layout.events.entries)
-            entry.key: TimelineBlockLayout(
-              top: entry.value.cardTop,
-              height: entry.value.cardHeight,
-              prepTop: entry.value.prepTop,
-              prepHeight: entry.value.prepHeight,
-              pillTop: entry.value.pillTop,
-              pillBottom: entry.value.pillBottom,
-            ),
-        });
-        // Free-карточки: кламп к фактическим границам карточек движка —
-        // карточка движка с min-height может выходить за naturalBottom
-        // free-интервала (наезд на time-истинную free-карточку).
-        freeCards = [];
-        for (final free in freeTimeIntervals(freeBusy, dayStart)) {
-          final naturalTop = mapper.yFor(free.start);
-          final naturalBottom = mapper.yFor(free.end);
-          var top = naturalTop;
-          var bottom = math.max(
-            naturalBottom,
-            naturalTop + TimelineBlockMetrics.minCardHeight,
-          );
-          for (final e in layout.events.values) {
-            // Верх карточки события в UI — prep-зона (prepTop), если есть:
-            // rect карточки начинается с prepTop (item 1: bc учитывает prep).
-            final eTop = e.prepTop ?? e.cardTop;
-            final eBottom = e.cardTop + e.cardHeight;
-            if (eBottom <= top + 0.5) {
-              // Карточка выше free-интервала — её низ ограничивает top.
-              top = math.max(top, eBottom);
-            } else if (eTop >= bottom - 0.5) {
-              // Карточка ниже — её верх ограничивает bottom.
-              bottom = math.min(bottom, eTop);
-            } else if (eTop > top) {
-              // Событие НАЧИНАЕТСЯ внутри free-интервала (занятость шире
-              // timeRange: prep/буферы, сон с событием внутри): free
-              // заканчивается на начале события.
-              bottom = math.min(bottom, eTop);
-            } else {
-              // Событие началось до интервала и кончается внутри: free
-              // начинается с конца карточки события.
-              top = math.max(top, eBottom);
-            }
-          }
-          if (bottom - top >= TimelineBlockMetrics.minCardHeight) {
-            freeCards.add(_FreeCardLayout(
-              range: free,
-              top: top,
-              height: bottom - top,
-            ));
-          }
-          // Слот меньше minCardHeight после резки (событие съело интервал)
-          // не рисуем: item 6 — карточками интервалы ≥ 30 мин.
-        }
-      }
-      // Free-карточки (интервалы ≥ 30 мин, включая краевые) заменяют в
-      // ОБОИХ режимах все смарт-плашки свободного времени: «слотов-облаков»
-      // не остаётся (баг «облако вместо карточки»). Зеркало для отладки —
-      // зоны нужны регресс-тесту инварианта «граница == центр зоны».
-      gaps = gaps
-          .where((g) => !freeCards.any(
-                (f) =>
-                    !f.range.end.isBefore(g.start) &&
-                    !f.range.start.isAfter(g.end),
-              ))
-          .toList();
-      if (pageKey == 'personal') _debugLastZones = collisionZones;
+      freeSlots = [
+        for (final free in freeTimeIntervals(freeBusy, dayStart))
+          (range: free, common: false),
+      ];
     }
+    if (_scaleMode == TimelineScaleMode.compressed) {
+      (packedMapper, packExtra, collisionZones, freeCards) =
+          _packPersonalBlocks(resolved, plan, mapper, dayStart,
+              freeSlots: freeSlots);
+    } else {
+      // Порядок ВАЖЕН (item 5): движок коллизий СНАЧАЛА — его карточки с
+      // min-height растягиваются ВНИЗ за naturalBottom free-интервала;
+      // free-карточки строим после движка и клампим их top/bottom между
+      // фактическими границами карточек движка.
+      final layout = resolveScaledCollisions(
+        refs: _visibleDayRefs(resolved),
+        dayStart: dayStart,
+        pxPerHour: _pxPerHour,
+        colorFor: (ref) => domainColorFor(
+          ref.model,
+          resolved.domainsById,
+          const Color(0xFF7C5CFF),
+        ),
+      );
+      collisionZones = layout.zones;
+      packExtra = layout.extraHeight;
+      packedMapper = mapper.withLayoutOverrides({
+        for (final entry in layout.events.entries)
+          entry.key: TimelineBlockLayout(
+            top: entry.value.cardTop,
+            height: entry.value.cardHeight,
+            prepTop: entry.value.prepTop,
+            prepHeight: entry.value.prepHeight,
+            pillTop: entry.value.pillTop,
+            pillBottom: entry.value.pillBottom,
+          ),
+      });
+      // Free-карточки: кламп к фактическим границам карточек движка —
+      // карточка движка с min-height может выходить за naturalBottom
+      // free-интервала (наезд на time-истинную free-карточку).
+      freeCards = [];
+      for (final slot in freeSlots) {
+        final free = slot.range;
+        final naturalTop = mapper.yFor(free.start);
+        final naturalBottom = mapper.yFor(free.end);
+        var top = naturalTop;
+        var bottom = math.max(
+          naturalBottom,
+          naturalTop + TimelineBlockMetrics.minCardHeight,
+        );
+        for (final e in layout.events.values) {
+          // Верх карточки события в UI — prep-зона (prepTop), если есть:
+          // rect карточки начинается с prepTop (item 1: bc учитывает prep).
+          final eTop = e.prepTop ?? e.cardTop;
+          final eBottom = e.cardTop + e.cardHeight;
+          if (eBottom <= top + 0.5) {
+            // Карточка выше free-интервала — её низ ограничивает top.
+            top = math.max(top, eBottom);
+          } else if (eTop >= bottom - 0.5) {
+            // Карточка ниже — её верх ограничивает bottom.
+            bottom = math.min(bottom, eTop);
+          } else if (eTop > top) {
+            // Событие НАЧИНАЕТСЯ внутри free-интервала (занятость шире
+            // timeRange: prep/буферы, сон с событием внутри): free
+            // заканчивается на начале события.
+            bottom = math.min(bottom, eTop);
+          } else {
+            // Событие началось до интервала и кончается внутри: free
+            // начинается с конца карточки события.
+            top = math.max(top, eBottom);
+          }
+        }
+        if (bottom - top >= TimelineBlockMetrics.minCardHeight) {
+          freeCards.add(_FreeCardLayout(
+            range: free,
+            top: top,
+            height: bottom - top,
+            commonFree: slot.common,
+          ));
+        }
+        // Слот меньше minCardHeight после резки (событие съело интервал)
+        // не рисуем: item 6 — карточками интервалы ≥ 30 мин.
+      }
+    }
+    // Free-карточки (интервалы ≥ 30 мин, включая краевые) заменяют в
+    // ОБОИХ режимах все смарт-плашки свободного времени: «слотов-облаков»
+    // не остаётся (баг «облако вместо карточки»). Зеркало для отладки —
+    // зоны нужны регресс-тесту инварианта «граница == центр зоны».
+    gaps = gaps
+        .where((g) => !freeCards.any(
+              (f) =>
+                  !f.range.end.isBefore(g.start) &&
+                  !f.range.start.isAfter(g.end),
+            ))
+        .toList();
+    if (pageKey == 'personal') _debugLastZones = collisionZones;
     final dayHeight = packedMapper.heightForRange() + packExtra;
     // Без запаса снизу: высота канвы = высота дня (+ верхний inset лично);
     // последняя карточка при упоре скролла останавливается у границы вьюпорта.
@@ -1954,8 +2025,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     // стык) обе страницы едут вместе вверх. motion<0 — нативный
     // rubber-band (обе едут вниз), ride = 0.
     double dragRide = 0;
-    if (!group &&
-        pageKey == 'personal' &&
+    if (pageKey != 'slide-out' &&
         viewportH > 0 &&
         _daySlide == null &&
         _dayDragMotion > 0) {
@@ -1967,19 +2037,31 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     }
     final Widget canvas;
     if (group) {
-      canvas = _buildGroupCanvas(resolved, plan, palette, mapper);
+      canvas = _buildGroupCanvas(
+        resolved,
+        plan,
+        palette,
+        packedMapper,
+        threads: threads!,
+        freeCards: freeCards,
+        canvasHeight: canvasHeight,
+      );
     } else {
       // Бесшовный лист (item 7): оверлей соседнего дня — строится лениво,
       // один раз за жест (кэш Widget'а: тот же инстанс → элемент ребёнка
       // живёт, драг не умирает), добавляется ПОСЛЕДНИМ ребёнком канвас-
       // Stack (префикс детей сохраняет элементы существующих детей).
+      // Работает на ЛЮБОЙ странице пейджера (device-фидбек: вертикальные
+      // свайпы групповых страниц — как на личной); сосед строится в
+      // контексте ЭТОЙ страницы (domainId).
       Widget? neighborOverlay;
-      if (pageKey == 'personal' &&
+      if (pageKey != 'slide-out' &&
           _daySlide == null &&
           _dayDragMotion != 0 &&
           _dayDragNeighborDay != null) {
         _dayDragNeighborCanvas ??=
-            _buildNeighborTimeline(_dayDragNeighborDay!, palette, brightness);
+            _buildNeighborTimeline(_dayDragNeighborDay!, palette, brightness,
+                domainId: domainId);
         final neighbor = _dayDragNeighborCanvas;
         if (neighbor != null) {
           final down = _dayDragMotion > 0;
@@ -2112,7 +2194,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     // Контент следует за пальцем: motion +1 — текущий уезжает ВВЕРХ,
     // следующий въезжает СНИЗУ; motion -1 — наоборот. Только личная
     // страница ('personal'), групповые страницы меняются мгновенно.
-    if (_daySlide != null && pageKey == 'personal') {
+    // Слайд обёртывает ТУ страницу, где он начался (личная или групповая —
+    // device-фидбек: вертикальные свайпы групповых страниц — как на личной).
+    if (_daySlide != null && pageKey == _slidePageKey) {
       _slideOutCanvas ??= _buildSlideOutTimeline(palette, brightness);
       final out = _slideOutCanvas;
       if (out != null) {
@@ -2235,11 +2319,12 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   Widget _buildNeighborTimeline(
     DateTime day,
     TimelinePalette palette,
-    Brightness brightness,
-  ) {
+    Brightness brightness, {
+    String? domainId,
+  }) {
     _dayBuildOverride = day;
     try {
-      final r = _resolve();
+      final r = domainId == null ? _resolve() : _resolveFor(domainId);
       final p = _engine.evaluateDay(
         day: _dayStart(),
         activeNodes: r.schedulables,
@@ -2252,7 +2337,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         p,
         palette,
         brightness,
-        group: false,
+        group: domainId != null,
+        domainId: domainId,
         pageKey: 'slide-out',
         // Сосед СВЕРХУ (предыдущий день) примыкает швом своим КОНЦОМ
         // (24:00 соседа = 00:00 текущего): reverse-канва, иначе на шве
@@ -2275,8 +2361,10 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     final from = _slideFromDay;
     if (from == null) return const SizedBox.shrink();
     _dayBuildOverride = from;
+    final domainId =
+        _slidePageKey == 'personal' ? null : _slidePageKey;
     try {
-      final r = _resolve();
+      final r = domainId == null ? _resolve() : _resolveFor(domainId);
       final p = _engine.evaluateDay(
         day: _dayStart(),
         activeNodes: r.schedulables,
@@ -2289,7 +2377,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         p,
         palette,
         brightness,
-        group: false,
+        group: domainId != null,
+        domainId: domainId,
         pageKey: 'slide-out',
       );
       _slideOutCanvasHeight = _slideOutMeasuredHeight;
@@ -2548,6 +2637,11 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// Scroll-offset уходящего дня на момент старта слайда.
   double _slideFromOffset = 0;
 
+  /// Ключ страницы, где начался слайд ('personal' или id домена): обёртка
+  /// слайда и канва уходящего дня строятся в контексте этой страницы
+  /// (device-фидбек: смена дня по упору — и на групповых страницах).
+  String _slidePageKey = 'personal';
+
   /// Заранее собранная канва уходящего дня (кэш на время слайда).
   Widget? _slideOutCanvas;
 
@@ -2597,6 +2691,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     setState(() {
       _slideFromDay = fromDay;
       _slideMotion = motion;
+      _slidePageKey = _activePageKey;
       _slideOutCanvas = null;
       _slideOutCanvasHeight = null;
       _daySlide?.dispose();
@@ -2632,6 +2727,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     _daySlide = null;
     _slideFromDay = null;
     _slideMotion = 0;
+    _slidePageKey = 'personal';
     _slideOutCanvas = null;
     _slideOutCanvasHeight = null;
     _slideFromOffset = 0;
@@ -3162,70 +3258,52 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// колонках [TimelineGeometry.trackColumnWidth]; центр i-й нити =
   /// timeAxisWidth + i * trackColumnWidth + trackColumnWidth / 2. Шапка
   /// аватаров синхронизирована с той же сеткой.
+  ///
+  /// Раскладка — ЕДИНЫЙ пайплайн с личным режимом (device-фидбек «сделать
+  /// все также как мы отполировали для личного режима»): [mapper] приходит
+  /// УПАКОВАННЫМ (Сжатый — курсор упаковщика; Шкала — оверрайды движка
+  /// коллизий), пилюли нитей и карточки выбранного читают одни и те же
+  /// layoutForRange — положение карточки совпадает с пилюлей пиксель-в-
+  /// пиксель, наездов карточек нет.
   Widget _buildGroupCanvas(
     ResolvedContext resolved,
     TimelinePlan plan,
     TimelinePalette palette,
-    TimelineCoordinateMapper mapper,
-  ) {
+    TimelineCoordinateMapper mapper, {
+    required _GroupThreadsData threads,
+    required List<_FreeCardLayout> freeCards,
+    required double canvasHeight,
+  }) {
     final compressed = _scaleMode == TimelineScaleMode.compressed;
     final dayStart = _dayStart();
     final now = DateTime.now();
-    final dayHeight = mapper.heightForRange();
-    final domain = resolved.domainsById[_activeDomainId];
-    final participants = <User>[
-      if (resolved.usersById[widget.repository.me.id] != null)
-        resolved.usersById[widget.repository.me.id]!,
-      for (final id in domain?.participantsIds ?? const <String>[])
-        if (id != widget.repository.me.id && resolved.usersById[id] != null)
-          resolved.usersById[id]!,
-    ];
+    // Высота канвы (включая прибавку упаковщика) — высота зоны нитей:
+    // пейнтеры и тап-цели нитей покрывают весь упакованный контент.
+    final dayHeight = canvasHeight;
+    final participants = threads.participants;
 
-    // Данные нитей: занятость/сон каждого участника для сквозных окон.
-    final busyByUser = <String, List<TimeRange>>{};
-    final capsByUser = <String, List<(TimeRange, Color, bool)>>{};
-    final prepByUser = <String, List<(TimeRange, Color)>>{};
-    final sleepByUser = <String, TimeRange?>{};
-    for (final user in participants) {
-      final busy = <TimeRange>[];
-      final caps = <(TimeRange, Color, bool)>[];
-      final preps = <(TimeRange, Color)>[];
-      for (final ref in resolved.schedulables) {
-        if (ref.ownerUserId != user.id && ref.model.parents[user.id] == null) {
-          if (ref.ownerUserId != user.id) continue;
-        }
-        final tr = ref.timeRange;
-        if (tr == null) continue;
-        busy.add(ref.occupiedRange);
-        final color = domainColorFor(ref.model, resolved.domainsById, const Color(0xFF7C5CFF));
-        final masked =
-            slotVisibilityFor(ref, domainId: _activeDomainId ?? '') != SlotVisibility.full;
-        caps.add((tr, color, masked));
-        final prep = ref.prepBuffer;
-        if (prep != null && prep.duration > Duration.zero) {
-          preps.add((
-            TimeRange(start: tr.start.subtract(prep.duration), end: tr.start),
-            color,
-          ));
-        }
-      }
-      // Сон: интервалы SleepState участника.
-      for (final state in resolved.states) {
-        if (state.ownerId != user.id || state is! SleepState) continue;
-        final range = state.validRange;
-        if (range == null) continue;
-        busy.add(range);
-        sleepByUser[user.id] = range;
-      }
-      busyByUser[user.id] = busy;
-      capsByUser[user.id] = caps;
-      prepByUser[user.id] = preps;
-    }
-
-    final syncWindows = groupSyncWindows(
-      busyByUser,
-      window: TimeRange(start: dayStart, end: dayStart.add(const Duration(hours: 24))),
+    // Пилюльные спаны всех событий домена — общая геометрия с карточками
+    // (та же функция [drawnPillSpans], что в личном режиме): «сейчас»,
+    // boundary-метки и пилюли нитей едут по одним Y.
+    final dayRefs = _visibleDayRefs(resolved);
+    final pillSpans = drawnPillSpans(
+      mapper: mapper,
+      dayStart: dayStart,
+      pxPerHour: _pxPerHour,
+      ranges: [for (final ref in dayRefs) ref.timeRange!],
     );
+    double yForMoment(DateTime m) {
+      for (var i = 0; i < dayRefs.length; i++) {
+        final tr = dayRefs[i].timeRange!;
+        if (m == tr.start) return pillSpans[i].top;
+        if (m == tr.end) return pillSpans[i].bottom;
+      }
+      for (final f in freeCards) {
+        if (m == f.range.start) return f.top;
+        if (m == f.range.end) return f.top + f.height;
+      }
+      return mapper.yFor(m);
+    }
 
     final threadsWidth =
         participants.length * TimelineGeometry.trackColumnWidth +
@@ -3241,7 +3319,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       children: [
         // Часовые линии + подписи. В групповом сжатом режиме блоки на нитях
         // рисуются БЕЗ текстовых подписей: колонка нитей - зона нитей, текст
-        // дублировал карточки справа (drawCompressed: {}).
+        // дублировал карточки справа (drawCompressed: {}). Boundary-метки —
+        // по УПАКОВАННЫМ позициям (гоч §8: сеточный yFor расходится с
+        // упакованными пилюлями).
         Positioned.fill(
           child: IgnorePointer(
             child: CustomPaint(
@@ -3262,8 +3342,12 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 boundaryLabels:
                     compressed
                         ? [
-                            for (final m in _boundaryMoments(resolved, plan))
-                              (text: _hm(m), y: mapper.yFor(m)),
+                            for (final m in _boundaryMoments(
+                              resolved,
+                              plan,
+                              personalCanvas: true,
+                            ))
+                              (text: _hm(m), y: yForMoment(m)),
                           ]
                         : const [],
               ),
@@ -3293,8 +3377,11 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 painter: ParticipantThreadPainter(
                   dayStart: dayStart,
                   pxPerHour: _pxPerHour,
-                  stops: _threadStops(participants[i], sleepByUser[participants[i].id]),
-                  capsules: capsByUser[participants[i].id] ?? const [],
+                  stops: _threadStops(
+                    participants[i],
+                    threads.sleepByUser[participants[i].id],
+                  ),
+                  capsules: threads.capsByUser[participants[i].id] ?? const [],
                   hatchColor: palette.textSecondary.withValues(alpha: 0.35),
                   nowMoment: now,
                   mapper: mapper,
@@ -3324,7 +3411,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                   ],
                   // Мини-капсулы prep-буферов выделенной нити.
                   prepCapsules: participants[i].id == _selectedUserId
-                      ? prepByUser[participants[i].id] ?? const []
+                      ? threads.prepByUser[participants[i].id] ?? const []
                       : const [],
                   // Скрытые события выделенной нити — полные пилюли, но
                   // серым с диагональной штриховкой (device-фидбек).
@@ -3334,9 +3421,18 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
             ),
           ),
         // Линия «сейчас» в зоне нитей (тикает сама, как в личном режиме).
-        // Групповая канва без упаковки — сетка маппера.
+        // УПАКОВАННЫЙ маппинг packedNowY (гоч §8): контент нарисован в
+        // упакованных позициях — сетка расходилась бы с карточками.
         _NowLine(
-          yFor: mapper.yFor,
+          yFor: (m) => packedNowY(
+            m,
+            eventRanges: [for (final ref in dayRefs) ref.timeRange!],
+            pillSpans: pillSpans,
+            freeCards: [
+              for (final f in freeCards) (f.range, f.top, f.height),
+            ],
+            mapper: mapper,
+          ),
           dayStart: dayStart,
           left: TimelineGeometry.timeAxisWidth,
         ),
@@ -3354,6 +3450,14 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     // Карточки выбранного участника (справа от нитей).
     final selectedId = _selectedUserId ?? widget.repository.me.id;
     final cardsLeft = threadsWidth + 12;
+    // Ширина карточек: вся ширина правее нитей (минимум 240), как в личном
+    // режиме карточка тянется до правого края.
+    final cardWidth = math.max(
+      240.0,
+      MediaQuery.of(context).size.width -
+          cardsLeft -
+          TimelineGeometry.contentRight,
+    );
 
     return Stack(
       clipBehavior: Clip.none,
@@ -3374,22 +3478,19 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                   child: threadsZone,
                 ),
         ),
-        // Карточки выбранного участника - правее зоны нитей: расширенная
-        // зона, чтобы «Занят • Личное время» не обрезался.
+        // Карточки выбранного участника - правее зоны нитей. Геометрия Y —
+        // из УПАКОВАННОГО маппера/движка (та же, что у пилюль и у личных
+        // карточек), свободные куски — из [freeCards] раскладки _buildTimeline.
         ..._groupCards(
           resolved: resolved,
-          plan: plan,
           palette: palette,
           selectedId: selectedId,
           dayStart: dayStart,
           mapper: mapper,
           cardsLeft: cardsLeft,
-          cardWidth: 240,
+          cardWidth: cardWidth,
           sleepGaps: plan.smartGaps.where((g) => g.kind == SmartGapKind.sleep),
-          syncWindows: syncWindows,
-          // Занятость выбранного (события + сон): из неё считаются его
-          // личные свободные интервалы, разрезаемые окнами «все свободны».
-          freeBusy: busyByUser[selectedId] ?? const <TimeRange>[],
+          freeCards: freeCards,
         ),
       ],
     );
@@ -3432,6 +3533,75 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     ];
   }
 
+  /// Данные нитей групповой страницы (участники домена + их занятость/сон,
+  /// капсулы и prep-буферы). Вызывается из [_buildTimeline] ДО раскладки:
+  /// занятость выбранного задаёт его free-куски, окна «все свободны» режут
+  /// их (единый пайплайн с личным режимом).
+  _GroupThreadsData _collectGroupThreads(ResolvedContext resolved) {
+    final domain = resolved.domainsById[_activeDomainId];
+    final participants = <User>[
+      if (resolved.usersById[widget.repository.me.id] != null)
+        resolved.usersById[widget.repository.me.id]!,
+      for (final id in domain?.participantsIds ?? const <String>[])
+        if (id != widget.repository.me.id && resolved.usersById[id] != null)
+          resolved.usersById[id]!,
+    ];
+
+    final busyByUser = <String, List<TimeRange>>{};
+    final capsByUser = <String, List<(TimeRange, Color, bool)>>{};
+    final prepByUser = <String, List<(TimeRange, Color)>>{};
+    final sleepByUser = <String, TimeRange?>{};
+    for (final user in participants) {
+      final busy = <TimeRange>[];
+      final caps = <(TimeRange, Color, bool)>[];
+      final preps = <(TimeRange, Color)>[];
+      for (final ref in resolved.schedulables) {
+        if (ref.ownerUserId != user.id && ref.model.parents[user.id] == null) {
+          if (ref.ownerUserId != user.id) continue;
+        }
+        final tr = ref.timeRange;
+        if (tr == null) continue;
+        busy.add(ref.occupiedRange);
+        final color = domainColorFor(
+          ref.model,
+          resolved.domainsById,
+          const Color(0xFF7C5CFF),
+        );
+        final masked = slotVisibilityFor(
+              ref,
+              domainId: _activeDomainId ?? '',
+            ) !=
+            SlotVisibility.full;
+        caps.add((tr, color, masked));
+        final prep = ref.prepBuffer;
+        if (prep != null && prep.duration > Duration.zero) {
+          preps.add((
+            TimeRange(start: tr.start.subtract(prep.duration), end: tr.start),
+            color,
+          ));
+        }
+      }
+      // Сон: интервалы SleepState участника.
+      for (final state in resolved.states) {
+        if (state.ownerId != user.id || state is! SleepState) continue;
+        final range = state.validRange;
+        if (range == null) continue;
+        busy.add(range);
+        sleepByUser[user.id] = range;
+      }
+      busyByUser[user.id] = busy;
+      capsByUser[user.id] = caps;
+      prepByUser[user.id] = preps;
+    }
+    return _GroupThreadsData(
+      participants: participants,
+      busyByUser: busyByUser,
+      capsByUser: capsByUser,
+      prepByUser: prepByUser,
+      sleepByUser: sleepByUser,
+    );
+  }
+
   /// (Усталость, время последнего приёма пищи) из состояний пользователя.
   (double, DateTime?) _statusInputs(User user) {
     var fatigue = 0.0;
@@ -3468,17 +3638,18 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   }
 
   /// Карточки группового режима: только события выбранного участника, с
-  /// маскировкой чужих доменов. Карточки занимают фиксированную ширину
-  /// [cardWidth] от зоны нитей - «Занят • Личное время» не обрезается.
+  /// маскировкой чужих доменов. Карточки занимают ширину [cardWidth] от
+  /// зоны нитей.
   ///
-  /// Свободное время: интервалы выбранного участника разрезаются по окнам
-  /// «все свободны» — кусок внутри общего окна рисуется зеленоватой
-  /// карточкой «Все свободны», остаток — своей обычной карточкой
-  /// «Свободно …» (device-фидбек: зелёные полосы убрать, карточки как в
-  /// личном режиме).
+  /// Геометрия Y — ЕДИНАЯ с личным режимом и пилюлями нитей: [mapper] здесь
+  /// УПАКОВАННЫЙ (Сжатый — курсор упаковщика, Шкала — оверрайды движка
+  /// коллизий), layoutForRange отдаёт те же top/height, что рисует пейнтер
+  /// пилюль. Ни ручного сдвига «под предыдущую карточку», ни своей раскладки
+  /// free-кусков: наезды и расхождение с пилюлями невозможны по построению
+  /// (device-фидбек «положение карточек не совпадает с пилюлями; карточки
+  /// наползают — сделать как в личном режиме»).
   List<Widget> _groupCards({
     required ResolvedContext resolved,
-    required TimelinePlan plan,
     required TimelinePalette palette,
     required String selectedId,
     required DateTime dayStart,
@@ -3486,126 +3657,106 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     required double cardsLeft,
     required double cardWidth,
     required Iterable<SmartGap> sleepGaps,
-    required List<TimeRange> syncWindows,
-    required List<TimeRange> freeBusy,
+    required List<_FreeCardLayout> freeCards,
   }) {
     final compressed = _scaleMode == TimelineScaleMode.compressed;
     final cards = <Widget>[];
-    // Нижняя граница последней разложенной карточки (для последовательной
-    // раскладки без наложений).
-    var lastCardBottom = -1.0;
-    // Личные свободные интервалы выбранного (события + сон как занятость),
-    // разрезанные по окнам синхронизации.
-    final freeIntervals = freeTimeIntervals(freeBusy, dayStart);
-    final freePieces =
-        splitFreeBySyncWindows(freeIntervals, syncWindows);
-    // Карточки событий + свободные куски в порядке времени:
-    // последовательная раскладка требует, чтобы ниже лежащая карточка
-    // обрабатывалась позже.
-    final ownedRefs = [
-      for (final ref in resolved.schedulables)
-        if (ref.timeRange != null && ref.ownerUserId == selectedId) ref,
-    ];
-    final entries = <({TimeRange tr, SchedulableRef? ref, bool commonFree})>[
-      for (final ref in ownedRefs)
-        (tr: ref.timeRange!, ref: ref, commonFree: false),
-      for (final (tr, common) in freePieces)
-        (tr: tr, ref: null, commonFree: common),
-    ]..sort((a, b) => a.tr.start.compareTo(b.tr.start));
-    // «Шкала»: движок коллизий — карточки не наезжают друг на друга,
-    // граница коллизии = центр пересечения пилюль (prep-карточки групповая
-    // колонка не рисует — с ними движок не работает).
-    final scaledLayouts = compressed
-        ? const <String, CollisionEventLayout>{}
-        : resolveScaledCollisions(
-            refs: ownedRefs,
-            dayStart: dayStart,
-            pxPerHour: _pxPerHour,
-            colorFor: (ref) => domainColorFor(
-              ref.model,
-              resolved.domainsById,
-              const Color(0xFF7C5CFF),
-            ),
-            withPrepCards: false,
-          ).events;
-    for (final entry in entries) {
-      if (entry.ref == null) {
-        // Карточка свободного времени (как в личном режиме): внутри окна
-        // «все свободны» — зеленоватая общая, вне — своя обычная.
-        final tr = entry.tr;
-        var top = mapper.yFor(tr.start);
-        var height = mapper
-            .heightForRange(from: tr.start, to: tr.end)
-            .clamp(30.0, double.infinity);
-        if (lastCardBottom >= 0 &&
-            top < lastCardBottom + TimelineBlockMetrics.blockGap) {
-          top = lastCardBottom + TimelineBlockMetrics.blockGap;
-        }
-        lastCardBottom = top + height;
-        cards.add(
-          Positioned(
-            left: cardsLeft,
-            width: cardWidth,
-            top: top,
-            height: height,
-            child: entry.commonFree
-                ? _CommonFreeCard(range: tr)
-                : _FreeTimeCard(range: tr, palette: palette),
-          ),
-        );
-        continue;
-      }
-      final ref = entry.ref!;
-      final tr = ref.timeRange!;
-      final visibility = slotVisibilityFor(
-        ref,
-        domainId: _activeDomainId ?? '',
-      );
-      final key = TimelineCoordinateMapper.keyFor(
-        CompressOrigin.event,
-        tr.start,
-      );
-      // Единая геометрия с личным режимом (layoutForRange): в сжатом режиме
-      // высота клампится в minCardHeight, а не в 30; в «Шкале» — движок
-      // коллизий.
-      final layout = compressed ? mapper.layoutForRange(tr) : null;
-      final scaled = scaledLayouts[key];
-      var top = scaled?.cardTop ?? layout?.top ?? mapper.yFor(tr.start);
-      var height = scaled?.cardHeight ??
-          layout?.height ??
-          mapper
-              .heightForRange(from: tr.start, to: tr.end)
-              .clamp(30.0, double.infinity);
-      // Последовательная раскладка карточек сжатого режима: событие,
-      // начавшееся внутри/ровно на старте сжатого сегмента другого
-      // (поглощено им в segments()), получает от yFor тот же top, что и
-      // первое, и наезжает на него («Репетиция группы» поверх «Занят ·
-      // Личное время»). Сдвигаем карточку под предыдущую с зазором blockGap.
-      // В «Шкале» раскладку коллизий дал движок — не трогаем.
-      if (scaled == null &&
-          lastCardBottom >= 0 &&
-          top < lastCardBottom + TimelineBlockMetrics.blockGap) {
-        top = lastCardBottom + TimelineBlockMetrics.blockGap;
-      }
-      lastCardBottom = top + height;
+    // Свободные куски выбранного: раскладка готова в _buildTimeline
+    // (Сжатый — последовательная упаковка, Шкала — кламп к границам карточек
+    // движка). Внутри окна «все свободны» — зеленоватая общая, вне — своя
+    // обычная карточка.
+    for (final free in freeCards) {
       cards.add(
         Positioned(
           left: cardsLeft,
           width: cardWidth,
-          top: top,
-          height: height,
-          child: _GroupEventCard(
-            node: ref,
-            palette: palette,
-            usersById: resolved.usersById,
-            visibility: visibility,
-            expanded: !compressed || _expandedSegments.contains(key),
-            onTap: visibility != SlotVisibility.full
-                ? null
-                // Тап всегда открывает шторку деталей — разворачивать
-                // карточку по тапу больше не нужно (device-фидбек).
-                : () => _showEventDetails(ref, resolved),
-            onNotificationTap: () => _showPolicyEditor(ref),
+          top: free.top,
+          height: free.height,
+          child: free.commonFree
+              ? _CommonFreeCard(range: free.range)
+              : _FreeTimeCard(range: free.range, palette: palette),
+        ),
+      );
+    }
+    // События выбранного: та же сборка блока, что у личного _EventBlock —
+    // prep-зона строго сверху события, карточка под ней.
+    final dayEnd = dayStart.add(const Duration(hours: 24));
+    for (final ref in resolved.schedulables) {
+      final tr = ref.timeRange;
+      if (tr == null) continue;
+      if (ref.ownerUserId != selectedId) continue;
+      if (tr.end.isBefore(dayStart) || tr.start.isAfter(dayEnd)) continue;
+      final visibility = slotVisibilityFor(
+        ref,
+        domainId: _activeDomainId ?? '',
+      );
+      final layout = mapper.layoutForRange(tr);
+      final top = layout.top;
+      final height = layout.height;
+      final prep = ref.prepBuffer;
+      final hasPrep = prep != null && prep.duration > Duration.zero;
+      final prepPx =
+          prep != null ? prep.duration.inMinutes / 60.0 * _pxPerHour : 0.0;
+      final prepTop = hasPrep ? top - (layout.prepHeight ?? prepPx) : top;
+      final prepHeight = top - prepTop;
+      final accent = domainColorFor(
+        ref.model,
+        resolved.domainsById,
+        const Color(0xFF7C5CFF),
+      );
+      cards.add(
+        Positioned(
+          left: cardsLeft,
+          width: cardWidth,
+          top: hasPrep ? prepTop : top,
+          height: prepHeight + height,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              if (hasPrep)
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  width: cardWidth,
+                  height: prepHeight.clamp(30.0, double.infinity),
+                  child: _PrepCard(
+                    buffer: prep,
+                    geoTasks: const [],
+                    palette: palette,
+                    accent: accent,
+                    // Prep-карточка не интерактивна (гео-задачи — только
+                    // в личном prep: гоч «гео-задачи ТОЛЬКО в prep-буферах
+                    // у локации»).
+                    onTap: null,
+                  ),
+                ),
+              Positioned(
+                left: 0,
+                top: hasPrep ? prepHeight : 0.0,
+                height: height,
+                width: cardWidth,
+                child: visibility != SlotVisibility.full
+                    ? _MaskedEventCard(
+                        node: ref,
+                        color: accent,
+                        palette: palette,
+                        visibility: visibility,
+                      )
+                    : _EventCard(
+                        node: ref,
+                        color: accent,
+                        palette: palette,
+                        usersById: resolved.usersById,
+                        showTime: height >= 44,
+                        // Тап всегда открывает шторку деталей — разворот
+                        // карточки по тапу больше не нужен (device-фидбек).
+                        onTap: () => _showEventDetails(ref, resolved),
+                        policy: ref.asSchedulable.notificationPolicy,
+                        onPolicyTap: () => _showPolicyEditor(ref),
+                        flushBottom: layout.flushBottom,
+                      ),
+              ),
+            ],
           ),
         ),
       );
@@ -4641,11 +4792,35 @@ class _FreeCardLayout {
     required this.range,
     required this.top,
     required this.height,
+    this.commonFree = false,
   });
 
   final TimeRange range;
   final double top;
   final double height;
+
+  /// Групповой вид: кусок свободного времени внутри окна «все свободны»
+  /// (зеленоватая карточка _CommonFreeCard); false — обычная «Свободно».
+  final bool commonFree;
+}
+
+/// Данные нитей группового вида, собранные один раз до раскладки:
+/// занятость нужна упаковщику/окнам «все свободны», капсулы и prep —
+/// пейнтеру нитей. Сбор в [_buildTimeline] (до раскладки карточек).
+class _GroupThreadsData {
+  const _GroupThreadsData({
+    required this.participants,
+    required this.busyByUser,
+    required this.capsByUser,
+    required this.prepByUser,
+    required this.sleepByUser,
+  });
+
+  final List<User> participants;
+  final Map<String, List<TimeRange>> busyByUser;
+  final Map<String, List<(TimeRange, Color, bool)>> capsByUser;
+  final Map<String, List<(TimeRange, Color)>> prepByUser;
+  final Map<String, TimeRange?> sleepByUser;
 }
 
 /// Карточка свободного времени в Сжатом режиме: gap ≥ 30 мин между событиями
@@ -6087,91 +6262,6 @@ class _AvailabilityDot extends StatelessWidget {
           ? const Icon(Icons.notifications_off,
               size: 8, color: Color(0xFFFF9F0A))
           : null,
-    );
-  }
-}
-
-/// Карточка события выбранного участника в групповом режиме.
-class _GroupEventCard extends StatelessWidget {
-  const _GroupEventCard({
-    required this.node,
-    required this.palette,
-    required this.usersById,
-    required this.visibility,
-    required this.onTap,
-    required this.onNotificationTap,
-    this.expanded = true,
-  });
-
-  final SchedulableRef node;
-  final TimelinePalette palette;
-  final Map<String, User> usersById;
-  final SlotVisibility visibility;
-  final VoidCallback? onTap;
-  final VoidCallback? onNotificationTap;
-
-  /// Сжатый режим: блок свёрнут (компактная высота с бейджем длительности).
-  final bool expanded;
-
-  @override
-  Widget build(BuildContext context) {
-    if (visibility != SlotVisibility.full) {
-      return _MaskedEventCard(
-        node: node,
-        color: palette.textSecondary,
-        palette: palette,
-        visibility: visibility,
-      );
-    }
-    if (!expanded) {
-      // Свёрнутый сжатый блок: компактная карточка с бейджем длительности.
-      final tr = node.timeRange!;
-      final minutes = tr.duration.inMinutes;
-      final hours = minutes ~/ 60;
-      final mins = minutes % 60;
-      final durLabel = hours > 0
-          ? (mins > 0 ? '$hours ч $mins мин' : '$hours ч')
-          : '$mins мин';
-      return GestureDetector(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          decoration: BoxDecoration(
-            color: palette.chipBg,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: palette.border),
-          ),
-          child: Row(
-            children: [
-              const Text('⏱', style: TextStyle(fontSize: 12)),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  '${node.model.title} · $durLabel',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: palette.textPrimary,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-    final policy = node.asSchedulable.notificationPolicy;
-    return _EventCard(
-      node: node,
-      color: domainColor(node.model.id),
-      palette: palette,
-      usersById: usersById,
-      showTime: true,
-      onTap: onTap,
-      policy: policy,
-      onPolicyTap: onNotificationTap,
     );
   }
 }
