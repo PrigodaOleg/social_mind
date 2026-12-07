@@ -1744,6 +1744,146 @@ void main() {
       expect(find.text('Развести события'), findsOneWidget);
     });
   });
+
+  group('фидбек A15: пилюли только за рассматриваемый день, сон на цепочке '
+      'упаковки', () {
+    Future<void> pumpView(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.reset);
+      final repo = FakeRepository(User(id: 'me', name: 'Дима'));
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SafeArea(child: LifeTimelineView(repository: repo)),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    /// Свайпы влево до страницы «Семья» (2 нити): на ней — подсон
+    /// «07:30–08:00» после йоги, на котором воспроизводился наезд.
+    Future<void> openFamilyPage(WidgetTester tester) async {
+      bool hasFamily() => tester
+              .widgetList<CustomPaint>(find.byWidgetPredicate(
+                  (w) =>
+                      w is CustomPaint &&
+                      w.painter is ParticipantThreadPainter))
+              .length ==
+          2;
+      for (var swipe = 0; swipe < 4; swipe++) {
+        if (hasFamily()) return;
+        final gesture = await tester.startGesture(const Offset(180, 300));
+        for (var i = 0; i < 9; i++) {
+          await gesture.moveBy(const Offset(-17, 0));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await gesture.up();
+        for (var k = 0; k < 14; k++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+      expect(hasFamily(), isTrue,
+          reason: 'страница «Семья» (2 нити) не открылась за 4 свайпа');
+    }
+
+    List<ParticipantThreadPainter> threadPainters(WidgetTester tester) => tester
+        .widgetList<CustomPaint>(find.byWidgetPredicate(
+            (w) => w is CustomPaint && w.painter is ParticipantThreadPainter))
+        .map((p) => p.painter as ParticipantThreadPainter)
+        .toList();
+
+    testWidgets('пилюля события соседнего дня не рисуется на канве дня',
+        (tester) async {
+      await pumpView(tester);
+      await openFamilyPage(tester);
+
+      // Вторник: окно резолвера (день −4ч..+28ч) шире суток, и без фильтра
+      // дня понедельникская репетиция рисовалась пилюлей на y≈0 поверх сна
+      // (device-фидбек «пилюли неконтролируемо болтаются, положение пилюль
+      // не соответствует карточкам»).
+      final n = DateTime.now();
+      final monday = DateTime(n.year, n.month, n.day)
+          .subtract(Duration(days: n.weekday - 1));
+      final tuesday = monday.add(const Duration(days: 1));
+      final state = tester.state(find.byType(LifeTimelineView)) as dynamic;
+      state.debugSetViewedDay(tuesday);
+      for (var k = 0; k < 6; k++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      final dayStart = DateTime(tuesday.year, tuesday.month, tuesday.day);
+      final dayEnd = dayStart.add(const Duration(hours: 24));
+      for (final painter in threadPainters(tester)) {
+        for (final (range, _, _, _) in painter.capsules) {
+          expect(
+            !range.end.isBefore(dayStart) && !range.start.isAfter(dayEnd),
+            isTrue,
+            reason: 'капсула ${range.start}-${range.end} вне рассматриваемого '
+                'дня не должна рисоваться на нити',
+          );
+        }
+      }
+    });
+
+    testWidgets('карточка сна стоит на цепочке упаковки и не наезжает на '
+        'free-карточки', (tester) async {
+      await pumpView(tester);
+      await openFamilyPage(tester);
+
+      final n = DateTime.now();
+      final monday = DateTime(n.year, n.month, n.day)
+          .subtract(Duration(days: n.weekday - 1));
+      final tuesday = monday.add(const Duration(days: 1));
+      final state = tester.state(find.byType(LifeTimelineView)) as dynamic;
+      state.debugSetViewedDay(tuesday);
+      for (var k = 0; k < 6; k++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      // Прямоугольники подписей карточек (подпись внутри карточки, у
+      // _SleepZoneBlock и free-карточек паддинг ≥ 6px, поэтому учитываем
+      // запас 8px).
+      Rect textRect(String of, int i) {
+        final r = tester.getRect(find.textContaining(of).at(i));
+        return r.inflate(8);
+      }
+
+      final sleepRects = <Rect>[];
+      final sleepCount = find.textContaining('Сон ·').evaluate().length;
+      expect(sleepCount, greaterThanOrEqualTo(1),
+          reason: 'в Сжатом у дня есть тапабельные блоки сна');
+      for (var i = 0; i < sleepCount; i++) {
+        sleepRects.add(textRect('Сон ·', i));
+      }
+      final freeRects = <Rect>[];
+      for (final pattern in ['Все свободны', 'Свободно']) {
+        final count = find.textContaining(pattern).evaluate().length;
+        for (var i = 0; i < count; i++) {
+          freeRects.add(textRect(pattern, i));
+        }
+      }
+      expect(freeRects, isNotEmpty, reason: 'на вторнике есть free-карточки');
+      // Прежде карточка сна стояла на СЕТОЧНОЙ позиции, а соседние карточки
+      // — на УПАКОВАННЫХ (курсор): «Сон 30 мин (07:30–08:00)» ложилась
+      // поверх «Все свободны 3 ч 30 мин» (device-фидбек «карточки
+      // накладываются друг на друга»). Сон — полноправный блок цепочки
+      // упаковки: наложений быть не должно.
+      for (final s in sleepRects) {
+        for (final f in freeRects) {
+          expect(
+            s.overlaps(f),
+            isFalse,
+            reason: 'карточка сна $s наезжает на свободную карточку $f',
+          );
+        }
+      }
+    });
+  });
 }
 
 DateTime _todayMid() {

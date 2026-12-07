@@ -1512,7 +1512,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// занимает место между карточками. Возвращает прибавку к высоте дня,
   /// если упаковка вытолкнула последний блок за естественную высоту канвы —
   /// её обязан добавить в canvasHeight вызывающий.
-  (TimelineCoordinateMapper, double, List<CollisionZone>, List<_FreeCardLayout>)
+  (TimelineCoordinateMapper, double, List<CollisionZone>, List<_FreeCardLayout>,
+          List<_SleepBlock>)
       _packPersonalBlocks(
     ResolvedContext resolved,
     TimelinePlan plan,
@@ -1524,14 +1525,30 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     List<({TimeRange range, bool common})>? freeSlots,
   }) {
     if (mapper.mode != TimelineScaleMode.compressed) {
-      return (mapper, 0, const [], const []);
+      return (mapper, 0, const [], const [], const []);
     }
     final refs = _visibleDayRefs(resolved)
         .where((r) => r.timeRange != null)
         .toList()
       ..sort((a, b) => a.timeRange!.start.compareTo(b.timeRange!.start));
-    if (refs.isEmpty && (freeSlots == null || freeSlots.isEmpty)) {
-      return (mapper, 0, const [], const []);
+    final dayEnd = dayStart.add(const Duration(hours: 24));
+    // Сон на цепочке упаковки (device-фидбек «карточки накладываются»):
+    // карточки сна ниже по дню (подсон 07:30–08:00 после события) стояли
+    // на СЕТОЧНЫХ координатах, а соседние карточки — на УПАКОВАННЫХ
+    // (курсор), и наезжали друг на друга. Теперь сон — полноправный блок
+    // цепочки: сон -> free -> события по времени старта.
+    final sleepRanges = [
+      for (final gap in plan.smartGaps)
+        if (gap.kind == SmartGapKind.sleep)
+          TimeRange(
+            start: gap.start.isBefore(dayStart) ? dayStart : gap.start,
+            end: gap.end.isAfter(dayEnd) ? dayEnd : gap.end,
+          ),
+    ].where((r) => r.duration > Duration.zero).toList();
+    if (refs.isEmpty &&
+        (freeSlots == null || freeSlots.isEmpty) &&
+        sleepRanges.isEmpty) {
+      return (mapper, 0, const [], const [], const []);
     }
 
     final cardH = TimelineBlockMetrics.minCardHeight;
@@ -1562,16 +1579,31 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           (range: free, common: false),
       ];
     }
-    final entries = <({TimeRange tr, SchedulableRef? ref, bool isFree, bool common})>[
+    final entries = <({TimeRange tr, SchedulableRef? ref, bool isFree,
+        bool isSleep, bool common})>[
+      for (final r in sleepRanges)
+        (tr: r, ref: null, isFree: false, isSleep: true, common: false),
       for (final slot in slots)
-        (tr: slot.range, ref: null, isFree: true, common: slot.common),
+        (tr: slot.range, ref: null, isFree: true, isSleep: false,
+            common: slot.common),
       for (final ref in refs)
-        (tr: ref.timeRange!, ref: ref, isFree: false, common: false),
-    ]..sort((a, b) => a.tr.start.compareTo(b.tr.start));
+        (tr: ref.timeRange!, ref: ref, isFree: false, isSleep: false,
+            common: false),
+    ]..sort((a, b) {
+      final byStart = a.tr.start.compareTo(b.tr.start);
+      if (byStart != 0) return byStart;
+      // Стабильный порядок при равных стартах: сон (подсон) раньше free-
+      // куска и события — List.sort в Dart не стабилен.
+      int rank(e) => e.isSleep ? 0 : (e.isFree ? 1 : 2);
+      return rank(a) - rank(b);
+    });
 
     final zones = <CollisionZone>[];
     final overrides = <String, TimelineBlockLayout>{};
     final freeCards = <_FreeCardLayout>[];
+    // Упакованные позиции карточек сна: топ/высота для _SleepZoneBlock
+    // (та же цепочка курсора, что у free-карточек и событий).
+    final sleepBlocks = <({TimeRange range, double top, double height})>[];
     var cursor = -1.0; // нижняя граница предыдущего блока (карточки)
     // Конец предыдущего СОБЫТИЯ по времени: коллизия с ним убирает зазор
     // упаковки — карточки коллайдеров идут ВПЛОТНУЮ («расстояние между
@@ -1583,6 +1615,26 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     String? prevEventKey;
     for (final entry in entries) {
       final tr = entry.tr;
+      if (entry.isSleep) {
+        // Карточка сна: первая — на своей сеточной позиции (cursor ещё
+        // пуст, сетка согласована: сон — первый сегмент дня), следующие —
+        // на курсоре. Высота: развёрнутый блок — честный масштаб сетки,
+        // свёрнутый — компактные 48px (как рисует _SleepZoneBlock).
+        final key =
+            TimelineCoordinateMapper.keyFor(CompressOrigin.sleep, tr.start);
+        final naturalTop = mapper.yFor(tr.start);
+        final top = cursor >= 0
+            ? cursor + TimelineBlockMetrics.blockGap
+            : naturalTop;
+        final height = mapper.expandedKeys.contains(key)
+            ? mapper.heightForRange(from: tr.start, to: tr.end)
+            : TimelineCoordinateMapper.compressedHeightDefault;
+        sleepBlocks.add((range: tr, top: top, height: height));
+        cursor = top + height;
+        prevEventEnd = null;
+        prevEventKey = null;
+        continue;
+      }
       if (entry.isFree) {
         // Free-карточка: та же единая высота, muted, БЕЗ пилюли, не
         // кликается. Последовательная упаковка: после первого блока курсор
@@ -1662,11 +1714,19 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         prepTop = cursor;
         top = prepTop + TimelineBlockMetrics.prepMinHeight;
       }
-      overrides[key] = TimelineBlockLayout(
-        top: top,
-        height: height,
-        prepTop: prepTop,
-        prepHeight: hasPrep ? TimelineBlockMetrics.prepMinHeight : null,
+      // Равные старты РАЗНЫХ событий в группе (Звонок 15:00 / Сведение
+      // 15:00) дают один keyFor(event, start): перезапись затирала
+      // раскладку первого, и оба блока рисовались на месте последнего.
+      // Первый в цепочке хранит позицию (одновременные события делят
+      // слот), курсор двигается мимо обоих.
+      overrides.putIfAbsent(
+        key,
+        () => TimelineBlockLayout(
+          top: top,
+          height: height,
+          prepTop: prepTop,
+          prepHeight: hasPrep ? TimelineBlockMetrics.prepMinHeight : null,
+        ),
       );
       cursor = top + height;
       prevEventEnd = tr.end;
@@ -1774,7 +1834,13 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     final extra = (cursor - naturalBottom).clamp(0.0, double.infinity);
     // Маппер с переопределениями: переиспользуем базовый, дописав overrides
     // (layoutForRange проверяет их первыми).
-    return (mapper.withLayoutOverrides(overrides), extra, zones, freeCards);
+    return (
+      mapper.withLayoutOverrides(overrides),
+      extra,
+      zones,
+      freeCards,
+      sleepBlocks,
+    );
   }
 
   /// Моменты границ блоков для транзиентных меток в сжатом режиме:  /// начало/конец сжатых интервалов (сон, события > 90 мин, окна).
@@ -1896,8 +1962,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           (range: free, common: false),
       ];
     }
+    List<_SleepBlock> packedSleepBlocks = const [];
     if (_scaleMode == TimelineScaleMode.compressed) {
-      (packedMapper, packExtra, collisionZones, freeCards) =
+      (packedMapper, packExtra, collisionZones, freeCards, packedSleepBlocks) =
           _packPersonalBlocks(resolved, plan, mapper, dayStart,
               freeSlots: freeSlots);
     } else {
@@ -2014,8 +2081,13 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       for (final free in freeCards) {
         contentBottom = math.max(contentBottom, free.top + free.height);
       }
+      for (final sb in packedSleepBlocks) {
+        contentBottom = math.max(contentBottom, sb.top + sb.height);
+      }
       for (final gap
           in plan.smartGaps.where((g) => g.kind == SmartGapKind.sleep)) {
+        // Сетка — fallback (упаковщик мог не дойти до сна: Шкала, пустая
+        // упаковка).
         contentBottom = math.max(contentBottom, packedMapper.yFor(gap.end));
       }
     }
@@ -2058,6 +2130,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         threads: threads!,
         freeCards: freeCards,
         canvasHeight: canvasHeight,
+        sleepBlocks: packedSleepBlocks,
       );
     } else {
       // Бесшовный лист (item 7): оверлей соседнего дня — строится лениво,
@@ -2114,6 +2187,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         mapper: packedMapper,
         gaps: gaps,
         sleepGaps: sleepGaps,
+        sleepBlocks: packedSleepBlocks,
         freeCards: freeCards,
         now: now,
         dayStart: dayStart,
@@ -2889,6 +2963,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     required TimelineCoordinateMapper mapper,
     required List<SmartGap> gaps,
     required List<SmartGap> sleepGaps,
+    required List<_SleepBlock> sleepBlocks,
     required List<_FreeCardLayout> freeCards,
     required DateTime now,
     required DateTime dayStart,
@@ -2913,15 +2988,36 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       for (final ref in dayRefs)
         (_hm(ref.timeRange!.start), _hm(ref.timeRange!.end)),
     ];
-    final boundaryMoments =
-        compressed ? _boundaryMoments(resolved, plan, personalCanvas: true) : const <DateTime>[];
+    final dayEnd = dayStart.add(const Duration(hours: 24));
+    // Осевые моменты Сжатого = границы НАРИСОВАННЫХ блоков: события,
+    // free-карточки, блоки сна, края дня. Границы свободных гэпов ПЛАНА,
+    // не совпавшие ни с одним блоком (план режет свободное время иначе,
+    // чем freeTimeIntervals: «10:00» при карточке «09:30–11:00»), —
+    // фантомы: на сетке они указывают в пустоту между упакованными
+    // блоками, и две осевые в 2px друг от друга («10:00»@210 и
+    // «11:00»@212) сдвигали пилюльную метку до срабатывания дедупа по
+    // тексту — «11:00» задваивалось (device-фидбек A15, регресс
+    // labels_test «не дублируют текст»).
+    List<DateTime> boundaryMoments = const [];
+    if (compressed) {
+      boundaryMoments = _drawnBoundaryMoments(
+        resolved,
+        plan,
+        dayRefs,
+        freeCards: freeCards,
+        sleepBlocks: sleepBlocks,
+        dayStart: dayStart,
+        dayEnd: dayEnd,
+      );
+    }
     // Осевые метки Сжатого — по УПАКОВАННЫМ позициям, а не по сетке
     // маппера: упаковщик сдвигает блоки вниз (коллизии, prep-буферы), и
     // сеточная yFor расходится с нарисованной пилюлей > 12px — дедуп
     // меток не срабатывал, осевая «19:00» рисовалась рядом с пилюлей в
     // чужой позиции (device-фидбек «метка 19:00 после пилюли репетиции»).
     // Событие — верх/низ пилюли (совпадает с базой меток пилюль), free-
-    // карточка — её границы, остальное (сон) — сетка.
+    // карточка — её границы, сон — упакованный блок (сон — полноправный
+    // блок цепочки упаковки, сетка расходилась с его карточкой).
     double yForMoment(DateTime m) {
       for (var i = 0; i < dayRefs.length; i++) {
         final tr = dayRefs[i].timeRange!;
@@ -2932,10 +3028,13 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         if (m == f.range.start) return f.top;
         if (m == f.range.end) return f.top + f.height;
       }
+      for (final sb in sleepBlocks) {
+        if (m == sb.range.start) return sb.top;
+        if (m == sb.range.end) return sb.top + sb.height;
+      }
       return mapper.yFor(m);
     }
 
-    final dayEnd = dayStart.add(const Duration(hours: 24));
     final axisLabels = <({String text, double y})>[
       if (!compressed)
         for (var h = 0; h < 24; h++)
@@ -2985,6 +3084,17 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         if (!labelLayout.suppressedAxis.contains(i))
           (text: _hm(m), y: axisLabels[i].y),
     ];
+
+    // Упакованные позиции блоков сна: старт гэпа клипается к началу дня так
+    // же, как в цепочке упаковщика (сон через полночь).
+    final packedSleepByStart = {
+      for (final sb in sleepBlocks) sb.range.start: sb,
+    };
+    (double, double)? packedSleepFor(SmartGap gap) {
+      final cs = gap.start.isBefore(dayStart) ? dayStart : gap.start;
+      final sb = packedSleepByStart[cs];
+      return sb == null ? null : (sb.top, sb.height);
+    }
 
     return Stack(
       clipBehavior: Clip.none,
@@ -3048,6 +3158,11 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
             mapper: mapper,
             palette: palette,
             compressed: compressed,
+            // Упакованная позиция (цепочка упаковщика Сжатого): карточки
+            // сна ниже по дню иначе стояли на сетке и наезжали на
+            // упакованных соседей (device-фидбек «карточки накладываются»).
+            packedTop: packedSleepFor(gap)?.$1,
+            packedHeight: packedSleepFor(gap)?.$2,
             onToggle: compressed
                 ? () => setState(() {
                       final key = TimelineCoordinateMapper.keyFor(
@@ -3286,9 +3401,13 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     required _GroupThreadsData threads,
     required List<_FreeCardLayout> freeCards,
     required double canvasHeight,
+    required List<_SleepBlock> sleepBlocks,
   }) {
     final compressed = _scaleMode == TimelineScaleMode.compressed;
     final dayStart = _dayStart();
+    // Конец дня: фильтр иконок пилюль — тот же, что в _collectGroupThreads
+    // (_refOnDay), чтобы иконки не разъезжались с капсулами нитей.
+    final dayEnd = dayStart.add(const Duration(hours: 24));
     final now = DateTime.now();
     // Высота канвы (включая прибавку упаковщика) — высота зоны нитей:
     // пейнтеры и тап-цели нитей покрывают весь упакованный контент.
@@ -3314,6 +3433,12 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       for (final f in freeCards) {
         if (m == f.range.start) return f.top;
         if (m == f.range.end) return f.top + f.height;
+      }
+      // Сон — упакованные блоки (сон — полноправный блок цепочки упаковки,
+      // сеточный yFor расходился с карточками сна).
+      for (final sb in sleepBlocks) {
+        if (m == sb.range.start) return sb.top;
+        if (m == sb.range.end) return sb.top + sb.height;
       }
       return mapper.yFor(m);
     }
@@ -3495,10 +3620,18 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 boundaryLabels:
                     compressed
                         ? [
-                            for (final m in _boundaryMoments(
+                            // Осевые моменты = границы нарисованных блоков
+                            // (см. личную канву): фантомные границы гэпов
+                            // плана задваивали тексты и сдвигали метки
+                            // пилюль (device-фидбек A15).
+                            for (final m in _drawnBoundaryMoments(
                               resolved,
                               plan,
-                              personalCanvas: true,
+                              dayRefs,
+                              freeCards: freeCards,
+                              sleepBlocks: sleepBlocks,
+                              dayStart: dayStart,
+                              dayEnd: dayEnd,
                             ))
                               (text: _hm(m), y: yForMoment(m)),
                           ]
@@ -3555,10 +3688,12 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                   // (masked) — «глаз закрыт» (скрыто/недоступно),
                   // на обычных — иконка события (device-фидбек: «на серых
                   // штрихованных пилюлях нужна иконка (скрыто/недоступно)»).
+                  // Фильтр дня — ТОТ же, что в _collectGroupThreads:
+                  // расхождение фильтров сдвигало иконки на чужие капсулы.
                   icons: [
                     for (final ref in resolved.schedulables)
                       if (_nodeOnThread(ref, participants[i].id))
-                        if (ref.timeRange != null)
+                        if (_refOnDay(ref, dayStart, dayEnd))
                           slotVisibilityFor(ref,
                                       domainId: _activeDomainId ?? '') ==
                                   SlotVisibility.full
@@ -3678,6 +3813,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           cardsLeft: cardsLeft,
           cardWidth: cardWidth,
           sleepGaps: plan.smartGaps.where((g) => g.kind == SmartGapKind.sleep),
+          sleepBlocks: sleepBlocks,
           freeCards: freeCards,
         ),
       ],
@@ -3729,6 +3865,79 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       ref.model.parents[userId] != null ||
       ref.participantIds.contains(userId);
 
+  /// Событие попадает на канву рассматриваемого дня: окно резолвера
+  /// ([dayStart]−4ч..+28ч) шире суток, и без этого фильтра события соседних
+  /// суток рисовались пилюлями на ЧУЖИХ местах — layoutForRange отдаёт
+  /// событию до начала дня top=0 (клэмп yFor) с реальномасштабной высотой
+  /// (вне сжатых сегментов heightForRange считает по pxPerHour): пилюля
+  /// «болталась» поверх сна и не совпадала ни с карточками, ни с осью
+  /// (device-фидбек «пилюли неконтролируемо болтаются», A15).
+  static bool _refOnDay(SchedulableRef ref, DateTime dayStart, DateTime dayEnd) {
+    final tr = ref.timeRange;
+    return tr != null &&
+        !tr.end.isBefore(dayStart) &&
+        !tr.start.isAfter(dayEnd);
+  }
+
+  /// Есть ли у момента [m] НАРИСОВАННАЯ граница блока: событие, free-
+  /// карточка, блок сна или край дня. Осевые метки Сжатого строятся только
+  /// из таких моментов — границы свободных гэпов плана, не совпавшие ни с
+  /// одним блоком (план режет свободное время иначе, чем
+  /// freeTimeIntervals), фантомны: на упакованной канве они указывают в
+  /// пустоту, и две осевые в 2px друг от друга сдвигали пилюльные метки
+  /// до срабатывания дедупа по тексту — время задваивалось (A15).
+  bool _isDrawnBoundary(
+    DateTime m,
+    List<SchedulableRef> dayRefs, {
+    required List<_FreeCardLayout> freeCards,
+    required List<_SleepBlock> sleepBlocks,
+    required DateTime dayStart,
+    required DateTime dayEnd,
+  }) {
+    if (m == dayStart || m == dayEnd) return true;
+    for (final ref in dayRefs) {
+      final tr = ref.timeRange!;
+      if (m == tr.start || m == tr.end) return true;
+    }
+    for (final f in freeCards) {
+      if (m == f.range.start || m == f.range.end) return true;
+    }
+    for (final sb in sleepBlocks) {
+      if (m == sb.range.start || m == sb.range.end) return true;
+    }
+    return false;
+  }
+
+  /// Осевые моменты Сжатого: кандидаты [_boundaryMoments] + границы
+  /// free-карточек, отфильтрованные до нарисованных границ
+  /// ([_isDrawnBoundary]), отсортированные. Личная и групповая канвы.
+  List<DateTime> _drawnBoundaryMoments(
+    ResolvedContext resolved,
+    TimelinePlan plan,
+    List<SchedulableRef> dayRefs, {
+    required List<_FreeCardLayout> freeCards,
+    required List<_SleepBlock> sleepBlocks,
+    required DateTime dayStart,
+    required DateTime dayEnd,
+  }) {
+    final moments = <DateTime>{
+      ..._boundaryMoments(resolved, plan, personalCanvas: true),
+      for (final f in freeCards) ...[f.range.start, f.range.end],
+    };
+    return [
+      for (final m in moments)
+        if (_isDrawnBoundary(
+          m,
+          dayRefs,
+          freeCards: freeCards,
+          sleepBlocks: sleepBlocks,
+          dayStart: dayStart,
+          dayEnd: dayEnd,
+        ))
+          m,
+    ]..sort();
+  }
+
   /// Данные нитей групповой страницы (участники домена + их занятость/сон,
   /// капсулы и prep-буферы). Вызывается из [_buildTimeline] ДО раскладки:
   /// занятость выбранного задаёт его free-куски, окна «все свободны» режут
@@ -3743,6 +3952,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           resolved.usersById[id]!,
     ];
 
+    final dayStart = _dayStart();
+    final dayEnd = dayStart.add(const Duration(hours: 24));
     final busyByUser = <String, List<TimeRange>>{};
     final capsByUser = <String, List<(TimeRange, Color, bool, String)>>{};
     final prepByUser = <String, List<(TimeRange, Color, String)>>{};
@@ -3755,8 +3966,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         // Общая задача (participantIds) видна на нити каждого участника
         // (device-фидбек «общие задачи — пилюли на нескольких нитях»).
         if (!_nodeOnThread(ref, user.id)) continue;
-        final tr = ref.timeRange;
-        if (tr == null) continue;
+        if (!_refOnDay(ref, dayStart, dayEnd)) continue;
+        final tr = ref.timeRange!;
         busy.add(ref.occupiedRange);
         final color = domainColorFor(
           ref.model,
@@ -3778,11 +3989,17 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           ));
         }
       }
-      // Сон: интервалы SleepState участника.
+      // Сон: интервалы SleepState участника. Строгий фильтр по дню:
+      // состояние, начинающееся ровно в полночь СЛЕДУЮЩЕГО дня, не на
+      // этой канве (иначе сон среды двигал нить вторника).
       for (final state in resolved.states) {
         if (state.ownerId != user.id || state is! SleepState) continue;
         final range = state.validRange;
         if (range == null) continue;
+        if (range.end.isBefore(dayStart) ||
+            !range.start.isBefore(dayEnd)) {
+          continue;
+        }
         busy.add(range);
         sleepByUser[user.id] = range;
       }
@@ -3854,6 +4071,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     required double cardsLeft,
     required double cardWidth,
     required Iterable<SmartGap> sleepGaps,
+    required List<_SleepBlock> sleepBlocks,
     required List<_FreeCardLayout> freeCards,
   }) {
     final compressed = _scaleMode == TimelineScaleMode.compressed;
@@ -3960,6 +4178,15 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     }
     // Сон выбранного участника в групповом виде: приглушённые зоны,
     // в сжатом режиме - тапабельные блоки.
+    final packedSleepByStart = {
+      for (final sb in sleepBlocks) sb.range.start: sb,
+    };
+    (double, double)? packedSleepFor(SmartGap gap) {
+      final cs = gap.start.isBefore(dayStart) ? dayStart : gap.start;
+      final sb = packedSleepByStart[cs];
+      return sb == null ? null : (sb.top, sb.height);
+    }
+
     for (final gap in sleepGaps) {
       final key = TimelineCoordinateMapper.keyFor(
         CompressOrigin.sleep,
@@ -3972,6 +4199,10 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           mapper: mapper,
           palette: palette,
           compressed: compressed,
+          // Упакованная позиция: карточка сна на цепочке упаковщика, как
+          // free-карточки и события (на сетке наезжала на «Все свободны»).
+          packedTop: packedSleepFor(gap)?.$1,
+          packedHeight: packedSleepFor(gap)?.$2,
           cardLeft: cardsLeft,
           cardWidth: cardWidth,
           subtle: true,
@@ -5029,6 +5260,11 @@ class _NowLineState extends State<_NowLine> {
   }
 }
 
+/// Упакованный блок сна (цепочка упаковщика Сжатого): клипнутый к дню
+/// интервал и его позиция/высота на канве — те же координаты, что рисует
+/// _SleepZoneBlock (сетка маппера расходилась с упакованными соседями).
+typedef _SleepBlock = ({TimeRange range, double top, double height});
+
 class _FreeCardLayout {
   const _FreeCardLayout({
     required this.range,
@@ -5403,6 +5639,8 @@ class _SleepZoneBlock extends StatelessWidget {
     this.cardLeft,
     this.cardWidth,
     this.subtle = false,
+    this.packedTop,
+    this.packedHeight,
   });
 
   final SmartGap gap;
@@ -5419,6 +5657,13 @@ class _SleepZoneBlock extends StatelessWidget {
   final double? cardWidth;
   final bool subtle;
 
+  /// Упакованная позиция блока (цепочка упаковщика Сжатого): задана —
+  /// сетка маппера не используется. Сон — полноправный блок цепочки:
+  /// карточки сна ниже по дню на сетке наезжали на упакованных соседей
+  /// (device-фидбек «карточки накладываются друг на друга»).
+  final double? packedTop;
+  final double? packedHeight;
+
   @override
   Widget build(BuildContext context) {
     const indigo = Color(0xFF5C6BC0);
@@ -5429,12 +5674,15 @@ class _SleepZoneBlock extends StatelessWidget {
         hours > 0 ? (mins > 0 ? '$hours ч $mins мин' : '$hours ч') : '$mins мин';
 
     if (compressed) {
-      final top = cardLeft == null ? mapper.yFor(gap.start) : mapper.yFor(gap.start);
+      final top = packedTop ?? mapper.yFor(gap.start);
       final height = mapper.heightForRange(from: gap.start, to: gap.end);
       final isExpandedBlock = height > 60 && height > minutes / 60.0 * 40;
-      final blockHeight = isExpandedBlock
-          ? height
-          : TimelineCoordinateMapper.compressedHeightDefault;
+      // packedHeight уже учитывает развёрнутость блока (упаковщик считает
+      // её по той же expandedKeys): сетка — fallback (Шкала, пустая цепочка).
+      final blockHeight = packedHeight ??
+          (isExpandedBlock
+              ? height
+              : TimelineCoordinateMapper.compressedHeightDefault);
       final Widget inner = CustomPaint(
         // Штриховка зоны сна и в Сжатом — единый язык с «Шкалой»
         // (device-фидбек: в Сжатом штриховка пропадала). Штриховка = время
