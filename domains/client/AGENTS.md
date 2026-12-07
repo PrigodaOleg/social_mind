@@ -354,3 +354,22 @@
   (непрерывность: oldTop0 = rideRel − slideFrom, newTopStart = max(outH,
   viewport − ov) + rideRel − slideFrom).
 
+- Групповой вид = карточки личного экрана (device-фидбек): зелёные полосы
+  _SyncWindowBand УДАЛЕНЫ; свободные интервалы выбранного (freeTimeIntervals
+  от busyByUser: события + сон) режутся splitFreeBySyncWindows (schedule_engine,
+  чистая, minFree куска 15 мин) по окнам «все свободны»: внутри окна —
+  зеленоватая _CommonFreeCard «Все свободны • …», вне — обычная _FreeTimeCard
+  «Свободно …»; раскладка ЕДИНЫМ последовательным проходом (entries: события +
+  free-куски, sort по start, lastCardBottom push-down).
+- Пилюли групповых нитей = личные (ParticipantThreadPainter): solid-заливка
+  цветом события (не 0.22!), обводка 0.85, БЕЛАЯ иконка в головке; pillWidth на
+  ВСЕХ нитях (невыделенные не сжимаются в узкие полосы), толще только линия
+  нити выбранного (widthFree/widthBusy). Скрытые пилюли: серым + штриховка +
+  ИКОНКА (Icons.visibility_off_outlined вместо badgeIconFor, цвет maskedColor)
+  — «на серых штрихованных пилюлях нужна иконка (скрыто/недоступно)».
+- Горизонтальный свайп вкладок «Лично/домены» — _TabSnapPhysics (pageSnapping:
+  false на PageView): коммит соседней вкладки на отпускании по порогу 60px
+  (= _dayPullThreshold вертикального упора), флинг > 600 px/s листает без
+  порога, за границами — резинка BouncingScrollPhysics. Стандартный
+  PageScrollPhysics (pageSnapping: true) требует >50% ширины без флинга —
+  не использовать. Тестовая точка debugTabSnapPhysicsTestTarget().

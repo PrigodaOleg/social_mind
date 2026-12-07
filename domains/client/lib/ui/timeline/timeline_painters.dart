@@ -1300,12 +1300,13 @@ class ParticipantThreadPainter extends CustomPainter {
       final h = rawHeight.clamp(4.0, double.infinity);
 
       if (pillWidth > 0 && (!masked || maskedColor != null)) {
-        // Пилюля: Radius 16, ширина pillWidth, минимум pillMinHeight.
-        // Обычная — полупрозрачная заливка + обводка цвета события, иконка
-        // в головке. СКРЫТАЯ ([maskedColor] задан) — та же геометрия, но
-        // серым с диагональной штриховкой, без иконки (device-фидбек:
-        // «пилюли, про которые пользователь не дал информации — серым
-        // с косой штриховкой»).
+        // Пилюля: та же геометрия и стиль, что на личном экране
+        // (LifeAxisPainter._paintPill): непрозрачная заливка цветом
+        // события, обводка 1.5px, белая иконка в верхней «головке».
+        // СКРЫТАЯ ([maskedColor] задан) — та же геометрия, но серым
+        // с диагональной штриховкой и иконкой «скрыто/недоступно»
+        // (device-фидбек: «пилюли, про которые пользователь не дал
+        // информации — серым с косой штриховкой, нужна иконка»).
         final pillH = h.clamp(TimelineGeometry.pillMinHeight, double.infinity);
         final rect = Rect.fromLTWH(
           x - pillWidth / 2,
@@ -1317,6 +1318,7 @@ class ParticipantThreadPainter extends CustomPainter {
           rect,
           const Radius.circular(TimelineGeometry.pillRadius),
         );
+        final icon = i < icons.length ? icons[i] : null;
         if (masked) {
           final gray = maskedColor!;
           capsule.color = gray.withValues(alpha: 0.12);
@@ -1332,35 +1334,35 @@ class ParticipantThreadPainter extends CustomPainter {
             radius: TimelineGeometry.pillRadius,
           ).paint(canvas, rect.size, offset: rect.topLeft);
         } else {
-          capsule.color = color.withValues(alpha: 0.22);
+          capsule.color = color;
           canvas.drawRRect(rrect, capsule);
           capsule.style = PaintingStyle.stroke;
           capsule.strokeWidth = 1.5;
           capsule.color = color.withValues(alpha: 0.85);
           canvas.drawRRect(rrect, capsule);
           capsule.style = PaintingStyle.fill;
-          // Иконка активности в верхней «головке» пилюли.
-          final icon = i < icons.length ? icons[i] : null;
-          if (icon != null) {
-            final painter = TextPainter(textDirection: TextDirection.ltr)
-              ..text = TextSpan(
-                text: String.fromCharCode(icon.codePoint),
-                style: TextStyle(
-                  fontSize: 16,
-                  fontFamily: icon.fontFamily,
-                  package: icon.fontPackage,
-                  color: color,
-                ),
-              )
-              ..layout();
-            painter.paint(
-              canvas,
-              Offset(
-                x - painter.width / 2,
-                top + TimelineGeometry.pillMinHeight / 2 - painter.height / 2,
+        }
+        // Иконка в верхней «головке» пилюли: у обычной — белая иконка
+        // активности, у скрытой — серая «глаз закрыт» (скрыто/недоступно).
+        if (icon != null) {
+          final painter = TextPainter(textDirection: TextDirection.ltr)
+            ..text = TextSpan(
+              text: String.fromCharCode(icon.codePoint),
+              style: TextStyle(
+                fontSize: 16,
+                fontFamily: icon.fontFamily,
+                package: icon.fontPackage,
+                color: masked ? maskedColor : Colors.white,
               ),
-            );
-          }
+            )
+            ..layout();
+          painter.paint(
+            canvas,
+            Offset(
+              x - painter.width / 2,
+              top + TimelineGeometry.pillMinHeight / 2 - painter.height / 2,
+            ),
+          );
         }
       } else {
         final rect = Rect.fromLTWH(x - widthBusy / 2, top, widthBusy, h);

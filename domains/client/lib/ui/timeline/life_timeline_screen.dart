@@ -1040,7 +1040,11 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                             // заблокирован, работает только пинч.
                             physics: _activePointers.length >= 2
                                 ? const NeverScrollableScrollPhysics()
-                                : const BouncingScrollPhysics(),
+                                : const _TabSnapPhysics(),
+                            // Снап к странице делает [_TabSnapPhysics]:
+                            // порог 60px (как вертикальный упор), коммит
+                            // на отпускании, резинка за границами.
+                            pageSnapping: false,
                             onPageChanged: (i) {
                               _onPageChanged(i, domains);
                             },
@@ -3299,17 +3303,24 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                   // остальные - тонкие 2.5 / 5.
                   widthFree: participants[i].id == _selectedUserId ? 5.0 : 2.5,
                   widthBusy: participants[i].id == _selectedUserId ? 9.0 : 5.0,
-                  // Пилюли только на выделенной нити: невыделенные остаются
-                  // узкими полосами (Radius 4).
-                  pillWidth: participants[i].id == _selectedUserId
-                      ? TimelineGeometry.pillWidth
-                      : 0.0,
-                  // Иконки событий пилюлям: параллельно capsByUser.
+                  // Пилюли на ВСЕХ нитях, одинаковые с личным экраном —
+                  // пилюли других участников не сжимаются в узкие полосы
+                  // (device-фидбек). Толстой остаётся только нить выбранного.
+                  pillWidth: TimelineGeometry.pillWidth,
+                  // Иконки пилюль, параллельно capsByUser: на скрытых
+                  // (masked) — «глаз закрыт» (скрыто/недоступно),
+                  // на обычных — иконка события (device-фидбек: «на серых
+                  // штрихованных пилюлях нужна иконка (скрыто/недоступно)»).
                   icons: [
                     for (final ref in resolved.schedulables)
                       if (ref.ownerUserId == participants[i].id ||
                           ref.model.parents[participants[i].id] != null)
-                        if (ref.timeRange != null) badgeIconFor(ref.model),
+                        if (ref.timeRange != null)
+                          slotVisibilityFor(ref,
+                                      domainId: _activeDomainId ?? '') ==
+                                  SlotVisibility.full
+                              ? badgeIconFor(ref.model)
+                              : Icons.visibility_off_outlined,
                   ],
                   // Мини-капсулы prep-буферов выделенной нити.
                   prepCapsules: participants[i].id == _selectedUserId
@@ -3320,23 +3331,6 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                   maskedColor: palette.textSecondary,
                 ),
               ),
-            ),
-          ),
-        // Сквозные окна синхронизации: зелёная полоса поперёк всех нитей
-        // (left >= timeAxisWidth - не наезжает на цифры часов).
-        for (final window in syncWindows)
-          Positioned(
-            left: TimelineGeometry.timeAxisWidth + 2,
-            width: participants.length * TimelineGeometry.trackColumnWidth,
-            top: mapper.yFor(window.start),
-            height: mapper.heightForRange(
-              from: window.start,
-              to: window.end,
-            ),
-            child: _SyncWindowBand(
-              start: window.start,
-              end: window.end,
-              palette: palette,
             ),
           ),
         // Линия «сейчас» в зоне нитей (тикает сама, как в личном режиме).
@@ -3393,6 +3387,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           cardWidth: 240,
           sleepGaps: plan.smartGaps.where((g) => g.kind == SmartGapKind.sleep),
           syncWindows: syncWindows,
+          // Занятость выбранного (события + сон): из неё считаются его
+          // личные свободные интервалы, разрезаемые окнами «все свободны».
+          freeBusy: busyByUser[selectedId] ?? const <TimeRange>[],
         ),
       ],
     );
@@ -3473,6 +3470,12 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// Карточки группового режима: только события выбранного участника, с
   /// маскировкой чужих доменов. Карточки занимают фиксированную ширину
   /// [cardWidth] от зоны нитей - «Занят • Личное время» не обрезается.
+  ///
+  /// Свободное время: интервалы выбранного участника разрезаются по окнам
+  /// «все свободны» — кусок внутри общего окна рисуется зеленоватой
+  /// карточкой «Все свободны», остаток — своей обычной карточкой
+  /// «Свободно …» (device-фидбек: зелёные полосы убрать, карточки как в
+  /// личном режиме).
   List<Widget> _groupCards({
     required ResolvedContext resolved,
     required TimelinePlan plan,
@@ -3484,48 +3487,31 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     required double cardWidth,
     required Iterable<SmartGap> sleepGaps,
     required List<TimeRange> syncWindows,
+    required List<TimeRange> freeBusy,
   }) {
     final compressed = _scaleMode == TimelineScaleMode.compressed;
     final cards = <Widget>[];
-    // Нижняя граница последней разложенной карточки события (для
-    // последовательной раскладки без наложений).
+    // Нижняя граница последней разложенной карточки (для последовательной
+    // раскладки без наложений).
     var lastCardBottom = -1.0;
-    // Плашки «Все свободны • 1ч 10м»: в правой колонке, где достаточно
-    // места (на нитях остаётся только зелёная подсветка).
-    for (final window in syncWindows) {
-      final minutes = window.duration.inMinutes;
-      final hours = minutes ~/ 60;
-      final mins = minutes % 60;
-      cards.add(
-        Positioned(
-          left: cardsLeft,
-          top: mapper.yFor(window.start) + 2,
-          height: 20,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-            decoration: BoxDecoration(
-              color: const Color(0xFF30D158).withValues(alpha: 0.18),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Text(
-              'Все свободны • $hoursч ${mins.toString().padLeft(2, '0')}м',
-              style: const TextStyle(
-                color: Color(0xFF30D158),
-                fontSize: 10,
-                fontWeight: FontWeight.w700,
-                fontFeatures: [FontFeature.tabularFigures()],
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-    // Карточки событий в порядке времени: последовательная раскладка
-    // требует, чтобы ниже лежащая карточка обрабатывалась позже.
+    // Личные свободные интервалы выбранного (события + сон как занятость),
+    // разрезанные по окнам синхронизации.
+    final freeIntervals = freeTimeIntervals(freeBusy, dayStart);
+    final freePieces =
+        splitFreeBySyncWindows(freeIntervals, syncWindows);
+    // Карточки событий + свободные куски в порядке времени:
+    // последовательная раскладка требует, чтобы ниже лежащая карточка
+    // обрабатывалась позже.
     final ownedRefs = [
       for (final ref in resolved.schedulables)
         if (ref.timeRange != null && ref.ownerUserId == selectedId) ref,
-    ]..sort((a, b) => a.timeRange!.start.compareTo(b.timeRange!.start));
+    ];
+    final entries = <({TimeRange tr, SchedulableRef? ref, bool commonFree})>[
+      for (final ref in ownedRefs)
+        (tr: ref.timeRange!, ref: ref, commonFree: false),
+      for (final (tr, common) in freePieces)
+        (tr: tr, ref: null, commonFree: common),
+    ]..sort((a, b) => a.tr.start.compareTo(b.tr.start));
     // «Шкала»: движок коллизий — карточки не наезжают друг на друга,
     // граница коллизии = центр пересечения пилюль (prep-карточки групповая
     // колонка не рисует — с ними движок не работает).
@@ -3542,7 +3528,34 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
             ),
             withPrepCards: false,
           ).events;
-    for (final ref in ownedRefs) {
+    for (final entry in entries) {
+      if (entry.ref == null) {
+        // Карточка свободного времени (как в личном режиме): внутри окна
+        // «все свободны» — зеленоватая общая, вне — своя обычная.
+        final tr = entry.tr;
+        var top = mapper.yFor(tr.start);
+        var height = mapper
+            .heightForRange(from: tr.start, to: tr.end)
+            .clamp(30.0, double.infinity);
+        if (lastCardBottom >= 0 &&
+            top < lastCardBottom + TimelineBlockMetrics.blockGap) {
+          top = lastCardBottom + TimelineBlockMetrics.blockGap;
+        }
+        lastCardBottom = top + height;
+        cards.add(
+          Positioned(
+            left: cardsLeft,
+            width: cardWidth,
+            top: top,
+            height: height,
+            child: entry.commonFree
+                ? _CommonFreeCard(range: tr)
+                : _FreeTimeCard(range: tr, palette: palette),
+          ),
+        );
+        continue;
+      }
+      final ref = entry.ref!;
       final tr = ref.timeRange!;
       final visibility = slotVisibilityFor(
         ref,
@@ -4719,6 +4732,66 @@ class _FreeTimeCard extends StatelessWidget {
                 ),
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Карточка общего свободного слота «все свободны» в групповом режиме:
+/// как [_FreeTimeCard] в личном режиме, но зеленоватая (device-фидбек:
+/// «общая карточка зеленоватая»).
+class _CommonFreeCard extends StatelessWidget {
+  const _CommonFreeCard({required this.range});
+
+  final TimeRange range;
+
+  @override
+  Widget build(BuildContext context) {
+    final minutes = range.duration.inMinutes;
+    final hours = minutes ~/ 60;
+    final mins = minutes % 60;
+    final label = hours > 0
+        ? (mins > 0
+              ? 'Все свободны • $hours ч $mins мин'
+              : 'Все свободны • $hours ч')
+        : 'Все свободны • $mins мин';
+    return Container(
+      margin: const EdgeInsets.only(left: 12, right: 4, bottom: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      alignment: Alignment.centerLeft,
+      decoration: BoxDecoration(
+        color: const Color(0xFF30D158).withValues(alpha: 0.15),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: const Color(0xFF30D158).withValues(alpha: 0.45),
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Color(0xFF30D158),
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+          Text(
+            '${_hm(range.start)}–${_hm(range.end)}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: const Color(0xFF30D158).withValues(alpha: 0.75),
+              fontSize: 11,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
         ],
       ),
     );
@@ -5978,41 +6051,6 @@ class _ParticipantRow extends StatelessWidget {
 }
 
 /// Сквозная зелёная полоса окна «все свободны» через нити группы.
-class _SyncWindowBand extends StatelessWidget {
-  const _SyncWindowBand({
-    required this.start,
-    required this.end,
-    required this.palette,
-  });
-
-  final DateTime start;
-  final DateTime end;
-  final TimelinePalette palette;
-
-  @override
-  Widget build(BuildContext context) {
-    return IgnorePointer(
-      child: Container(
-        decoration: BoxDecoration(
-          color: const Color(0xFF30D158).withValues(alpha: 0.10),
-          border: Border(
-            top: BorderSide(
-              color: const Color(0xFF30D158).withValues(alpha: 0.5),
-              width: 1,
-            ),
-            bottom: BorderSide(
-              color: const Color(0xFF30D158).withValues(alpha: 0.5),
-              width: 1,
-            ),
-          ),
-        ),
-        // Только подсветка синхронизации: текст «Все свободны • 1ч 10м»
-        // выводится в правой колонке карточек, где достаточно места.
-      ),
-    );
-  }
-}
-
 String _hm(DateTime t) =>
     '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
@@ -6467,3 +6505,55 @@ class _DockTab extends StatelessWidget {
   }
 }
 
+
+/// Тактильный пейджер вкладок «Лично/домены»: коммит соседней вкладки на
+/// отпускании по порогу 60px — как вертикальный упор дня (device-фидбек:
+/// «трудно делать горизонтальные свайпы, приходится вести палцем через пол
+/// экрана»; стандартный PageScrollPhysics требует >50% ширины без флинга).
+/// Сильный флинг листает без порога; за границами страниц — родная
+/// резинка BouncingScrollPhysics.
+class _TabSnapPhysics extends BouncingScrollPhysics {
+  const _TabSnapPhysics({super.parent});
+
+  /// Порог коммита вкладки, px — как [_dayPullThreshold] вертикального упора.
+  static const double _commitPx = 60;
+
+  /// Сильный флинг листает вкладку даже без порога.
+  static const double _flingV = 600;
+
+  @override
+  _TabSnapPhysics applyTo(ScrollPhysics? ancestor) =>
+      _TabSnapPhysics(parent: buildParent(ancestor));
+
+  @override
+  Simulation? createBallisticSimulation(
+    ScrollMetrics position,
+    double velocity,
+  ) {
+    // За границей списка страниц — родительская пружина (резинка).
+    if ((velocity <= 0.0 && position.pixels <= position.minScrollExtent) ||
+        (velocity >= 0.0 && position.pixels >= position.maxScrollExtent)) {
+      return super.createBallisticSimulation(position, velocity);
+    }
+    final tolerance = toleranceFor(position);
+    final w = position.viewportDimension;
+    if (w <= 0) return super.createBallisticSimulation(position, velocity);
+    final maxPage = (position.maxScrollExtent / w).round();
+    final base = (position.pixels / w).roundToDouble();
+    final delta = position.pixels - base * w; // сдвиг от ближайшей страницы
+    int dir = 0;
+    if (velocity.abs() > _flingV) {
+      dir = velocity > 0 ? 1 : -1;
+    } else if (delta.abs() >= _commitPx) {
+      dir = delta > 0 ? 1 : -1;
+    }
+    final target = (base.toInt() + dir).clamp(0, maxPage);
+    final targetPx = target * w;
+    if ((targetPx - position.pixels).abs() < tolerance.distance) return null;
+    return ScrollSpringSimulation(spring, position.pixels, targetPx, velocity);
+  }
+}
+
+/// Тестовая точка входа: физика пейджера вкладок (тест не может обратиться
+/// к приватному классу напрямую).
+ScrollPhysics debugTabSnapPhysicsTestTarget() => const _TabSnapPhysics();

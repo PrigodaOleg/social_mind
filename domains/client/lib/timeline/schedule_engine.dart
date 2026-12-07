@@ -307,6 +307,41 @@ String busyMaskLabel(SchedulableRef ref) {
   return label.isEmpty ? 'Занят • Личное время' : 'Занят • $label';
 }
 
+/// Разрезает личные свободные интервалы [freeIntervals] по окнам
+/// синхронизации [syncWindows]: кусок внутри окна — общий слот
+/// (common: true), остаток — личный слот (common: false). Куски короче
+/// [minFree] отбрасываются. Чистая функция — тестируется юнит-тестами.
+List<(TimeRange, bool)> splitFreeBySyncWindows(
+  List<TimeRange> freeIntervals,
+  List<TimeRange> syncWindows, {
+  Duration minFree = const Duration(minutes: 15),
+}) {
+  final windows = [...syncWindows]..sort((a, b) => a.start.compareTo(b.start));
+  final pieces = <(TimeRange, bool)>[];
+  for (final free in freeIntervals) {
+    var cursor = free.start;
+    for (final w in windows) {
+      if (!w.end.isAfter(cursor) || !w.start.isBefore(free.end)) continue;
+      final commonStart = w.start.isAfter(cursor) ? w.start : cursor;
+      final commonEnd = w.end.isBefore(free.end) ? w.end : free.end;
+      if (commonStart.isAfter(cursor)) {
+        pieces.add((TimeRange(start: cursor, end: commonStart), false));
+      }
+      if (commonEnd.isAfter(commonStart)) {
+        pieces.add((TimeRange(start: commonStart, end: commonEnd), true));
+      }
+      cursor = commonEnd;
+    }
+    if (free.end.isAfter(cursor)) {
+      pieces.add((TimeRange(start: cursor, end: free.end), false));
+    }
+  }
+  return [
+    for (final p in pieces)
+      if (p.$1.duration >= minFree) p,
+  ];
+}
+
 /// Сквозные общие окна группы: интервалы, где у **всех** участников нет ни
 /// занятости, ни сна. [busyByUser] - занятые/сонные интервалы каждого
 /// участника; пересечение свободных остатков и даёт sync-окна.
