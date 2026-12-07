@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:closers/local_storage/local_storage.dart';
 import 'package:closers/repository/models/models.dart';
 import 'package:closers/repository/repository.dart';
+import 'package:closers/timeline/collision_layout.dart';
 import 'package:closers/timeline/coordinate_mapper.dart';
 import 'package:closers/timeline/schedule_engine.dart';
 import 'package:closers/ui/l10n/app_localizations.dart';
@@ -356,4 +357,87 @@ void main() {
   expect(alphaAt(TimelineGeometry.axisX.round(), 6 * 30 + 7), 0,
       reason: 'прогноз: зазор пунктира прозрачен');
 });
+
+  test('групповая нить: пилюля события рисуется по layoutForRange (упаковка), '
+      'не по сетке', () async {
+    // device-фидбек «карточки не выровнены по пилюлям»: нить рисовала капсулы
+    // по сетке mapper.yFor, а карточки выбранного — по упакованным
+    // layoutForRange. Проверка пикселями: в Сжатом с оверрайдом упаковщика
+    // пилюля стоит на УПАКОВАННОЙ позиции.
+    final day = DateTime(2026, 12, 7);
+    final mapper = TimelineCoordinateMapper(
+      mode: TimelineScaleMode.compressed,
+      dayStart: day,
+      pxPerHour: 40,
+      compressible: [
+        TimeRange(start: day, end: day.add(const Duration(hours: 7))),
+      ],
+    );
+    final event = TimeRange(
+      start: day.add(const Duration(hours: 9)),
+      end: day.add(const Duration(hours: 10, minutes: 30)),
+    );
+    final gridTop = mapper.yFor(event.start);
+    // Упаковщик сдвинул пилюлю сильно ниже сетки (последовательная упаковка).
+    const packedTop = 500.0;
+    final packed = mapper.withLayoutOverrides({
+      TimelineCoordinateMapper.keyFor(CompressOrigin.event, event.start):
+          const TimelineBlockLayout(top: packedTop, height: 30),
+    });
+    const pillColor = Color(0xFF7C5CFF);
+    final painter = ParticipantThreadPainter(
+      dayStart: day,
+      pxPerHour: 40,
+      stops: [
+        for (var h = 0; h <= 24; h++) ThreadStop(h, const Color(0xFF30D158)),
+      ],
+      capsules: [(event, pillColor, false, 'event-1')],
+      mapper: packed,
+      columnCenterX: 16,
+      widthFree: 5,
+      widthBusy: 9,
+      pillWidth: TimelineGeometry.pillWidth,
+      maskedColor: Colors.grey,
+    );
+    const w = 32, h = 800;
+    final recorder = ui.PictureRecorder();
+    painter.paint(Canvas(recorder), Size(w.toDouble(), h.toDouble()));
+    final image = await recorder.endRecording().toImage(w, h);
+    final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+    final px = data!.buffer.asUint32List();
+    // rawRgba + little-endian → слово ABGR; сравниваем поканально.
+    final pillWord = px[(packedTop.round() + 2) * w + 16];
+    expect((pillWord >> 16) & 0xFF, 0xFF, reason: 'B-канал цвета 0x7C5CFF');
+    expect((pillWord >> 8) & 0xFF, 0x5C, reason: 'G-канал цвета 0x7C5CFF');
+    expect(pillWord & 0xFF, 0x7C, reason: 'R-канал цвета 0x7C5CFF');
+    expect(px[(gridTop.round() + 2) * w + 16], isNot(pillWord),
+        reason: 'на сеточной позиции пилюли больше нет: рассинхрон '
+            'с карточками устранён');
+  });
+
+  test('иконка пилюли спускается ниже зоны коллизии (личный и групповой '
+      'пейнтеры — общий pillIconCenterY)', () {
+    const top = 100.0;
+    const height = 60.0;
+    // Без зон: центр головки (pillMinHeight/2 от верха).
+    expect(pillIconCenterY(top: top, height: height, zones: const []),
+        closeTo(top + TimelineGeometry.pillMinHeight / 2, 0.01));
+    // Зона пересекает головку: иконка спускается ниже нижней границы зоны.
+    const zone = CollisionZone(
+      top: 110,
+      bottom: 130,
+      width: 30,
+      color: Color(0xFFFF0000),
+    );
+    final y = pillIconCenterY(
+      top: top,
+      height: height,
+      zones: [zone],
+    );
+    expect(y, greaterThanOrEqualTo(zone.bottom + 0.01),
+        reason: 'головка с иконкой не попадает в зону пересечения');
+    // Кламп: короткая пилюля — иконка не вылезает за нижнюю границу.
+    final clamped = pillIconCenterY(top: top, height: 30, zones: [zone]);
+    expect(clamped, lessThanOrEqualTo(top + 30 - 13 + 0.01));
+  });
 }

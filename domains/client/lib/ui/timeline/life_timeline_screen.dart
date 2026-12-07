@@ -285,6 +285,19 @@ List<Model> buildDemoGraph(String myId) {
       )..categoryLabel = 'На репетиции';
       registerUserNode(drummer, mastering);
       models.add(mastering);
+
+      // Разбор записи Оли сегодня 18:00-19:30: пересекается с ОБЩЕЙ
+      // репетицией 19:00-21:30 на её нити — коллизия пилюль + шторка
+      // согласования (device-фидбек «в группе разрешение сложнее —
+      // согласовать со всеми участниками»).
+      final breakdown = DomainEvent(
+        id: 'event-breakdown-olya',
+        title: 'Разбор записи',
+        originatorId: drummer.id,
+        timeRange: TimeRange(start: at(day, 18), end: at(day, 19, 30)),
+      );
+      registerUserNode(drummer, breakdown);
+      models.add(breakdown);
     }
 
     // Йога Ани по будням (кроме сегодня - уже добавлена).
@@ -3314,6 +3327,146 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         i * TimelineGeometry.trackColumnWidth +
         TimelineGeometry.trackColumnWidth / 2;
 
+    // Зоны коллизий на нитях: считаются из пилюль САМОЙ нити — пары
+    // нарисованных капсул по [pillSpans] (device-фидбек «показывать
+    // коллизии между пилюлями как в личном режиме»). Зоны движка
+    // (карточки выбранного) не годятся: на странице группы пересекающиеся
+    // события могут не принадлежать выбранному. Prep-пересечение — тоже
+    // коллизия (гоч §8); prep-капсулы рисуются только на выделенной нити,
+    // поэтому prep-зоны живут только там. На нити зона рисуется, если
+    // ОБА события зоны есть на этой нити.
+    // Ключ события — model.id: keyFor(event, start) в группе НЕ уникален
+    // (Звонок 15:00 и Сведение трека 15:00 получали один ключ, зона Димы
+    // приписывалась нити Оли, шторка показывала чужие заголовки).
+    final eventKeyFor = <String, String>{
+      for (final ref in dayRefs) ref.model.id: ref.model.id,
+    };
+    final maskedColor = palette.textSecondary;
+    Color pillColorOf(SchedulableRef ref) =>
+        slotVisibilityFor(ref, domainId: _activeDomainId ?? '') ==
+                SlotVisibility.full
+            ? domainColorFor(
+                ref.model,
+                resolved.domainsById,
+                const Color(0xFF7C5CFF),
+              )
+            : maskedColor;
+    final pillZones = <CollisionZone>[];
+    for (var a = 0; a < dayRefs.length; a++) {
+      for (var b = a + 1; b < dayRefs.length; b++) {
+        final top = math.max(pillSpans[a].top, pillSpans[b].top);
+        final bottom = math.min(pillSpans[a].bottom, pillSpans[b].bottom);
+        if (bottom - top < 6) continue;
+        pillZones.add(CollisionZone(
+          top: top,
+          bottom: bottom,
+          width: TimelineGeometry.pillWidth,
+          color: collisionZoneColor([
+            pillColorOf(dayRefs[a]),
+            pillColorOf(dayRefs[b]),
+          ]),
+          pillKeys: [eventKeyFor[dayRefs[a].model.id]!, eventKeyFor[dayRefs[b].model.id]!],
+        ));
+      }
+    }
+    // Prep ∩ пилюля: prep-буфер события заходит в пилюлю соседа.
+    // Y-геометрия prep-капсулы — та же, что рисует пейнтер нити
+    // (layoutForRange события в Сжатом, время-истинный Y в Шкале).
+    final prepZones = <CollisionZone>[];
+    final selectedIdx = participants.indexWhere(
+      (u) => u.id == (_selectedUserId ?? widget.repository.me.id),
+    );
+    for (var a = 0; a < dayRefs.length; a++) {
+      final ref = dayRefs[a];
+      final prep = ref.prepBuffer;
+      if (prep == null || prep.duration <= Duration.zero) continue;
+      final tr = ref.timeRange!;
+      double prepTop;
+      double prepBottom;
+      if (compressed) {
+        final layout = mapper.layoutForRange(tr);
+        prepTop = layout.prepTop ??
+            mapper.yFor(tr.start) - TimelineBlockMetrics.prepMinHeight;
+        prepBottom = prepTop +
+            (layout.prepHeight ?? TimelineBlockMetrics.prepMinHeight);
+      } else {
+        prepTop = mapper.yFor(tr.start.subtract(prep.duration));
+        prepBottom = mapper.yFor(tr.start);
+      }
+      for (var b = 0; b < dayRefs.length; b++) {
+        if (b == a) continue;
+        final top = math.max(prepTop + 1, pillSpans[b].top);
+        final bottom = math.min(prepBottom - 2, pillSpans[b].bottom);
+        if (bottom - top < 6) continue;
+        prepZones.add(CollisionZone(
+          top: top,
+          bottom: bottom,
+          width: TimelineGeometry.prepPillWidth,
+          color: collisionZoneColor([
+            pillColorOf(ref),
+            pillColorOf(dayRefs[b]),
+          ]),
+          pillKeys: [eventKeyFor[ref.model.id]!, eventKeyFor[dayRefs[b].model.id]!],
+        ));
+      }
+    }
+    final keyThreads = <String, Set<int>>{};
+    for (var i = 0; i < participants.length; i++) {
+      for (final ref in dayRefs) {
+        if (!_nodeOnThread(ref, participants[i].id)) continue;
+        keyThreads.putIfAbsent(eventKeyFor[ref.model.id]!, () => <int>{}).add(i);
+      }
+    }
+    bool zoneOnThread(CollisionZone zone, int i) => zone.pillKeys
+        .every((k) => keyThreads[k]?.contains(i) ?? false);
+    final threadZones = <List<CollisionZone>>[
+      for (var i = 0; i < participants.length; i++)
+        [
+          for (final zone in pillZones)
+            if (zoneOnThread(zone, i)) zone,
+          if (i == selectedIdx)
+            for (final zone in prepZones)
+              if (zoneOnThread(zone, i)) zone,
+        ],
+    ];
+    // Связи общих задач (participantIds > 1): тонкая линия на «шее» пилюль
+    // между соседними нитями, где событие нарисовано (device-фидбек «пилюли
+    // на нескольких нитях связаны между собой»). Скрытое событие связывается
+    // серым — цвет скрытого не светим.
+    final sharedLinks = <ThreadPillLink>[];
+    for (final ref in dayRefs) {
+      final tr = ref.timeRange!;
+      final threadIdx = <int>[
+        for (var i = 0; i < participants.length; i++)
+          if (_nodeOnThread(ref, participants[i].id)) i,
+      ];
+      if (threadIdx.length < 2) continue;
+      // «Шея» пилюли: ниже головки с иконкой (pillMinHeight от верха) —
+      // линия не задевает иконку. Y — по готовому спану пилюли (та же
+      // геометрия [drawnPillSpans], что рисует нить).
+      final spanIdx = dayRefs.indexOf(ref);
+      final y = (spanIdx >= 0 ? pillSpans[spanIdx].top : mapper.yFor(tr.start)) +
+          TimelineGeometry.pillMinHeight;
+      final masked =
+          slotVisibilityFor(ref, domainId: _activeDomainId ?? '') !=
+              SlotVisibility.full;
+      final color = masked
+          ? palette.textSecondary
+          : domainColorFor(
+              ref.model,
+              resolved.domainsById,
+              const Color(0xFF7C5CFF),
+            );
+      for (var k = 0; k + 1 < threadIdx.length; k++) {
+        sharedLinks.add(ThreadPillLink(
+          fromX: threadCenter(threadIdx[k]),
+          toX: threadCenter(threadIdx[k + 1]),
+          y: y,
+          color: color.withValues(alpha: 0.8),
+        ));
+      }
+    }
+
     Widget threadsZone = Stack(
       clipBehavior: Clip.none,
       children: [
@@ -3386,6 +3539,10 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                   nowMoment: now,
                   mapper: mapper,
                   columnCenterX: TimelineGeometry.trackColumnWidth / 2,
+                  // Зоны коллизий этой нити: честное пересечение пилюль
+                  // + «!», иконки спускаются ниже зоны (device-фидбек
+                  // «сдвинуть иконку ниже пересечения»); тап-цель — ниже.
+                  collisionZones: threadZones[i],
                   // Активная нить заметно толще: 5px свободно / 9px занято;
                   // остальные - тонкие 2.5 / 5.
                   widthFree: participants[i].id == _selectedUserId ? 5.0 : 2.5,
@@ -3400,8 +3557,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                   // штрихованных пилюлях нужна иконка (скрыто/недоступно)»).
                   icons: [
                     for (final ref in resolved.schedulables)
-                      if (ref.ownerUserId == participants[i].id ||
-                          ref.model.parents[participants[i].id] != null)
+                      if (_nodeOnThread(ref, participants[i].id))
                         if (ref.timeRange != null)
                           slotVisibilityFor(ref,
                                       domainId: _activeDomainId ?? '') ==
@@ -3436,6 +3592,38 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           dayStart: dayStart,
           left: TimelineGeometry.timeAxisWidth,
         ),
+        // Связки общих задач (participantIds > 1): тонкая линия на «шее»
+        // пилюль между нитями, где событие нарисовано. Поверх нитей,
+        // без хит-теста (device-фидбек «пилюли на нескольких нитях
+        // связаны между собой»).
+        Positioned.fill(
+          child: IgnorePointer(
+            child: CustomPaint(painter: ThreadLinksPainter(links: sharedLinks)),
+          ),
+        ),
+        // Тап-цели «!» зон коллизий на нитях (device-фидбек «показывать
+        // коллизии между пилюлями как в личном + шторка»): позиция — центр
+        // колонки нити, ширина зоны. Шторка с текстом согласования.
+        for (final (zi, zone) in [
+          for (var i = 0; i < participants.length; i++)
+            for (final zone in threadZones[i]) (i, zone),
+        ].indexed)
+          Positioned(
+            key: ValueKey('group-conflict-zone-$zi'),
+            left: threadCenter(zone.$1) - math.max(zone.$2.width, 24) / 2,
+            top: math.max(0, (zone.$2.top + zone.$2.bottom) / 2 - 12),
+            width: math.max(zone.$2.width, 24),
+            height: math.max(zone.$2.bottom - zone.$2.top, 24),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _showConflictResolveSheet(
+                resolved,
+                palette: palette,
+                zone: zone.$2,
+                groupContext: true,
+              ),
+            ),
+          ),
       ],
     );
 
@@ -3533,6 +3721,14 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     ];
   }
 
+  /// Нода видна на нити участника: своя, расшаренная (parents[userId]) или
+  /// общая задача с этим участником в participantIds (device-фидбек
+  /// «общие задачи — пилюли на нескольких нитях, связаны между собой»).
+  static bool _nodeOnThread(SchedulableRef ref, String userId) =>
+      ref.ownerUserId == userId ||
+      ref.model.parents[userId] != null ||
+      ref.participantIds.contains(userId);
+
   /// Данные нитей групповой страницы (участники домена + их занятость/сон,
   /// капсулы и prep-буферы). Вызывается из [_buildTimeline] ДО раскладки:
   /// занятость выбранного задаёт его free-куски, окна «все свободны» режут
@@ -3548,17 +3744,17 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     ];
 
     final busyByUser = <String, List<TimeRange>>{};
-    final capsByUser = <String, List<(TimeRange, Color, bool)>>{};
-    final prepByUser = <String, List<(TimeRange, Color)>>{};
+    final capsByUser = <String, List<(TimeRange, Color, bool, String)>>{};
+    final prepByUser = <String, List<(TimeRange, Color, String)>>{};
     final sleepByUser = <String, TimeRange?>{};
     for (final user in participants) {
       final busy = <TimeRange>[];
-      final caps = <(TimeRange, Color, bool)>[];
-      final preps = <(TimeRange, Color)>[];
+      final caps = <(TimeRange, Color, bool, String)>[];
+      final preps = <(TimeRange, Color, String)>[];
       for (final ref in resolved.schedulables) {
-        if (ref.ownerUserId != user.id && ref.model.parents[user.id] == null) {
-          if (ref.ownerUserId != user.id) continue;
-        }
+        // Общая задача (participantIds) видна на нити каждого участника
+        // (device-фидбек «общие задачи — пилюли на нескольких нитях»).
+        if (!_nodeOnThread(ref, user.id)) continue;
         final tr = ref.timeRange;
         if (tr == null) continue;
         busy.add(ref.occupiedRange);
@@ -3572,12 +3768,13 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
               domainId: _activeDomainId ?? '',
             ) !=
             SlotVisibility.full;
-        caps.add((tr, color, masked));
+        caps.add((tr, color, masked, ref.model.id));
         final prep = ref.prepBuffer;
         if (prep != null && prep.duration > Duration.zero) {
           preps.add((
             TimeRange(start: tr.start.subtract(prep.duration), end: tr.start),
             color,
+            ref.model.id,
           ));
         }
       }
@@ -3961,6 +4158,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     ResolvedContext resolved, {
     required TimelinePalette palette,
     required CollisionZone zone,
+    bool groupContext = false,
   }) {
     // Данные коллизии для будущей логики: zone.pillKeys (ключи/id обоих
     // событий), zone.top/bottom (границы зоны), zone.color — уже в замыкании.
@@ -4008,8 +4206,31 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                       ],
                     ),
                     const SizedBox(height: 6),
+                    // События зоны: заголовки обоих (шторке переданы данные
+                    // коллизии — ключи в pillKeys).
+                    for (final title in _conflictEventTitles(resolved, zone))
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: Text(
+                          '· $title',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 6),
                     Text(
-                      'События пересекаются по времени. Выбери, как развести их:',
+                      groupContext
+                          ? 'События пересекаются по времени. В группе '
+                              'перенос нужно согласовать со всеми '
+                              'участниками — выбери, как предложить '
+                              'развести их:'
+                          : 'События пересекаются по времени. '
+                              'Выбери, как развести их:',
                       style: TextStyle(color: p.textSecondary, fontSize: 13),
                     ),
                     const SizedBox(height: 6),
@@ -4077,6 +4298,27 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         );
       },
     );
+  }
+
+  /// Заголовки событий зоны коллизии по ключам [zone.pillKeys] — шторка
+  /// показывает, ЧТО пересекается (в группе — на чьих нитях).
+  List<String> _conflictEventTitles(
+    ResolvedContext resolved,
+    CollisionZone zone,
+  ) {
+    final titles = <String>[];
+    for (final key in zone.pillKeys) {
+      for (final ref in resolved.schedulables) {
+        if (ref.model.id != key) continue;
+        final owner = resolved.usersById[ref.ownerUserId]?.name;
+        titles.add(
+          '${ref.model.title}'
+          '${owner == null || owner.isEmpty ? '' : ' · $owner'}',
+        );
+        break;
+      }
+    }
+    return titles;
   }
 
   static const List<(IconData, String, String)> _conflictOptions = [
@@ -4818,8 +5060,8 @@ class _GroupThreadsData {
 
   final List<User> participants;
   final Map<String, List<TimeRange>> busyByUser;
-  final Map<String, List<(TimeRange, Color, bool)>> capsByUser;
-  final Map<String, List<(TimeRange, Color)>> prepByUser;
+  final Map<String, List<(TimeRange, Color, bool, String)>> capsByUser;
+  final Map<String, List<(TimeRange, Color, String)>> prepByUser;
   final Map<String, TimeRange?> sleepByUser;
 }
 
@@ -5841,9 +6083,20 @@ class _EventCard extends StatelessWidget {
                       if (policy != null &&
                           policy!.mode != NotificationMode.allowAll) ...[
                         const SizedBox(width: 6),
-                        GestureDetector(
-                          onTap: onPolicyTap,
-                          child: _PolicyBadge(policy: policy!, palette: palette),
+                        // Flexible: в узкой карточке группы время + бейдж
+                        // не влезают в строку (overflow 63px в тестовой
+                        // раскладке); FittedBox сжимает бейдж, тапабельность
+                        // сохраняется.
+                        Flexible(
+                          child: GestureDetector(
+                            onTap: onPolicyTap,
+                            child: FittedBox(
+                              child: _PolicyBadge(
+                                policy: policy!,
+                                palette: palette,
+                              ),
+                            ),
+                          ),
                         ),
                       ],
                     ],

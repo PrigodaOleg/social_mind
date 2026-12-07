@@ -120,6 +120,30 @@ List<({double top, double bottom})> drawnPillSpans({
   return spans;
 }
 
+/// Y центра иконки в головке пилюли (правило движка коллизий: иконка
+/// не попадает в общую область): при пересечении пилюли с зонами
+/// иконка спускается ниже нижней границы зоны. Используется личным
+/// [LifeAxisPainter._paintPill] и групповым [ParticipantThreadPainter].
+double pillIconCenterY({
+  required double top,
+  required double height,
+  required List<CollisionZone> zones,
+}) {
+  final headRadius = TimelineGeometry.pillMinHeight / 2;
+  var iconCenter = top + TimelineGeometry.pillMinHeight / 2;
+  for (final zone in zones) {
+    final zoneBottom = zone.bottom;
+    if (iconCenter + headRadius > zone.top &&
+        iconCenter - headRadius < zoneBottom) {
+      iconCenter = zoneBottom + headRadius;
+    }
+  }
+  return math.min(
+    math.max(iconCenter, top + headRadius),
+    top + height - 13,
+  );
+}
+
 /// Зона коллизии — ЧЕСТНОЕ пересечение двух НАРИСОВАННЫХ капсул: пейнтер
 /// знает реальную геометрию каждой пилюли (стянутый top/bottom, ширина 30/
 /// 24, радиус), ключи зоны указывают на события. Синтетическая линза
@@ -1004,18 +1028,10 @@ class LifeAxisPainter extends CustomPainter {
       // Центр иконки в головке (верхние 30px капсулы); при пересечении
       // пилюль иконка спускается ниже зоны пересечения (правило движка
       // коллизий: иконка не попадает в общую область).
-      var iconCenter = top + TimelineGeometry.pillMinHeight / 2;
-      final headRadius = TimelineGeometry.pillMinHeight / 2;
-      for (final zone in zones) {
-        final zoneBottom = zone.bottom;
-        if (iconCenter + headRadius > zone.top &&
-            iconCenter - headRadius < zoneBottom) {
-          iconCenter = zoneBottom + headRadius;
-        }
-      }
-      iconCenter = math.min(
-        math.max(iconCenter, top + headRadius),
-        top + height - 13,
+      final iconCenter = pillIconCenterY(
+        top: top,
+        height: height,
+        zones: zones,
       );
       iconPainter.text = TextSpan(
         text: String.fromCharCode(icon.codePoint),
@@ -1183,8 +1199,9 @@ class ParticipantThreadPainter extends CustomPainter {
     this.widthBusy = 6.0,
     this.pillWidth = 0.0,
     this.icons = const <IconData?>[],
-    this.prepCapsules = const <(TimeRange, Color)>[],
+    this.prepCapsules = const <(TimeRange, Color, String)>[],
     this.maskedColor,
+    this.collisionZones = const <CollisionZone>[],
   });
 
   final DateTime dayStart;
@@ -1193,9 +1210,11 @@ class ParticipantThreadPainter extends CustomPainter {
   /// Остановки градиента по часам; последний hour=24 завершает сутки.
   final List<ThreadStop> stops;
 
-  /// Капсулы занятости: интервал + цвет; маскированные рисуются штриховкой,
+  /// Капсулы занятости: интервал + цвет + маскировка + ключ события
+  /// (уникальный id — в группе keyFor(start) коллизирует: разные события
+  /// могут начинаться в одну минуту). Маскированные рисуются штриховкой,
   /// если задан [hatchColor].
-  final List<(TimeRange, Color, bool masked)> capsules;
+  final List<(TimeRange, Color, bool masked, String key)> capsules;
   final Color? hatchColor;
 
   /// Момент «сейчас»: до него нить сплошная (факт), после - пунктир
@@ -1221,14 +1240,21 @@ class ParticipantThreadPainter extends CustomPainter {
   /// Иконки событий, параллельно [capsules]: null - капсула без иконки.
   final List<IconData?> icons;
 
-  /// Mini-капсулы prep-буферов: диапазон + цвет (пунктирная зона дороги).
-  final List<(TimeRange, Color)> prepCapsules;
+  /// Mini-капсулы prep-буферов: диапазон + цвет + ключ события
+  /// (пунктирная зона дороги).
+  final List<(TimeRange, Color, String)> prepCapsules;
 
   /// Цвет пилюли СКРЫТОГО события (device-фидбек «серым с косой штриховкой»):
   /// null — маскированные капсулы рисуются как раньше (узкие полосы 0.25).
   /// Задан — маскированные события выделенной нити рисуются полными пилюлями
   /// (pillWidth), но серыми с диагональной штриховкой, без иконки.
   final Color? maskedColor;
+
+  /// Зоны пересечения пилюль этой нити с пилюлями/prep соседних нитей
+  /// (координаты — канвы зоны нитей): рисуются контрастной заливкой с «!»,
+  /// иконки пилюль спускаются ниже зоны (device-фидбек «сдвинуть иконку
+  /// ниже пересечения»).
+  final List<CollisionZone> collisionZones;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1261,43 +1287,81 @@ class ParticipantThreadPainter extends CustomPainter {
     }
 
     // Mini-капсулы prep-буферов: пунктирный контур, ширина prepPillWidth.
+    // ЕДИНАЯ геометрия с prep-карточкой (device-фидбек «выравнивание»):
+    // в Сжатом раскладка берётся из layoutForRange события (range.end ==
+    // начало события) — упаковка сдвигает мини-капсулу вместе с карточкой;
+    // в Шкале — время-истинные Y. Ключи и зоны — как в личном пейнтере.
+    final compressedMode =
+        mapper != null && mapper!.mode == TimelineScaleMode.compressed;
+    final pillRectByKey = <String, RRect>{};
+    final prepRectByKey = <String, RRect>{};
     if (pillWidth > 0 && prepCapsules.isNotEmpty) {
       final prepPaint = Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.1;
-      for (final (range, color) in prepCapsules) {
-        final top = mapper?.yFor(range.start) ??
-            timeToY(dayStart, range.start, pxPerHour);
-        final bottom = mapper?.yFor(range.end) ??
-            timeToY(dayStart, range.end, pxPerHour);
+      for (final (range, color, key) in prepCapsules) {
+        double top;
+        double bottom;
+        if (mapper == null) {
+          top = timeToY(dayStart, range.start, pxPerHour);
+          bottom = timeToY(dayStart, range.end, pxPerHour);
+        } else if (compressedMode) {
+          final evLayout = mapper!.layoutForRange(
+            TimeRange(start: range.end, end: range.end),
+          );
+          top = evLayout.prepTop ??
+              mapper!.yFor(range.end) - TimelineBlockMetrics.prepMinHeight;
+          bottom = top +
+              (evLayout.prepHeight ?? TimelineBlockMetrics.prepMinHeight);
+        } else {
+          top = mapper!.yFor(range.start);
+          bottom = mapper!.yFor(range.end);
+        }
         if (bottom - top < 10) continue;
+        // Prep-коллизия: prep-пилюля удлиняется ВВЕРХ до верха зоны —
+        // пересечение с пилюлей A становится полным зоном, «!» влезает
+        // (гоч §8, личный пейнтер делает то же).
+        for (final zone in collisionZones) {
+          if (zone.width == TimelineGeometry.prepPillWidth &&
+              zone.pillKeys.contains(key) &&
+              zone.bottom > top + 1 &&
+              zone.top < top) {
+            top = zone.top;
+          }
+        }
         final rect = Rect.fromLTWH(
           x - TimelineGeometry.prepPillWidth / 2,
           top + 1,
           TimelineGeometry.prepPillWidth,
           bottom - top - 2,
         );
-        prepPaint.color = color.withValues(alpha: 0.5);
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            rect,
-            const Radius.circular(TimelineGeometry.prepPillWidth / 2),
-          ),
-          prepPaint,
+        final rrect = RRect.fromRectAndRadius(
+          rect,
+          const Radius.circular(TimelineGeometry.prepPillWidth / 2),
         );
+        prepPaint.color = color.withValues(alpha: 0.5);
+        canvas.drawRRect(rrect, prepPaint);
+        // Prep-капсула принадлежит событию, начинающемуся в range.end.
+        prepRectByKey[key] = rrect;
       }
     }
 
-    // Капсулы занятости поверх нити. На выделенной нити (pillWidth > 0) -
+    // Капсулы занятости поверх нити. Геометрия пилюль — [drawnPillSpans]
+    // (layoutForRange + pillTop/pillBottom + кламп минимальной высоты), та
+    // же функция, что рисует личную ось и считает метки: карточки выбранного
+    // и пилюли нитей совпадают пиксель-в-пиксель (device-фидбек «карточки
+    // не выровнены по пилюлям»). На выделенной нити (pillWidth > 0) —
     // вытянутые вертикальные «пилюли» с иконкой в голове; на невыделенных -
     // узкие капсулы Radius 4 без иконок.
     final capsule = Paint()..style = PaintingStyle.fill;
+    final pillSpans = drawnPillSpans(
+      mapper: mapper,
+      dayStart: dayStart,
+      pxPerHour: pxPerHour,
+      ranges: [for (final (range, _, _, _) in capsules) range],
+    );
     for (var i = 0; i < capsules.length; i++) {
-      final (range, color, masked) = capsules[i];
-      final top = mapper?.yFor(range.start) ?? timeToY(dayStart, range.start, pxPerHour);
-      final bottom = mapper?.yFor(range.end) ?? timeToY(dayStart, range.end, pxPerHour);
-      final rawHeight = bottom - top;
-      final h = rawHeight.clamp(4.0, double.infinity);
+      final (range, color, masked, key) = capsules[i];
 
       if (pillWidth > 0 && (!masked || maskedColor != null)) {
         // Пилюля: та же геометрия и стиль, что на личном экране
@@ -1307,7 +1371,8 @@ class ParticipantThreadPainter extends CustomPainter {
         // с диагональной штриховкой и иконкой «скрыто/недоступно»
         // (device-фидбек: «пилюли, про которые пользователь не дал
         // информации — серым с косой штриховкой, нужна иконка»).
-        final pillH = h.clamp(TimelineGeometry.pillMinHeight, double.infinity);
+        final top = pillSpans[i].top;
+        final pillH = pillSpans[i].bottom - top;
         final rect = Rect.fromLTWH(
           x - pillWidth / 2,
           top,
@@ -1318,7 +1383,15 @@ class ParticipantThreadPainter extends CustomPainter {
           rect,
           const Radius.circular(TimelineGeometry.pillRadius),
         );
+        pillRectByKey[key] = rrect;
         final icon = i < icons.length ? icons[i] : null;
+        // Зоны пересечения внутри этой пилюли: иконка в головке не должна
+        // попадать в зону — спускается ниже неё (как на личном экране,
+        // device-фидбек «сдвинуть иконку ниже пересечения»).
+        final ownZones = [
+          for (final z in collisionZones)
+            if (z.top >= top - 0.5 && z.bottom <= top + pillH + 0.5) z,
+        ];
         if (masked) {
           final gray = maskedColor!;
           capsule.color = gray.withValues(alpha: 0.12);
@@ -1356,15 +1429,23 @@ class ParticipantThreadPainter extends CustomPainter {
               ),
             )
             ..layout();
+          final iconCenter = pillIconCenterY(
+            top: top,
+            height: pillH,
+            zones: ownZones,
+          );
           painter.paint(
             canvas,
             Offset(
               x - painter.width / 2,
-              top + TimelineGeometry.pillMinHeight / 2 - painter.height / 2,
+              iconCenter - painter.height / 2,
             ),
           );
         }
       } else {
+        final top = mapper?.yFor(range.start) ?? timeToY(dayStart, range.start, pxPerHour);
+        final bottom = mapper?.yFor(range.end) ?? timeToY(dayStart, range.end, pxPerHour);
+        final h = (bottom - top).clamp(4.0, double.infinity);
         final rect = Rect.fromLTWH(x - widthBusy / 2, top, widthBusy, h);
         capsule.color = masked ? color.withValues(alpha: 0.25) : color;
         canvas.drawRRect(
@@ -1378,6 +1459,58 @@ class ParticipantThreadPainter extends CustomPainter {
             radius: 4,
           ).paint(canvas, rect.size, offset: rect.topLeft);
         }
+      }
+    }
+
+    // Зоны пересечения пилюль этой нити: общая область коллизии —
+    // контрастно противоположный цвет поверх обеих капсул, форма — ЧЕСТНОЕ
+    // пересечение НАРИСОВАННЫХ капсул по ключам зоны ([collisionZonePath]),
+    // «!» в центре пересечения (device-фидбек «показывать коллизии между
+    // пилюлями как в личном режиме»). Тап-цель — отдельный Positioned +
+    // GestureDetector в _buildGroupCanvas (CustomPainter не делает хиты).
+    final zoneFill = Paint()..style = PaintingStyle.fill;
+    final zoneIcon = TextPainter(textDirection: TextDirection.ltr);
+    for (final zone in collisionZones) {
+      final h = zone.bottom - zone.top;
+      if (h <= 1) continue;
+      final rect = Rect.fromLTWH(
+        x - zone.width / 2,
+        zone.top,
+        zone.width,
+        h,
+      );
+      final zonePills = <RRect>[];
+      for (final key in zone.pillKeys) {
+        for (final pill in [pillRectByKey[key], prepRectByKey[key]]) {
+          if (pill != null &&
+              pill.top < zone.bottom - 0.5 &&
+              pill.bottom > zone.top + 0.5) {
+            zonePills.add(pill);
+          }
+        }
+      }
+      zoneFill.color = zone.color;
+      final zonePath = collisionZonePath(rect, zonePills);
+      canvas.drawPath(zonePath, zoneFill);
+      final pathBounds = zonePath.getBounds();
+      final pathH = pathBounds.height;
+      if (pathH >= 10) {
+        zoneIcon.text = TextSpan(
+          text: '!',
+          style: TextStyle(
+            fontSize: math.min(14.0, pathH - 3).clamp(9.0, 16.0),
+            fontWeight: FontWeight.w900,
+            color: Colors.white,
+          ),
+        );
+        zoneIcon.layout();
+        zoneIcon.paint(
+          canvas,
+          Offset(
+            pathBounds.center.dx - zoneIcon.width / 2,
+            pathBounds.center.dy - zoneIcon.height / 2,
+          ),
+        );
       }
     }
 
@@ -1493,7 +1626,53 @@ class ParticipantThreadPainter extends CustomPainter {
       !identical(stops, oldDelegate.stops) ||
       !identical(capsules, oldDelegate.capsules) ||
       !identical(mapper, oldDelegate.mapper) ||
+      !identical(collisionZones, oldDelegate.collisionZones) ||
       maskedColor != oldDelegate.maskedColor;
+}
+
+/// Горизонтальная связка пилюль ОДНОГО общего события (participantIds > 1)
+/// на соседних нитях группового вида: тонкая линия на «шее» пилюль
+/// (pillMinHeight от верха), цвет события (скрытое — серым).
+/// Рисуется ПОСЛЕ нитей: связка читается как «одна задача у всех».
+class ThreadLinksPainter extends CustomPainter {
+  ThreadLinksPainter({required this.links});
+
+  final List<ThreadPillLink> links;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round;
+    for (final link in links) {
+      paint.color = link.color;
+      canvas.drawLine(
+        Offset(link.fromX, link.y),
+        Offset(link.toX, link.y),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(ThreadLinksPainter oldDelegate) =>
+      !identical(links, oldDelegate.links);
+}
+
+/// Связка пилюль общего события между двумя соседними нитями.
+class ThreadPillLink {
+  const ThreadPillLink({
+    required this.fromX,
+    required this.toX,
+    required this.y,
+    required this.color,
+  });
+
+  final double fromX;
+  final double toX;
+  final double y;
+  final Color color;
 }
 
 /// Ссылка на ноду для позиционирования карточек/бейджей.

@@ -1581,6 +1581,169 @@ void main() {
               'не обрывает баллистику физики пейджера');
     });
   });
+
+  group('Улучшение 4: зоны коллизий на нитях группы, связи общих задач, '
+      'шторка согласования', () {
+    Future<void> pumpView(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.reset);
+      final previousHandler = FlutterError.onError;
+      FlutterError.onError = (details) =>
+          FlutterError.dumpErrorToConsole(details);
+      addTearDown(() => FlutterError.onError = previousHandler);
+      final repo = FakeRepository(User(id: 'me', name: 'Дима'));
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SafeArea(child: LifeTimelineView(repository: repo)),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    /// Свайпы влево до страницы «Музыкальная группа» (узнаём её по связкам
+    /// общих задач: репетиция на 3 нитях — 2 линии, у семьи только 1).
+    Future<void> openBandPage(WidgetTester tester) async {
+      CustomPaint? bandLinksPainter() => tester
+          .widgetList<CustomPaint>(find.byWidgetPredicate(
+              (w) => w is CustomPaint && w.painter is ThreadLinksPainter))
+          .cast<CustomPaint?>()
+          .firstWhere(
+            (p) => (p!.painter as ThreadLinksPainter).links.length >= 2,
+            orElse: () => null,
+          );
+      for (var swipe = 0; swipe < 3; swipe++) {
+        final found = bandLinksPainter();
+        if (found != null) return;
+        final gesture = await tester.startGesture(const Offset(180, 300));
+        for (var i = 0; i < 9; i++) {
+          await gesture.moveBy(const Offset(-17, 0));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await gesture.up();
+        // Баллистика свайпа вкладок: конечная серия pump вместо
+        // pumpAndSettle (гоч: бесконечные источники кадров вешают сеттл).
+        for (var k = 0; k < 14; k++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+      expect(bandLinksPainter(), isNotNull,
+          reason: 'страница «Музыкальная группа» не открылась за 3 свайпа');
+    }
+
+    testWidgets('общая задача — пилюля на нити каждого участника + связка '
+        'на «шеях» пилюль', (tester) async {
+      await pumpView(tester);
+      await openBandPage(tester);
+
+      final n = DateTime.now();
+      final today = DateTime(n.year, n.month, n.day);
+      final rehearsal = TimeRange(
+        start: today.add(const Duration(hours: 19)),
+        end: today.add(const Duration(hours: 21, minutes: 30)),
+      );
+      final threadPainters = tester
+          .widgetList<CustomPaint>(find.byWidgetPredicate(
+              (w) => w is CustomPaint && w.painter is ParticipantThreadPainter))
+          .map((p) => p.painter as ParticipantThreadPainter)
+          .toList();
+      expect(threadPainters.length, 3,
+          reason: 'в группе «Музыкальная группа» 3 нити');
+      // Пилюля общей репетиции (participantIds: Оля, Лёв) — на нити КАЖДОГО
+      // участника (device-фидбек «общие задачи — пилюли на нескольких
+      // нитях»).
+      for (final painter in threadPainters) {
+        expect(
+          painter.capsules.any((c) => c.$1 == rehearsal),
+          isTrue,
+          reason: 'репетиция видна на нити каждого из 3 участников',
+        );
+      }
+      // Связка: тонкие линии на «шеях» пилюль между соседними нитями.
+      final linksPainter = tester
+          .widgetList<CustomPaint>(find.byWidgetPredicate(
+              (w) => w is CustomPaint && w.painter is ThreadLinksPainter))
+          .map((p) => p.painter as ThreadLinksPainter)
+          .toList();
+      final bandLinks = linksPainter
+          .expand((p) => p.links)
+          .where((l) => l.toX - l.fromX > 20)
+          .toList();
+      expect(bandLinks.length, 2,
+          reason: 'репетиция на 3 нитях — 2 связки между соседними');
+      expect(bandLinks.first.y, bandLinks.last.y,
+          reason: 'обе связки на одной «шее» пилюль');
+    });
+
+    testWidgets('коллизия пилюль на нити: «!» + шторка согласования со '
+        'всеми участниками', (tester) async {
+      await pumpView(tester);
+      await openBandPage(tester);
+
+      // Зоны коллизий считаются из пилюль нитей: у выбранного (Дима) свои
+      // пересечения (Обед∩Звонок∩Закупка), у Оли — Разбор записи ∩ общая
+      // репетиция. Тапаем по целям по очереди, пока не откроется шторка
+      // зоны репетиции (device-фидбек «в группе — согласование со всеми
+      // участниками»).
+      final targets = find.byWidgetPredicate(
+        (w) =>
+            w is Positioned &&
+            w.key is ValueKey<String> &&
+            (w.key as ValueKey<String>).value.startsWith('group-conflict-zone-'),
+      );
+      final count = tester.widgetList(targets).length;
+      expect(count, greaterThanOrEqualTo(1),
+          reason: 'на странице группы есть тап-цели «!» зон коллизий');
+      var openedRehearsalSheet = false;
+      for (var i = 0; i < count && !openedRehearsalSheet; i++) {
+        await tester.ensureVisible(targets.at(i));
+        await tester.pump(const Duration(seconds: 1));
+        await tester.tap(targets.at(i), warnIfMissed: false);
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump(const Duration(milliseconds: 300));
+        // Ищем ИМЕННО зону Оли (Разбор записи ∩ Репетиция): зоны Димы
+        // тоже могут содержать репетицию (его Закупка пересекает её), но
+        // не содержат «Разбор записи».
+        if (find.textContaining('Разбор записи').evaluate().isNotEmpty) {
+          openedRehearsalSheet = true;
+        } else {
+          // Не та зона: закрываем шторку Navigator.pop — тап по барьеру
+          // в тесте не dismissing (closed: false в diag). Ждём
+          // ФАКТИЧЕСКОГО закрытия, иначе тап по следующей цели попадает
+          // в барьер закрывающейся шторки.
+          tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+          for (var k = 0; k < 10 && find.text('Разрешить коллизию')
+              .evaluate().isNotEmpty; k++) {
+            await tester.pump(const Duration(milliseconds: 100));
+          }
+          // Шторка обязана закрыться до следующего тапа, иначе тап по
+          // следующей цели попадает в барьер закрывающейся шторки (diag:
+          // закрытие тапом по барьеру в тесте ненадёжно).
+          expect(find.text('Разрешить коллизию').evaluate().isEmpty, isTrue);
+        }
+      }
+      expect(openedRehearsalSheet, isTrue,
+          reason: 'шторка зоны «Разбор записи ∩ Репетиция группы» открылась');
+
+      expect(find.text('Разрешить коллизию'), findsOneWidget);
+      expect(find.textContaining('согласовать со всеми'), findsOneWidget,
+          reason: 'в группе разведение нужно согласовать со всеми '
+              'участниками');
+      expect(find.textContaining('Разбор записи'), findsWidgets,
+          reason: 'шторка показывает, ЧТО пересекается');
+      // findsWidgets: «Репетиция группы» есть и в шторке, и на карточке
+      // канвы (репетиция — событие Димы, выбранного участника).
+      expect(find.textContaining('Репетиция группы'), findsWidgets,
+          reason: 'вторая сторона коллизии — общая репетиция');
+      // Варианты-заглушки те же.
+      expect(find.text('Развести события'), findsOneWidget);
+    });
+  });
 }
 
 DateTime _todayMid() {
