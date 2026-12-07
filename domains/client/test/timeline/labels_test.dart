@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 import 'dart:typed_data';
 
 import 'package:closers/local_storage/local_storage.dart';
 import 'package:closers/repository/models/models.dart';
 import 'package:closers/repository/repository.dart';
 import 'package:closers/timeline/coordinate_mapper.dart';
+import 'package:closers/timeline/schedule_engine.dart';
 import 'package:closers/ui/l10n/app_localizations.dart';
 import 'package:closers/ui/timeline/life_timeline_screen.dart';
 import 'package:closers/ui/timeline/timeline_painters.dart';
@@ -310,4 +312,48 @@ void main() {
     );
     expect(long.travel2, 0.0);
   });
+
+  test('нить состояния: пунктир от «сейчас» вниз, факт выше — сплошной', () async {
+  // device-фидбек: будущее неизвестно (только прогноз по статусам) —
+  // ниже «сейчас» нить рисуется пунктиром (штрих 5px, зазор 4px),
+  // выше — сплошная. Проверка пикселями: в зазоре пунктира прозрачность.
+  const pxPerHour = 30.0;
+  final dayStart = DateTime(2026, 12, 7);
+  final now = dayStart.add(const Duration(hours: 6));
+  const widthFree = 5.0;
+  final painter = LifeAxisPainter(
+    dayStart: dayStart,
+    pxPerHour: pxPerHour,
+    slots: [
+      TimelineSlot.empty(
+        TimeRange(start: dayStart, end: dayStart.add(const Duration(hours: 24))),
+      ),
+    ],
+    threadStops: [
+      for (var h = 0; h <= 24; h++)
+        ThreadStop(h, const Color(0xFF30D158)),
+    ],
+    widthFree: widthFree,
+    widthBusy: widthFree,
+    nowMoment: now,
+  );
+  const w = 100, h = 720;
+  final recorder = ui.PictureRecorder();
+  final canvas = Canvas(recorder);
+  painter.paint(canvas, Size(w.toDouble(), h.toDouble()));
+  final image = await recorder.endRecording().toImage(w, h);
+  final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+  final px = data!.buffer.asUint32List();
+  int alphaAt(int x, int y) => px[y * w + x] >>> 24;
+
+  // Факт (выше «сейчас»): сплошная нить — alpha > 0 и в зазоре, и в штрихе.
+  expect(alphaAt(TimelineGeometry.axisX.round(), 100), greaterThan(0),
+      reason: 'факт: сплошная нить');
+  // Прогноз: штрих (0..5px от nowY) закрашен...
+  expect(alphaAt(TimelineGeometry.axisX.round(), 6 * 30 + 2), greaterThan(0),
+      reason: 'прогноз: штрих пунктира закрашен');
+  // ...а зазор (5..9px от nowY) — прозрачен.
+  expect(alphaAt(TimelineGeometry.axisX.round(), 6 * 30 + 7), 0,
+      reason: 'прогноз: зазор пунктира прозрачен');
+});
 }

@@ -538,6 +538,7 @@ class LifeAxisPainter extends CustomPainter {
     this.labelColor,
     this.timeLabels,
     this.threadBottom,
+    this.nowMoment,
   });
 
   final DateTime dayStart;
@@ -579,6 +580,12 @@ class LifeAxisPainter extends CustomPainter {
   /// Нижняя граница нити (низ последнего контента дня): нить не тянется по
   /// пустому хвосту дня. null — вся высота.
   final double? threadBottom;
+
+  /// Момент «сейчас»: до него нить сплошная (факт — известное прошлое),
+  /// после — пунктир 0.55 (прогноз: будущее мы знаем только по введённым
+  /// статусам, device-фидбек «линию состояния пунктиром от сейчас вниз»).
+  /// null — нить целиком сплошная.
+  final DateTime? nowMoment;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -622,6 +629,37 @@ class LifeAxisPainter extends CustomPainter {
 
     // Нить обрывается на нижней границе последнего контента ([threadBottom]).
     final threadLimit = threadBottom ?? height;
+    // Граница факт/прогноз: всё ниже «сейчас» — пунктир (будущее неизвестно,
+    // мы его только предсказываем), выше — сплошная нить.
+    final nowY = nowMoment == null
+        ? null
+        : mapper?.yFor(nowMoment!) ??
+              timeToY(dayStart, nowMoment!, pxPerHour);
+    // Пунктир прогноза: полоски 5px с шагом 9px, прозрачность 0.55 —
+    // тот же градиент (остановки выровнены по мапперу), затемнённый.
+    Paint? fadedPaint;
+    if (nowY != null) {
+      fadedPaint = Paint()
+        ..style = PaintingStyle.fill
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [for (final c in shaderColors) c.withValues(alpha: c.a * 0.55)],
+          stops: shaderStops,
+        ).createShader(Rect.fromLTWH(x, 0, widthFree, height));
+    }
+    void paintDashed(double from, double to) {
+      var y = from;
+      while (y < to) {
+        final end = math.min(y + 5, to);
+        canvas.drawRect(
+          Rect.fromLTWH(x - widthFree / 2, y, widthFree, end - y),
+          fadedPaint!,
+        );
+        y += 9;
+      }
+    }
+
     for (final slot in slots) {
       final top = mapper?.yFor(slot.range.start) ??
           timeToY(dayStart, slot.range.start, pxPerHour);
@@ -631,7 +669,17 @@ class LifeAxisPainter extends CustomPainter {
       final segBottom = math.min(bottom, threadLimit);
       if (segBottom - top <= 0) continue;
       paint.strokeWidth = widthFree;
-      canvas.drawLine(Offset(x, top), Offset(x, segBottom), paint);
+      if (nowY == null || segBottom <= nowY) {
+        // Целиком факт (или «сейчас» ниже сегмента).
+        canvas.drawLine(Offset(x, top), Offset(x, segBottom), paint);
+      } else if (nowY <= top) {
+        // Целиком прогноз.
+        paintDashed(top, segBottom);
+      } else {
+        // Честный сегмент, разрезанный «сейчас» на факт/прогноз.
+        canvas.drawLine(Offset(x, top), Offset(x, nowY), paint);
+        paintDashed(nowY, segBottom);
+      }
     }
 
     // Мини-капсулы prep-буферов: узкая обводка без заливки над пилюлей.
@@ -993,6 +1041,7 @@ class LifeAxisPainter extends CustomPainter {
   bool shouldRepaint(LifeAxisPainter oldDelegate) =>
       pxPerHour != oldDelegate.pxPerHour ||
       dayStart != oldDelegate.dayStart ||
+      nowMoment != oldDelegate.nowMoment ||
       widthFree != oldDelegate.widthFree ||
       widthBusy != oldDelegate.widthBusy ||
       labelColor != oldDelegate.labelColor ||
@@ -1135,6 +1184,7 @@ class ParticipantThreadPainter extends CustomPainter {
     this.pillWidth = 0.0,
     this.icons = const <IconData?>[],
     this.prepCapsules = const <(TimeRange, Color)>[],
+    this.maskedColor,
   });
 
   final DateTime dayStart;
@@ -1173,6 +1223,12 @@ class ParticipantThreadPainter extends CustomPainter {
 
   /// Mini-капсулы prep-буферов: диапазон + цвет (пунктирная зона дороги).
   final List<(TimeRange, Color)> prepCapsules;
+
+  /// Цвет пилюли СКРЫТОГО события (device-фидбек «серым с косой штриховкой»):
+  /// null — маскированные капсулы рисуются как раньше (узкие полосы 0.25).
+  /// Задан — маскированные события выделенной нити рисуются полными пилюлями
+  /// (pillWidth), но серыми с диагональной штриховкой, без иконки.
+  final Color? maskedColor;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1243,9 +1299,13 @@ class ParticipantThreadPainter extends CustomPainter {
       final rawHeight = bottom - top;
       final h = rawHeight.clamp(4.0, double.infinity);
 
-      if (pillWidth > 0 && !masked) {
-        // Пилюля: Radius 16, ширина pillWidth, минимум pillMinHeight,
-        // полупрозрачная заливка + обводка 1.5px цвета события.
+      if (pillWidth > 0 && (!masked || maskedColor != null)) {
+        // Пилюля: Radius 16, ширина pillWidth, минимум pillMinHeight.
+        // Обычная — полупрозрачная заливка + обводка цвета события, иконка
+        // в головке. СКРЫТАЯ ([maskedColor] задан) — та же геометрия, но
+        // серым с диагональной штриховкой, без иконки (device-фидбек:
+        // «пилюли, про которые пользователь не дал информации — серым
+        // с косой штриховкой»).
         final pillH = h.clamp(TimelineGeometry.pillMinHeight, double.infinity);
         final rect = Rect.fromLTWH(
           x - pillWidth / 2,
@@ -1257,34 +1317,50 @@ class ParticipantThreadPainter extends CustomPainter {
           rect,
           const Radius.circular(TimelineGeometry.pillRadius),
         );
-        capsule.color = color.withValues(alpha: 0.22);
-        canvas.drawRRect(rrect, capsule);
-        capsule.style = PaintingStyle.stroke;
-        capsule.strokeWidth = 1.5;
-        capsule.color = color.withValues(alpha: 0.85);
-        canvas.drawRRect(rrect, capsule);
-        capsule.style = PaintingStyle.fill;
-        // Иконка активности в верхней «головке» пилюли.
-        final icon = i < icons.length ? icons[i] : null;
-        if (icon != null) {
-          final painter = TextPainter(textDirection: TextDirection.ltr)
-            ..text = TextSpan(
-              text: String.fromCharCode(icon.codePoint),
-              style: TextStyle(
-                fontSize: 16,
-                fontFamily: icon.fontFamily,
-                package: icon.fontPackage,
-                color: color,
+        if (masked) {
+          final gray = maskedColor!;
+          capsule.color = gray.withValues(alpha: 0.12);
+          canvas.drawRRect(rrect, capsule);
+          capsule.style = PaintingStyle.stroke;
+          capsule.strokeWidth = 1.5;
+          capsule.color = gray.withValues(alpha: 0.45);
+          canvas.drawRRect(rrect, capsule);
+          capsule.style = PaintingStyle.fill;
+          DiagonalHatchPainter(
+            color: gray.withValues(alpha: 0.28),
+            gap: 5,
+            radius: TimelineGeometry.pillRadius,
+          ).paint(canvas, rect.size, offset: rect.topLeft);
+        } else {
+          capsule.color = color.withValues(alpha: 0.22);
+          canvas.drawRRect(rrect, capsule);
+          capsule.style = PaintingStyle.stroke;
+          capsule.strokeWidth = 1.5;
+          capsule.color = color.withValues(alpha: 0.85);
+          canvas.drawRRect(rrect, capsule);
+          capsule.style = PaintingStyle.fill;
+          // Иконка активности в верхней «головке» пилюли.
+          final icon = i < icons.length ? icons[i] : null;
+          if (icon != null) {
+            final painter = TextPainter(textDirection: TextDirection.ltr)
+              ..text = TextSpan(
+                text: String.fromCharCode(icon.codePoint),
+                style: TextStyle(
+                  fontSize: 16,
+                  fontFamily: icon.fontFamily,
+                  package: icon.fontPackage,
+                  color: color,
+                ),
+              )
+              ..layout();
+            painter.paint(
+              canvas,
+              Offset(
+                x - painter.width / 2,
+                top + TimelineGeometry.pillMinHeight / 2 - painter.height / 2,
               ),
-            )
-            ..layout();
-          painter.paint(
-            canvas,
-            Offset(
-              x - painter.width / 2,
-              top + TimelineGeometry.pillMinHeight / 2 - painter.height / 2,
-            ),
-          );
+            );
+          }
         }
       } else {
         final rect = Rect.fromLTWH(x - widthBusy / 2, top, widthBusy, h);
@@ -1414,7 +1490,8 @@ class ParticipantThreadPainter extends CustomPainter {
       !identical(prepCapsules, oldDelegate.prepCapsules) ||
       !identical(stops, oldDelegate.stops) ||
       !identical(capsules, oldDelegate.capsules) ||
-      !identical(mapper, oldDelegate.mapper);
+      !identical(mapper, oldDelegate.mapper) ||
+      maskedColor != oldDelegate.maskedColor;
 }
 
 /// Ссылка на ноду для позиционирования карточек/бейджей.

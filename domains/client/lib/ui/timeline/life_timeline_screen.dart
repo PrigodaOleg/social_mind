@@ -3000,6 +3000,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 timeLabels: timeLabels,
                 // Нить обрывается на нижней границе последнего контента.
                 threadBottom: threadBottom,
+                // Пунктир от «сейчас» вниз: будущее — только прогноз
+                // (device-фидбек «линию состояния пунктиром»).
+                nowMoment: now,
               ),
             ),
           ),
@@ -3312,6 +3315,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                   prepCapsules: participants[i].id == _selectedUserId
                       ? prepByUser[participants[i].id] ?? const []
                       : const [],
+                  // Скрытые события выделенной нити — полные пилюли, но
+                  // серым с диагональной штриховкой (device-фидбек).
+                  maskedColor: palette.textSecondary,
                 ),
               ),
             ),
