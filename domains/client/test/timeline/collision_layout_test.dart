@@ -292,17 +292,20 @@ void main() {
     test('скрытая метка пилюли НЕ подавляет осевую метку', () {
       // Две близкие пилюли: метки конкурируют, часть скрыта — осевые метки
       // часов с совпавшим текстом скрывать нельзя, если метка пилюли
-      // невидима.
+      // невидима. Осевые разнесены >= labelHeight: наезд ось-ось дедупится
+      // отдельным правилом (см. следующий тест), здесь проверяется только
+      // подавление по тексту.
       final pills = [
         (top: y(10), bottom: y(10, 10)),
         (top: y(10, 5), bottom: y(10, 15)),
       ];
+      final axisYs = [y(10, 5), y(10, 5) + 13.0, y(10, 5) + 26.0];
+      final axisTexts = ['10:05', '10:10', '10:15'];
       final layout = pillLabelLayout(
         pills,
         axisLabels: [
-          (text: '10:05', y: y(10, 5)),
-          (text: '10:10', y: y(10, 10)),
-          (text: '10:15', y: y(10, 15)),
+          for (var i = 0; i < axisTexts.length; i++)
+            (text: axisTexts[i], y: axisYs[i]),
         ],
         pillTexts: [('10:00', '10:10'), ('10:05', '10:15')],
       );
@@ -311,11 +314,7 @@ void main() {
       // Главная инварианта: каждая подавленная ось имеет ВИДИМУЮ метку
       // пилюли с тем же текстом на её Y.
       for (final ai in layout.suppressedAxis) {
-        final axis = [
-          (text: '10:05', y: y(10, 5)),
-          (text: '10:10', y: y(10, 10)),
-          (text: '10:15', y: y(10, 15)),
-        ][ai];
+        final axis = (text: axisTexts[ai], y: axisYs[ai]);
         expect(
           layout.labels.any((l) =>
               l.visible &&
@@ -328,6 +327,36 @@ void main() {
           true,
           reason: 'подавленная ось ${axis.text} без видимой метки пилюли',
         );
+      }
+    });
+
+    test('осевые схлопнувшейся зоны (4px): вторая прячется, «19:00» '
+        'остаётся на сдвинутой метке пилюли', () {
+      // Device-фидбек (группа, зона ужин∩репетиция): края растянутых пилюль
+      // встретились в зоне — осевые 18:45@740 и 19:00@744 разнесены на 4px.
+      // Вторая осевая прячется (наезд двух осевых недопустим), время 19:00
+      // показано меткой пилюли, сдвинутой от 18:45.
+      final pills = [(top: 744.0, bottom: 844.0)];
+      final layout = pillLabelLayout(
+        pills,
+        axisLabels: [
+          (text: '18:00', y: 700.0),
+          (text: '18:45', y: 740.0),
+          (text: '19:00', y: 744.0),
+          (text: '19:30', y: 768.0),
+        ],
+        pillTexts: [('19:00', '21:30')],
+      );
+      expect(layout.suppressedAxis, contains(2),
+          reason: 'осевая 19:00@744 в 4px от 18:45@740 — прячется');
+      expect(layout.suppressedAxis, isNot(contains(1)),
+          reason: 'первая осевая зоны остаётся');
+      final start = layout.labels.firstWhere((l) => !l.isEnd);
+      expect(start.visible, true);
+      final finalY = pills.single.top + start.dy;
+      for (final keptY in [700.0, 740.0, 768.0]) {
+        expect((finalY - keptY).abs(), greaterThanOrEqualTo(12 - 0.01),
+            reason: '«19:00» разъехалась со всеми оставшимися осевыми');
       }
     });
   });

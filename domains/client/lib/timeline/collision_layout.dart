@@ -254,7 +254,19 @@ PillLabelLayout pillLabelLayout(
   String textOf(PillTimeLabel l) =>
       l.isEnd ? pillTexts[l.pillIndex].$2 : pillTexts[l.pillIndex].$1;
 
+  // Осевая-осевая: границы сжатых зон схлопываются, когда края растянутых
+  // пилюль встречаются в зоне коллизии (18:45@740 / 19:00@744 в 4px —
+  // device-фидбек «наложения меток времени»). Вторая и далее в пороге
+  // labelHeight прячется: момент времени остаётся виден сдвинутой меткой
+  // пилюли рядом; наезд двух осевых недопустим.
+  double? lastKeptAxisY;
   for (final (ai, axis) in axisLabels.indexed) {
+    if (lastKeptAxisY != null &&
+        (axis.y - lastKeptAxisY).abs() < labelHeight) {
+      suppressed.add(ai);
+      continue;
+    }
+    lastKeptAxisY = axis.y;
     final onAxis = [
       for (final l in labels)
         if (l.visible && (baseY(l) + l.dy - axis.y).abs() < labelHeight) l,

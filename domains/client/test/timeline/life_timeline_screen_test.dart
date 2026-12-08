@@ -1967,6 +1967,17 @@ void main() {
           }
         }
       }
+      // Любые две метки (в т.ч. разные тексты — осевые схлопнувшихся зон
+      // 18:45@740/19:00@744, device-фидбек) не наезжают друг на друга.
+      for (var i = 0; i < labels.length; i++) {
+        for (var j = i + 1; j < labels.length; j++) {
+          final a = labels[i];
+          final b = labels[j];
+          expect((a.y - b.y).abs(), greaterThanOrEqualTo(12 - 0.01),
+              reason: 'метки «${a.text}»@${a.y} и «${b.text}»@${b.y} '
+                  'наезжают друг на друга');
+        }
+      }
     });
   });
 
