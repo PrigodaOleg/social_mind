@@ -1743,6 +1743,75 @@ void main() {
       // Варианты-заглушки те же.
       expect(find.text('Развести события'), findsOneWidget);
     });
+
+    testWidgets('геометрия канвы не зависит от выделенной нити: пилюли и ось '
+        'стоят одинаково при смене выбора (фидбек A15: «если выбрана соседняя '
+        'линия, пилюли стоят другим образом»)', (tester) async {
+      await pumpView(tester);
+      await openBandPage(tester);
+
+      List<ParticipantThreadPainter> painters() => tester
+          .widgetList<CustomPaint>(find.byWidgetPredicate(
+              (w) => w is CustomPaint && w.painter is ParticipantThreadPainter))
+          .map((w) => w.painter as ParticipantThreadPainter)
+          .toList();
+
+      // Снимок УПАКОВАННОЙ геометрии: top пилюли каждого события
+      // (layoutForRange — позиции цепочки упаковщика, а не сетки) + осевые
+      // метки (границы нарисованных блоков с упакованными Y).
+      List<String> geometrySnapshot() {
+        final lines = <String>[];
+        for (final p in painters()) {
+          for (final c in p.capsules) {
+            final top = p.mapper?.layoutForRange(c.$1).top;
+            lines.add('${c.$1.start}:${(top ?? -1).toStringAsFixed(1)}');
+          }
+        }
+        // Осевые метки — только ОСНОВНОЙ канвы: оверлей соседа (после свайпа
+        // вкладок) рисует свой HoursPainter с неполным набором меток, который
+        // исчезает при любой пересборке (в геометрию дня не входит).
+        final hoursPainters = tester
+            .widgetList<CustomPaint>(find.byWidgetPredicate(
+                (w) => w is CustomPaint && w.painter is HoursPainter))
+            .map((w) => w.painter as HoursPainter)
+            .toList();
+        final mainHours = hoursPainters.reduce((a, b) =>
+            (a.boundaryLabels ?? const []).length >=
+                    (b.boundaryLabels ?? const []).length
+                ? a
+                : b);
+        for (final l in mainHours.boundaryLabels ?? const <({String text, double y})>[]) {
+          lines.add('axis ${l.text}@${l.y.toStringAsFixed(1)}');
+        }
+        return lines;
+      }
+
+      final before = geometrySnapshot();
+      expect(before, isNotEmpty);
+
+      // Тестовый вход выделения (тап по аватару в шапке в тестах ненадёжен:
+      // шапка поверх канвы, геометрия хрупкая). Вторая нить = Оля.
+      final state = tester.state(find.byType(LifeTimelineView)) as dynamic;
+      state.debugSetSelectedUser('user-olya');
+      for (var k = 0; k < 5; k++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      // Выделение переехало: толстая busy-линия теперь у второй нити.
+      expect(painters()[1].widthBusy, 9.0, reason: 'выделена вторая нить');
+      expect(painters()[0].widthBusy, 5.0,
+          reason: 'первая нить больше не выделена');
+
+      // Геометрия — та же, что при выделенном Диме: ни пилюля, ни осевая
+      // метка не сдвинулись.
+      final after = geometrySnapshot();
+      expect(after.length, before.length);
+      for (var i = 0; i < before.length; i++) {
+        expect(after[i], before[i],
+            reason: 'геометрия сместилась при смене выделенной нити: $i '
+                '(${before[i]} -> ${after[i]})');
+      }
+    });
   });
 
   group('фидбек A15: пилюли только за рассматриваемый день, сон на цепочке '

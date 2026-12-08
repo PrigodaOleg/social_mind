@@ -718,6 +718,12 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   @visibleForTesting
   void debugApplyPinchScale(double scale) => _applyPinchScale(scale);
 
+  /// Тестовый вход выделенной нити группового вида: тап по аватару в
+  /// шапке в тестах ненадёжен (геометрия шапки поверх канвы).
+  @visibleForTesting
+  void debugSetSelectedUser(String userId) =>
+      setState(() => _selectedUserId = userId);
+
   /// Тестовый доступ к рассматриваемому дню: регрессия «канва уезжает на
   /// пол-экрана» воспроизводится на дне ≠ сегодня (линия Now не рисуется).
   /// МГНОВЕННО, БЕЗ анимации: тестовый вход ставит день напрямую; активный
@@ -1920,33 +1926,40 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     if (group) {
       threads = _collectGroupThreads(resolved);
     }
-    final selectedId = _selectedUserId ?? widget.repository.me.id;
     // Свободные интервалы — карточками в ОБОИХ режимах (баг «слоты-облака»):
     // в Сжатом — через упаковку, в Шкале — время-истинные позиции.
-    // Личный: события + prep + СОН контекста. Групповой: свободное время
-    // выбранного участника, разрезанное окнами «все свободны» (общие куски
-    // — зеленоватые карточки).
+    // Личный: события + prep + СОН контекста.
     final List<({TimeRange range, bool common})> freeSlots;
+    final dayEnd = dayStart.add(const Duration(hours: 24));
     if (group) {
       final syncWindows = groupSyncWindows(
         threads!.busyByUser,
-        window: TimeRange(
-          start: dayStart,
-          end: dayStart.add(const Duration(hours: 24)),
-        ),
+        window: TimeRange(start: dayStart, end: dayEnd),
       );
+      // Геометрия канвы НЕ зависит от выделенной нити (фидбек A15: «пилюли
+      // должны стоять одинаково при любом выборе линии — отличаться может
+      // только набор карточек»): free-куски цепочки упаковщика = свободные
+      // гэпы ПЛАНА (окна без событий группы — ровно те сегменты, что сжимает
+      // маппер, chain↔mapper совпадают точно), а НЕ свободное время
+      // выбранного участника. Его куски меняли состав цепочки, курсор
+      // сдвигался, и пилюли всех нитей+ось съезжали при смене выделения.
+      // Разрезка окнами «все свободны» задаёт только флаг зелёной карточки.
       freeSlots = [
         for (final (tr, common) in splitFreeBySyncWindows(
-          freeTimeIntervals(
-            threads.busyByUser[selectedId] ?? const <TimeRange>[],
-            dayStart,
-          ),
+          [
+            for (final gap in plan.smartGaps)
+              if (gap.isFree &&
+                  gap.duration >= const Duration(minutes: 30))
+                TimeRange(
+                  start: gap.start.isBefore(dayStart) ? dayStart : gap.start,
+                  end: gap.end.isAfter(dayEnd) ? dayEnd : gap.end,
+                ),
+          ].where((r) => r.duration > Duration.zero).toList(),
           syncWindows,
         ))
           (range: tr, common: common),
       ];
     } else {
-      final dayEnd = dayStart.add(const Duration(hours: 24));
       final freeBusy = [
         for (final ref in _visibleDayRefs(resolved))
           if (ref.timeRange != null) ref.occupiedRange,
