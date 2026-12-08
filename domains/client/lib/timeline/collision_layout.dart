@@ -435,9 +435,12 @@ CollisionLayout resolveScaledCollisions({
   final zonesByPill = <_Pill, List<CollisionZone>>{
     for (final p in pills) p: <CollisionZone>[],
   };
-  String eventKeyOf(_Pill p) => TimelineCoordinateMapper.keyFor(
+  // Range-ключ события (см. keyForRange): события с равными стартами
+  // делили ключ keyFor(event, start), и зона приписывала капсулы чужому
+  // событию (пейнтер искал капсулу по ключу — находил первую попавшуюся).
+  String eventKeyOf(_Pill p) => TimelineCoordinateMapper.keyForRange(
         CompressOrigin.event,
-        p.ref.timeRange!.start,
+        p.ref.timeRange!,
       );
   for (var i = 0; i < pills.length; i++) {
     for (var j = i + 1; j < pills.length; j++) {
@@ -504,9 +507,11 @@ CollisionLayout resolveScaledCollisions({
     }
     cursor = bottom;
     maxBottom = math.max(maxBottom, bottom);
-    final key = TimelineCoordinateMapper.keyFor(
+    // Range-ключ события (см. keyForRange): prep-карточка и её событие
+    // делят ключ; события с равными стартами больше не коллизируют в map.
+    final key = TimelineCoordinateMapper.keyForRange(
       CompressOrigin.event,
-      card.pill.ref.timeRange!.start,
+      card.pill.ref.timeRange!,
     );
     if (card.pill.isPrep) {
       prepBounds[key] = (top, bottom);

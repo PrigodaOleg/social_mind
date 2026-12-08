@@ -579,8 +579,12 @@ class LifeAxisPainter extends CustomPainter {
   /// Пилюли событий на оси (Pill Nodes, стиль Structured): диапазон, цвет
   /// и иконка события — рисуется в верхней «головке» капсулы.
   final List<(TimeRange, Color, IconData?)> pills;
-  /// Мини-капсулы prep-буферов на оси (ширина 24, обводка без заливки).
-  final List<(TimeRange, Color)> prepPills;
+  /// Мини-капсулы prep-буферов на оси (ширина 24, обводка без заливки):
+  /// (диапазон prep, диапазон СОБЫТИЯ, цвет). Диапазон события нужен для
+  /// range-ключа раскладки (keyForRange) — prep-капсула читает упакованную
+  /// геометрию своего события по полному диапазону, keyFor(start)
+  /// коллизировал при равных стартах.
+  final List<(TimeRange, TimeRange, Color)> prepPills;
 
   /// Многоцветный градиент нити по состояниям (сон/бодрость/усталость/
   /// голод): остановки [ThreadStop] на каждый час. Пустой список — старое
@@ -722,7 +726,7 @@ class LifeAxisPainter extends CustomPainter {
     // → нарисованная капсула: зоны коллизий пересекают РЕАЛЬНЫЕ капсулы
     // (форма зоны = честное пересечение, без синтетических дуг).
     final prepRectByKey = <String, RRect>{};
-    for (final (range, color) in prepPills) {
+    for (final (range, evRange, color) in prepPills) {
       double top;
       double bottom;
       if (mapper == null) {
@@ -730,11 +734,9 @@ class LifeAxisPainter extends CustomPainter {
         bottom = timeToY(dayStart, range.end, pxPerHour);
       } else if (compressed) {
         // Единая геометрия с prep-карточкой: раскладка берётся из
-        // layoutForRange события (range.end == начало события) — упаковка
-        // сдвигает мини-капсулу вместе с карточкой.
-        final evLayout = mapper!.layoutForRange(
-          TimeRange(start: range.end, end: range.end),
-        );
+        // layoutForRange события по его ПОЛНОМУ диапазону (range-key,
+        // keyForRange) — упаковка сдвигает мини-капсулу вместе с карточкой.
+        final evLayout = mapper!.layoutForRange(evRange);
         top = evLayout.prepTop ??
             mapper!.yFor(range.end) - TimelineBlockMetrics.prepMinHeight;
         bottom = top + (evLayout.prepHeight ?? TimelineBlockMetrics.prepMinHeight);
@@ -749,9 +751,9 @@ class LifeAxisPainter extends CustomPainter {
       // ПИЛЮЛЮ вверх до верха зоны (карточка остаётся на месте — карточки
       // пакованы вплотную и не наезжают): пересечение становится полным
       // зоном [zoneTop, zoneBottom], иконка влезает.
-      final key = TimelineCoordinateMapper.keyFor(
+      final key = TimelineCoordinateMapper.keyForRange(
         CompressOrigin.event,
-        range.end,
+        evRange,
       );
       for (final zone in collisionZones) {
         if (zone.width == TimelineGeometry.prepPillWidth &&
@@ -772,11 +774,9 @@ class LifeAxisPainter extends CustomPainter {
         const Radius.circular(TimelineGeometry.prepPillWidth / 2),
       );
       prepRects.add((rrect, color));
-      // Prep-капсула принадлежит событию, начинающемуся в range.end.
-      prepRectByKey[TimelineCoordinateMapper.keyFor(
-        CompressOrigin.event,
-        range.end,
-      )] = rrect;
+      // Prep-капсула принадлежит своему событию: ключ — range-ключ события
+      // (тот же, что у его пилюли и зоны).
+      prepRectByKey[key] = rrect;
       prepStroke.color = color.withValues(alpha: 0.5);
       canvas.drawRRect(rrect, prepStroke);
     }
@@ -804,9 +804,9 @@ class LifeAxisPainter extends CustomPainter {
     for (final (i, (range, color, icon)) in pills.indexed) {
       final top = drawnPills[i].top;
       final height = drawnPills[i].bottom - top;
-      pillRectByKey[TimelineCoordinateMapper.keyFor(
+      pillRectByKey[TimelineCoordinateMapper.keyForRange(
         CompressOrigin.event,
-        range.start,
+        range,
       )] = RRect.fromRectAndRadius(
         Rect.fromLTWH(
           TimelineGeometry.axisX - TimelineGeometry.pillWidth / 2,
@@ -1199,7 +1199,7 @@ class ParticipantThreadPainter extends CustomPainter {
     this.widthBusy = 6.0,
     this.pillWidth = 0.0,
     this.icons = const <IconData?>[],
-    this.prepCapsules = const <(TimeRange, Color, String)>[],
+    this.prepCapsules = const <(TimeRange, TimeRange, Color, String)>[],
     this.maskedColor,
     this.collisionZones = const <CollisionZone>[],
   });
@@ -1211,8 +1211,8 @@ class ParticipantThreadPainter extends CustomPainter {
   final List<ThreadStop> stops;
 
   /// Капсулы занятости: интервал + цвет + маскировка + ключ события
-  /// (уникальный id — в группе keyFor(start) коллизирует: разные события
-  /// могут начинаться в одну минуту). Маскированные рисуются штриховкой,
+  /// (range-ключ [keyForRange] — события могут начинаться в одну минуту,
+  /// keyFor(start) коллизировал). Маскированные рисуются штриховкой,
   /// если задан [hatchColor].
   final List<(TimeRange, Color, bool masked, String key)> capsules;
   final Color? hatchColor;
@@ -1242,7 +1242,7 @@ class ParticipantThreadPainter extends CustomPainter {
 
   /// Mini-капсулы prep-буферов: диапазон + цвет + ключ события
   /// (пунктирная зона дороги).
-  final List<(TimeRange, Color, String)> prepCapsules;
+  final List<(TimeRange, TimeRange, Color, String)> prepCapsules;
 
   /// Цвет пилюли СКРЫТОГО события (device-фидбек «серым с косой штриховкой»):
   /// null — маскированные капсулы рисуются как раньше (узкие полосы 0.25).
@@ -1299,16 +1299,17 @@ class ParticipantThreadPainter extends CustomPainter {
       final prepPaint = Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.1;
-      for (final (range, color, key) in prepCapsules) {
+      // (диапазон prep, диапазон СОБЫТИЯ, цвет, ключ события): раскладка
+      // prep-капсулы читается по полному диапазону события (range-key,
+      // keyForRange) — keyFor(start) коллизировал при равных стартах.
+      for (final (range, evRange, color, key) in prepCapsules) {
         double top;
         double bottom;
         if (mapper == null) {
           top = timeToY(dayStart, range.start, pxPerHour);
           bottom = timeToY(dayStart, range.end, pxPerHour);
         } else if (compressedMode) {
-          final evLayout = mapper!.layoutForRange(
-            TimeRange(start: range.end, end: range.end),
-          );
+          final evLayout = mapper!.layoutForRange(evRange);
           top = evLayout.prepTop ??
               mapper!.yFor(range.end) - TimelineBlockMetrics.prepMinHeight;
           bottom = top +
@@ -1341,7 +1342,8 @@ class ParticipantThreadPainter extends CustomPainter {
         );
         prepPaint.color = color.withValues(alpha: 0.5);
         canvas.drawRRect(rrect, prepPaint);
-        // Prep-капсула принадлежит событию, начинающемуся в range.end.
+        // Prep-капсула принадлежит своему событию (ключ передаётся в
+        // кортеже — range-ключ события, как у его пилюли).
         prepRectByKey[key] = rrect;
       }
     }
@@ -1575,40 +1577,34 @@ class ParticipantThreadPainter extends CustomPainter {
       canvas.restore();
     }
 
-    for (final seg in m.segments()) {
-      final top = m.yFor(seg.start);
-      final bottom = m.yFor(seg.end);
-      final dashed = nowY != null &&
-          (seg is CompressedSegment && !seg.expanded
-              ? seg.start.isAfter(nowMoment!)
-              : top >= nowY);
-      final rect = Rect.fromLTWH(x - w / 2, top, w, bottom - top);
-      if (dashed) {
-        paintDashed(
-          RRect.fromRectAndRadius(rect, Radius.circular(w / 2)),
-          top,
-        );
-        continue;
+    // ГЛАДКАЯ нить (device-фидбек «вертикальные линии разбиты на части»):
+    // ОДИН прямоугольник на весь день вместо RRect на каждый сегмент —
+    // стыки сегментных капсул читались как разрывы линии. Сегменты важны
+    // только для выравнивания остановок градиента (выше), геометрия нити
+    // непрерывна: скруглены только торцы, факт — сплошной до «сейчас»,
+    // ниже — пунктир (прогноз) клипом к тому же контуру.
+    final full = RRect.fromRectAndRadius(
+      Rect.fromLTWH(x - w / 2, 0, w, totalHeight),
+      Radius.circular(w / 2),
+    );
+    if (nowY == null || nowY <= 0) {
+      if (nowY == null) {
+        canvas.drawRRect(full, paint);
+      } else {
+        paintDashed(full, 0);
       }
-      if (nowY != null && nowY > top && nowY < bottom) {
-        // Честный сегмент, разрезаемый линией «сейчас» на факт/прогноз.
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromLTWH(x - w / 2, top, w, nowY - top),
-            Radius.circular(w / 2),
-          ),
-          paint,
-        );
-        paintDashed(
-          RRect.fromRectAndRadius(rect, Radius.circular(w / 2)),
-          nowY,
-        );
-        continue;
-      }
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(rect, Radius.circular(w / 2)),
-        paint,
-      );
+      return;
+    }
+    final solid = nowY.clamp(0.0, totalHeight);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(x - w / 2, 0, w, solid),
+        Radius.circular(w / 2),
+      ),
+      paint,
+    );
+    if (solid < totalHeight) {
+      paintDashed(full, solid);
     }
   }
 

@@ -292,6 +292,19 @@ class TimelineCoordinateMapper {
     return '${origin.name}-$minutes';
   }
 
+  /// Ключ события по ПОЛНОМУ диапазону (старт+конец). События с равными
+  /// стартами (Звонок 15:00–16:20 / Сведение 15:00–16:30) получали один
+  /// keyFor(event, start): одна запись layoutOverrides — карточка второго
+  /// читала раскладку первого (дыра на канве), растяжка пилюль пары писала
+  /// в тот же ключ (пилюля «не по правилу сжатия»). Range-ключ уникален
+  /// для каждого события; сон и free-гэпы остаются на [keyFor] — их старта
+  /// достаточно (равные старты разных снов/окон не встречаются).
+  static String keyForRange(CompressOrigin origin, TimeRange range) {
+    final s = range.start.difference(_epoch).inMinutes;
+    final e = range.end.difference(_epoch).inMinutes;
+    return '${origin.name}-$s-$e';
+  }
+
   static final DateTime _epoch = DateTime(2020);
 
   /// Высота сжатого блока по умолчанию (для виджетов поверх канвы).
@@ -352,13 +365,23 @@ class TimelineCoordinateMapper {
         start: segStart,
         end: segEnd,
         origin: origin,
-        label: labelsByKey[keyFor(origin, range.start)] ??
+        // Событие — по range-ключу (см. [keyForRange]); writer
+        // (_makeMapper) кладёт подпись под тем же ключом клипнутого
+        // диапазона. Сон и free-гэп — по старту, как раньше.
+        label: labelsByKey[
+                origin == CompressOrigin.event
+                    ? keyForRange(origin, range)
+                    : keyFor(origin, range.start)] ??
             switch (origin) {
               CompressOrigin.sleep => 'Сон',
               CompressOrigin.event => 'Событие',
               CompressOrigin.freeGap => 'Свободно',
             },
-        expanded: expandedKeys.contains(keyFor(origin, range.start)),
+        expanded: expandedKeys.contains(
+          origin == CompressOrigin.event
+              ? keyForRange(origin, range)
+              : keyFor(origin, range.start),
+        ),
         pxPerHour: pxPerHour,
         // Событие и free-слот занимают блок не ниже minCardHeight:
         // карточка клампится в ту же высоту (layoutForRange / упаковщик),
@@ -462,8 +485,11 @@ class TimelineCoordinateMapper {
   /// равны null — виджет считает их сам (учёт столкновений с соседями).
   TimelineBlockLayout layoutForRange(TimeRange range) {
     // Ручная раскладка последовательной упаковки: капсула на оси и карточка
-    // обязаны получить одну и ту же геометрию блока.
-    final override = layoutOverrides[keyFor(CompressOrigin.event, range.start)];
+    // обязаны получить одну и ту же геометрию блока. Событие — по
+    // range-ключу ([keyForRange]): события с равными стартами делили один
+    // ключ и читали чужую раскладку.
+    final override =
+        layoutOverrides[keyForRange(CompressOrigin.event, range)];
     if (override != null) return override;
     final top = yFor(range.start);
     final rawHeight = heightForRange(from: range.start, to: range.end);

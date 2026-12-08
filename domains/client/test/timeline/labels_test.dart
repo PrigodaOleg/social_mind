@@ -381,7 +381,7 @@ void main() {
     // Упаковщик сдвинул пилюлю сильно ниже сетки (последовательная упаковка).
     const packedTop = 500.0;
     final packed = mapper.withLayoutOverrides({
-      TimelineCoordinateMapper.keyFor(CompressOrigin.event, event.start):
+      TimelineCoordinateMapper.keyForRange(CompressOrigin.event, event):
           const TimelineBlockLayout(top: packedTop, height: 30),
     });
     const pillColor = Color(0xFF7C5CFF);

@@ -1480,8 +1480,13 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       );
       if (clipped.duration <= Duration.zero) continue;
       events.add(clipped);
-      labels[TimelineCoordinateMapper.keyFor(
-          CompressOrigin.event, clipped.start)] = ref.model.title;
+      // Range-ключ КЛИПНУТОГО диапазона: segments строит CompressedSegment
+      // по клипнутым range, метка/разворот читаются по тому же ключу.
+      // keyFor(start) коллизировал при равных стартах разных событий
+      // (Звонок 15:00 / Сведение 15:00 — «Сведение трека» подписывало и
+      // звонок).
+      labels[TimelineCoordinateMapper.keyForRange(
+          CompressOrigin.event, clipped)] = ref.model.title;
     }
     // Порог сжатия: 30 мин ЕДИН для всех страниц (личный Сжатый и групповой;
     // device-фидбек: групповые страницы — те же сегменты, что у личного).
@@ -1529,6 +1534,11 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     // «все свободны») вместо свободных интервалов всего resolved-контекста.
     // Задан — свободные карточки берутся отсюда (с флагом общей карточки).
     List<({TimeRange range, bool common})>? freeSlots,
+    // Группы растяжки пилюль: на групповой канве растягиваются только
+    // соседние ПО НИТИ события (список на каждого участника); null — одна
+    // группа из всех событий (личный режим). Каждый список — события нити
+    // в порядке времени.
+    List<List<SchedulableRef>>? stretchGroups,
   }) {
     if (mapper.mode != TimelineScaleMode.compressed) {
       return (mapper, 0, const [], const [], const []);
@@ -1666,8 +1676,13 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       final ref = entry.ref!;
       final hasPrep =
           ref.prepBuffer != null && ref.prepBuffer!.duration > Duration.zero;
-      final key =
-          TimelineCoordinateMapper.keyFor(CompressOrigin.event, tr.start);
+      // Range-ключ события (см. keyForRange): равные старты разных событий
+      // (Звонок 15:00 / Сведение 15:00) делили keyFor(event, start), одна
+      // запись затирала раскладку первого, и карточка рисовалась на месте
+      // соседа. Range-ключ уникален — оба блока хранятся, курсор двигается
+      // мимо обоих.
+      final key = TimelineCoordinateMapper.keyForRange(CompressOrigin.event,
+          tr);
       final natural = mapper.layoutForRange(tr);
       // ЕДИНАЯ высота карточек в Сжатом: достаточная для текста в 2 строки
       // (title + диапазон времени). Развёрнутый сжатый блок (пользователь
@@ -1720,19 +1735,13 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         prepTop = cursor;
         top = prepTop + TimelineBlockMetrics.prepMinHeight;
       }
-      // Равные старты РАЗНЫХ событий в группе (Звонок 15:00 / Сведение
-      // 15:00) дают один keyFor(event, start): перезапись затирала
-      // раскладку первого, и оба блока рисовались на месте последнего.
-      // Первый в цепочке хранит позицию (одновременные события делят
-      // слот), курсор двигается мимо обоих.
-      overrides.putIfAbsent(
-        key,
-        () => TimelineBlockLayout(
-          top: top,
-          height: height,
-          prepTop: prepTop,
-          prepHeight: hasPrep ? TimelineBlockMetrics.prepMinHeight : null,
-        ),
+      // Range-ключ уникален (см. выше): прямая запись, каждый блок
+      // хранит свою раскладку.
+      overrides[key] = TimelineBlockLayout(
+        top: top,
+        height: height,
+        prepTop: prepTop,
+        prepHeight: hasPrep ? TimelineBlockMetrics.prepMinHeight : null,
       );
       cursor = top + height;
       prevEventEnd = tr.end;
@@ -1743,10 +1752,28 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     // времени, растягиваются навстречу друг другу вокруг середины зазора —
     // пересечение пилюль показывает коллизию (зоны красит _buildTimeline).
     // Групповой день без событий (только free-куски): пилюли не растягиваются.
-    if (refs.isNotEmpty) {
-      var prevRef = refs.first;
-      for (var i = 1; i < refs.length; i++) {
-      final ref = refs[i];
+    //
+    // Группы растяжки ([stretchGroups]): на групповой канве пилюля живёт на
+    // НИТИ участника, и растягиваться могут только пилюли СОСЕДНИЕ ПО НИТИ —
+    // пары сквозь участников (обед Оли ↔ звонок Димы) ломали структуру
+    // своих коллизий: пилюли съезжали навстречу на нити, где их карточек
+    // и зон нет («пилюли разъединились, карточки расползлись»). Группа на
+    // участника = события его нити в порядке времени; null — одна группа
+    // из всех событий (личный режим, прежнее поведение). Списки по ВСЕМ
+    // участникам — геометрия НЕ зависит от выделенной нити (гоч §8).
+    // Каждый список сортируется по времени: участники приходят в порядке
+    // schedulables, «соседние по списку» ≠ «соседние по времени» — без
+    // сортировки зонами становились пары ужин↔обед и репетиция↔утро.
+    final groups = [
+      for (final g in stretchGroups ?? [refs])
+        [...g]
+          ..sort((a, b) => a.timeRange!.start.compareTo(b.timeRange!.start)),
+    ];
+    for (final group in groups) {
+      if (group.isEmpty) continue;
+      var prevRef = group.first;
+      for (var i = 1; i < group.length; i++) {
+      final ref = group[i];
       final a = prevRef.timeRange!;
       final b = ref.timeRange!;
       // Зона коллизии и для prep-пересечения (b.start может быть ПОСЛЕ
@@ -1756,9 +1783,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           ? b.start.subtract(bPrep.duration)
           : b.start;
       final aKey =
-          TimelineCoordinateMapper.keyFor(CompressOrigin.event, a.start);
+          TimelineCoordinateMapper.keyForRange(CompressOrigin.event, a);
       final bKey =
-          TimelineCoordinateMapper.keyFor(CompressOrigin.event, b.start);
+          TimelineCoordinateMapper.keyForRange(CompressOrigin.event, b);
       final aLayout = overrides[aKey]!;
       final bLayout = overrides[bKey]!;
       if (b.start.isBefore(a.end) || bPrepStart.isBefore(a.end)) {
@@ -1979,7 +2006,20 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     if (_scaleMode == TimelineScaleMode.compressed) {
       (packedMapper, packExtra, collisionZones, freeCards, packedSleepBlocks) =
           _packPersonalBlocks(resolved, plan, mapper, dayStart,
-              freeSlots: freeSlots);
+              freeSlots: freeSlots,
+              // Растяжка пилюль — только СОСЕДНИЕ ПО НИТИ события (корень
+              // B фидбека «групповой вид = личный»): пары сквозь участников
+              // съезжали навстречу на нити без своих зон. Группа на КАЖДОГО
+              // участника — геометрия не зависит от выделенной нити (гоч §8).
+              stretchGroups: group
+                  ? [
+                      for (final user in threads!.participants)
+                        [
+                          for (final ref in _visibleDayRefs(resolved))
+                            if (_nodeOnThread(ref, user.id)) ref
+                        ]
+                    ]
+                  : null);
     } else {
       // Порядок ВАЖЕН (item 5): движок коллизий СНАЧАЛА — его карточки с
       // min-height растягиваются ВНИЗ за naturalBottom free-интервала;
@@ -2141,6 +2181,10 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         palette,
         packedMapper,
         threads: threads!,
+        // Зоны коллизий единого пайплайна (Сжатый — упаковщик, Шкала —
+        // движок): фильтруются по нитям внутри (зона на нити, если оба
+        // события зоны там живут).
+        zones: collisionZones,
         freeCards: freeCards,
         canvasHeight: canvasHeight,
         sleepBlocks: packedSleepBlocks,
@@ -3218,6 +3262,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                     ),
                 ],
                 // Мини-капсулы prep-буферов на оси — тот же цвет события.
+                // Второй TimeRange — диапазон события: prep-капсула читает
+                // упакованную геометрию по range-ключу своего события.
                 prepPills: [
                   for (final ref in dayRefs)
                     if (ref.prepBuffer != null &&
@@ -3228,6 +3274,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                               .subtract(ref.prepBuffer!.duration),
                           end: ref.timeRange!.start,
                         ),
+                        ref.timeRange!,
                         domainColorFor(ref.model, resolved.domainsById,
                             const Color(0xFF7C5CFF)),
                       ),
@@ -3412,6 +3459,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     TimelinePalette palette,
     TimelineCoordinateMapper mapper, {
     required _GroupThreadsData threads,
+    required List<CollisionZone> zones,
     required List<_FreeCardLayout> freeCards,
     required double canvasHeight,
     required List<_SleepBlock> sleepBlocks,
@@ -3456,6 +3504,67 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       return mapper.yFor(m);
     }
 
+    // Дедуп меток времени колонки (device-фидбек «наложения меток времени
+    // слева») — ТА ЖЕ раскладка pillLabelLayout, что на личной канве:
+    // видимость, dy-сдвиг, подавление осевых по совпадению текста.
+    // Осевые моменты Сжатого — границы нарисованных блоков (_drawnBoundaryMoments),
+    // «Шкала» — регулярные часы. Метки КОНЦА дня «00:00» клампятся к низу
+    // контента (гоч §8): сеточный конец суток всегда за канвой.
+    final pillTexts = [
+      for (final ref in dayRefs)
+        (_hm(ref.timeRange!.start), _hm(ref.timeRange!.end)),
+    ];
+    final drawnBoundaries = compressed
+        ? _drawnBoundaryMoments(
+            resolved,
+            plan,
+            dayRefs,
+            freeCards: freeCards,
+            sleepBlocks: sleepBlocks,
+            dayStart: dayStart,
+            dayEnd: dayEnd,
+          )
+        : const <DateTime>[];
+    final groupAxisLabels = <({String text, double y})>[
+      if (!compressed)
+        for (var h = 0; h < 24; h++)
+          (
+            text: '${h.toString().padLeft(2, '0')}:00',
+            y: h * _pxPerHour,
+          )
+      else
+        for (final m in drawnBoundaries)
+          (
+            text: _hm(m),
+            y: m == dayEnd ? math.min(yForMoment(m), dayHeight) : yForMoment(m),
+          ),
+    ];
+    final labelLayout = pillLabelLayout(
+      pillSpans,
+      axisLabels: groupAxisLabels,
+      pillTexts: pillTexts,
+    );
+    // Метки пилюль (видимые, со сдвигом dy) + не подавленные осевые —
+    // HoursPainter рисует все в колонке времени (метки пилюль на личной
+    // рисует LifeAxisPainter, у группы ось колонки — этот же пейнтер).
+    final groupPillTimeLabels = [
+      for (final l in labelLayout.labels)
+        if (l.visible)
+          (
+            text: l.isEnd
+                ? pillTexts[l.pillIndex].$2
+                : pillTexts[l.pillIndex].$1,
+            y: (l.isEnd
+                    ? pillSpans[l.pillIndex].bottom
+                    : pillSpans[l.pillIndex].top) +
+                l.dy,
+          ),
+    ];
+    final groupAxisBoundaryLabels = [
+      for (final (i, m) in drawnBoundaries.indexed)
+        if (!labelLayout.suppressedAxis.contains(i))
+          (text: _hm(m), y: groupAxisLabels[i].y),
+    ];
     final threadsWidth =
         participants.length * TimelineGeometry.trackColumnWidth +
             TimelineGeometry.timeAxisWidth;
@@ -3465,94 +3574,33 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         i * TimelineGeometry.trackColumnWidth +
         TimelineGeometry.trackColumnWidth / 2;
 
-    // Зоны коллизий на нитях: считаются из пилюль САМОЙ нити — пары
-    // нарисованных капсул по [pillSpans] (device-фидбек «показывать
-    // коллизии между пилюлями как в личном режиме»). Зоны движка
-    // (карточки выбранного) не годятся: на странице группы пересекающиеся
-    // события могут не принадлежать выбранному. Prep-пересечение — тоже
-    // коллизия (гоч §8); prep-капсулы рисуются только на выделенной нити,
-    // поэтому prep-зоны живут только там. На нити зона рисуется, если
-    // ОБА события зоны есть на этой нити.
-    // Ключ события — model.id: keyFor(event, start) в группе НЕ уникален
-    // (Звонок 15:00 и Сведение трека 15:00 получали один ключ, зона Димы
-    // приписывалась нити Оли, шторка показывала чужие заголовки).
-    final eventKeyFor = <String, String>{
-      for (final ref in dayRefs) ref.model.id: ref.model.id,
+    // Зоны коллизий на нитях: зоны ЕДИНОГО пайплайна (Сжатый — упаковщик
+    // с per-thread растяжкой, Шкала — движок коллизий), отфильтрованные
+    // по нити: зона рисуется на нити, если ОБА её события там живут
+    // (device-фидбек «показывать коллизии между пилюлями как в личном»).
+    // Раньше зоны строились здесь из нарисованных капсул — при растяжке
+    // пилюль упаковщиком (Сжатый) капсулы расходились с карточками, и
+    // линзы выглядели рвано; prep-коллизии упаковщик уже включил в пары
+    // растяжки (prep ∩ предыдущее событие), отдельных prep-зон не нужно.
+    // Ключ события — range-ключ keyForRange: события с равными стартами
+    // (Звонок 15:00 / Сведение 15:00) делили ключ, зона приписывалась
+    // чужой нити, шторка показывала чужие заголовки.
+    final refByKey = <String, SchedulableRef>{
+      for (final ref in dayRefs)
+        TimelineCoordinateMapper.keyForRange(CompressOrigin.event,
+            ref.timeRange!): ref,
     };
-    final maskedColor = palette.textSecondary;
-    Color pillColorOf(SchedulableRef ref) =>
-        slotVisibilityFor(ref, domainId: _activeDomainId ?? '') ==
-                SlotVisibility.full
-            ? domainColorFor(
-                ref.model,
-                resolved.domainsById,
-                const Color(0xFF7C5CFF),
-              )
-            : maskedColor;
-    final pillZones = <CollisionZone>[];
-    for (var a = 0; a < dayRefs.length; a++) {
-      for (var b = a + 1; b < dayRefs.length; b++) {
-        final top = math.max(pillSpans[a].top, pillSpans[b].top);
-        final bottom = math.min(pillSpans[a].bottom, pillSpans[b].bottom);
-        if (bottom - top < 6) continue;
-        pillZones.add(CollisionZone(
-          top: top,
-          bottom: bottom,
-          width: TimelineGeometry.pillWidth,
-          color: collisionZoneColor([
-            pillColorOf(dayRefs[a]),
-            pillColorOf(dayRefs[b]),
-          ]),
-          pillKeys: [eventKeyFor[dayRefs[a].model.id]!, eventKeyFor[dayRefs[b].model.id]!],
-        ));
-      }
-    }
-    // Prep ∩ пилюля: prep-буфер события заходит в пилюлю соседа.
-    // Y-геометрия prep-капсулы — та же, что рисует пейнтер нити
-    // (layoutForRange события в Сжатом, время-истинный Y в Шкале).
-    final prepZones = <CollisionZone>[];
-    final selectedIdx = participants.indexWhere(
-      (u) => u.id == (_selectedUserId ?? widget.repository.me.id),
-    );
-    for (var a = 0; a < dayRefs.length; a++) {
-      final ref = dayRefs[a];
-      final prep = ref.prepBuffer;
-      if (prep == null || prep.duration <= Duration.zero) continue;
-      final tr = ref.timeRange!;
-      double prepTop;
-      double prepBottom;
-      if (compressed) {
-        final layout = mapper.layoutForRange(tr);
-        prepTop = layout.prepTop ??
-            mapper.yFor(tr.start) - TimelineBlockMetrics.prepMinHeight;
-        prepBottom = prepTop +
-            (layout.prepHeight ?? TimelineBlockMetrics.prepMinHeight);
-      } else {
-        prepTop = mapper.yFor(tr.start.subtract(prep.duration));
-        prepBottom = mapper.yFor(tr.start);
-      }
-      for (var b = 0; b < dayRefs.length; b++) {
-        if (b == a) continue;
-        final top = math.max(prepTop + 1, pillSpans[b].top);
-        final bottom = math.min(prepBottom - 2, pillSpans[b].bottom);
-        if (bottom - top < 6) continue;
-        prepZones.add(CollisionZone(
-          top: top,
-          bottom: bottom,
-          width: TimelineGeometry.prepPillWidth,
-          color: collisionZoneColor([
-            pillColorOf(ref),
-            pillColorOf(dayRefs[b]),
-          ]),
-          pillKeys: [eventKeyFor[ref.model.id]!, eventKeyFor[dayRefs[b].model.id]!],
-        ));
-      }
-    }
     final keyThreads = <String, Set<int>>{};
     for (var i = 0; i < participants.length; i++) {
       for (final ref in dayRefs) {
         if (!_nodeOnThread(ref, participants[i].id)) continue;
-        keyThreads.putIfAbsent(eventKeyFor[ref.model.id]!, () => <int>{}).add(i);
+        keyThreads
+            .putIfAbsent(
+              TimelineCoordinateMapper.keyForRange(
+                  CompressOrigin.event, ref.timeRange!),
+              () => <int>{},
+            )
+            .add(i);
       }
     }
     bool zoneOnThread(CollisionZone zone, int i) => zone.pillKeys
@@ -3560,11 +3608,12 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     final threadZones = <List<CollisionZone>>[
       for (var i = 0; i < participants.length; i++)
         [
-          for (final zone in pillZones)
-            if (zoneOnThread(zone, i)) zone,
-          if (i == selectedIdx)
-            for (final zone in prepZones)
-              if (zoneOnThread(zone, i)) zone,
+          for (final zone in zones)
+            if (zone.pillKeys.length == 2 &&
+                refByKey.containsKey(zone.pillKeys[0]) &&
+                refByKey.containsKey(zone.pillKeys[1]) &&
+                zoneOnThread(zone, i))
+              zone,
         ],
     ];
     // Связи общих задач (participantIds > 1): тонкая линия на «шее» пилюль
@@ -3630,25 +3679,18 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                         CompressOrigin.freeGap,
                       },
                 showHourLines: !compressed,
-                boundaryLabels:
-                    compressed
-                        ? [
-                            // Осевые моменты = границы нарисованных блоков
-                            // (см. личную канву): фантомные границы гэпов
-                            // плана задваивали тексты и сдвигали метки
-                            // пилюль (device-фидбек A15).
-                            for (final m in _drawnBoundaryMoments(
-                              resolved,
-                              plan,
-                              dayRefs,
-                              freeCards: freeCards,
-                              sleepBlocks: sleepBlocks,
-                              dayStart: dayStart,
-                              dayEnd: dayEnd,
-                            ))
-                              (text: _hm(m), y: yForMoment(m)),
-                          ]
-                        : const [],
+                // Метки колонки времени: не подавленные осевые + метки
+                // пилюль (дедуп pillLabelLayout, как на личной канве).
+                // В Шкале осевые часы рисует сам HoursPainter — подавленные
+                // часовые метки скрываются через hideHourLabelsAt.
+                boundaryLabels: [
+                  ...groupAxisBoundaryLabels,
+                  ...groupPillTimeLabels,
+                ],
+                hideHourLabelsAt: [
+                  for (final i in labelLayout.suppressedAxis)
+                    groupAxisLabels[i].y,
+                ],
               ),
             ),
           ),
@@ -3724,22 +3766,6 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
               ),
             ),
           ),
-        // Линия «сейчас» в зоне нитей (тикает сама, как в личном режиме).
-        // УПАКОВАННЫЙ маппинг packedNowY (гоч §8): контент нарисован в
-        // упакованных позициях — сетка расходилась бы с карточками.
-        _NowLine(
-          yFor: (m) => packedNowY(
-            m,
-            eventRanges: [for (final ref in dayRefs) ref.timeRange!],
-            pillSpans: pillSpans,
-            freeCards: [
-              for (final f in freeCards) (f.range, f.top, f.height),
-            ],
-            mapper: mapper,
-          ),
-          dayStart: dayStart,
-          left: TimelineGeometry.timeAxisWidth,
-        ),
         // Связки общих задач (participantIds > 1): тонкая линия на «шее»
         // пилюль между нитями, где событие нарисовано. Поверх нитей,
         // без хит-теста (device-фидбек «пилюли на нескольких нитях
@@ -3828,6 +3854,26 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           sleepGaps: plan.smartGaps.where((g) => g.kind == SmartGapKind.sleep),
           sleepBlocks: sleepBlocks,
           freeCards: freeCards,
+        ),
+        // Линия «сейчас» на ВСЮ канву (device-фидбек «красная линия — как
+        // на личной»): тикает сама (30 с), УПАКОВАННЫЙ маппинг packedNowY
+        // (гоч §8). Точка-маячок в колонке времени; линия проходит и через
+        // карточки, как на личной странице. PaintLimit = низ контента.
+        _NowLine(
+          yFor: (m) => packedNowY(
+            m,
+            eventRanges: [for (final ref in dayRefs) ref.timeRange!],
+            pillSpans: pillSpans,
+            freeCards: [
+              for (final f in freeCards) (f.range, f.top, f.height),
+            ],
+            mapper: mapper,
+          ),
+          dayStart: dayStart,
+          left: 0,
+          withDot: true,
+          dotBorderColor: palette.background,
+          paintLimit: dayHeight,
         ),
       ],
     );
@@ -3969,12 +4015,12 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     final dayEnd = dayStart.add(const Duration(hours: 24));
     final busyByUser = <String, List<TimeRange>>{};
     final capsByUser = <String, List<(TimeRange, Color, bool, String)>>{};
-    final prepByUser = <String, List<(TimeRange, Color, String)>>{};
+    final prepByUser = <String, List<(TimeRange, TimeRange, Color, String)>>{};
     final sleepByUser = <String, TimeRange?>{};
     for (final user in participants) {
       final busy = <TimeRange>[];
       final caps = <(TimeRange, Color, bool, String)>[];
-      final preps = <(TimeRange, Color, String)>[];
+      final preps = <(TimeRange, TimeRange, Color, String)>[];
       for (final ref in resolved.schedulables) {
         // Общая задача (participantIds) видна на нити каждого участника
         // (device-фидбек «общие задачи — пилюли на нескольких нитях»).
@@ -3992,13 +4038,22 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
               domainId: _activeDomainId ?? '',
             ) !=
             SlotVisibility.full;
-        caps.add((tr, color, masked, ref.model.id));
+        // Ключ капсулы — range-ключ события (keyForRange): события могут
+        // начинаться в одну минуту (Звонок 15:00 / Сведение 15:00), и зоны
+        // коллизий искали капсулы по ключу — находили чужую.
+        caps.add((
+          tr,
+          color,
+          masked,
+          TimelineCoordinateMapper.keyForRange(CompressOrigin.event, tr),
+        ));
         final prep = ref.prepBuffer;
         if (prep != null && prep.duration > Duration.zero) {
           preps.add((
             TimeRange(start: tr.start.subtract(prep.duration), end: tr.start),
+            tr,
             color,
-            ref.model.id,
+            TimelineCoordinateMapper.keyForRange(CompressOrigin.event, tr),
           ));
         }
       }
@@ -4112,7 +4167,13 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     for (final ref in resolved.schedulables) {
       final tr = ref.timeRange;
       if (tr == null) continue;
-      if (ref.ownerUserId != selectedId) continue;
+      // Общая задача (participantIds) — карточка на странице КАЖДОГО
+      // участника (device-фидбек: «если это общее событие, то и карточка
+      // должна отображаться для всех участников»), не только у владельца.
+      // Приватность остаётся: маскировка чужих доменов ниже.
+      final onSelectedThread = ref.ownerUserId == selectedId ||
+          ref.participantIds.contains(selectedId);
+      if (!onSelectedThread) continue;
       if (tr.end.isBefore(dayStart) || tr.start.isAfter(dayEnd)) continue;
       final visibility = slotVisibilityFor(
         ref,
@@ -4553,7 +4614,17 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     final titles = <String>[];
     for (final key in zone.pillKeys) {
       for (final ref in resolved.schedulables) {
-        if (ref.model.id != key) continue;
+        // Ключ зоны — range-ключ события (keyForRange): события с равными
+        // стартами делили ключ keyFor(start), и шторка показывала чужие
+        // заголовки (звонку приписывалось «Сведение трека»).
+        if (ref.timeRange == null) continue;
+        if (TimelineCoordinateMapper.keyForRange(
+              CompressOrigin.event,
+              ref.timeRange!,
+            ) !=
+            key) {
+          continue;
+        }
         final owner = resolved.usersById[ref.ownerUserId]?.name;
         titles.add(
           '${ref.model.title}'
@@ -5310,7 +5381,7 @@ class _GroupThreadsData {
   final List<User> participants;
   final Map<String, List<TimeRange>> busyByUser;
   final Map<String, List<(TimeRange, Color, bool, String)>> capsByUser;
-  final Map<String, List<(TimeRange, Color, String)>> prepByUser;
+  final Map<String, List<(TimeRange, TimeRange, Color, String)>> prepByUser;
   final Map<String, TimeRange?> sleepByUser;
 }
 

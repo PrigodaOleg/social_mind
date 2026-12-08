@@ -1203,13 +1203,21 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
 
       final day = _todayMid();
-      final rehearsalKey = TimelineCoordinateMapper.keyFor(
+      // Range-ключи событий (keyForRange): равные старты больше не делят
+      // keyFor(start), зоны несут полный диапазон события.
+      final rehearsalKey = TimelineCoordinateMapper.keyForRange(
         CompressOrigin.event,
-        day.add(const Duration(hours: 19)),
+        TimeRange(
+          start: day.add(const Duration(hours: 19)),
+          end: day.add(const Duration(hours: 21, minutes: 30)),
+        ),
       );
-      final dinnerKey = TimelineCoordinateMapper.keyFor(
+      final dinnerKey = TimelineCoordinateMapper.keyForRange(
         CompressOrigin.event,
-        day.add(const Duration(hours: 17, minutes: 30)),
+        TimeRange(
+          start: day.add(const Duration(hours: 17, minutes: 30)),
+          end: day.add(const Duration(hours: 18, minutes: 45)),
+        ),
       );
       final zone = (s.debugLastZones as List<CollisionZone>).firstWhere(
         (z) => z.pillKeys.contains(rehearsalKey),
@@ -1810,6 +1818,154 @@ void main() {
         expect(after[i], before[i],
             reason: 'геометрия сместилась при смене выделенной нити: $i '
                 '(${before[i]} -> ${after[i]})');
+      }
+    });
+  });
+
+  group('Полировка 10: групповой вид = личный рендер (range-ключи, общие '
+      'карточки, метки)', () {
+    Future<void> pumpView(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.reset);
+      final previousHandler = FlutterError.onError;
+      FlutterError.onError = (details) =>
+          FlutterError.dumpErrorToConsole(details);
+      addTearDown(() => FlutterError.onError = previousHandler);
+      final repo = FakeRepository(User(id: 'me', name: 'Дима'));
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SafeArea(child: LifeTimelineView(repository: repo)),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    /// Свайпы влево до страницы «Музыкальная группа» (3 нити + связки
+    /// общих задач, см. соседнюю группу).
+    Future<void> openBandPage(WidgetTester tester) async {
+      bool onBand() => tester
+          .widgetList<CustomPaint>(find.byWidgetPredicate(
+              (w) => w is CustomPaint && w.painter is ThreadLinksPainter))
+          .where((p) => (p.painter as ThreadLinksPainter).links.length >= 2)
+          .isNotEmpty;
+      for (var swipe = 0; swipe < 3; swipe++) {
+        if (onBand()) return;
+        final gesture = await tester.startGesture(const Offset(180, 300));
+        for (var i = 0; i < 9; i++) {
+          await gesture.moveBy(const Offset(-17, 0));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await gesture.up();
+        for (var k = 0; k < 14; k++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+      expect(onBand(), isTrue,
+          reason: 'страница «Музыкальная группа» не открылась за 3 свайпа');
+    }
+
+    List<ParticipantThreadPainter> threadPainters(WidgetTester tester) =>
+        tester
+            .widgetList<CustomPaint>(find.byWidgetPredicate(
+                (w) => w is CustomPaint &&
+                    w.painter is ParticipantThreadPainter))
+            .map((p) => p.painter as ParticipantThreadPainter)
+            .toList();
+
+    testWidgets('равные старты (Звонок 15:00 / Сведение 15:00): у каждого '
+        'события своя карточка и своя пилюля (range-ключи)', (tester) async {
+      await pumpView(tester);
+      await openBandPage(tester);
+
+      final n = DateTime.now();
+      final today = DateTime(n.year, n.month, n.day);
+      final producer = TimeRange(
+        start: today.add(const Duration(hours: 15)),
+        end: today.add(const Duration(hours: 16, minutes: 20)),
+      );
+      final mastering = TimeRange(
+        start: today.add(const Duration(hours: 15)),
+        end: today.add(const Duration(hours: 16, minutes: 30)),
+      );
+      final painters = threadPainters(tester);
+      // Раньше: один keyFor(event, 15:00) на оба события — одна запись
+      // layoutOverrides, карточка звонка читала раскладку сведения (дыра),
+      // растяжка пары писала в тот же ключ (пилюля «не по правилу сжатия»).
+      final producerTop = painters.first.mapper?.layoutForRange(producer).top;
+      final masteringTop =
+          painters[1].mapper?.layoutForRange(mastering).top;
+      expect(producerTop, isNotNull);
+      expect(masteringTop, isNotNull);
+      expect(masteringTop, isNot(producerTop),
+          reason: 'события с равными стартами делят одну раскладку — '
+              'range-ключи не работают');
+      // Пилюля сведения (Оля) не растянута чужой парой: её нить (мастеринг,
+      // разбор, репетиция) не имеет пересечений с мастерингом.
+      final masteringLayout =
+          painters[1].mapper?.layoutForRange(mastering);
+      expect(masteringLayout?.pillTop, isNull,
+          reason: 'пилюля сведения растянута парой сквозь участников');
+      expect(masteringLayout?.pillBottom, isNull);
+    });
+
+    testWidgets('общая задача — карточка на странице КАЖДОГО участника '
+        '(не только владельца)', (tester) async {
+      await pumpView(tester);
+      await openBandPage(tester);
+
+      // Репетиция (participantIds: Оля, Лёв) — карточка у владельца (Дима).
+      expect(find.text('Репетиция группы'), findsWidgets);
+
+      // Выделение Оли: карточка общей репетиции + её prep на ЕЁ странице.
+      final state = tester.state(find.byType(LifeTimelineView)) as dynamic;
+      state.debugSetSelectedUser('user-olya');
+      for (var k = 0; k < 5; k++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('Репетиция группы'), findsWidgets,
+          reason: 'общее событие — карточка у каждого участника '
+              '(device-фидбек)');
+      expect(find.textContaining('Дорога в студию'), findsWidgets,
+          reason: 'prep-буфер общего события тоже на странице участника');
+      // Приватность: чужое СОБЫТИЕ Димы (не общее) карточкой не показывается.
+      expect(find.text('Звонок с продюсером'), findsNothing,
+          reason: 'событие не выбранного участника карточкой не рисуется');
+    });
+
+    testWidgets('метки времени колонки не дублируются и не наезжают '
+        '(pillLabelLayout как на личной)', (tester) async {
+      await pumpView(tester);
+      await openBandPage(tester);
+
+      final hoursPainters = tester
+          .widgetList<CustomPaint>(find.byWidgetPredicate(
+              (w) => w is CustomPaint && w.painter is HoursPainter))
+          .map((w) => w.painter as HoursPainter)
+          .toList();
+      final main = hoursPainters.reduce((a, b) =>
+          (a.boundaryLabels ?? const []).length >=
+                  (b.boundaryLabels ?? const []).length
+              ? a
+              : b);
+      final labels = main.boundaryLabels ?? const [];
+      expect(labels.length, greaterThanOrEqualTo(10),
+          reason: 'метки дня присутствуют');
+      for (var i = 0; i < labels.length; i++) {
+        for (var j = i + 1; j < labels.length; j++) {
+          final a = labels[i];
+          final b = labels[j];
+          if ((a.y - b.y).abs() < 12) {
+            expect(a.text, isNot(b.text),
+                reason: 'дубль текста «${a.text}» в пороге 12px '
+                    '(${a.y}/${b.y}) — дедуп не сработал');
+          }
+        }
       }
     });
   });
