@@ -1202,6 +1202,7 @@ class ParticipantThreadPainter extends CustomPainter {
     this.prepCapsules = const <(TimeRange, TimeRange, Color, String)>[],
     this.maskedColor,
     this.collisionZones = const <CollisionZone>[],
+    this.threadBottom,
   });
 
   final DateTime dayStart;
@@ -1255,6 +1256,11 @@ class ParticipantThreadPainter extends CustomPainter {
   /// иконки пилюль спускаются ниже зоны (device-фидбек «сдвинуть иконку
   /// ниже пересечения»).
   final List<CollisionZone> collisionZones;
+
+  /// Низ контента дня: нить обрезается вместе с ним, как на личной канве
+  /// ([LifeAxisPainter] получает тот же клип) — device-фидбек A15 «нить
+  /// группы не должна уходить ниже карточек». null — клипа нет (24:00).
+  final double? threadBottom;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1532,6 +1538,11 @@ class ParticipantThreadPainter extends CustomPainter {
 
   void _paintMapped(Canvas canvas, double x, double totalHeight) {
     final m = mapper!;
+    // Клип по контенту дня (device-фидбек A15 «нить ниже карточек»):
+    // нить заканчивается вместе с последним контентом, не тянется до 24:00.
+    final h = threadBottom == null
+        ? totalHeight
+        : threadBottom!.clamp(0.0, totalHeight);
     final nowY = nowMoment == null ? null : m.yFor(nowMoment!);
     // Градиент нити — ОДИН на сутки, с остановками, выровненными через
     // mapper.yFor: в сжатой раскладке часовые stop'ы едут по сегментам, и
@@ -1541,7 +1552,7 @@ class ParticipantThreadPainter extends CustomPainter {
     final colors = [for (final s in stops) s.color];
     final aligned = [
       for (final s in stops)
-        (m.yFor(dayStart.add(Duration(hours: s.hour))) / totalHeight)
+        (m.yFor(dayStart.add(Duration(hours: s.hour))) / h)
             .clamp(0.0, 1.0),
     ];
     aligned[0] = 0.0;
@@ -1551,7 +1562,7 @@ class ParticipantThreadPainter extends CustomPainter {
       end: Alignment.bottomCenter,
       colors: colors,
       stops: aligned,
-    ).createShader(Rect.fromLTWH(x - w / 2, 0, w, totalHeight));
+    ).createShader(Rect.fromLTWH(x - w / 2, 0, w, h));
     final paint = Paint()
       ..style = PaintingStyle.fill
       ..shader = shader;
@@ -1562,7 +1573,7 @@ class ParticipantThreadPainter extends CustomPainter {
         end: Alignment.bottomCenter,
         colors: [for (final c in colors) c.withValues(alpha: c.a * 0.55)],
         stops: aligned,
-      ).createShader(Rect.fromLTWH(x - w / 2, 0, w, totalHeight));
+      ).createShader(Rect.fromLTWH(x - w / 2, 0, w, h));
 
     void paintDashed(RRect clip, double from) {
       // Пунктир прогноза: полоски 5px с шагом 9px, прозрачность 0.55.
@@ -1584,7 +1595,7 @@ class ParticipantThreadPainter extends CustomPainter {
     // непрерывна: скруглены только торцы, факт — сплошной до «сейчас»,
     // ниже — пунктир (прогноз) клипом к тому же контуру.
     final full = RRect.fromRectAndRadius(
-      Rect.fromLTWH(x - w / 2, 0, w, totalHeight),
+      Rect.fromLTWH(x - w / 2, 0, w, h),
       Radius.circular(w / 2),
     );
     if (nowY == null || nowY <= 0) {
@@ -1595,7 +1606,7 @@ class ParticipantThreadPainter extends CustomPainter {
       }
       return;
     }
-    final solid = nowY.clamp(0.0, totalHeight);
+    final solid = nowY.clamp(0.0, h);
     canvas.drawRRect(
       RRect.fromRectAndRadius(
         Rect.fromLTWH(x - w / 2, 0, w, solid),
@@ -1603,7 +1614,7 @@ class ParticipantThreadPainter extends CustomPainter {
       ),
       paint,
     );
-    if (solid < totalHeight) {
+    if (solid < h) {
       paintDashed(full, solid);
     }
   }
@@ -1623,6 +1634,7 @@ class ParticipantThreadPainter extends CustomPainter {
       !identical(capsules, oldDelegate.capsules) ||
       !identical(mapper, oldDelegate.mapper) ||
       !identical(collisionZones, oldDelegate.collisionZones) ||
+      threadBottom != oldDelegate.threadBottom ||
       maskedColor != oldDelegate.maskedColor;
 }
 

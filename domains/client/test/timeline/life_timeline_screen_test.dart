@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:closers/local_storage/local_storage.dart';
@@ -2117,6 +2118,220 @@ void main() {
             reason: 'карточка сна $s наезжает на свободную карточку $f',
           );
         }
+      }
+    });
+  });
+
+  group('Полировка 11: фидбек A15 (нить по контент, отступ нитей, '
+      'порядок меток)', () {
+    Future<void> pumpView(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.reset);
+      final previousHandler = FlutterError.onError;
+      FlutterError.onError = (details) =>
+          FlutterError.dumpErrorToConsole(details);
+      addTearDown(() => FlutterError.onError = previousHandler);
+      final repo = FakeRepository(User(id: 'me', name: 'Дима'));
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SafeArea(child: LifeTimelineView(repository: repo)),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    /// Свайпы влево до страницы «Музыкальная группа» (по связкам общих
+    /// задач — см. соседнюю группу).
+    Future<void> openBandPage(WidgetTester tester) async {
+      CustomPaint? bandLinksPainter() => tester
+          .widgetList<CustomPaint>(find.byWidgetPredicate(
+              (w) => w is CustomPaint && w.painter is ThreadLinksPainter))
+          .cast<CustomPaint?>()
+          .firstWhere(
+            (p) => (p!.painter as ThreadLinksPainter).links.length >= 2,
+            orElse: () => null,
+          );
+      for (var swipe = 0; swipe < 3; swipe++) {
+        final found = bandLinksPainter();
+        if (found != null) return;
+        final gesture = await tester.startGesture(const Offset(180, 300));
+        for (var i = 0; i < 9; i++) {
+          await gesture.moveBy(const Offset(-17, 0));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await gesture.up();
+        for (var k = 0; k < 14; k++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+      expect(bandLinksPainter(), isNotNull,
+          reason: 'страница «Музыкальная группа» не открылась за 3 свайпа');
+    }
+
+    List<ParticipantThreadPainter> threadPainters(WidgetTester tester) =>
+        tester
+            .widgetList<CustomPaint>(find.byWidgetPredicate(
+                (w) =>
+                    w is CustomPaint &&
+                    w.painter is ParticipantThreadPainter))
+            .map((w) => w.painter as ParticipantThreadPainter)
+            .toList();
+
+    testWidgets('крайняя нить группы — на отступе личной пилюли '
+        '(фидбек A15: «крайняя левая линия группы на том же отступе '
+        'от края, что личная»)', (tester) async {
+      await pumpView(tester);
+      await openBandPage(tester);
+
+      // Колонки нитей: Positioned.left по порядку участников.
+      final lefts = <double>[];
+      for (final p in threadPainters(tester)) {
+        final positioned = tester.widget<Positioned>(find.ancestor(
+          of: find.byWidget(
+            tester.widgetList<CustomPaint>(find.byWidgetPredicate(
+                    (w) => w is CustomPaint && w.painter == p))
+                .first,
+          ),
+          matching: find.byWidgetPredicate(
+              (w) => w is Positioned && w.left != null),
+        ).first);
+        lefts.add(positioned.left!);
+      }
+      expect(lefts, isNotEmpty);
+      lefts.sort();
+      // Центр крайней нити = axisX → левый край её ПИЛЮЛИ внутри колонки:
+      // left + trackColumnWidth/2 − pillWidth/2 = axisX − pillWidth/2 = 43 —
+      // ровно как левый край личной пилюли (axisX − pillWidth/2).
+      expect(lefts.first,
+          closeTo(TimelineGeometry.axisX - TimelineGeometry.trackColumnWidth / 2,
+              0.5));
+      // Колонки идут с шагом trackColumnWidth (сетка нитей не разъехалась).
+      for (var i = 1; i < lefts.length; i++) {
+        expect(lefts[i] - lefts[i - 1],
+            closeTo(TimelineGeometry.trackColumnWidth, 0.5));
+      }
+    });
+
+    testWidgets('нить группы обрезана по контентному низу дня '
+        '(фидбек A15: «нити группы не должны уходить ниже карточек»)',
+        (tester) async {
+      await pumpView(tester);
+      await openBandPage(tester);
+
+      final painters = threadPainters(tester);
+      expect(painters, isNotEmpty);
+      for (final p in painters) {
+        expect(p.threadBottom, isNotNull,
+            reason: 'в демо-дне есть контент — нить обязана получить клип');
+        expect(p.threadBottom!, lessThanOrEqualTo(p.mapper!.heightForRange()));
+        // Клип покрывает весь контент нити (низ последней карточки).
+        var maxBottom = 0.0;
+        for (final c in p.capsules) {
+          final l = p.mapper!.layoutForRange(c.$1);
+          maxBottom = math.max(maxBottom, l.top + l.height);
+        }
+        expect(p.threadBottom!, greaterThanOrEqualTo(maxBottom - 0.5),
+            reason: 'клип нити не должен резать контент');
+      }
+    });
+
+    testWidgets('метки времени личной канвы в хронологическом порядке по Y '
+        '(фидбек A15: «порядок меток нарушен: 18:45 после 19:00»)',
+        (tester) async {
+      await pumpView(tester); // личная страница, Сжатый по умолчанию
+      // Якорь на ВТОРНИК (не «сегодня»): у сегодня в тестовом часовом поясе
+      // ночь Ани (23:30–07:30) клипается так, что валидная осевая «00:00»
+      // стоит у y=0 — сортировка по минутам путает её с краем дня.
+      final n = DateTime.now();
+      final monday = DateTime(n.year, n.month, n.day)
+          .subtract(Duration(days: n.weekday - 1));
+      final state = tester.state(find.byType(LifeTimelineView)) as dynamic;
+      state.debugSetViewedDay(monday.add(const Duration(days: 1)));
+      for (var k = 0; k < 6; k++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      // Осевые метки (HoursPainter.boundaryLabels) + пилюльные
+      // (LifeAxisPainter.timeLabels) личной канвы: в хронологическом
+      // порядке их Y обязаны не убывать. Раньше осевая метка КОНЦА
+      // события брала низ растянутой в зоне коллизии пилюли (ужин
+      // ∩ prep репетиции) и уезжала ниже метки старта следующего.
+      // Инвариант БЕЗ сортировки: оба списка строятся из хронологических
+      // последовательностей моментов — Y обязаны не убывать в исходном
+      // порядке. Осевые метки, момент которых покрыт пилюльной меткой,
+      // легитимно подавлены (текст-дедуп) — их может быть мало; порядок
+      // проверяем и в метках пилюль (LifeAxisPainter.timeLabels): именно
+      // они наследуют позиции растянутых пилюль.
+      final labels = <({String text, double y})>[];
+      for (final w in tester.widgetList<CustomPaint>(
+          find.byWidgetPredicate(
+              (w) => w is CustomPaint && w.painter is HoursPainter))) {
+        if (w.painter is HoursPainter) {
+          labels.addAll((w.painter as HoursPainter).boundaryLabels);
+        }
+      }
+      expect(labels, isNotEmpty,
+          reason: 'в демо-дне есть осевые метки');
+      final pillLabels = <({String text, double y})>[];
+      for (final w in tester.widgetList<CustomPaint>(
+          find.byWidgetPredicate(
+              (w) => w is CustomPaint && w.painter is LifeAxisPainter))) {
+        final tl = (w.painter as LifeAxisPainter).timeLabels;
+        if (tl != null) pillLabels.addAll(tl);
+      }
+      expect(pillLabels.length, greaterThanOrEqualTo(8),
+          reason: 'в демо-дне есть события с пилюльными метками');
+      for (final list in [labels, pillLabels]) {
+        for (var i = 1; i < list.length; i++) {
+          expect(list[i].y, greaterThanOrEqualTo(list[i - 1].y - 0.5),
+              reason: '${list[i - 1].text}@${list[i - 1].y.toStringAsFixed(1)} '
+                  'должно быть не ниже '
+                  '${list[i].text}@${list[i].y.toStringAsFixed(1)} '
+                  '(метки хронологичны, порядок Y нарушен)');
+        }
+      }
+    });
+
+    testWidgets('метки времени колонки группы в хронологическом порядке '
+        'по Y (фидбек A15: личная + группа)', (tester) async {
+      await pumpView(tester);
+      await openBandPage(tester);
+      // Вторник — по той же причине, что в личном тесте выше.
+      final n = DateTime.now();
+      final monday = DateTime(n.year, n.month, n.day)
+          .subtract(Duration(days: n.weekday - 1));
+      final state = tester.state(find.byType(LifeTimelineView)) as dynamic;
+      state.debugSetViewedDay(monday.add(const Duration(days: 1)));
+      for (var k = 0; k < 6; k++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      // Основной HoursPainter канвы: оверлей соседа (после свайпа вкладок)
+      // рисует свой с неполным набором меток (гоч §8).
+      final hoursPainters = tester
+          .widgetList<CustomPaint>(find.byWidgetPredicate(
+              (w) => w is CustomPaint && w.painter is HoursPainter))
+          .map((w) => w.painter as HoursPainter)
+          .toList();
+      final mainHours = hoursPainters.reduce((a, b) =>
+          a.boundaryLabels.length >= b.boundaryLabels.length ? a : b);
+      // Инвариант БЕЗ сортировки: метки приходят в хронологическом порядке
+      // моментов, Y обязаны не убывать (дубли «00:00» делают сортировку по
+      // тексту неоднозначной — см. личный тест выше).
+      for (var i = 1; i < mainHours.boundaryLabels.length; i++) {
+        expect(mainHours.boundaryLabels[i].y,
+            greaterThanOrEqualTo(mainHours.boundaryLabels[i - 1].y - 0.5),
+            reason: '${mainHours.boundaryLabels[i - 1].text}@'
+                '${mainHours.boundaryLabels[i - 1].y.toStringAsFixed(1)} '
+                'должно быть не ниже '
+                '${mainHours.boundaryLabels[i].text}@'
+                '${mainHours.boundaryLabels[i].y.toStringAsFixed(1)}');
       }
     });
   });

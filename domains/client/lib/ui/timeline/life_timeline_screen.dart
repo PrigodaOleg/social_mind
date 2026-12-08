@@ -1234,6 +1234,25 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   }
 
   void _onPageChanged(int index, List<Domain?> domains) {
+    // Смена вкладки коммитом свайпа: прерванный жест мог оставить хвост
+    // упор-драга дня (оверлей соседней канвы + аккумуляторы) или слайда —
+    // они застарелые: оверлей накрывал новую страницу и «глушил» её
+    // вертикальные свайпы, страница «шаталась» (device-фидбек A15:
+    // несколько горизонтальных свайпов подряд, потом вертикальные
+    // не работают). onPageChanged срабатывает на коммите страницы —
+    // гарантируем чистое состояние жестов. Дей-драг НЕ седлим (коммит
+    // дня при свайпе вкладок и был источником «шатания») — сбрасываем.
+    _endDaySlide();
+    _dayDragOffset = 0;
+    _dayDragMotion = 0;
+    _dayDragNeighborCanvas = null;
+    _dayDragNeighborDay = null;
+    _daySwitchArmed = false;
+    _modeSwitchArmed = false;
+    _pullAccum = 0;
+    _pullIndicator = 0;
+    _pullDirection = 0;
+    _pullGestureSign = 0;
     setState(() {
       // Ключ страницы — для контроллера канвы (фокальный зум, сеттл).
       _activePageKey = index == 0
@@ -3075,11 +3094,28 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     // Событие — верх/низ пилюли (совпадает с базой меток пилюль), free-
     // карточка — её границы, сон — упакованный блок (сон — полноправный
     // блок цепочки упаковки, сетка расходилась с его карточкой).
+    // Спаны меток = КАРТОЧНЫЕ границы событий (не растянутых пилюль):
+    // метки — моменты времени, их порядок обязан быть хронологическим, а
+    // растянутая в зоне коллизии пилюля уводила свой конец ниже старта
+    // следующего события («18:45 после 19:00», device-фидбек A15). Кламп
+    // к карточным границам применяем К ОБОИМ видам меток (осевые и
+    // пилюльные): метки одного момента сходятся в одну точку и склеиваются
+    // текст-дедупом pillLabelLayout. Осевые метки Сжатого — по УПАКОВАННЫМ
+    // позициям (карточки и есть упакованные позиции), free-карточка — её
+    // границы, сон — упакованный блок.
+    final labelSpans = <({double top, double bottom})>[];
+    for (var i = 0; i < dayRefs.length; i++) {
+      final l = mapper.layoutForRange(dayRefs[i].timeRange!);
+      labelSpans.add((
+        top: math.max(pillSpans[i].top, l.top),
+        bottom: math.min(pillSpans[i].bottom, l.bottom),
+      ));
+    }
     double yForMoment(DateTime m) {
       for (var i = 0; i < dayRefs.length; i++) {
         final tr = dayRefs[i].timeRange!;
-        if (m == tr.start) return pillSpans[i].top;
-        if (m == tr.end) return pillSpans[i].bottom;
+        if (m == tr.start) return labelSpans[i].top;
+        if (m == tr.end) return labelSpans[i].bottom;
       }
       for (final f in freeCards) {
         if (m == f.range.start) return f.top;
@@ -3113,7 +3149,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           ),
     ];
     final labelLayout = pillLabelLayout(
-      pillSpans,
+      // Метки — по карточным спанам (см. labelSpans), не по растянутым
+      // пилюлям: база дедупа и пилюльных меток совпадает с осевыми.
+      labelSpans,
       axisLabels: axisLabels,
       pillTexts: pillTexts,
     );
@@ -3125,8 +3163,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 ? pillTexts[l.pillIndex].$2
                 : pillTexts[l.pillIndex].$1,
             y: (l.isEnd
-                    ? pillSpans[l.pillIndex].bottom
-                    : pillSpans[l.pillIndex].top) +
+                    ? labelSpans[l.pillIndex].bottom
+                    : labelSpans[l.pillIndex].top) +
                 l.dy,
           ),
     ];
@@ -3444,7 +3482,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   ///
   /// Геометрия: колонка времени [TimelineGeometry.timeAxisWidth], нити в
   /// колонках [TimelineGeometry.trackColumnWidth]; центр i-й нити =
-  /// timeAxisWidth + i * trackColumnWidth + trackColumnWidth / 2. Шапка
+  /// axisX + i * trackColumnWidth — центр крайней нити совпадает с центром
+  /// личной пилюли (одинаковый отступ от края, device-фидбек A15). Шапка
   /// аватаров синхронизирована с той же сеткой.
   ///
   /// Раскладка — ЕДИНЫЙ пайплайн с личным режимом (device-фидбек «сделать
@@ -3485,11 +3524,46 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       pxPerHour: _pxPerHour,
       ranges: [for (final ref in dayRefs) ref.timeRange!],
     );
+    // Низ контента дня группы: нить обрезается вместе с ним, как на
+    // личной канве (threadBottom пейнтера) — device-фидбек A15 «нити
+    // группы не должны уходить ниже карточек». Пустой контент — 24:00.
+    double groupContentBottom = 0;
+    for (final span in pillSpans) {
+      groupContentBottom = math.max(groupContentBottom, span.bottom);
+    }
+    for (final ref in dayRefs) {
+      final l = mapper.layoutForRange(ref.timeRange!);
+      groupContentBottom = math.max(groupContentBottom, l.top + l.height);
+    }
+    for (final f in freeCards) {
+      groupContentBottom = math.max(groupContentBottom, f.top + f.height);
+    }
+    for (final sb in sleepBlocks) {
+      groupContentBottom = math.max(groupContentBottom, sb.top + sb.height);
+    }
+    for (final gap
+        in plan.smartGaps.where((g) => g.kind == SmartGapKind.sleep)) {
+      // Сетка — fallback (упаковщик мог не дойти до сна: Шкала, пустая
+      // упаковка).
+      groupContentBottom = math.max(groupContentBottom, mapper.yFor(gap.end));
+    }
+    final double? groupThreadBottom =
+        groupContentBottom > 0 ? groupContentBottom : null;
+    // Спаны меток = карточные границы (как на личной канве, см. там):
+    // растянутая пилюля уводила конец ниже старта следующего события.
+    final labelSpans = <({double top, double bottom})>[];
+    for (var i = 0; i < dayRefs.length; i++) {
+      final l = mapper.layoutForRange(dayRefs[i].timeRange!);
+      labelSpans.add((
+        top: math.max(pillSpans[i].top, l.top),
+        bottom: math.min(pillSpans[i].bottom, l.bottom),
+      ));
+    }
     double yForMoment(DateTime m) {
       for (var i = 0; i < dayRefs.length; i++) {
         final tr = dayRefs[i].timeRange!;
-        if (m == tr.start) return pillSpans[i].top;
-        if (m == tr.end) return pillSpans[i].bottom;
+        if (m == tr.start) return labelSpans[i].top;
+        if (m == tr.end) return labelSpans[i].bottom;
       }
       for (final f in freeCards) {
         if (m == f.range.start) return f.top;
@@ -3540,7 +3614,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           ),
     ];
     final labelLayout = pillLabelLayout(
-      pillSpans,
+      // Метки — по карточным спанам (см. labelSpans), как на личной канве.
+      labelSpans,
       axisLabels: groupAxisLabels,
       pillTexts: pillTexts,
     );
@@ -3555,8 +3630,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 ? pillTexts[l.pillIndex].$2
                 : pillTexts[l.pillIndex].$1,
             y: (l.isEnd
-                    ? pillSpans[l.pillIndex].bottom
-                    : pillSpans[l.pillIndex].top) +
+                    ? labelSpans[l.pillIndex].bottom
+                    : labelSpans[l.pillIndex].top) +
                 l.dy,
           ),
     ];
@@ -3565,14 +3640,16 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         if (!labelLayout.suppressedAxis.contains(i))
           (text: _hm(m), y: groupAxisLabels[i].y),
     ];
-    final threadsWidth =
-        participants.length * TimelineGeometry.trackColumnWidth +
-            TimelineGeometry.timeAxisWidth;
+    // Ширина зоны нитей: от 0 до правого края последней колонки. Центр
+    // крайней нити = axisX — левый край её пилюли совпадает с личной
+    // (axisX − pillWidth/2 = 43): device-фидбек A15 «крайняя левая линия
+    // группы — на том же отступе от края, что личная». Прежняя сетка
+    // timeAxisWidth + i*tw + tw/2 ставила центр на 70 → пилюля на 55.
+    final threadsWidth = TimelineGeometry.axisX +
+        (participants.length - 0.5) * TimelineGeometry.trackColumnWidth;
 
     double threadCenter(int i) =>
-        TimelineGeometry.timeAxisWidth +
-        i * TimelineGeometry.trackColumnWidth +
-        TimelineGeometry.trackColumnWidth / 2;
+        TimelineGeometry.axisX + i * TimelineGeometry.trackColumnWidth;
 
     // Зоны коллизий на нитях: зоны ЕДИНОГО пайплайна (Сжатый — упаковщик
     // с per-thread растяжкой, Шкала — движок коллизий), отфильтрованные
@@ -3681,12 +3758,16 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 showHourLines: !compressed,
                 // Метки колонки времени: не подавленные осевые + метки
                 // пилюль (дедуп pillLabelLayout, как на личной канве).
-                // В Шкале осевые часы рисует сам HoursPainter — подавленные
-                // часовые метки скрываются через hideHourLabelsAt.
+                // СЛИЯНИЕ с сортировкой по Y: осевые уже хронологичны,
+                // метки пилюль вставляются на место СВОЕГО момента — иначе
+                // конкатенация давала «16:20» (конец звонка 15:00–16:20)
+                // после осевой «16:00» (device-фидбек «18:45 после 19:00»,
+                // группа). В Шкале осевые часы рисует сам HoursPainter —
+                // подавленные часовые метки скрываются через hideHourLabelsAt.
                 boundaryLabels: [
                   ...groupAxisBoundaryLabels,
                   ...groupPillTimeLabels,
-                ],
+                ]..sort((a, b) => a.y.compareTo(b.y)),
                 hideHourLabelsAt: [
                   for (final i in labelLayout.suppressedAxis)
                     groupAxisLabels[i].y,
@@ -3762,6 +3843,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                   // Скрытые события выделенной нити — полные пилюли, но
                   // серым с диагональной штриховкой (device-фидбек).
                   maskedColor: palette.textSecondary,
+                  // Нить — по контентный низ дня (не до 24:00), как на
+                  // личной канве (device-фидбек A15).
+                  threadBottom: groupThreadBottom,
                 ),
               ),
             ),
@@ -5860,8 +5944,9 @@ class _SleepZoneBlock extends StatelessWidget {
 }
 
 /// Липкая шапка аватаров группового режима: закреплена над канвой (вне
-/// вертикального скролла), сетка колонок та же, что у нитей:
-/// timeAxisWidth + i * trackColumnWidth + trackColumnWidth / 2.
+/// вертикального скролла). Аватары+точки над нитями группового вида:
+/// центр i-го аватара = axisX + i * trackColumnWidth — та же сетка, что
+/// у нитей в канвасе (крайний аватар над крайней нитью, фидбек A15).
 class _GroupAvatarHeader extends StatelessWidget {
   const _GroupAvatarHeader({
     required this.participants,
@@ -5889,7 +5974,9 @@ class _GroupAvatarHeader extends StatelessWidget {
       height: 38,
       child: Row(
         children: [
-          const SizedBox(width: TimelineGeometry.timeAxisWidth),
+          // Центр i-го аватара = axisX + i * trackColumnWidth (сетка нитей):
+          // отступ 42 = axisX − trackColumnWidth/2, дальше по колонке 32.
+          SizedBox(width: TimelineGeometry.axisX - TimelineGeometry.trackColumnWidth / 2),
           for (final user in participants)
             SizedBox(
               width: TimelineGeometry.trackColumnWidth,
