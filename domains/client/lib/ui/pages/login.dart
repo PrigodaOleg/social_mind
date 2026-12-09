@@ -102,12 +102,14 @@ class LoginPage extends StatelessWidget {
                     }
                   );
                   if (isPerformed == false) return;
+                  // await repository.saveLoginSettings(tryingUser.id);
                   repository.me = tryingUser;
                   n.pushReplacementNamed(HomePage.routeName);
                   // local-first: инициализация/создание учеток хранилищ - в фоне, после перехода
                   unawaited(_finishLoginSetup(() async {
                     await repository.initRemoteStorages();
                     await repository.createUserRemoteStorages(tryingUser.secret);
+                    await repository.saveNewUserLoginSettings();
                   }));
                 },
                 child: Text(l.loginNewUserButtonText),

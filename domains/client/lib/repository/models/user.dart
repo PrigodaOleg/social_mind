@@ -58,11 +58,7 @@ class User extends Model {
   String lastName;
   String description;
 
-(??)  Map<String, dynamic> settings = {
-(??)    'remote_storages': <String, dynamic>{
-(??)      'FirebaseRealtimeDatabase': <String, dynamic>{'instance': 'closers-cd24f'}
-(??)    }
-(??)  };
+  Map<String, dynamic> settings; 
 
   Map<String, dynamic> secrets;
 
@@ -161,7 +157,6 @@ class User extends Model {
     ];
   }
 
-  //todo
   User copyWithList(List<Map<String, dynamic>> list) {
     String? name;
     String? avatarId;
