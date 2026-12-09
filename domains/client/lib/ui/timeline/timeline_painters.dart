@@ -1199,7 +1199,7 @@ class ParticipantThreadPainter extends CustomPainter {
     this.widthBusy = 6.0,
     this.pillWidth = 0.0,
     this.icons = const <IconData?>[],
-    this.prepCapsules = const <(TimeRange, TimeRange, Color, String)>[],
+    this.prepCapsules = const <(TimeRange, TimeRange, Color, bool, String)>[],
     this.maskedColor,
     this.collisionZones = const <CollisionZone>[],
     this.threadBottom,
@@ -1243,7 +1243,7 @@ class ParticipantThreadPainter extends CustomPainter {
 
   /// Mini-капсулы prep-буферов: диапазон + цвет + ключ события
   /// (пунктирная зона дороги).
-  final List<(TimeRange, TimeRange, Color, String)> prepCapsules;
+  final List<(TimeRange, TimeRange, Color, bool, String)> prepCapsules;
 
   /// Цвет пилюли СКРЫТОГО события (device-фидбек «серым с косой штриховкой»):
   /// null — маскированные капсулы рисуются как раньше (узкие полосы 0.25).
@@ -1308,7 +1308,7 @@ class ParticipantThreadPainter extends CustomPainter {
       // (диапазон prep, диапазон СОБЫТИЯ, цвет, ключ события): раскладка
       // prep-капсулы читается по полному диапазону события (range-key,
       // keyForRange) — keyFor(start) коллизировал при равных стартах.
-      for (final (range, evRange, color, key) in prepCapsules) {
+      for (final (range, evRange, color, masked, key) in prepCapsules) {
         double top;
         double bottom;
         if (mapper == null) {
@@ -1346,7 +1346,12 @@ class ParticipantThreadPainter extends CustomPainter {
           rect,
           const Radius.circular(TimelineGeometry.prepPillWidth / 2),
         );
-        prepPaint.color = color.withValues(alpha: 0.5);
+        // Скрытое событие — серая prep-капсула (маскированный стиль
+        // пилюли), открытое — цветом домена: prep-пилюли на всех нитях
+        // не светят приватность.
+        prepPaint.color = masked
+            ? (maskedColor ?? const Color(0xFF9E9E9E)).withValues(alpha: 0.5)
+            : color.withValues(alpha: 0.5);
         canvas.drawRRect(rrect, prepPaint);
         // Prep-капсула принадлежит своему событию (ключ передаётся в
         // кортеже — range-ключ события, как у его пилюли).

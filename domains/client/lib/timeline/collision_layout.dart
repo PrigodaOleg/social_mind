@@ -227,8 +227,46 @@ class PillLabelLayout {
   final Set<int> suppressedAxis;
 }
 
+/// Колонка меток времени читается сверху вниз как хронология (device-
+/// фидбек «метки перемешиваются»: в Шкале разрезанные карточки движка
+/// ставят конец перекрытого события ВЫШЕ начала следующего — «19:30» над
+/// «19:00»). Метки сортируются по Y; инверсия (время метки не больше
+/// времени предыдущей сохранённой) выбрасывает ПРЕДЫДУЩИЕ метки с
+/// временем >= текущего и сохраняет текущую: позиция нижней метки —
+/// настоящая граница карточки, верхняя — артефакт среза. «00:00»
+/// трактуется как конец суток (1440), если это не первая метка колонки.
+List<({String text, double y})> monotonicTimeLabels(
+  List<({String text, double y})> labels,
+) {
+  int minutesOf(String text) {
+    final parts = text.split(':');
+    if (parts.length != 2) return -1;
+    final h = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    if (h == null || m == null || h < 0 || h > 23 || m < 0 || m > 59) {
+      return -1;
+    }
+    return h * 60 + m;
+  }
+
+  final sorted = [...labels]..sort((a, b) => a.y.compareTo(b.y));
+  final out = <({String text, double y})>[];
+  final norms = <int>[];
+  for (final l in sorted) {
+    final t = minutesOf(l.text);
+    if (t < 0) continue;
+    final tNorm = (t == 0 && out.isNotEmpty) ? 24 * 60 : t;
+    while (out.isNotEmpty && norms.last >= tNorm) {
+      out.removeLast();
+      norms.removeLast();
+    }
+    out.add(l);
+    norms.add(tNorm);
+  }
+  return out;
+}
+
 /// Раскладка меток времени пилюль с учётом осевых меток (см. [PillLabelLayout]).
-///
 /// 1. Видимость внутри пилюль решает [pillLabelVisibility] (как раньше).
 /// 2. Для каждой осевой метки ищем видимые метки пилюль в пороге
 ///    [labelHeight]:

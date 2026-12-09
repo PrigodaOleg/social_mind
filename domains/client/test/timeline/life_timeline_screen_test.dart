@@ -2245,14 +2245,16 @@ void main() {
         '(фидбек A15: «порядок меток нарушен: 18:45 после 19:00»)',
         (tester) async {
       await pumpView(tester); // личная страница, Сжатый по умолчанию
-      // Якорь на ВТОРНИК (не «сегодня»): у сегодня в тестовом часовом поясе
-      // ночь Ани (23:30–07:30) клипается так, что валидная осевая «00:00»
-      // стоит у y=0 — сортировка по минутам путает её с краем дня.
+      // Якорь на СЕГОДНЯ: богатый данными день — только он (isToday):
+      // спортзал, цепочка коллизий «Обед ∩ Звонок ∩ Закупка» и репетиция
+      // с prep-буфером (растяжка пилюли ужина — исходный баг «18:45 после
+      // 19:00»). Якорь «вторник» работал, только пока today WAS вторник:
+      // в любой другой день недели на вторнике остаются 2 события
+      // (Фокус-блок, Ужин) — 4 пилюльные метки вместо 8.
       final n = DateTime.now();
-      final monday = DateTime(n.year, n.month, n.day)
-          .subtract(Duration(days: n.weekday - 1));
+      final today = DateTime(n.year, n.month, n.day);
       final state = tester.state(find.byType(LifeTimelineView)) as dynamic;
-      state.debugSetViewedDay(monday.add(const Duration(days: 1)));
+      state.debugSetViewedDay(today);
       for (var k = 0; k < 6; k++) {
         await tester.pump(const Duration(milliseconds: 100));
       }
@@ -2302,12 +2304,12 @@ void main() {
         'по Y (фидбек A15: личная + группа)', (tester) async {
       await pumpView(tester);
       await openBandPage(tester);
-      // Вторник — по той же причине, что в личном тесте выше.
+      // «Сегодня» — по той же причине, что в личном тесте выше (богатый
+      // isToday-день), а не фиксированный будний день.
       final n = DateTime.now();
-      final monday = DateTime(n.year, n.month, n.day)
-          .subtract(Duration(days: n.weekday - 1));
+      final today = DateTime(n.year, n.month, n.day);
       final state = tester.state(find.byType(LifeTimelineView)) as dynamic;
-      state.debugSetViewedDay(monday.add(const Duration(days: 1)));
+      state.debugSetViewedDay(today);
       for (var k = 0; k < 6; k++) {
         await tester.pump(const Duration(milliseconds: 100));
       }
