@@ -3222,11 +3222,20 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     // считает y сам (см. _paintBoundaryLabels) — упаковщик сдвинул блоки,
     // сеточный yFor расходился с пилюлями, и финальная «00:00» терялась за
     // paintLimit (device-фидбек «день заканчивается в 21:30»).
-    final visibleBoundaryLabels = [
-      for (final (i, m) in boundaryMoments.indexed)
-        if (!labelLayout.suppressedAxis.contains(i))
-          (text: _hm(m), y: axisLabels[i].y),
-    ];
+    // В Шкале boundaryMoments ПУСТ (часовые линии рисует сетка HoursPainter):
+    // осевые — сам цикл h<=24 выше; раньше boundary-канал строился из пустого
+    // списка — колонка Шкалы оставалась без «00:00» (device-фидбек «пропала
+    // последняя метка 00:00»).
+    final visibleBoundaryLabels = compressed
+        ? [
+            for (final (i, m) in boundaryMoments.indexed)
+              if (!labelLayout.suppressedAxis.contains(i))
+                (text: _hm(m), y: axisLabels[i].y),
+          ]
+        : [
+            for (final (i, l) in axisLabels.indexed)
+              if (!labelLayout.suppressedAxis.contains(i)) l,
+          ];
     // Монотонность колонки времени (device-фидбек «метки перемешиваются»,
     // Шкала с разрезанными карточками): фильтр по хронологии на ОБЪЕДИНЕНИИ
     // осевых и пилюльных меток; каждый пейнтер получает СВОЙ поднабор
@@ -3710,11 +3719,18 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 l.dy,
           ),
     ];
-    final groupAxisBoundaryLabels = [
-      for (final (i, m) in drawnBoundaries.indexed)
-        if (!labelLayout.suppressedAxis.contains(i))
-          (text: _hm(m), y: groupAxisLabels[i].y),
-    ];
+    // В Шкале drawnBoundaries ПУСТ (часовые рисует сетка) — осевые берём
+    // из groupAxisLabels (см. личную канву): иначе колонка группы без «00:00».
+    final groupAxisBoundaryLabels = compressed
+        ? [
+            for (final (i, m) in drawnBoundaries.indexed)
+              if (!labelLayout.suppressedAxis.contains(i))
+                (text: _hm(m), y: groupAxisLabels[i].y),
+          ]
+        : [
+            for (final (i, l) in groupAxisLabels.indexed)
+              if (!labelLayout.suppressedAxis.contains(i)) l,
+          ];
     // Ширина зоны нитей: от 0 до правого края последней колонки. Центр
     // крайней нити = axisX — левый край её пилюли совпадает с личной
     // (axisX − pillWidth/2 = 43): device-фидбек A15 «крайняя левая линия

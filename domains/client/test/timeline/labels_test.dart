@@ -440,4 +440,66 @@ void main() {
     final clamped = pillIconCenterY(top: top, height: 30, zones: [zone]);
     expect(clamped, lessThanOrEqualTo(top + 30 - 13 + 0.01));
   });
+
+  testWidgets('метки Шкалы: «00:00» конца суток видна, колонка монотонна '
+      '(device-фидбек «пропала последняя метка 00:00»)', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3.0;
+    addTearDown(tester.view.reset);
+    final repo = FakeRepository(User(id: 'me', name: 'Дима'));
+    await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(
+        body: SafeArea(child: LifeTimelineView(repository: repo)),
+      ),
+    ));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+
+    // Пятница (d=4): спортзал, фокус-блок, ужин + свободный слот до 00:00.
+    final n = DateTime.now();
+    final monday =
+        DateTime(n.year, n.month, n.day).subtract(Duration(days: n.weekday - 1));
+    final state = tester.state(find.byType(LifeTimelineView)) as dynamic;
+    state.debugSetViewedDay(monday.add(const Duration(days: 4)));
+    for (var k = 0; k < 6; k++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    // В Шкалу: двумя шагами, как в существующих тестах (порог накопительный).
+    state.debugApplyPinchScale(1.1);
+    state.debugApplyPinchScale(1.3);
+    for (var k = 0; k < 6; k++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    // Раньше boundary-канал Шкалы строился из ПУСТОГО списка нарисованных
+    // границ (часовые рисует сетка HoursPainter): колонка оставалась без
+    // «00:00» конца суток и без подавления часовых. Теперь осевые Шкалы —
+    // сам цикл h<=24, и «00:00» клампится к низу контента.
+    final hoursPainters = <HoursPainter>[];
+    for (final p in tester.widgetList<CustomPaint>(find.byType(CustomPaint))) {
+      if (p.painter is HoursPainter) hoursPainters.add(p.painter as HoursPainter);
+    }
+    expect(hoursPainters, isNotEmpty);
+    hoursPainters.sort((a, b) =>
+        b.boundaryLabels.length.compareTo(a.boundaryLabels.length));
+    final hours = hoursPainters.first;
+    final limit = hours.paintLimit;
+    expect(limit, isNotNull);
+    final endLabels = hours.boundaryLabels
+        .where((l) => l.text == '00:00')
+        .toList()
+      ..sort((a, b) => a.y.compareTo(b.y));
+    expect(endLabels.length, greaterThanOrEqualTo(2),
+        reason: '«00:00» начало и конец суток');
+    expect(endLabels.last.y, closeTo(limit!, 1.0),
+        reason: 'метка конца суток сидит на нижней границе контента');
+    // Колонка монотонна по Y (без сортировки: часы по порядку).
+    final labels = hours.boundaryLabels;
+    for (var i = 1; i < labels.length; i++) {
+      expect(labels[i].y, greaterThanOrEqualTo(labels[i - 1].y - 0.5),
+          reason: '${labels[i - 1].text} должно быть не ниже ${labels[i].text}');
+    }
+  });
 }
