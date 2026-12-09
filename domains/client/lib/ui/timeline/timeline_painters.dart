@@ -11,6 +11,7 @@
 library;
 
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -733,13 +734,19 @@ class LifeAxisPainter extends CustomPainter {
         top = timeToY(dayStart, range.start, pxPerHour);
         bottom = timeToY(dayStart, range.end, pxPerHour);
       } else if (compressed) {
-        // Единая геометрия с prep-карточкой: раскладка берётся из
-        // layoutForRange события по его ПОЛНОМУ диапазону (range-key,
-        // keyForRange) — упаковка сдвигает мини-капсулу вместе с карточкой.
+        // П4: prep-ПИЛЮЛЯ время-истинна [y(prep-старт)..y(старт события)]
+        // — честно заходит в пересекаемую по времени пилюлю; prep-КАРТОЧКА
+        // остаётся пакетированной в цепочку (prepTop/prepHeight).
         final evLayout = mapper!.layoutForRange(evRange);
-        top = evLayout.prepTop ??
-            mapper!.yFor(range.end) - TimelineBlockMetrics.prepMinHeight;
-        bottom = top + (evLayout.prepHeight ?? TimelineBlockMetrics.prepMinHeight);
+        if (evLayout.prepPillTop != null) {
+          top = evLayout.prepPillTop!;
+          bottom = evLayout.pillTop ?? mapper!.yFor(range.end);
+        } else {
+          top = evLayout.prepTop ??
+              mapper!.yFor(range.end) - TimelineBlockMetrics.prepMinHeight;
+          bottom =
+              top + (evLayout.prepHeight ?? TimelineBlockMetrics.prepMinHeight);
+        }
       } else {
         top = mapper!.yFor(range.start);
         bottom = mapper!.yFor(range.end);
@@ -934,24 +941,16 @@ class LifeAxisPainter extends CustomPainter {
           }
         }
       }
-      zoneFill.color = zone.color;
+      // Плавный переход «цвет пилюль → инверсный»: инверсия в центре
+      // зоны, к краям — средний цвет пилюль пары. Без каемки (белая
+      // обводка зон — отменённый device-фидбек П1 Полировки 13).
+      zoneFill.shader = ui.Gradient.radial(
+        rect.center,
+        math.max(rect.width, rect.height) / 2,
+        [zone.color, zone.blend],
+      );
       final zonePath = collisionZonePath(rect, zonePills);
       canvas.drawPath(zonePath, zoneFill);
-      // Границы пилюль внутри зоны видимы (device-фидбек «не видно когда
-      // начинаются и заканчиваются пилюли при коллизии»): контрастная
-      // заливка накрывает пересечение ЦЕЛИКОМ и прячет края капсул —
-      // обводим каждую капсулу зоны, клипом к пути зоны. Виден честный
-      // стык: где одна капсула кончается и начинается другая.
-      final zoneEdge = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5
-        ..color = Colors.white.withValues(alpha: 0.9);
-      canvas.save();
-      canvas.clipPath(zonePath);
-      for (final pill in zonePills) {
-        canvas.drawRRect(pill, zoneEdge);
-      }
-      canvas.restore();
       // Иконка «!» внутри ФАКТИЧЕСКОГО пересечения капсул (центр границ
       // пути, не зоны: у prep-коллизии пересечение уже зоны — иконка на
       // зоне вылезала за дуги, device-фидбек). ТОЛЬКО рисование: тап-цель —
@@ -1330,11 +1329,18 @@ class ParticipantThreadPainter extends CustomPainter {
           top = timeToY(dayStart, range.start, pxPerHour);
           bottom = timeToY(dayStart, range.end, pxPerHour);
         } else if (compressedMode) {
+          // П4: prep-ПИЛЮЛЯ время-истинна [y(prep-старт)..y(старт)] —
+          // заходит в пересекаемую пилюлю (prep-карточка — в цепочке).
           final evLayout = mapper!.layoutForRange(evRange);
-          top = evLayout.prepTop ??
-              mapper!.yFor(range.end) - TimelineBlockMetrics.prepMinHeight;
-          bottom = top +
-              (evLayout.prepHeight ?? TimelineBlockMetrics.prepMinHeight);
+          if (evLayout.prepPillTop != null) {
+            top = evLayout.prepPillTop!;
+            bottom = evLayout.pillTop ?? mapper!.yFor(range.end);
+          } else {
+            top = evLayout.prepTop ??
+                mapper!.yFor(range.end) - TimelineBlockMetrics.prepMinHeight;
+            bottom = top +
+                (evLayout.prepHeight ?? TimelineBlockMetrics.prepMinHeight);
+          }
         } else {
           top = mapper!.yFor(range.start);
           bottom = mapper!.yFor(range.end);
@@ -1517,22 +1523,16 @@ class ParticipantThreadPainter extends CustomPainter {
           }
         }
       }
-      zoneFill.color = zone.color;
+      // Плавный переход «цвет пилюль → инверсный»: инверсия в центре
+      // зоны, к краям — средний цвет пилюль пары. Без каемки (белая
+      // обводка зон — отменённый device-фидбек П1 Полировки 13).
+      zoneFill.shader = ui.Gradient.radial(
+        rect.center,
+        math.max(rect.width, rect.height) / 2,
+        [zone.color, zone.blend],
+      );
       final zonePath = collisionZonePath(rect, zonePills);
       canvas.drawPath(zonePath, zoneFill);
-      // Границы пилюль внутри зоны видимы — обводка капсул клипом к пути
-      // зоны (см. LifeAxisPainter: device-фидбек «не видно границ пилюль
-      // при коллизии» в Шкале).
-      final zoneEdge = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5
-        ..color = Colors.white.withValues(alpha: 0.9);
-      canvas.save();
-      canvas.clipPath(zonePath);
-      for (final pill in zonePills) {
-        canvas.drawRRect(pill, zoneEdge);
-      }
-      canvas.restore();
       final pathBounds = zonePath.getBounds();
       final pathH = pathBounds.height;
       if (pathH >= 10) {

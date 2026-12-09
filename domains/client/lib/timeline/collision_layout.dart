@@ -28,6 +28,7 @@ class CollisionZone {
     required this.bottom,
     required this.width,
     required this.color,
+    this.blend = const Color(0xFF7C5CFF),
     this.pillKeys = const [],
   });
 
@@ -37,7 +38,14 @@ class CollisionZone {
   /// Ширина зоны = ширина самой узкой из пересёкшихся пилюль
   /// (событие 30px, prep-мини-капсула 24px).
   final double width;
+
+  /// Инверсный цвет зоны ([collisionZoneColor]).
   final Color color;
+
+  /// Средний цвет пилюль пары — к нему зона плавно переходит к краям:
+  /// радиальный градиент «инверсия в центре → цвет пилюль на краю»,
+  /// без каемки (device-фидбек: белая обводка зоны некрасива).
+  final Color blend;
 
   /// Ключи событий ([TimelineCoordinateMapper.keyFor], CompressOrigin.event),
   /// чьи пилюли образовали зону (2+ ключей). Нужен тап-цели «!» —
@@ -508,6 +516,12 @@ CollisionLayout resolveScaledCollisions({
         bottom: y(zEnd),
         width: math.min(a.width, b.width),
         color: collisionZoneColor([a.color, b.color]),
+        blend: Color.fromARGB(
+          255,
+          ((a.color.r + b.color.r) * 255 / 2).round(),
+          ((a.color.g + b.color.g) * 255 / 2).round(),
+          ((a.color.b + b.color.b) * 255 / 2).round(),
+        ),
         // Для prep-пилюли ключ совпадает с её событием; дедуп — зона
         // prep-пилюли и события одного ref несёт один ключ.
         pillKeys: {eventKeyOf(a), eventKeyOf(b)}.toList(),
@@ -610,4 +624,432 @@ class _Card {
   final _Pill pill;
   double top;
   double bottom;
+}
+
+/// ─── Осевой движок транзиентов (П4) ─────────────────────────────────
+///
+/// Транзиент = момент на вертикальной оси (старт события = верх пилюли И
+/// карточки; конец пилюли и старт prep-буфера — тоже транзиенты). Все
+/// транзиенты ВСЕХ нитей (колонок) раскладываются по ОДНОЙ оси: одна и та
+/// же минута = один и тот же Y на всех нитях (инверсии «19:30 над 19:00»
+/// невозможны по построению; общая задача начинается на всех нитях в одном
+/// месте). Пилюля всегда время-истинна [pillTop..pillBottom] = [y(старт)..
+/// y(конец)] — prep честно заходит в пересекаемую по времени пилюлю.
+/// Карточка компактна: верх/низ — по центрам своих зон коллизий, иначе по
+/// своим транзиентам; минимум высоты — [minHeight].
+///
+/// Чистая функция — тестируется юнит-тестами.
+
+/// Входной блок оси: событие (с пилюлей и опциональным prep-буфером),
+/// free-карточка или сон (фиксированная высота).
+class TransientBlock {
+  const TransientBlock({
+    required this.key,
+    required this.start,
+    required this.end,
+    this.prepStart,
+    this.columns = const [0],
+    this.hasPill = false,
+    this.fixedHeight = false,
+    this.minHeight = TimelineBlockMetrics.minCardHeight,
+    this.prepMinHeight = TimelineBlockMetrics.prepMinHeight,
+    this.rank = 2,
+  });
+
+  /// Стабильный ключ блока (range-ключ события / keyFor сна и free-гэпа).
+  final String key;
+
+  final DateTime start;
+  final DateTime end;
+
+  /// Старт prep-буфера (end буфера == [start]); null — prep нет.
+  final DateTime? prepStart;
+
+  /// Индексы нитей (колонок), где блок рисуется. Общая задача
+  /// (participantIds) — несколько нитей; глобальные блоки (сон, free-гэпы
+  /// плана) — пустой список: участвуют в оси, но не в последовательных
+  /// ограничениях конкретной колонки.
+  final List<int> columns;
+
+  /// Рисуется ли пилюля на оси (события — да; free/сон — нет).
+  final bool hasPill;
+
+  /// Фиксированная высота (сон в Сжатом): низ = top + [minHeight],
+  /// конец интервала рядом не растягивает блок.
+  final bool fixedHeight;
+
+  /// Минимальная высота карточки (события/free — minCardHeight, сон —
+  /// своя фиксированная).
+  final double minHeight;
+  final double prepMinHeight;
+
+  /// Стабильный tie-break при равных стартах: сон 0, free 1, событие 2.
+  final int rank;
+}
+
+/// Раскладка одного блока оси.
+class TransientAxisBlock {
+  const TransientAxisBlock({
+    required this.cardTop,
+    required this.cardBottom,
+    this.prepTop,
+    this.prepPillTop,
+    this.pillTop,
+    this.pillBottom,
+    this.flushBottom = false,
+    this.collidesWithNext = false,
+  });
+
+  /// Верх/низ КАРТОЧКИ (по центрам зон коллизий либо по транзиентам).
+  final double cardTop;
+  final double cardBottom;
+  double get cardHeight => cardBottom - cardTop;
+
+  /// Верх prep-КАРТОЧКИ; null — prep нет. Низ prep == [cardTop].
+  final double? prepTop;
+
+  /// Время-истинный РЯД старта prep (для prep-пилюли: она заходит в
+  /// пересекаемую по времени пилюлю, карточка prep — нет); null — нет.
+  final double? prepPillTop;
+
+  /// Время-истинный спан пилюли [y(старт)..y(конец)]; null — у блока
+  /// нет пилюли (сон, free-карточки).
+  final double? pillTop;
+  final double? pillBottom;
+
+  /// Стыковка с нижним соседом-коллайдером (убирает нижний margin 3px).
+  final bool flushBottom;
+  final bool collidesWithNext;
+}
+
+/// Зона пересечения пилюль пары цепочки (честный спан пересечения).
+class TransientAxisZone {
+  const TransientAxisZone({
+    required this.aKey,
+    required this.bKey,
+    required this.top,
+    required this.bottom,
+    required this.prepCollision,
+  });
+
+  final String aKey;
+  final String bKey;
+  final double top;
+  final double bottom;
+
+  /// Prep-коллизия: события не пересекаются, prep B заходит в A (зона
+  /// узкая — ширина prep-капсулы).
+  final bool prepCollision;
+}
+
+/// Результат осевого движка.
+class TransientAxis {
+  const TransientAxis({
+    required this.moments,
+    required this.yFor,
+    required this.blocks,
+    required this.zones,
+    required this.contentBottom,
+  });
+
+  /// Все транзиенты оси (для меток колонки времени).
+  final List<DateTime> moments;
+
+  /// Глобальная ось: момент → Y (строго монотонна).
+  final Map<DateTime, double> yFor;
+
+  /// Раскладки по ключу блока.
+  final Map<String, TransientAxisBlock> blocks;
+
+  final List<TransientAxisZone> zones;
+
+  /// Нижняя граница контента (для прибавки к высоте канвы).
+  final double contentBottom;
+}
+
+/// Раскладывает блоки всех нитей по одной оси транзиентов.
+///
+/// Алгоритм: (1) дедуп по ключу (общая задача приходит в нескольких
+/// колонках — одна запись, колонки объединяются); (2) ряды = все
+/// транзиенты, стартовый шаг между рядами — [pitch]; (3) фикс-пойнт:
+/// последовательные ограничения колонок (зазоры, prep-минимумы) и
+/// мин-высоты карточек с границами по центрам зон поднимают ряды вниз
+/// (ряды только растут — цикл сходится); (4) раскладки и зоны по
+/// сошедшимся рядам.
+TransientAxis resolveTransientAxis(
+  List<TransientBlock> input, {
+  List<DateTime> extraMoments = const [],
+  double blockGap = TimelineBlockMetrics.blockGap,
+  double pitch = TimelineBlockMetrics.minCardHeight + TimelineBlockMetrics.blockGap,
+}) {
+  // 1. Дедуп по ключу: общая задача в нескольких колонках = один блок.
+  final byKey = <String, TransientBlock>{};
+  for (final b in input) {
+    final ex = byKey[b.key];
+    if (ex == null) {
+      byKey[b.key] = b;
+    } else {
+      final cols = {...ex.columns, ...b.columns}.toList()..sort();
+      byKey[b.key] = TransientBlock(
+        key: ex.key,
+        start: ex.start,
+        end: ex.end,
+        prepStart: ex.prepStart,
+        columns: cols,
+        hasPill: ex.hasPill,
+        fixedHeight: ex.fixedHeight,
+        minHeight: ex.minHeight,
+        prepMinHeight: ex.prepMinHeight,
+        rank: ex.rank,
+      );
+    }
+  }
+  final ordered = byKey.values.toList()
+    ..sort((a, b) {
+      final byStart = a.start.compareTo(b.start);
+      if (byStart != 0) return byStart;
+      final byRank = a.rank.compareTo(b.rank);
+      if (byRank != 0) return byRank;
+      return a.end.compareTo(b.end);
+    });
+
+  // 2. Ряды = все транзиенты (+ края дня), стартовый шаг — [pitch].
+  final moments = <DateTime>{
+    for (final b in ordered) ...[b.start, b.end, if (b.prepStart != null) b.prepStart!],
+    ...extraMoments,
+  }.toList()
+    ..sort();
+  final idx = <DateTime, int>{for (final (i, m) in moments.indexed) m: i};
+  final y = [for (var i = 0; i < moments.length; i++) i * pitch];
+  void lift(int fromIndex, double delta) {
+    if (delta <= 0.001) return;
+    for (var i = fromIndex; i < y.length; i++) {
+      y[i] += delta;
+    }
+  }
+
+  bool eventsOverlap(TransientBlock a, TransientBlock b) =>
+      b.start.isBefore(a.end);
+
+  bool collides(TransientBlock a, TransientBlock b) =>
+      eventsOverlap(a, b) ||
+      (b.prepStart != null && b.prepStart!.isBefore(a.end));
+
+  /// Центр пересечения пилюльных спанов пары (i, i+1) цепочки.
+  double boundary(int i) {
+    final a = ordered[i];
+    final b = ordered[i + 1];
+    final eventsOverlap = b.start.isBefore(a.end);
+    final top = eventsOverlap
+        ? math.max(y[idx[a.start]!], y[idx[b.start]!])
+        : y[idx[b.prepStart ?? b.start]!];
+    final bottom = math.min(
+      y[idx[a.end]!],
+      eventsOverlap ? y[idx[b.end]!] : y[idx[b.start]!],
+    );
+    return (top + bottom) / 2;
+  }
+
+  // 3. Фикс-пойнт: ряды только поднимаются — цикл сходится.
+  var changed = true;
+  var guard = 0;
+  while (changed && guard++ < 80) {
+    changed = false;
+    // 3a. Минимальный шаг между СОСЕДНИМИ рядами (решение П4: «минимум
+    // между соседними транзиентами = высота карточки + зазор»). Один
+    // проход: лифт ряда i+1 не сближает ряды (i-1, i).
+    for (var i = 1; i < y.length; i++) {
+      final d = y[i - 1] + pitch - y[i];
+      if (d > 0.001) {
+        lift(i, d);
+        changed = true;
+      }
+    }
+    // 3b. Цепочка карточек (единая для всех нитей и фоновых блоков — сон,
+    // free-гэпы, события по времени старта): неколлайдеры держат blockGap
+    // от дна ПРЕДЫДУЩЕЙ КАРТОЧКИ (компактный низ, шаг 4). Коллайдеров НЕ
+    // толкаем: их верх/низ сажает шаг 4 на центры зон, а лифт старта
+    // коллайдера тянет за собой конец предыдущего (общий ряд) — «беговая
+    // дорожка» без сходимости (80×pitch монстра на демо-дне).
+    TransientBlock? prev;
+    var prevBottom = 0.0;
+    for (var i = 0; i < ordered.length; i++) {
+      final b = ordered[i];
+      final hit = prev != null && collides(prev, b);
+      final overlap = prev != null && eventsOverlap(prev, b);
+      final pinned = hit && overlap; // верх посадит шаг 4 на центр зоны
+      var cardTop = y[idx[b.start]!];
+      if (!pinned && prev != null && !hit) {
+        final req = prevBottom + blockGap;
+        if (req > cardTop) {
+          lift(idx[b.start]!, req - cardTop);
+          cardTop = req;
+          changed = true;
+        }
+      }
+      double? prepCardTop;
+      if (b.prepStart != null) {
+        final prepRow = y[idx[b.prepStart]!];
+        // Prep-карточка не наезжает на предыдущую: prep-коллизия — в
+        // уровень её дна (центр зоны), иначе blockGap. Сам prep-РЯД
+        // остаётся время-истинным (пилюляprep в шаге 4).
+        prepCardTop = prev == null
+            ? prepRow
+            : math.max(prepRow, hit ? prevBottom : prevBottom + blockGap);
+        if (!pinned) {
+          final reqTop = prepCardTop + b.prepMinHeight;
+          final topRow = y[idx[b.start]!];
+          if (reqTop > topRow) {
+            lift(idx[b.start]!, reqTop - topRow);
+            cardTop = reqTop;
+            changed = true;
+          }
+        }
+      }
+      // Низ карточки: у коллайдера — центр СВОЕЙ зоны (пункт 2 разбора),
+      // иначе компактная высота (карточки Сжатого едины).
+      var cardBottom = cardTop + b.minHeight;
+      if (i + 1 < ordered.length && collides(b, ordered[i + 1])) {
+        cardBottom = math.max(cardBottom, boundary(i));
+      }
+      prev = b;
+      prevBottom = cardBottom;
+    }
+    // 3c. Мин-высоты карточек-коллайдеров: кусок «верх..центр зоны» уже
+    // minHeight — зона растягивается: её нижний ряд лифтится на УДВОЕННЫЙ
+    // дефицит (центр уезжает ровно на дефицит за один проход).
+    for (var i = 0; i + 1 < ordered.length; i++) {
+      final a = ordered[i];
+      final b = ordered[i + 1];
+      if (!collides(a, b)) continue;
+      final c = boundary(i);
+      var aTop = y[idx[a.start]!];
+      if (i > 0 && collides(ordered[i - 1], a) && eventsOverlap(ordered[i - 1], a)) {
+        aTop = boundary(i - 1);
+      }
+      final deficit = aTop + a.minHeight - c;
+      if (deficit > 0.001) {
+        final bottomIdx = eventsOverlap(a, b)
+            ? math.min(idx[a.end]!, idx[b.end]!)
+            : idx[a.end]!;
+        lift(bottomIdx, deficit * 2);
+        changed = true;
+      }
+    }
+  }
+
+  // 4. Раскладки по сошедшимся рядам. КАРТОЧКА компактная: у коллайдеров
+  // верх/низ — центры их зон (пункты 2 разбора), у одиночек —
+  // [y(старт), y(старт)+minHeight]. Пилюля ВСЕГДА время-истинна
+  // [y(старт)..y(конец)] — prep-капсула честно заходит в пересекаемую по
+  // времени пилюлю. Prep-карточка [prepTop..cardTop]; prep-РЯД —
+  // prepPillTop (время-истинный старт пилюли prep).
+  final out = <String, TransientAxisBlock>{};
+  final zones = <TransientAxisZone>[];
+  var contentBottom = 0.0;
+  TransientBlock? prevB;
+  var prevBottom = 0.0;
+  for (var i = 0; i < ordered.length; i++) {
+    final b = ordered[i];
+    final hit = prevB != null && collides(prevB, b);
+    final overlap = prevB != null && eventsOverlap(prevB, b);
+    var top = y[idx[b.start]!];
+    if (hit && overlap) {
+      top = boundary(i - 1);
+    } else if (prevB != null && !hit && prevBottom + blockGap > top) {
+      // подстраховка после лифтов (ряд мог быть поднят соседней ветвью)
+      top = prevBottom + blockGap;
+    }
+    double? prepTopCard;
+    double? prepPillTop;
+    if (b.prepStart != null) {
+      prepPillTop = y[idx[b.prepStart]!];
+      prepTopCard = prevB == null
+          ? prepPillTop
+          : math.max(prepPillTop, hit ? prevBottom : prevBottom + blockGap);
+    }
+    var bottom = top + b.minHeight;
+    var flush = false;
+    if (i + 1 < ordered.length && collides(b, ordered[i + 1])) {
+      bottom = math.max(bottom, boundary(i));
+      flush = true;
+    }
+    out[b.key] = TransientAxisBlock(
+      cardTop: top,
+      cardBottom: bottom,
+      prepTop: prepTopCard,
+      prepPillTop: prepPillTop,
+      pillTop: b.hasPill ? y[idx[b.start]!] : null,
+      pillBottom: b.hasPill ? y[idx[b.end]!] : null,
+      flushBottom: flush,
+      collidesWithNext: flush,
+    );
+    contentBottom = math.max(
+      contentBottom,
+      math.max(
+        bottom,
+        math.max(
+          b.hasPill ? y[idx[b.end]!] : bottom,
+          prepPillTop ?? bottom,
+        ),
+      ),
+    );
+    // Зона пары цепочки: честное пересечение пилюльных спанов.
+    if (i + 1 < ordered.length && collides(b, ordered[i + 1])) {
+      final n = ordered[i + 1];
+      final prepColl = !n.start.isBefore(b.end);
+      final zTop = prepColl
+          ? y[idx[n.prepStart ?? n.start]!]
+          : math.max(y[idx[b.start]!], y[idx[n.start]!]);
+      final zBottom = prepColl
+          ? y[idx[b.end]!]
+          : math.min(y[idx[b.end]!], y[idx[n.end]!]);
+      if (zBottom - zTop > 2) {
+        zones.add(TransientAxisZone(
+          aKey: b.key,
+          bKey: n.key,
+          top: zTop,
+          bottom: zBottom,
+          prepCollision: prepColl,
+        ));
+      }
+    }
+    prevB = b;
+    prevBottom = bottom;
+  }
+  // Неп-смежные prep-коллизии (семантика пользователя «пересечение
+  // prep-буфера события с предыдущим событием — ТОЖЕ коллизия»): цепочка
+  // может вклинить третье событие (Разбор 18:00–19:30 между ужином и
+  // репетицией), но prep-пилюля репетиции [18:20..19:00] честно пересекает
+  // и пилюлю ужина. Зона = пересечение спанов prep-пилюли и пилюли a.
+  for (final b in ordered) {
+    if (b.prepStart == null) continue;
+    for (final a in ordered) {
+      if (identical(a, b) || !a.start.isBefore(b.prepStart!)) continue;
+      if (!b.prepStart!.isBefore(a.end)) continue; // prep не доходит до a
+      if (zones.any((z) =>
+          (z.aKey == a.key && z.bKey == b.key) ||
+          (z.aKey == b.key && z.bKey == a.key))) {
+        continue; // уже есть (смежная пара цепочки)
+      }
+      final zTop = y[idx[b.prepStart]!];
+      final zBottom = y[idx[a.end]!];
+      if (zBottom - zTop > 2) {
+        zones.add(TransientAxisZone(
+          aKey: a.key,
+          bKey: b.key,
+          top: zTop,
+          bottom: zBottom,
+          prepCollision: true,
+        ));
+      }
+    }
+  }
+  return TransientAxis(
+    moments: moments,
+    yFor: {for (final (i, m) in moments.indexed) m: y[i]},
+    blocks: out,
+    zones: zones,
+    contentBottom: contentBottom,
+  );
 }

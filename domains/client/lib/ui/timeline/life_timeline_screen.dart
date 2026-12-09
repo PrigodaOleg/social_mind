@@ -761,8 +761,27 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       _debugLastPillLayouts;
   Map<String, TimelineBlockLayout> _debugLastPillLayouts = const {};
 
+  /// Ось транзиентов последней упаковки (П4): моменты и yFor для меток
+  /// колонки времени личной и групповой канв. Заполняется в _buildTimeline
+  /// синхронно до построения канв — одна сборка, гонок нет.
+  TransientAxis _packedAxis = const TransientAxis(
+    moments: [],
+    yFor: {},
+    blocks: {},
+    zones: [],
+    contentBottom: 0,
+  );
+
   @visibleForTesting
   TimelineScaleMode get debugScaleMode => _scaleMode;
+
+  /// Контентная высота канвы последней сборки (naturalBottom + extra
+  /// упаковщика, гоч §8): тест «нить группы обрезана» сверяет threadBottom
+  /// с ней — сеточный heightForRange легитимно меньше при extra > 0
+  /// (курсор упаковщика растёт вниз от сетки).
+  @visibleForTesting
+  double get debugCanvasHeight => _debugCanvasHeight;
+  double _debugCanvasHeight = 0;
 
   /// Верхний отступ канвы в контенте скролла (Padding top:8 в _buildTimeline).
   /// Учитывается в якорных расчётах: момент времени [t] лежит в контенте
@@ -1542,34 +1561,37 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// занимает место между карточками. Возвращает прибавку к высоте дня,
   /// если упаковка вытолкнула последний блок за естественную высоту канвы —
   /// её обязан добавить в canvasHeight вызывающий.
+  /// Осевой движок транзиентов (П4): все транзиенты всех нитей — по одной
+  /// оси (одна минута = один Y), пилюли время-истинны, карточки по центрам
+  /// зон коллизий, минимум между транзиентами = высота карточки + blockGap.
+  /// Возвращает (маппер с оверрайдами, прибавка к высоте дня, зоны,
+  /// free-карточки, блоки сна, ось [TransientAxis] — моменты и yFor для
+  /// меток колонки времени).
   (TimelineCoordinateMapper, double, List<CollisionZone>, List<_FreeCardLayout>,
-          List<_SleepBlock>)
+          List<_SleepBlock>, TransientAxis)
       _packPersonalBlocks(
     ResolvedContext resolved,
     TimelinePlan plan,
     TimelineCoordinateMapper mapper,
     DateTime dayStart, {
-    // Групповой вид: free-куски ВЫБРАННОГО участника (разрезанные окнами
-    // «все свободны») вместо свободных интервалов всего resolved-контекста.
-    // Задан — свободные карточки берутся отсюда (с флагом общей карточки).
+    // Групповой вид: free-куски (разрезанные окнами «все свободны»)
+    // вместо свободных интервалов всего resolved-контекста.
     List<({TimeRange range, bool common})>? freeSlots,
-    // Группы растяжки пилюль: на групповой канве растягиваются только
-    // соседние ПО НИТИ события (список на каждого участника); null — одна
-    // группа из всех событий (личный режим). Каждый список — события нити
-    // в порядке времени.
+    // Группы колонок: список на каждого участника (события его нити);
+    // null — одна колонка из всех событий (личный режим). Зад membership
+    // колонок: общая задача (participantIds) рисуется на нескольких
+    // нитях, и её транзиенты обязаны дать ОДИН Y на всех.
     List<List<SchedulableRef>>? stretchGroups,
-    // Групповой вид: приёмник пер-нитных оверрайдов растяжки пилюль
-    // (ключ группы = индекс участника → range-ключ события → раскладка).
-    // Растяжка пары живёт ТОЛЬКО на нити этой пары: запись в общую карту
-    // раскладок растягивала пилюлю события на ВСЕХ нитях (пара «Личное
-    // ∩ Репетиция» Оли накрывала prep-капсулы Димы и Ля — device-фидбек
-    // «скрываются prep-пилюли»), т.к. layoutForRange по range-ключу
-    // один на все нити. Карточная геометрия (top/height/prep) остаётся
-    // общей — растягиваются только пилюли (pillTop/pillBottom).
-    Map<int, Map<String, TimelineBlockLayout>>? threadPillOverrides,
   }) {
+    const emptyAxis = TransientAxis(
+      moments: [],
+      yFor: {},
+      blocks: {},
+      zones: [],
+      contentBottom: 0,
+    );
     if (mapper.mode != TimelineScaleMode.compressed) {
-      return (mapper, 0, const [], const [], const []);
+      return (mapper, 0, const [], const [], const [], emptyAxis);
     }
     final refs = _visibleDayRefs(resolved)
         .where((r) => r.timeRange != null)
@@ -1592,7 +1614,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     if (refs.isEmpty &&
         (freeSlots == null || freeSlots.isEmpty) &&
         sleepRanges.isEmpty) {
-      return (mapper, 0, const [], const [], const []);
+      return (mapper, 0, const [], const [], const [], emptyAxis);
     }
 
     final cardH = TimelineBlockMetrics.minCardHeight;
@@ -1623,286 +1645,173 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           (range: free, common: false),
       ];
     }
-    final entries = <({TimeRange tr, SchedulableRef? ref, bool isFree,
-        bool isSleep, bool common})>[
-      for (final r in sleepRanges)
-        (tr: r, ref: null, isFree: false, isSleep: true, common: false),
-      for (final slot in slots)
-        (tr: slot.range, ref: null, isFree: true, isSleep: false,
-            common: slot.common),
-      for (final ref in refs)
-        (tr: ref.timeRange!, ref: ref, isFree: false, isSleep: false,
-            common: false),
-    ]..sort((a, b) {
-      final byStart = a.tr.start.compareTo(b.tr.start);
-      if (byStart != 0) return byStart;
-      // Стабильный порядок при равных стартах: сон (подсон) раньше free-
-      // куска и события — List.sort в Dart не стабилен.
-      int rank(e) => e.isSleep ? 0 : (e.isFree ? 1 : 2);
-      return rank(a) - rank(b);
-    });
-
-    final zones = <CollisionZone>[];
-    final overrides = <String, TimelineBlockLayout>{};
-    final freeCards = <_FreeCardLayout>[];
-    // Упакованные позиции карточек сна: топ/высота для _SleepZoneBlock
-    // (та же цепочка курсора, что у free-карточек и событий).
-    final sleepBlocks = <({TimeRange range, double top, double height})>[];
-    var cursor = -1.0; // нижняя граница предыдущего блока (карточки)
-    // Конец предыдущего СОБЫТИЯ по времени: коллизия с ним убирает зазор
-    // упаковки — карточки коллайдеров идут ВПЛОТНУЮ («расстояние между
-    // карточками при коллизиях слишком большое — должны быть вплотную»).
-    // Между двумя коллайдерами free-интервала быть не может (free —
-    // дополнение объединённой занятости), поэтому сброс на free-карточке
-    // безопасен.
-    DateTime? prevEventEnd;
-    String? prevEventKey;
-    for (final entry in entries) {
-      final tr = entry.tr;
-      if (entry.isSleep) {
-        // Карточка сна: первая — на своей сеточной позиции (cursor ещё
-        // пуст, сетка согласована: сон — первый сегмент дня), следующие —
-        // на курсоре. Высота: развёрнутый блок — честный масштаб сетки,
-        // свёрнутый — компактные 48px (как рисует _SleepZoneBlock).
-        final key =
-            TimelineCoordinateMapper.keyFor(CompressOrigin.sleep, tr.start);
-        final naturalTop = mapper.yFor(tr.start);
-        final top = cursor >= 0
-            ? cursor + TimelineBlockMetrics.blockGap
-            : naturalTop;
-        final height = mapper.expandedKeys.contains(key)
-            ? mapper.heightForRange(from: tr.start, to: tr.end)
-            : TimelineCoordinateMapper.compressedHeightDefault;
-        sleepBlocks.add((range: tr, top: top, height: height));
-        cursor = top + height;
-        prevEventEnd = null;
-        prevEventKey = null;
-        continue;
-      }
-      if (entry.isFree) {
-        // Free-карточка: та же единая высота, muted, БЕЗ пилюли, не
-        // кликается. Последовательная упаковка: после первого блока курсор
-        // — единственная истина (max с natural.top подпускал реальный
-        // масштаб огрызков busy между сжатыми сегментами — recovery 20 мин
-        // оставлял лишние ~10px зазора после карточки; device-фидбек
-        // «промежутки между карточками должны подчиняться сжатию»).
-        final natural = mapper.yFor(tr.start);
-        final top = cursor >= 0
-            ? cursor + TimelineBlockMetrics.blockGap
-            : natural;
-        freeCards.add(_FreeCardLayout(
-          range: tr,
-          top: top,
-          height: cardH,
-          commonFree: entry.common,
-        ));
-        cursor = top + cardH;
-        prevEventEnd = null;
-        prevEventKey = null;
-        continue;
-      }
-      final ref = entry.ref!;
-      final hasPrep =
-          ref.prepBuffer != null && ref.prepBuffer!.duration > Duration.zero;
-      // Range-ключ события (см. keyForRange): равные старты разных событий
-      // (Звонок 15:00 / Сведение 15:00) делили keyFor(event, start), одна
-      // запись затирала раскладку первого, и карточка рисовалась на месте
-      // соседа. Range-ключ уникален — оба блока хранятся, курсор двигается
-      // мимо обоих.
-      final key = TimelineCoordinateMapper.keyForRange(CompressOrigin.event,
-          tr);
-      final natural = mapper.layoutForRange(tr);
-      // ЕДИНАЯ высота карточек в Сжатом: достаточная для текста в 2 строки
-      // (title + диапазон времени). Развёрнутый сжатый блок (пользователь
-      // явно развернул) — единственное исключение, там честный масштаб.
-      final expanded = mapper.expandedKeys.contains(key);
-      final height = expanded ? natural.height : cardH;
-      // Верх карточки. Коллайдер с предыдущим событием — ВПЛОТНУЮ к его
-      // нижней границе: зазор blockGap разрывал стык, и граница карточек
-      // переставала совпадать с центром зоны. Неколлидирующая
-      // последовательность — после предыдущего блока с зазором blockGap.
-      // Коллизия: пересечение по времени ИЛИ пересечение prep-буфера с
-      // предыдущим событием (prep «Дорога в студию» 18:20–19:00 ↔ «Семейный
-      // ужин» до 18:45). Маскировать коллизию нельзя (device-фидбек): в
-      // Шкале её режет движок, в Сжатом — вплотную упаковка + зона ниже.
-      final prepStart = hasPrep
-          ? tr.start.subtract(ref.prepBuffer!.duration)
-          : tr.start;
-      final collides =
-          prevEventEnd != null && prepStart.isBefore(prevEventEnd);
-      var top = natural.top;
-      if (cursor >= 0) {
-        // Последовательная упаковка: курсор — истина (см. free-ветку:
-        // max с natural.top подпускал real-scale огрызки между сжатыми
-        // сегментами — лишний зазор после free-карточки). Коллайдер —
-        // вплотную к курсору.
-        top = collides
-            ? cursor
-            : cursor + TimelineBlockMetrics.blockGap;
-        if (collides && prevEventKey != null) {
-          // Предыдущая карточка убирает нижний container-margin (3px):
-          // геометрическая стыковка без этого оставляла визуальную щель
-          // (bug «расстояние слишком большое»).
-          final prev = overrides[prevEventKey]!;
-          overrides[prevEventKey] = TimelineBlockLayout(
-            top: prev.top,
-            height: prev.height,
-            prepTop: prev.prepTop,
-            prepHeight: prev.prepHeight,
-            pillTop: prev.pillTop,
-            pillBottom: prev.pillBottom,
-            flushBottom: true,
-          );
-        }
-      }
-      var prepTop = hasPrep ? top - TimelineBlockMetrics.prepMinHeight : null;
-      if (hasPrep && cursor >= 0 && prepTop! < cursor) {
-        // Prep-буфер не наезжает на предыдущую карточку: пристыковывается
-        // к ней (у коллайдера — ровно без зазора: prep — полноправный
-        // кусок цепочки, см. инвариант границы ниже).
-        prepTop = cursor;
-        top = prepTop + TimelineBlockMetrics.prepMinHeight;
-      }
-      // Range-ключ уникален (см. выше): прямая запись, каждый блок
-      // хранит свою раскладку.
-      overrides[key] = TimelineBlockLayout(
-        top: top,
-        height: height,
-        prepTop: prepTop,
-        prepHeight: hasPrep ? TimelineBlockMetrics.prepMinHeight : null,
-      );
-      cursor = top + height;
-      prevEventEnd = tr.end;
-      prevEventKey = key;
-    }
-    // Рост пилюль смежных коллайдеров (семантика коллизий): карточки не
-    // наезжают, но пилюли соседних по раскладке событий, пересекающихся по
-    // времени, растягиваются навстречу друг другу вокруг середины зазора —
-    // пересечение пилюль показывает коллизию (зоны красит _buildTimeline).
-    // Групповой день без событий (только free-куски): пилюли не растягиваются.
-    //
-    // Группы растяжки ([stretchGroups]): на групповой канве пилюля живёт на
-    // НИТИ участника, и растягиваться могут только пилюли СОСЕДНИЕ ПО НИТИ —
-    // пары сквозь участников (обед Оли ↔ звонок Димы) ломали структуру
-    // своих коллизий: пилюли съезжали навстречу на нити, где их карточек
-    // и зон нет («пилюли разъединились, карточки расползлись»). Группа на
-    // участника = события его нити в порядке времени; null — одна группа
-    // из всех событий (личный режим, прежнее поведение). Списки по ВСЕМ
-    // участникам — геометрия НЕ зависит от выделенной нити (гоч §8).
-    // Каждый список сортируется по времени: участники приходят в порядке
-    // schedulables, «соседние по списку» ≠ «соседние по времени» — без
-    // сортировки зонами становились пары ужин↔обед и репетиция↔утро.
+    // ── Осевой движок транзиентов (П4) ──
+    // Все транзиенты ВСЕХ нитей раскладываются по одной оси: одна минута =
+    // один Y (инверсии «19:30 над 19:00» невозможны по построению), пилюли
+    // время-истинны (prep честно заходит в пересекаемую пилюлю, общая
+    // задача начинается на всех нитях в одном месте), карточки — по
+    // центрам своих зон коллизий.
     final groups = [
       for (final g in stretchGroups ?? [refs])
         [...g]
           ..sort((a, b) => a.timeRange!.start.compareTo(b.timeRange!.start)),
     ];
-    for (final (gi, group) in groups.indexed) {
-      if (group.isEmpty) continue;
-      // Пил target: в групповом режиме растяжка пишется в карту СВОЕЙ
-      // нити (см. threadPillOverrides); чтение — тоже из неё, чтобы
-      // цепочка пар одной нити (A-B, B-C) видела растяжку предыдущей
-      // пары. В личном режиме это прежняя общая карта.
-      final Map<String, TimelineBlockLayout> pillTarget;
-      if (threadPillOverrides != null) {
-        pillTarget = threadPillOverrides.putIfAbsent(gi, () => {});
-      } else {
-        pillTarget = overrides;
-      }
-      var prevRef = group.first;
-      for (var i = 1; i < group.length; i++) {
-      final ref = group[i];
-      final a = prevRef.timeRange!;
-      final b = ref.timeRange!;
-      // Зона коллизии и для prep-пересечения (b.start может быть ПОСЛЕ
-      // a.end, но prep-буфер B заходит в A — маскировать нельзя).
-      final bPrep = ref.prepBuffer;
-      final bPrepStart = bPrep != null && bPrep.duration > Duration.zero
-          ? b.start.subtract(bPrep.duration)
-          : b.start;
-      final aKey =
-          TimelineCoordinateMapper.keyForRange(CompressOrigin.event, a);
-      final bKey =
-          TimelineCoordinateMapper.keyForRange(CompressOrigin.event, b);
-      final aLayout = pillTarget[aKey] ?? overrides[aKey]!;
-      final bLayout = pillTarget[bKey] ?? overrides[bKey]!;
-      if (b.start.isBefore(a.end) || bPrepStart.isBefore(a.end)) {
-        // bc — СЕРЕДИНА ВИЗУАЛЬНОЙ границы между блоками A и B: у B блоком
-        // считается и prep-карточка (она часть блока, гоч «prep-карточка —
-        // полноправный кусок цепочки»). Инвариант: граница карточек ==
-        // центр зоны пересечения — иначе зона съезжает с границы (баг
-        // «граница не по центру зоны» у событий с prep-буфером).
-        final bBlockTop = bLayout.prepTop ?? bLayout.top;
-        final bc = (aLayout.bottom + bBlockTop) / 2;
-        const overlap = 12.0;
-        pillTarget[aKey] = TimelineBlockLayout(
-          top: aLayout.top,
-          height: aLayout.height,
-          prepTop: aLayout.prepTop,
-          prepHeight: aLayout.prepHeight,
-          pillTop: aLayout.pillTop,
-          pillBottom: bc + overlap,
-        );
-        pillTarget[bKey] = TimelineBlockLayout(
-          top: bLayout.top,
-          height: bLayout.height,
-          prepTop: bLayout.prepTop,
-          prepHeight: bLayout.prepHeight,
-          // Головка с иконкой B спускается в свою карточку ниже зоны —
-          // только при ПЕРЕСЕЧЕНИИ СОБЫТИЙ. При prep-коллизии (события не
-          // пересекаются, prep B заходит в A) растягивать пилюлю B вверх
-          // НЕЛЬЗЯ: она накрывала prep-пилюлю «Дорога в студию», и
-          // коллизия выглядела как «Репетиция ∩ Ужин» (device-фидбек).
-          // В prep-случае встречаются пилюля A и prep-пилюля B: пилюля A
-          // растянута вниз до bc+overlap, prep-пилюля B начинается ровно
-          // на границе (prepTop == cursor == bc) и уходит ниже зоны.
-          pillTop: b.start.isBefore(a.end) ? bc - overlap : bLayout.pillTop,
-          pillBottom: bLayout.pillBottom,
-        );
-        // Зона пересечения растянутых пилюль: ровно [bc-overlap, bc+overlap] —
-        // пилюля A растянута до bc+overlap, B до bc-overlap, поэтому зона
-        // СИММЕТРИЧНА вокруг точки встречи и её центр == границе карточек
-        // (item 1, iter. 4: инвариант cardBoundary == collisionZoneCenter,
-        // как в Шкале; прежний кламп к aPillTop/bPillBottom уезжал центром
-        // зоны от границы на коротких карточках).
-        final zoneTop = bc - overlap;
-        final zoneBottom = bc + overlap;
-        if (zoneBottom > zoneTop) {
-          // Ширина зоны = ширина самой УЗКОЙ из встретившихся пилюль: при
-          // prep-коллизии с пилюлей A встречается prep-мини-капсула B
-          // (24px) — зона её ширины, а не 30px события (device-фидбек:
-          // зона «вылезала» за узкую прозрачную пилюлю дороги).
-          final prepCollision = !b.start.isBefore(a.end);
-          zones.add(CollisionZone(
-            top: zoneTop,
-            bottom: zoneBottom,
-            width: prepCollision
-                ? TimelineGeometry.prepPillWidth
-                : TimelineGeometry.pillWidth,
-            color: collisionZoneColor([
-              domainColorFor(
-                prevRef.model,
-                resolved.domainsById,
-                const Color(0xFF7C5CFF),
-              ),
-              domainColorFor(
-                ref.model,
-                resolved.domainsById,
-                const Color(0xFF7C5CFF),
-              ),
-            ]),
-            pillKeys: [aKey, bKey],
-          ));
-        }
-      }
-      prevRef = ref;
+    // Колонки событий: range-ключ → индексы нитей (общая задача —
+    // несколько колонок; движок дедупирует блок по ключу).
+    final columnsByKey = <String, List<int>>{};
+    for (final (gi, g) in groups.indexed) {
+      for (final r in g) {
+        columnsByKey
+            .putIfAbsent(
+              TimelineCoordinateMapper.keyForRange(
+                  CompressOrigin.event, r.timeRange!),
+              () => [],
+            )
+            .add(gi);
       }
     }
-    // Прибавка к высоте дня: упаковка сдвинула блоки ниже естественной
-    // сетки — последняя карточка не должна вылезать за канву.
+    final axisBlocks = <TransientBlock>[
+      // Сон: фиксированная высота (свёрнутый — компактная карточка,
+      // развёрнутый — честный масштаб сетки), rank 0 — при равных стартах
+      // раньше free и событий (стабильный порядок прежней цепочки).
+      for (final r in sleepRanges)
+        TransientBlock(
+          key: TimelineCoordinateMapper.keyFor(CompressOrigin.sleep, r.start),
+          start: r.start,
+          end: r.end,
+          fixedHeight: true,
+          minHeight: mapper.expandedKeys.contains(
+                  TimelineCoordinateMapper.keyFor(
+                      CompressOrigin.sleep, r.start))
+              ? mapper.heightForRange(from: r.start, to: r.end)
+              : TimelineCoordinateMapper.compressedHeightDefault,
+          rank: 0,
+        ),
+      // Free-гэпы плана (геометрия НЕ зависит от выделенной нити,
+      // гоч §8): без пилюли, rank 1; фиксированная высота — карточки
+      // Сжатого едины (гоч «все карточки одной высоты»).
+      for (final slot in slots)
+        TransientBlock(
+          key: TimelineCoordinateMapper.keyFor(
+              CompressOrigin.freeGap, slot.range.start),
+          start: slot.range.start,
+          end: slot.range.end,
+          fixedHeight: true,
+          minHeight: cardH,
+          rank: 1,
+        ),
+      // События: колонки из групп растяжки; prep-старт — тоже транзиент.
+      for (final ref in refs)
+        TransientBlock(
+          key: TimelineCoordinateMapper.keyForRange(
+              CompressOrigin.event, ref.timeRange!),
+          start: ref.timeRange!.start,
+          end: ref.timeRange!.end,
+          prepStart: ref.prepBuffer != null &&
+                  ref.prepBuffer!.duration > Duration.zero
+              ? ref.timeRange!.start.subtract(ref.prepBuffer!.duration)
+              : null,
+          columns: columnsByKey[TimelineCoordinateMapper.keyForRange(
+              CompressOrigin.event, ref.timeRange!)] ?? const [],
+          hasPill: true,
+          rank: 2,
+        ),
+    ];
+    // Края дня — тоже транзиенты (метки «00:00» начала и конца суток).
+    final axis =
+        resolveTransientAxis(axisBlocks, extraMoments: [dayStart, dayEnd]);
+
+    final overrides = <String, TimelineBlockLayout>{};
+    final zones = <CollisionZone>[];
+    final freeCards = <_FreeCardLayout>[];
+    final sleepBlocks = <({TimeRange range, double top, double height})>[];
+    for (final slot in slots) {
+      final b = axis.blocks[TimelineCoordinateMapper.keyFor(
+          CompressOrigin.freeGap, slot.range.start)]!;
+      freeCards.add(_FreeCardLayout(
+        range: slot.range,
+        top: b.cardTop,
+        height: b.cardHeight,
+        commonFree: slot.common,
+      ));
+    }
+    for (final r in sleepRanges) {
+      final b = axis.blocks[TimelineCoordinateMapper.keyFor(
+          CompressOrigin.sleep, r.start)]!;
+      sleepBlocks.add((range: r, top: b.cardTop, height: b.cardHeight));
+    }
+    final refByKey = <String, SchedulableRef>{
+      for (final ref in refs)
+        TimelineCoordinateMapper.keyForRange(
+            CompressOrigin.event, ref.timeRange!): ref,
+    };
+    for (final ref in refs) {
+      final k = TimelineCoordinateMapper.keyForRange(
+          CompressOrigin.event, ref.timeRange!);
+      final b = axis.blocks[k]!;
+      overrides[k] = TimelineBlockLayout(
+        top: b.cardTop,
+        height: b.cardHeight,
+        prepTop: b.prepTop,
+        prepPillTop: b.prepPillTop,
+        // Prep-карточка честно доходит до карточки события (её низ ==
+        // верх события, как у прежней цепочки prepTop+prepMin == top).
+        prepHeight: b.prepTop != null ? b.cardTop - b.prepTop! : null,
+        pillTop: b.pillTop,
+        pillBottom: b.pillBottom,
+        flushBottom: b.flushBottom,
+      );
+    }
+    // Цвет и ширину зоны знает только экран (цвета доменов участников) —
+    // движок отдаёт честные спаны пересечений пилюльных спанов.
+    Color _averagePillColor(SchedulableRef aRef, SchedulableRef bRef) {
+      final a = domainColorFor(
+        aRef.model,
+        resolved.domainsById,
+        const Color(0xFF7C5CFF),
+      );
+      final b = domainColorFor(
+        bRef.model,
+        resolved.domainsById,
+        const Color(0xFF7C5CFF),
+      );
+      return Color.fromARGB(
+        255,
+        ((a.r + b.r) * 255 / 2).round(),
+        ((a.g + b.g) * 255 / 2).round(),
+        ((a.b + b.b) * 255 / 2).round(),
+      );
+    }
+
+    for (final z in axis.zones) {
+      final aRef = refByKey[z.aKey]!;
+      final bRef = refByKey[z.bKey]!;
+      zones.add(CollisionZone(
+        top: z.top,
+        bottom: z.bottom,
+        width: z.prepCollision
+            ? TimelineGeometry.prepPillWidth
+            : TimelineGeometry.pillWidth,
+        color: collisionZoneColor([
+          domainColorFor(
+            aRef.model,
+            resolved.domainsById,
+            const Color(0xFF7C5CFF),
+          ),
+          domainColorFor(
+            bRef.model,
+            resolved.domainsById,
+            const Color(0xFF7C5CFF),
+          ),
+        ]),
+        blend: _averagePillColor(aRef, bRef),
+        pillKeys: [z.aKey, z.bKey],
+      ));
+    }
+    // Зеркало для отладки — раскладки нужны регресс-тестам.
     _debugLastPillLayouts = overrides;
     final naturalBottom = mapper.heightForRange();
-    final extra = (cursor - naturalBottom).clamp(0.0, double.infinity);
+    final extra = (axis.contentBottom - naturalBottom).clamp(0.0, double.infinity);
     // Маппер с переопределениями: переиспользуем базовый, дописав overrides
     // (layoutForRange проверяет их первыми).
     return (
@@ -1911,44 +1820,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       zones,
       freeCards,
       sleepBlocks,
+      axis,
     );
-  }
-
-  /// Моменты границ блоков для транзиентных меток в сжатом режиме:  /// начало/конец сжатых интервалов (сон, события > 90 мин, окна).
-  /// Порог совпадает с compressThreshold маппера: личный Сжатый — 30 мин,
-  /// групповой — 90.
-  List<DateTime> _boundaryMoments(ResolvedContext resolved, TimelinePlan plan,
-      {bool personalCanvas = false}) {
-    if (_scaleMode != TimelineScaleMode.compressed) return const [];
-    final threshold = personalCanvas
-        ? const Duration(minutes: 30)
-        : const Duration(minutes: 90);
-    final dayStart = _dayStart();
-    final dayEnd = dayStart.add(const Duration(hours: 24));
-    final moments = <DateTime>{};
-    void addRange(TimeRange range) {
-      if (range.duration <= threshold) return;
-      if (range.end.isBefore(dayStart) || range.start.isAfter(dayEnd)) return;
-      moments.add(range.start.isBefore(dayStart) ? dayStart : range.start);
-      moments.add(range.end.isAfter(dayEnd) ? dayEnd : range.end);
-    }
-
-    for (final gap in plan.smartGaps) {
-      if (gap.kind == SmartGapKind.sleep ||
-          (gap.isFree && gap.duration >= const Duration(minutes: 30))) {
-        final clipped = TimeRange(
-          start: gap.start.isBefore(dayStart) ? dayStart : gap.start,
-          end: gap.end.isAfter(dayEnd) ? dayEnd : gap.end,
-        );
-        addRange(clipped);
-      }
-    }
-    for (final ref in resolved.schedulables) {
-      final tr = ref.timeRange;
-      if (tr != null) addRange(tr);
-    }
-    final list = moments.toList()..sort();
-    return list;
   }
 
   Widget _buildTimeline(
@@ -2043,17 +1916,15 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       ];
     }
     List<_SleepBlock> packedSleepBlocks = const [];
-    // Пер-нитные растяжки пилюль (group): индекс участника → его оверрайды.
-    final threadPillMaps =
-        <int, Map<String, TimelineBlockLayout>>{};
+    // Ось транзиентов (П4): общая для всех нитей (метки колонки времени).
+    TransientAxis? packedAxis;
     if (_scaleMode == TimelineScaleMode.compressed) {
-      (packedMapper, packExtra, collisionZones, freeCards, packedSleepBlocks) =
-          _packPersonalBlocks(resolved, plan, mapper, dayStart,
+      (packedMapper, packExtra, collisionZones, freeCards, packedSleepBlocks,
+          packedAxis) = _packPersonalBlocks(resolved, plan, mapper, dayStart,
               freeSlots: freeSlots,
-              // Растяжка пилюль — только СОСЕДНИЕ ПО НИТИ события (корень
-              // B фидбека «групповой вид = личный»): пары сквозь участников
-              // съезжали навстречу на нити без своих зон. Группа на КАЖДОГО
-              // участника — геометрия не зависит от выделенной нити (гоч §8).
+              // Колонки нитей: membership событий (общая задача —
+              // несколько нитей, один Y старта на всех). Геометрия не
+              // зависит от выделенной нити (гоч §8).
               stretchGroups: group
                   ? [
                       for (final user in threads!.participants)
@@ -2062,24 +1933,11 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                             if (_nodeOnThread(ref, user.id)) ref
                         ]
                     ]
-                  : null,
-              // Растяжка пары меняет пилюли ТОЛЬКО на её нити: в общую
-              // карту раскладок она не попадает (иначе пилюля события
-              // растягивалась на всех нитях и накрывала чужие prep-
-              // капсулы — device-фидбек «скрываются prep-пилюли»).
-              threadPillOverrides: group ? threadPillMaps : null);
-      // Пер-нитные мапперы: общая раскладка + растяжки этой нити.
-      // null — растяжек у нити нет, работает общий packedMapper.
-      threadMappers = [
-        if (group)
-          for (var i = 0; i < threads!.participants.length; i++)
-            (threadPillMaps[i] == null || threadPillMaps[i]!.isEmpty)
-                ? null
-                : mapper.withLayoutOverrides({
-                    ...packedMapper.layoutOverrides,
-                    ...threadPillMaps[i]!,
-                  }),
-      ];
+                  : null);
+      // Пилюли время-истинны на общей оси — пер-нитные растяжки
+      // (threadPillMaps) больше не нужны: одна раскладка на все нити.
+      threadMappers = [if (group) ...threads!.participants.map((_) => null)];
+      _packedAxis = packedAxis!;
     } else {
       // Порядок ВАЖЕН (item 5): движок коллизий СНАЧАЛА — его карточки с
       // min-height растягиваются ВНИЗ за naturalBottom free-интервала;
@@ -2210,6 +2068,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     // полная высота суток.
     final canvasHeight = (group ? 0 : _threadsTopInset) +
         (group || contentBottom <= 0 ? dayHeight : contentBottom);
+    if (pageKey != 'slide-out' && !group) _debugCanvasHeight = canvasHeight;
     // Высота канвы уходящего дня (для высоты слайд-стека).
     if (pageKey == 'slide-out') _slideOutMeasuredHeight = canvasHeight;
     // «Все свободны» при полностью пустом дне рисует смарт-плашка ниже.
@@ -3120,15 +2979,12 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     // labels_test «не дублируют текст»).
     List<DateTime> boundaryMoments = const [];
     if (compressed) {
-      boundaryMoments = _drawnBoundaryMoments(
-        resolved,
-        plan,
-        dayRefs,
-        freeCards: freeCards,
-        sleepBlocks: sleepBlocks,
-        dayStart: dayStart,
-        dayEnd: dayEnd,
-      );
+      // П4: осевые моменты = ВСЕ транзиенты оси движка (старты/концы
+      // событий, prep-старты, free-карточки, сон, края дня). Каждый момент
+      // — нарисованный ряд оси, фантомов нет; в групповом виде сюда
+      // попадают и ЧУЖИЕ транзиенты (нити), — метка 18:45 «Семейных дел»
+      // присутствует всегда (device-фидбек «не все метки транзиентов»).
+      boundaryMoments = _packedAxis.moments;
     }
     // Осевые метки Сжатого — по УПАКОВАННЫМ позициям, а не по сетке
     // маппера: упаковщик сдвигает блоки вниз (коллизии, prep-буферы), и
@@ -3169,7 +3025,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         if (m == sb.range.start) return sb.top;
         if (m == sb.range.end) return sb.top + sb.height;
       }
-      return mapper.yFor(m);
+      // П4: транзиент оси (в т.ч. ЧУЖОЙ нити в групповом виде) — по оси
+      // движка; сетка — последний fallback.
+      return _packedAxis.yFor[m] ?? mapper.yFor(m);
     }
 
     final axisLabels = <({String text, double y})>[
@@ -3638,6 +3496,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     }
     final double? groupThreadBottom =
         groupContentBottom > 0 ? groupContentBottom : null;
+    if (groupThreadBottom != null) _debugCanvasHeight = groupThreadBottom;
     // Спаны меток = карточные границы (как на личной канве, см. там):
     // растянутая пилюля уводила конец ниже старта следующего события.
     final labelSpans = <({double top, double bottom})>[];
@@ -3664,7 +3523,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         if (m == sb.range.start) return sb.top;
         if (m == sb.range.end) return sb.top + sb.height;
       }
-      return mapper.yFor(m);
+      // П4: транзиент оси (в т.ч. ЧУЖОЙ нити) — по оси движка; сетка —
+      // последний fallback.
+      return _packedAxis.yFor[m] ?? mapper.yFor(m);
     }
 
     // Дедуп меток времени колонки (device-фидбек «наложения меток времени
@@ -3678,15 +3539,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         (_hm(ref.timeRange!.start), _hm(ref.timeRange!.end)),
     ];
     final drawnBoundaries = compressed
-        ? _drawnBoundaryMoments(
-            resolved,
-            plan,
-            dayRefs,
-            freeCards: freeCards,
-            sleepBlocks: sleepBlocks,
-            dayStart: dayStart,
-            dayEnd: dayEnd,
-          )
+        ? _packedAxis.moments // П4: ВСЕ транзиенты оси (чужие нити включены)
         : const <DateTime>[];
     final groupAxisLabels = <({String text, double y})>[
       if (!compressed)
@@ -4139,65 +3992,6 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     return tr != null &&
         !tr.end.isBefore(dayStart) &&
         !tr.start.isAfter(dayEnd);
-  }
-
-  /// Есть ли у момента [m] НАРИСОВАННАЯ граница блока: событие, free-
-  /// карточка, блок сна или край дня. Осевые метки Сжатого строятся только
-  /// из таких моментов — границы свободных гэпов плана, не совпавшие ни с
-  /// одним блоком (план режет свободное время иначе, чем
-  /// freeTimeIntervals), фантомны: на упакованной канве они указывают в
-  /// пустоту, и две осевые в 2px друг от друга сдвигали пилюльные метки
-  /// до срабатывания дедупа по тексту — время задваивалось (A15).
-  bool _isDrawnBoundary(
-    DateTime m,
-    List<SchedulableRef> dayRefs, {
-    required List<_FreeCardLayout> freeCards,
-    required List<_SleepBlock> sleepBlocks,
-    required DateTime dayStart,
-    required DateTime dayEnd,
-  }) {
-    if (m == dayStart || m == dayEnd) return true;
-    for (final ref in dayRefs) {
-      final tr = ref.timeRange!;
-      if (m == tr.start || m == tr.end) return true;
-    }
-    for (final f in freeCards) {
-      if (m == f.range.start || m == f.range.end) return true;
-    }
-    for (final sb in sleepBlocks) {
-      if (m == sb.range.start || m == sb.range.end) return true;
-    }
-    return false;
-  }
-
-  /// Осевые моменты Сжатого: кандидаты [_boundaryMoments] + границы
-  /// free-карточек, отфильтрованные до нарисованных границ
-  /// ([_isDrawnBoundary]), отсортированные. Личная и групповая канвы.
-  List<DateTime> _drawnBoundaryMoments(
-    ResolvedContext resolved,
-    TimelinePlan plan,
-    List<SchedulableRef> dayRefs, {
-    required List<_FreeCardLayout> freeCards,
-    required List<_SleepBlock> sleepBlocks,
-    required DateTime dayStart,
-    required DateTime dayEnd,
-  }) {
-    final moments = <DateTime>{
-      ..._boundaryMoments(resolved, plan, personalCanvas: true),
-      for (final f in freeCards) ...[f.range.start, f.range.end],
-    };
-    return [
-      for (final m in moments)
-        if (_isDrawnBoundary(
-          m,
-          dayRefs,
-          freeCards: freeCards,
-          sleepBlocks: sleepBlocks,
-          dayStart: dayStart,
-          dayEnd: dayEnd,
-        ))
-          m,
-    ]..sort();
   }
 
   /// Данные нитей групповой страницы (участники домена + их занятость/сон,
