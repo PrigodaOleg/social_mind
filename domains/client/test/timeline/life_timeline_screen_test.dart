@@ -2337,7 +2337,138 @@ void main() {
       }
     });
   });
+
+
+group('Полировка 13: групповой Сжатый = личные правила (masked-коллизия, '
+    '«Занят»-карточки со временем)', () {
+  Future<void> pumpView(WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3.0;
+    addTearDown(tester.view.reset);
+    final previousHandler = FlutterError.onError;
+    FlutterError.onError = (details) =>
+        FlutterError.dumpErrorToConsole(details);
+    addTearDown(() => FlutterError.onError = previousHandler);
+    final repo = FakeRepository(User(id: 'me', name: 'Дима'));
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: SafeArea(child: LifeTimelineView(repository: repo)),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+  }
+
+  /// Свайпы влево до страницы «Музыкальная группа».
+  Future<void> openBandPage(WidgetTester tester) async {
+    CustomPaint? bandLinksPainter() => tester
+        .widgetList<CustomPaint>(find.byWidgetPredicate(
+            (w) => w is CustomPaint && w.painter is ThreadLinksPainter))
+        .cast<CustomPaint?>()
+        .firstWhere(
+          (p) => (p!.painter as ThreadLinksPainter).links.length >= 2,
+          orElse: () => null,
+        );
+    for (var swipe = 0; swipe < 3; swipe++) {
+      final found = bandLinksPainter();
+      if (found != null) return;
+      final gesture = await tester.startGesture(const Offset(180, 300));
+      for (var i = 0; i < 9; i++) {
+        await gesture.moveBy(const Offset(-17, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await gesture.up();
+      for (var k = 0; k < 14; k++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+    expect(bandLinksPainter(), isNotNull,
+        reason: 'страница «Музыкальная группа» не открылась за 3 свайпа');
+  }
+
+  List<ParticipantThreadPainter> threadPainters(WidgetTester tester) => tester
+      .widgetList<CustomPaint>(find.byWidgetPredicate(
+          (w) => w is CustomPaint && w.painter is ParticipantThreadPainter))
+      .map((w) => w.painter as ParticipantThreadPainter)
+      .toList();
+
+  testWidgets('коллизия «серая пилюля ∩ prep» на своей нити рендерится '
+      'как в личном: растяжка пилюли ужина + зона prep-ширины '
+      '(фидбек: «в Сжатом отображаются раздельно, хотя должны как в '
+      'личном режиме»)', (tester) async {
+    await pumpView(tester);
+    await openBandPage(tester);
+    final state = tester.state(find.byType(LifeTimelineView)) as dynamic;
+    state.debugSetSelectedUser('me');
+    for (var k = 0; k < 5; k++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    final day = _todayMid();
+    final dinnerKey = TimelineCoordinateMapper.keyForRange(
+      CompressOrigin.event,
+      TimeRange(
+        start: day.add(const Duration(hours: 17, minutes: 30)),
+        end: day.add(const Duration(hours: 18, minutes: 45)),
+      ),
+    );
+    final rehearsalKey = TimelineCoordinateMapper.keyForRange(
+      CompressOrigin.event,
+      TimeRange(
+        start: day.add(const Duration(hours: 19)),
+        end: day.add(const Duration(hours: 21, minutes: 30)),
+      ),
+    );
+    // Нить Димы: капсулы содержат его «Семейный ужин» (на странице группы
+    // он серый/masked — домен «Семья» не прилинкован к группе).
+    final dimaPainter = threadPainters(tester).firstWhere(
+      (p) => p.capsules.any((c) => c.$4 == dinnerKey),
+      orElse: () => fail('нить Димы не найдена'),
+    );
+    // В группе «Семейный ужин» masked — приватность не тронута.
+    final dinnerCapsule =
+        dimaPainter.capsules.firstWhere((c) => c.$4 == dinnerKey);
+    expect(dinnerCapsule.$3, isTrue, reason: 'ужин чужого домена masked');
+
+    // 1) Растяжка как в личном: пилюля ужина вытянута вниз в зону.
+    final dinnerLayout = dimaPainter.mapper?.layoutForRange(
+      TimeRange(
+        start: day.add(const Duration(hours: 17, minutes: 30)),
+        end: day.add(const Duration(hours: 18, minutes: 45)),
+      ),
+    );
+    expect(dinnerLayout, isNotNull);
+    expect(dinnerLayout!.pillBottom, isNotNull,
+        reason: 'пилюля ужина на нити Димы не растянута в prep-зону '
+            'репетиции — рендерится НЕ как в личном');
+
+    // 2) Зона prep-коллизии живёт на нити Димы (prep «Дорога в студию»).
+    final zone = dimaPainter.collisionZones.firstWhere(
+      (z) => z.pillKeys.contains(rehearsalKey),
+      orElse: () => fail('зоны «ужин ∩ Дорога в студию» нет на нити Димы'),
+    );
+    expect(zone.width, TimelineGeometry.prepPillWidth,
+        reason: 'prep-коллизия — зона ширины prep-пилюли');
+  });
+
+  testWidgets('«Занят»-карточка показывает интервал времени, как обычные '
+      'карточки (фидбек: «на карточках типа "занят" нужно писать '
+      'временной промежуток»)', (tester) async {
+    await pumpView(tester);
+    await openBandPage(tester);
+    // «Занят • …» — masked-карточки; у «Семейного ужина» 17:30–18:45
+    // карточка обязана нести строку времени.
+    expect(find.textContaining('Занят'), findsWidgets);
+    expect(find.text('17:30–18:45'), findsWidgets,
+        reason: 'masked-карточка без строки времени');
+  });
+});
 }
+
 
 DateTime _todayMid() {
   final n = DateTime.now();

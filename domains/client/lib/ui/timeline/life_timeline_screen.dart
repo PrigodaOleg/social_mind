@@ -3296,9 +3296,17 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 // Метки/линии ниже конца контента не рисуются: канва
                 // заканчивается вместе с контентом (device-фидбек).
                 paintLimit: threadBottom,
-                hideHourLabelsAt: [
-                  for (final i in labelLayout.suppressedAxis) axisLabels[i].y,
-                ],
+                hideHourLabelsAt: compressed
+                    ? [
+                        for (final i in labelLayout.suppressedAxis)
+                          axisLabels[i].y,
+                      ]
+                    // Шкала: часовые метки рисует boundary-канал (цикл
+                    // h<=24, 12b) — регулярная сетка часов даёт ТЕ ЖЕ
+                    // метки в тех же точках, дубли колонки (device-
+                    // фидбек «в режиме шкалы метки дублируются»).
+                    // Линии часов остаются.
+                    : [for (final l in axisLabels) l.y],
               ),
             ),
           ),
@@ -3866,10 +3874,14 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                           ...groupPillTimeLabels,
                         ],
                       ),
-                hideHourLabelsAt: [
-                  for (final i in labelLayout.suppressedAxis)
-                    groupAxisLabels[i].y,
-                ],
+                hideHourLabelsAt: compressed
+                    ? [
+                        for (final i in labelLayout.suppressedAxis)
+                          groupAxisLabels[i].y,
+                      ]
+                    // Шкала: см. личный канал — часовые метки рисует
+                    // boundary-канал, регулярную сетку меток прячем.
+                    : [for (final l in groupAxisLabels) l.y],
               ),
             ),
           ),
@@ -4424,6 +4436,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                         color: accent,
                         palette: palette,
                         visibility: visibility,
+                        showTime: height >= 44,
                       )
                     : _EventCard(
                         node: ref,
@@ -6416,6 +6429,7 @@ class _EventBlock extends StatelessWidget {
                       color: accent,
                       palette: palette,
                       visibility: visibility!,
+                      showTime: height >= 44,
                     )
                   : _EventCard(
                       node: node,
@@ -6444,12 +6458,17 @@ class _MaskedEventCard extends StatelessWidget {
     required this.color,
     required this.palette,
     required this.visibility,
+    this.showTime = false,
   });
 
   final SchedulableRef node;
   final Color color;
   final TimelinePalette palette;
   final SlotVisibility visibility;
+
+  /// Строка интервала времени — как на обычных карточках (фидбек: «на
+  /// карточках типа "занят" нужно писать временной промежуток»).
+  final bool showTime;
 
   @override
   Widget build(BuildContext context) {
@@ -6475,28 +6494,45 @@ class _MaskedEventCard extends StatelessWidget {
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Row(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(
-                  visibility == SlotVisibility.categoryOnly
-                      ? Icons.label_outline
-                      : Icons.lock_outline,
-                  size: 13,
-                  color: palette.textSecondary,
+                Row(
+                  children: [
+                    Icon(
+                      visibility == SlotVisibility.categoryOnly
+                          ? Icons.label_outline
+                          : Icons.lock_outline,
+                      size: 13,
+                      color: palette.textSecondary,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: palette.textSecondary,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    label,
+                if (showTime)
+                  Text(
+                    '${_hm(node.timeRange!.start)}–${_hm(node.timeRange!.end)}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: palette.textSecondary,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
+                      fontSize: 12,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
-                ),
               ],
             ),
           ),

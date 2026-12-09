@@ -937,6 +937,21 @@ class LifeAxisPainter extends CustomPainter {
       zoneFill.color = zone.color;
       final zonePath = collisionZonePath(rect, zonePills);
       canvas.drawPath(zonePath, zoneFill);
+      // Границы пилюль внутри зоны видимы (device-фидбек «не видно когда
+      // начинаются и заканчиваются пилюли при коллизии»): контрастная
+      // заливка накрывает пересечение ЦЕЛИКОМ и прячет края капсул —
+      // обводим каждую капсулу зоны, клипом к пути зоны. Виден честный
+      // стык: где одна капсула кончается и начинается другая.
+      final zoneEdge = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5
+        ..color = Colors.white.withValues(alpha: 0.9);
+      canvas.save();
+      canvas.clipPath(zonePath);
+      for (final pill in zonePills) {
+        canvas.drawRRect(pill, zoneEdge);
+      }
+      canvas.restore();
       // Иконка «!» внутри ФАКТИЧЕСКОГО пересечения капсул (центр границ
       // пути, не зоны: у prep-коллизии пересечение уже зоны — иконка на
       // зоне вылезала за дуги, device-фидбек). ТОЛЬКО рисование: тап-цель —
@@ -1505,6 +1520,19 @@ class ParticipantThreadPainter extends CustomPainter {
       zoneFill.color = zone.color;
       final zonePath = collisionZonePath(rect, zonePills);
       canvas.drawPath(zonePath, zoneFill);
+      // Границы пилюль внутри зоны видимы — обводка капсул клипом к пути
+      // зоны (см. LifeAxisPainter: device-фидбек «не видно границ пилюль
+      // при коллизии» в Шкале).
+      final zoneEdge = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5
+        ..color = Colors.white.withValues(alpha: 0.9);
+      canvas.save();
+      canvas.clipPath(zonePath);
+      for (final pill in zonePills) {
+        canvas.drawRRect(pill, zoneEdge);
+      }
+      canvas.restore();
       final pathBounds = zonePath.getBounds();
       final pathH = pathBounds.height;
       if (pathH >= 10) {
