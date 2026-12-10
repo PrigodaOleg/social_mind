@@ -2695,6 +2695,21 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// смене направления и в конце жеста.
   double _pullAccum = 0;
 
+  /// Под-пиксельный шум упора (мёртвая зона, уточнённая): дельта |d| < 1
+  /// ПРОТИВ направления жеста — не замысел (не сбрасывает накопление и
+  /// игнорируется), своего направления — легитимная часть медленной тяги.
+  ///
+  /// Корень «режим не переключается медленной тягой» (device A15): трение
+  /// Bouncing за границей давало 0.5–0.9 px за событие, прежний гейт
+  /// `delta.abs() >= 1` отбрасывал ВСЕ события такого жеста — аккумулятор
+  /// стоял на нуле, ни день, ни режим не достигали порогов. Шум назад
+  /// по-прежнему не обнуляет накопление (исходная причина гейта).
+  bool _isPullCounterNoise(double delta) {
+    if (delta.abs() >= 1) return false;
+    if (_pullGestureSign == 0) return false;
+    return (delta > 0 ? 1 : -1) != _pullGestureSign;
+  }
+
   bool _handleDayPull(ScrollNotification notification) {
     if (_pinching || _activePointers.length >= 2) return false;
     // Во время слайда дня канвы вне скролла — упор-логика отдыхает
@@ -2706,7 +2721,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       // ВВЕРХ за нижнюю границу = направление -1 (у нас вверх = -1).
       // Только живой драг: откат баллистики — не замысел пользователя.
       if (notification.dragDetails != null) {
-        _processPullDelta(-notification.overscroll);
+        final d = -notification.overscroll;
+        if (!_isPullCounterNoise(d)) _processPullDelta(d);
       }
       return false;
     }
@@ -2733,9 +2749,11 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         // Сырая дельта пальца: dy > 0 = вниз, dy < 0 = вверх. Совпадает с
         // _processPullDelta (инверсия семантики: см. фикс слайда дня).
         final delta = notification.dragDetails!.delta.dy;
-        // Мёртвая зона: под-пиксельный фрикционный шум не сбрасывает
-        // накопление и не считается замыслом.
-        if (delta.abs() >= 1) {
+        // Мёртвая зона против под-пиксельного шума — ТОЛЬКО против
+        // направления жеста (см. _isPullCounterNoise): дельты СВОЕГО
+        // направления копятся, иначе медленная тяга (A15, трение Bouncing:
+        // 0.5–0.9 px за событие) не накапливала ни дня, ни режима.
+        if (!_isPullCounterNoise(delta)) {
           // Бесшовный лист (item 7): живой драг за границу дня — соседняя
           // канва рендерится заранее и обе следуют за пальцем 1:1; коммит
           // дня — на отпускании (_settleDayDrag). Старый пороговый путь
@@ -2830,10 +2848,11 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
 
   /// Тестовый ввод упора: серия OverscrollNotification за один жест
   /// (как от живой пальцевой тяги — дельтами, а не одной большой).
+  /// Через тот же фильтр шума, что и живой поток нотификаций.
   @visibleForTesting
   void debugPullOverscroll(List<double> deltas) {
     for (final d in deltas) {
-      _processPullDelta(d);
+      if (!_isPullCounterNoise(d)) _processPullDelta(d);
     }
   }
 
@@ -3038,8 +3057,12 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
 
   /// Живой драг за границу дня: копим порог и готовим соседнюю канву.
   /// [delta] — сырая дельта пальца (dragDetails.delta.dy, гоч §8).
+  ///
+  /// Без своей мёртвой зоны: шумы против жеста отфильтрованы до вызова
+  /// (_isPullCounterNoise), дельты своего направления — честное движение
+  /// пальца; медленная тяга даёт 0.5–0.9 px за событие и обязана копить
+  /// порог (гейт >= 1 делал живой драг мёртвым на медленных жестах).
   void _processLiveDayDrag(double delta) {
-    if (delta.abs() < 1) return; // мёртвая зона под-пиксельного шума
     final motion = delta < 0 ? 1 : -1;
     // Цель должна существовать (в пределах недели): иначе — старый путь
     // (накопление порога режима, «Режим-переключение упорами НЕ трогать»).

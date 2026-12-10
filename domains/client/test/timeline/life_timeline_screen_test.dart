@@ -602,6 +602,103 @@ void main() {
       s.debugPullEnd();
     });
 
+    testWidgets('медленная тяга под-пиксельными дельтами переключает режим '
+        '(A15-регрессия мёртвой зоны)', (tester) async {
+      // Регрессия «режим не переключается медленной тягой»: трение Bouncing
+      // за границей на A15 даёт 0.5–0.9 px за событие; мёртвая зона
+      // `delta.abs() >= 1` отбрасывала ВСЕ события такого жеста —
+      // аккумулятор стоял на нуле, порог 140 был недостижим.
+      await pumpView(tester);
+      final s = stateOf(tester);
+      expect(s.debugScaleMode, TimelineScaleMode.compressed);
+      // Якорь — воскресенье (край недели): смена дня невозможна, упор
+      // работает на режим (иначе порог 60 дня съел бы жест первым).
+      final nowMid = _todayMid();
+      final sunday = nowMid.add(Duration(days: 7 - nowMid.weekday));
+      s.debugSetViewedDay(sunday);
+      await tester.pump(const Duration(seconds: 1));
+
+      // 300 событий по 0.6px = 180px накопления > 140.
+      s.debugPullOverscroll(List.filled(300, -0.6));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(s.debugScaleMode, TimelineScaleMode.scaled,
+          reason: 'под-пиксельные дельты своего направления обязаны копиться');
+
+      s.debugPullEnd();
+    });
+
+    testWidgets('под-пиксельный шум назад не сбрасывает накопление упора',
+        (tester) async {
+      // Исходная причина мёртвой зоны (2025-12): одиночный шум +0.5px
+      // против тяги менял знак аккумулятора и обнулял накопление. Фильтр
+      // шума игнорирует его, накопление продолжается.
+      await pumpView(tester);
+      final s = stateOf(tester);
+      final nowMid = _todayMid();
+      final sunday = nowMid.add(Duration(days: 7 - nowMid.weekday));
+      s.debugSetViewedDay(sunday);
+      await tester.pump(const Duration(seconds: 1));
+
+      // 100 × -0.6 (=60) + шум назад +0.5×2 (игнорируется) + 140 × -0.6
+      // (=84) → 144 > 140.
+      final deltas = <double>[
+        ...List.filled(100, -0.6),
+        0.5,
+        0.5,
+        ...List.filled(140, -0.6),
+      ];
+      s.debugPullOverscroll(deltas);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(s.debugScaleMode, TimelineScaleMode.scaled,
+          reason: 'шум назад обязан игнорироваться, накопление — жить');
+
+      s.debugPullEnd();
+    });
+
+    testWidgets('медленный живой драг под-пиксельными дельтами коммитит день',
+        (tester) async {
+      // Живой драг за границу дня без своей мёртвой зоны: медленная тяга
+      // (0.6px/событие) копит порог 60 и коммитит день на отпускании.
+      await pumpView(tester);
+      final s = stateOf(tester);
+      // Якорь — середина недели: у «вверх» есть сосед.
+      final nowMid = _todayMid();
+      final wednesday = nowMid.add(Duration(days: 3 - nowMid.weekday));
+      s.debugSetViewedDay(wednesday);
+      await tester.pump(const Duration(seconds: 1));
+      final today = s.debugViewedDay;
+
+      // Позиция на нижней границе: тяга сразу выходит за диапазон
+      // (гейт pixels вне [min, max] в _handleDayPull).
+      s.debugScrollToBoundary();
+      await tester.pump(const Duration(seconds: 1));
+
+      // Живой драг: slop-шаг -24, затем 120 шажков по -0.6 (=72).
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byType(LifeTimelineView)),
+      );
+      await gesture.moveBy(const Offset(0, -24));
+      await tester.pump();
+      for (var i = 0; i < 120; i++) {
+        await gesture.moveBy(const Offset(0, -0.6));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      // ScrollEnd в fake_async не приходит (гоч §8) — отпускание =
+      // debugPullEnd (тот же _settleDayDrag, что и на устройстве).
+      await gesture.up();
+      s.debugPullEnd();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(
+        s.debugViewedDay,
+        DateTime(today.year, today.month, today.day + 1),
+        reason: '24 + 72px = 96 > 60 — день обязан коммититься',
+      );
+    });
+
     testWidgets('смена дня по упору съедает жест: режим не переключается',
         (tester) async {
       // Тяга вниз на сегодняшнем дне (есть завтра — середина недели): день
