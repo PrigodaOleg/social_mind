@@ -1474,28 +1474,31 @@ class Repository {
           dklen: 32,
         ).toString();
         // var passwordFieldName = 'remote_storages.${storage.key}.hashed_password';
+        // Аутентифицируем хранилище даже после неудачного init (пароль нужен
+        // одинаковый), но результат auth не должен затирать уже накопленную
+        // ошибку init - итоговый успех складывается по всем шагам и хранилищам.
+        bool authSuccess = false;
         try {
         //trying signing in existing user
-          success = await storage.value.auth(userId, password);
-          if (success) {
+          authSuccess = await storage.value.auth(userId, password);
+          if (authSuccess) {
             derivedLoginPasswords[storage.key] = password;
-          } else {
-            success = false;
           }
         } on InvalidCredentialException {
         //user might not exist yet
           try {
-            success = await storage.value.createUserAndAuth(userId, password);
+            authSuccess = await storage.value.createUserAndAuth(userId, password);
           } on UserAlreadyExistException {
           //password might be wrong
-            success = false;
+            authSuccess = false;
           } catch (_) {
-            success = false;
+            authSuccess = false;
           }
         } catch (e) {
-          success = false;
+          authSuccess = false;
           //network error
         }
+        if (!authSuccess) success = false;
         // if (await storage.value.auth(userId, password)) {
         //   derivedLoginPasswords[storage.key] = password;
         // } else {
