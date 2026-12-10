@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:kinnee/repository/repository.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:kinnee/remote_storage/remote_storage.dart';
@@ -48,7 +49,9 @@ class SupabaseStorage extends RemoteStorage {
         ? anonKey
         : const String.fromEnvironment('SUPABASE_ANON_KEY', defaultValue: '');
     if (key.isEmpty) {
-      print('SupabaseStorage: anon key is not configured (SUPABASE_ANON_KEY or remote_storages.Supabase.anon_key)');
+      print(
+        'SupabaseStorage: anon key is not configured (SUPABASE_ANON_KEY or remote_storages.Supabase.anon_key)',
+      );
       return false;
     }
     // Supabase.initialize кидает исключение при повторной инициализации
@@ -64,19 +67,50 @@ class SupabaseStorage extends RemoteStorage {
 
   @override
   Future<bool> createUserAndAuth(String login, String password) async {
-    await client.auth.signUp(email: '$login@a.aa', password: password);
-    return true;
+    try {
+      final response = await client.auth.signUp(
+        email: '$login@a.aa',
+        password: password,
+      );
+      return response.user != null;
+    } on AuthException catch (e) {
+      if (e.code == 'user_already_exists') {
+        throw UserAlreadyExistException();
+      }
+      throw AuthNetworkException(e.message);
+    } catch (e) {
+      throw AuthNetworkException(e.toString());
+    }
   }
 
   @override
   Future<bool> auth(String login, String password) async {
-    await client.auth.signInWithPassword(email: '$login@a.aa', password: password);
-    return true;
+    try {
+      final response = await client.auth.signInWithPassword(
+        email: '$login@a.aa',
+        password: password,
+      );
+      return response.user != null;
+    } on AuthException catch (e) {
+      if (e.code == 'invalid_credential') {
+        throw InvalidCredentialException();
+      }
+      throw AuthNetworkException(e.message);
+    } catch (e) {
+      throw AuthNetworkException(e.toString());
+    }
   }
 
   @override
-  Future<bool> updateUserPassword(String login, String oldPassword, String newPassword) async {
-    await client.auth.signInWithPassword(email: '$login@a.aa', password: oldPassword);
+  Future<bool> updateUserPassword(
+    String login,
+    String oldPassword,
+    String newPassword,
+  ) async {
+    await client.auth.signInWithPassword(
+      email: '$login@a.aa',
+      password: oldPassword,
+    );
     await client.auth.updateUser(UserAttributes(password: newPassword));
     return true;
   }
@@ -108,7 +142,10 @@ class SupabaseStorage extends RemoteStorage {
     Map<String, Model> items = {};
     if (ids.isEmpty) return items;
     try {
-      final rows = await client.from('models').select().inFilter('id', ids.cast<String>());
+      final rows = await client
+          .from('models')
+          .select()
+          .inFilter('id', ids.cast<String>());
       for (final row in rows) {
         final json = _modelJson(Map<String, dynamic>.from(row));
         if (json == null) continue;
@@ -122,12 +159,18 @@ class SupabaseStorage extends RemoteStorage {
   }
 
   @override
-  Future<int> saveItems(Map<String, dynamic> items, {Map<String, Map<String, Set<String>>> deletions = const {}}) async {
+  Future<int> saveItems(
+    Map<String, dynamic> items, {
+    Map<String, Map<String, Set<String>>> deletions = const {},
+  }) async {
     try {
       for (var entry in items.entries) {
         if (entry.value is Model) {
           final model = entry.value as Model;
-          await client.from('models').upsert({'id': model.id, 'data': model.toJson()});
+          await client.from('models').upsert({
+            'id': model.id,
+            'data': model.toJson(),
+          });
         }
         if (entry.value is Registry) {
           final registry = entry.value as Registry;
@@ -141,7 +184,8 @@ class SupabaseStorage extends RemoteStorage {
       }
       print('Supabase Error: ${e.code} — ${e.message}');
     } catch (e) {
-      if (e.toString().contains('row-level security') || e.toString().contains('permission')) {
+      if (e.toString().contains('row-level security') ||
+          e.toString().contains('permission')) {
         throw RemoteStorageWriteCollision(e.toString(), 0);
       }
       print('Unknown Supabase Error: $e');
@@ -202,7 +246,11 @@ class SupabaseStorage extends RemoteStorage {
   @override
   Future<Registry?> readRegistry(String id, {int count = 1}) async {
     try {
-      final registryRows = await client.from('registries').select().eq('id', id).limit(1);
+      final registryRows = await client
+          .from('registries')
+          .select()
+          .eq('id', id)
+          .limit(1);
       if ((registryRows as List).isEmpty) return null;
       final registryRow = Map<String, dynamic>.from(registryRows.first);
       final transactionRows = await client
@@ -247,18 +295,25 @@ class SupabaseStorage extends RemoteStorage {
     final channels = <RealtimeChannel>[];
     for (final id in ids) {
       final channel = client.channel('registries_$id');
-      channel.onPostgresChanges(
-        event: PostgresChangeEvent.all,
-        schema: 'public',
-        table: 'registries',
-        filter: PostgresChangeFilter(type: PostgresChangeFilterType.eq, column: 'id', value: id),
-        callback: (payload) {
-          final newRecord = payload.newRecord;
-          int? lastIndex;
-          if (newRecord['last_idx'] is int) lastIndex = newRecord['last_idx'] as int;
-          controller.add(RegistryChangeEvent(id, lastIndex));
-        },
-      ).subscribe();
+      channel
+          .onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: 'registries',
+            filter: PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: 'id',
+              value: id,
+            ),
+            callback: (payload) {
+              final newRecord = payload.newRecord;
+              int? lastIndex;
+              if (newRecord['last_idx'] is int)
+                lastIndex = newRecord['last_idx'] as int;
+              controller.add(RegistryChangeEvent(id, lastIndex));
+            },
+          )
+          .subscribe();
       channels.add(channel);
     }
     controller.onCancel = () {
@@ -283,7 +338,11 @@ class SupabaseStorage extends RemoteStorage {
   @override
   Future<Map<String, dynamic>?> readRaw(String path) async {
     try {
-      final rows = await client.from('raw_storage').select().eq('path', path).limit(1);
+      final rows = await client
+          .from('raw_storage')
+          .select()
+          .eq('path', path)
+          .limit(1);
       if ((rows as List).isNotEmpty) {
         final row = Map<String, dynamic>.from(rows.first);
         return Map<String, dynamic>.from(row['data']);
@@ -298,7 +357,11 @@ class SupabaseStorage extends RemoteStorage {
   Future<List<Map<String, dynamic>>> readRawPrefix(String pathPrefix) async {
     final result = <Map<String, dynamic>>[];
     try {
-      final rows = await client.from('raw_storage').select().gte('path', pathPrefix).lt('path', '$pathPrefix\u0000');
+      final rows = await client
+          .from('raw_storage')
+          .select()
+          .gte('path', pathPrefix)
+          .lt('path', '$pathPrefix\u0000');
       for (final row in rows) {
         final r = Map<String, dynamic>.from(row);
         if (r['data'] is Map) result.add(Map<String, dynamic>.from(r['data']));
