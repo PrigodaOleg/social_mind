@@ -11,7 +11,6 @@
 library;
 
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -941,14 +940,12 @@ class LifeAxisPainter extends CustomPainter {
           }
         }
       }
-      // Плавный переход «цвет пилюль → инверсный»: инверсия в центре
-      // зоны, к краям — средний цвет пилюль пары. Без каемки (белая
-      // обводка зон — отменённый device-фидбек П1 Полировки 13).
-      zoneFill.shader = ui.Gradient.radial(
-        rect.center,
-        math.max(rect.width, rect.height) / 2,
-        [zone.color, zone.blend],
-      );
+      // Сплошной цвет зоны — инверсия цвета капсул пары ([collisionZoneColor],
+      // движок), как у обычных пилюль (фидбек: «просто сплошной цвет, так же
+      // как на обычных пилюлях»; радиальный градиент и белая каемка отменены).
+      zoneFill
+        ..color = zone.color
+        ..shader = null;
       final zonePath = collisionZonePath(rect, zonePills);
       canvas.drawPath(zonePath, zoneFill);
       // Иконка «!» внутри ФАКТИЧЕСКОГО пересечения капсул (центр границ
@@ -1523,14 +1520,11 @@ class ParticipantThreadPainter extends CustomPainter {
           }
         }
       }
-      // Плавный переход «цвет пилюль → инверсный»: инверсия в центре
-      // зоны, к краям — средний цвет пилюль пары. Без каемки (белая
-      // обводка зон — отменённый device-фидбек П1 Полировки 13).
-      zoneFill.shader = ui.Gradient.radial(
-        rect.center,
-        math.max(rect.width, rect.height) / 2,
-        [zone.color, zone.blend],
-      );
+      // Сплошной цвет зоны — инверсия цвета капсул пары, как у обычных
+      // пилюль (радиальный градиент и белая каемка отменены пользователем).
+      zoneFill
+        ..color = zone.color
+        ..shader = null;
       final zonePath = collisionZonePath(rect, zonePills);
       canvas.drawPath(zonePath, zoneFill);
       final pathBounds = zonePath.getBounds();
