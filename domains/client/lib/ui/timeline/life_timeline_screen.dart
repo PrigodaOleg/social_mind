@@ -1728,35 +1728,58 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       final prepStart = hasPrep
           ? tr.start.subtract(ref.prepBuffer!.duration)
           : tr.start;
+      // Prep-стопка (семантика «А», утверждена рисунком): событие B с
+      // prep-буфером, САМО СОБЫТИЕ пересекается с предыдущим. Карточки
+      // стопки «серая → prep → красная» идут с обычным зазором blockGap
+      // (не вплотную): головка B честна по времени, коллизию показывают
+      // пилюли и зоны, а не растяжка карточек.
+      final prepStack = hasPrep &&
+          prevEventEnd != null &&
+          tr.start.isBefore(prevEventEnd);
       final collides =
           prevEventEnd != null && prepStart.isBefore(prevEventEnd);
       var top = natural.top;
       if (cursor >= 0) {
-        // Последовательная упаковка: курсор — истина (см. free-ветку:
-        // max с natural.top подпускал real-scale огрызки между сжатыми
-        // сегментами — лишний зазор после free-карточки). Коллайдер —
-        // вплотную к курсору.
-        top = collides
-            ? cursor
-            : cursor + TimelineBlockMetrics.blockGap;
-        if (collides && prevEventKey != null) {
-          // Предыдущая карточка убирает нижний container-margin (3px):
-          // геометрическая стыковка без этого оставляла визуальную щель
-          // (bug «расстояние слишком большое»).
-          final prev = overrides[prevEventKey]!;
-          overrides[prevEventKey] = TimelineBlockLayout(
-            top: prev.top,
-            height: prev.height,
-            prepTop: prev.prepTop,
-            prepHeight: prev.prepHeight,
-            pillTop: prev.pillTop,
-            pillBottom: prev.pillBottom,
-            flushBottom: true,
-          );
+        if (prepStack) {
+          // Prep-карточка встраивается в стопку с зазором с обеих сторон.
+          top = cursor +
+              TimelineBlockMetrics.blockGap +
+              TimelineBlockMetrics.prepMinHeight +
+              TimelineBlockMetrics.blockGap;
+        } else {
+          // Последовательная упаковка: курсор — истина (см. free-ветку:
+          // max с natural.top подпускал real-scale огрызки между сжатыми
+          // сегментами — лишний зазор после free-карточки). Коллайдер —
+          // вплотную к курсору.
+          top = collides
+              ? cursor
+              : cursor + TimelineBlockMetrics.blockGap;
+          if (collides && prevEventKey != null) {
+            // Предыдущая карточка убирает нижний container-margin (3px):
+            // геометрическая стыковка без этого оставляла визуальную щель
+            // (bug «расстояние слишком большое»).
+            final prev = overrides[prevEventKey]!;
+            overrides[prevEventKey] = TimelineBlockLayout(
+              top: prev.top,
+              height: prev.height,
+              prepTop: prev.prepTop,
+              prepHeight: prev.prepHeight,
+              pillTop: prev.pillTop,
+              pillBottom: prev.pillBottom,
+              flushBottom: true,
+            );
+          }
         }
       }
-      var prepTop = hasPrep ? top - TimelineBlockMetrics.prepMinHeight : null;
-      if (hasPrep && cursor >= 0 && prepTop! < cursor) {
+      var prepTop = hasPrep
+          ? (prepStack && cursor >= 0
+              // Стопка: prep-карточка ровно через blockGap после серой
+              // (top содержит prepMin + blockGap сверху — обратный расчёт
+              // дал бы двойной зазор).
+              ? cursor + TimelineBlockMetrics.blockGap
+              : top - TimelineBlockMetrics.prepMinHeight)
+          : null;
+      if (hasPrep && cursor >= 0 && !prepStack && prepTop! < cursor) {
         // Prep-буфер не наезжает на предыдущую карточку: пристыковывается
         // к ней (у коллайдера — ровно без зазора: prep — полноправный
         // кусок цепочки, см. инвариант границы ниже).
@@ -1826,7 +1849,64 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           TimelineCoordinateMapper.keyForRange(CompressOrigin.event, b);
       final aLayout = pillTarget[aKey] ?? overrides[aKey]!;
       final bLayout = pillTarget[bKey] ?? overrides[bKey]!;
-      if (b.start.isBefore(a.end) || bPrepStart.isBefore(a.end)) {
+      final pairColor = collisionZoneColor([
+        domainColorFor(
+          prevRef.model,
+          resolved.domainsById,
+          const Color(0xFF7C5CFF),
+        ),
+        domainColorFor(
+          ref.model,
+          resolved.domainsById,
+          const Color(0xFF7C5CFF),
+        ),
+      ]);
+      if (bPrep != null &&
+          bPrep.duration > Duration.zero &&
+          b.start.isBefore(a.end)) {
+        // Prep-стопка: САМО СОБЫТИЕ B пересекается с A (не только его
+        // prep-буфер). Семантика «А» (утверждена рисунком): головка B
+        // честна по времени — НЕ тянется вверх (растяжка накрывала
+        // prep-пилюлю «Дорога в студию»), пилюля A продолжается вниз
+        // ВНУТРЬ пилюли B на 24px — линза пересечения серой и красной
+        // капсул выглядит как стандартная одинарная коллизия («!» в
+        // центре). Prep-пилюля B красится целиком: зона = её спан, а
+        // пересечение серой и prep-капсул — сама prep-капсула (PathOps
+        // в пейнтере даёт ровно её, «!» по центру). Пилюльная растяжка
+        // A пишется в ОБЩУЮ карту: колонка меток (общая для всех нитей)
+        // ставит «конец серой» на низ расширенной пилюли; карточная
+        // геометрия (top/height/prep) не трогается.
+        const stackOverlap = 12.0;
+        overrides[aKey] = TimelineBlockLayout(
+          top: aLayout.top,
+          height: aLayout.height,
+          prepTop: aLayout.prepTop,
+          prepHeight: aLayout.prepHeight,
+          pillTop: aLayout.pillTop,
+          pillBottom: bLayout.pillTopY + 2 * stackOverlap,
+          pillExtended: true,
+        );
+        // Линза [головка B, головка B + 24], ширина пилюли.
+        zones.add(CollisionZone(
+          top: bLayout.pillTopY,
+          bottom: bLayout.pillTopY + 2 * stackOverlap,
+          width: TimelineGeometry.pillWidth,
+          color: pairColor,
+          pillKeys: [aKey, bKey],
+        ));
+        // Prep-пилюля целиком (ширина prep-капсулы).
+        final pTop = bLayout.prepTop;
+        final pH = bLayout.prepHeight;
+        if (pTop != null && pH != null) {
+          zones.add(CollisionZone(
+            top: pTop,
+            bottom: pTop + pH,
+            width: TimelineGeometry.prepPillWidth,
+            color: pairColor,
+            pillKeys: [aKey, bKey],
+          ));
+        }
+      } else if (b.start.isBefore(a.end) || bPrepStart.isBefore(a.end)) {
         // bc — СЕРЕДИНА ВИЗУАЛЬНОЙ границы между блоками A и B: у B блоком
         // считается и prep-карточка (она часть блока, гоч «prep-карточка —
         // полноправный кусок цепочки»). Инвариант: граница карточек ==
@@ -1879,18 +1959,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
             width: prepCollision
                 ? TimelineGeometry.prepPillWidth
                 : TimelineGeometry.pillWidth,
-            color: collisionZoneColor([
-              domainColorFor(
-                prevRef.model,
-                resolved.domainsById,
-                const Color(0xFF7C5CFF),
-              ),
-              domainColorFor(
-                ref.model,
-                resolved.domainsById,
-                const Color(0xFF7C5CFF),
-              ),
-            ]),
+            color: pairColor,
             pillKeys: [aKey, bKey],
           ));
         }
@@ -3152,14 +3221,25 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       final l = mapper.layoutForRange(dayRefs[i].timeRange!);
       labelSpans.add((
         top: math.max(pillSpans[i].top, l.top),
-        bottom: math.min(pillSpans[i].bottom, l.bottom),
+        bottom: l.pillExtended
+            ? pillSpans[i].bottom
+            : math.min(pillSpans[i].bottom, l.bottom),
       ));
     }
     double yForMoment(DateTime m) {
       for (var i = 0; i < dayRefs.length; i++) {
-        final tr = dayRefs[i].timeRange!;
+        final ref = dayRefs[i];
+        final tr = ref.timeRange!;
         if (m == tr.start) return labelSpans[i].top;
         if (m == tr.end) return labelSpans[i].bottom;
+        // Prep-буфер: верх prep-карточки — транзиент «18:20»
+        // (каждый транзиент стопки имеет метку).
+        final pr = ref.prepBuffer;
+        if (pr != null &&
+            pr.duration > Duration.zero &&
+            m == tr.start.subtract(pr.duration)) {
+          return mapper.layoutForRange(tr).prepTop ?? labelSpans[i].top;
+        }
       }
       for (final f in freeCards) {
         if (m == f.range.start) return f.top;
@@ -3645,14 +3725,25 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       final l = mapper.layoutForRange(dayRefs[i].timeRange!);
       labelSpans.add((
         top: math.max(pillSpans[i].top, l.top),
-        bottom: math.min(pillSpans[i].bottom, l.bottom),
+        bottom: l.pillExtended
+            ? pillSpans[i].bottom
+            : math.min(pillSpans[i].bottom, l.bottom),
       ));
     }
     double yForMoment(DateTime m) {
       for (var i = 0; i < dayRefs.length; i++) {
-        final tr = dayRefs[i].timeRange!;
+        final ref = dayRefs[i];
+        final tr = ref.timeRange!;
         if (m == tr.start) return labelSpans[i].top;
         if (m == tr.end) return labelSpans[i].bottom;
+        // Prep-буфер: верх prep-карточки — транзиент «18:20»
+        // (каждый транзиент стопки имеет метку).
+        final pr = ref.prepBuffer;
+        if (pr != null &&
+            pr.duration > Duration.zero &&
+            m == tr.start.subtract(pr.duration)) {
+          return mapper.layoutForRange(tr).prepTop ?? labelSpans[i].top;
+        }
       }
       for (final f in freeCards) {
         if (m == f.range.start) return f.top;
@@ -4160,6 +4251,14 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     for (final ref in dayRefs) {
       final tr = ref.timeRange!;
       if (m == tr.start || m == tr.end) return true;
+      // Prep-буфер: верх prep-карточки — нарисованная граница
+      // (метка транзиента «18:20» в prep-стопке).
+      final pr = ref.prepBuffer;
+      if (pr != null &&
+          pr.duration > Duration.zero &&
+          m == tr.start.subtract(pr.duration)) {
+        return true;
+      }
     }
     for (final f in freeCards) {
       if (m == f.range.start || m == f.range.end) return true;
@@ -4184,6 +4283,10 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   }) {
     final moments = <DateTime>{
       ..._boundaryMoments(resolved, plan, personalCanvas: true),
+      // Prep-старты событий (верх prep-карточки): метка транзиента.
+      for (final ref in dayRefs)
+        if (ref.prepBuffer != null && ref.prepBuffer!.duration > Duration.zero)
+          ref.timeRange!.start.subtract(ref.prepBuffer!.duration),
       for (final f in freeCards) ...[f.range.start, f.range.end],
     };
     return [

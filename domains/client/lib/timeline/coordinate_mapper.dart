@@ -123,6 +123,7 @@ class TimelineBlockLayout {
     this.pillTop,
     this.pillBottom,
     this.flushBottom = false,
+    this.pillExtended = false,
   });
 
   /// Y верхней границы карточки (без prep-буфера).
@@ -151,6 +152,14 @@ class TimelineBlockLayout {
   /// Геометрическая стыковка (top == prev.bottom) — уже у упаковщика,
   /// флаг убирает последнюю визуальную щель.
   final bool flushBottom;
+
+  /// Пилюля продолжается НИЖЕ карточки, внутри пилюли следующего события
+  /// (prep-стопка «Разбор ∩ Репетиция», семантика «А»): конец события
+  /// в колонке меток ставится к низу ПИЛЮЛИ (расширенной), а не карточки —
+  /// метка 19:30 честно стоит на конце серой пилюли. Кламп меток к
+  /// карточным границам (§8) для таких событий не применяется: время
+  /// остаётся монотонным по Y (19:30 ниже 19:00).
+  final bool pillExtended;
 
   double get pillTopY => pillTop ?? top;
   double get pillBottomY => pillBottom ?? bottom;

@@ -2455,6 +2455,102 @@ group('Полировка 13: групповой Сжатый = личные п�
         reason: 'prep-коллизия — зона ширины prep-пилюли');
   });
 
+  testWidgets('prep-стопка «Разбор записи ∩ Репетиция» (события '
+      'пересекаются): головка честна, серая пилюля заходит в красную на 24px '
+      '(стандартная линза), prep-пилюля целиком в зонном цвете, зазоры '
+      '10px, метки всех транзиентов', (tester) async {
+    await pumpView(tester);
+    await openBandPage(tester);
+
+    final day = _todayMid();
+    final breakdownRange = TimeRange(
+      start: day.add(const Duration(hours: 18)),
+      end: day.add(const Duration(hours: 19, minutes: 30)),
+    );
+    final rehearsalRange = TimeRange(
+      start: day.add(const Duration(hours: 19)),
+      end: day.add(const Duration(hours: 21, minutes: 30)),
+    );
+    final breakdownKey = TimelineCoordinateMapper.keyForRange(
+      CompressOrigin.event,
+      breakdownRange,
+    );
+    final painters = tester
+        .widgetList<CustomPaint>(find.byWidgetPredicate(
+            (w) => w is CustomPaint && w.painter is ParticipantThreadPainter))
+        .map((p) => p.painter as ParticipantThreadPainter)
+        .toList();
+    // Нить Оли: у неё «Разбор записи» 18:00–19:30, пересекающийся с общей
+    // репетицией 19:00–21:30 (prep 18:20–19:00).
+    final olya = painters.firstWhere(
+      (p) => p.capsules.any((c) => c.$4 == breakdownKey),
+      orElse: () => fail('нить с «Разбор записи» не найдена'),
+    );
+    final b = olya.mapper!.layoutForRange(breakdownRange);
+    final r = olya.mapper!.layoutForRange(rehearsalRange);
+
+    // 1) Головка репетиции честна по времени: 19:00, не тянется вверх
+    //    (совпадает с головками на соседних нитях).
+    expect(r.pillTop, isNull,
+        reason: 'головка репетиции с prep-буфером всегда честна');
+    expect(r.top, closeTo(r.pillTopY, 0.5),
+        reason: 'красная карточка = вся красная пилюля (от головки)');
+    // 2) Серая пилюля продолжается вниз ВНУТРЬ красной на 24px — линза
+    //    пересечения выглядит как стандартная одинарная коллизия.
+    expect(b.pillBottom, isNotNull,
+        reason: 'серая пилюля растянута вниз в красную');
+    expect(b.pillBottom!, closeTo(r.pillTopY + 24, 0.5),
+        reason: 'заход серой пилюли в красную = 24px (стандартная линза)');
+    // 3) Линза-коллизия: зона ровно [головка, головка+24], ширина пилюли.
+    final lens = olya.collisionZones.firstWhere(
+      (z) =>
+          z.pillKeys.contains(breakdownKey) &&
+          (z.top - r.pillTopY).abs() < 0.5,
+      orElse: () => fail('линзы «Разбор ∩ Репетиция» нет'),
+    );
+    expect(lens.width, TimelineGeometry.pillWidth,
+        reason: 'линза пересечения — ширина обычной коллизии');
+    // 4) Prep-зона: вся prep-пилюля целиком, ширины prep-капсулы.
+    final prepZone = olya.collisionZones.firstWhere(
+      (z) =>
+          z.pillKeys.contains(breakdownKey) && z.width ==
+              TimelineGeometry.prepPillWidth,
+      orElse: () => fail('prep-зоны (вся prep-пилюля в зонном цвете) нет'),
+    );
+    expect(prepZone.top, closeTo(r.prepTop!, 0.5));
+    expect(prepZone.bottom, closeTo(r.prepTop! + r.prepHeight!, 0.5));
+    // 5) Стопка карточек с обычным зазором blockGap 10px: серая → prep →
+    //    красная; карточки зеркалят свои пилюли (prep-карточка — часть
+    //    раскладки репетиции).
+    expect(r.prepTop! - b.bottom, closeTo(10, 0.5),
+        reason: 'зазор серая → prep-карточка = blockGap');
+    expect(r.top - (r.prepTop! + r.prepHeight!), closeTo(10, 0.5),
+        reason: 'зазор prep-карточка → красная = blockGap');
+    // 6) Метки оси — КАЖДЫЙ транзиент: 18:00, 18:20 (верх prep), 19:00,
+    //    19:30 (низ серой), 21:30; колонка монотонна по Y.
+    final hoursPainters = tester
+        .widgetList<CustomPaint>(find.byWidgetPredicate(
+            (w) => w is CustomPaint && w.painter is HoursPainter))
+        .map((p) => p.painter as HoursPainter)
+        .toList();
+    expect(hoursPainters, isNotEmpty);
+    // Основной HoursPainter (макс. число boundaryLabels): оверлей соседа
+    // после свайпа вкладок добавляет неполный набор (гоч §8).
+    final main = hoursPainters.reduce((a, b2) =>
+        a.boundaryLabels.length >= b2.boundaryLabels.length ? a : b2);
+    final texts = [for (final l in main.boundaryLabels) l.text];
+    for (final t in ['18:00', '18:20', '19:00', '19:30', '21:30']) {
+      expect(texts, contains(t),
+          reason: 'метка транзиента $t в колонке времени');
+    }
+    var prevY = double.negativeInfinity;
+    for (final l in main.boundaryLabels) {
+      expect(l.y, greaterThanOrEqualTo(prevY - 0.5),
+          reason: 'колонка меток монотонна по Y (${l.text}@${l.y})');
+      prevY = l.y;
+    }
+  });
+
   testWidgets('«Занят»-карточка показывает интервал времени, как обычные '
       'карточки (фидбек: «на карточках типа "занят" нужно писать '
       'временной промежуток»)', (tester) async {
