@@ -733,19 +733,13 @@ class LifeAxisPainter extends CustomPainter {
         top = timeToY(dayStart, range.start, pxPerHour);
         bottom = timeToY(dayStart, range.end, pxPerHour);
       } else if (compressed) {
-        // П4: prep-ПИЛЮЛЯ время-истинна [y(prep-старт)..y(старт события)]
-        // — честно заходит в пересекаемую по времени пилюлю; prep-КАРТОЧКА
-        // остаётся пакетированной в цепочку (prepTop/prepHeight).
+        // Единая геометрия с prep-карточкой: раскладка берётся из
+        // layoutForRange события по его ПОЛНОМУ диапазону (range-key,
+        // keyForRange) — упаковка сдвигает мини-капсулу вместе с карточкой.
         final evLayout = mapper!.layoutForRange(evRange);
-        if (evLayout.prepPillTop != null) {
-          top = evLayout.prepPillTop!;
-          bottom = evLayout.pillTop ?? mapper!.yFor(range.end);
-        } else {
-          top = evLayout.prepTop ??
-              mapper!.yFor(range.end) - TimelineBlockMetrics.prepMinHeight;
-          bottom =
-              top + (evLayout.prepHeight ?? TimelineBlockMetrics.prepMinHeight);
-        }
+        top = evLayout.prepTop ??
+            mapper!.yFor(range.end) - TimelineBlockMetrics.prepMinHeight;
+        bottom = top + (evLayout.prepHeight ?? TimelineBlockMetrics.prepMinHeight);
       } else {
         top = mapper!.yFor(range.start);
         bottom = mapper!.yFor(range.end);
@@ -940,12 +934,7 @@ class LifeAxisPainter extends CustomPainter {
           }
         }
       }
-      // Сплошной цвет зоны — инверсия цвета капсул пары ([collisionZoneColor],
-      // движок), как у обычных пилюль (фидбек: «просто сплошной цвет, так же
-      // как на обычных пилюлях»; радиальный градиент и белая каемка отменены).
-      zoneFill
-        ..color = zone.color
-        ..shader = null;
+      zoneFill.color = zone.color;
       final zonePath = collisionZonePath(rect, zonePills);
       canvas.drawPath(zonePath, zoneFill);
       // Иконка «!» внутри ФАКТИЧЕСКОГО пересечения капсул (центр границ
@@ -1326,18 +1315,11 @@ class ParticipantThreadPainter extends CustomPainter {
           top = timeToY(dayStart, range.start, pxPerHour);
           bottom = timeToY(dayStart, range.end, pxPerHour);
         } else if (compressedMode) {
-          // П4: prep-ПИЛЮЛЯ время-истинна [y(prep-старт)..y(старт)] —
-          // заходит в пересекаемую пилюлю (prep-карточка — в цепочке).
           final evLayout = mapper!.layoutForRange(evRange);
-          if (evLayout.prepPillTop != null) {
-            top = evLayout.prepPillTop!;
-            bottom = evLayout.pillTop ?? mapper!.yFor(range.end);
-          } else {
-            top = evLayout.prepTop ??
-                mapper!.yFor(range.end) - TimelineBlockMetrics.prepMinHeight;
-            bottom = top +
-                (evLayout.prepHeight ?? TimelineBlockMetrics.prepMinHeight);
-          }
+          top = evLayout.prepTop ??
+              mapper!.yFor(range.end) - TimelineBlockMetrics.prepMinHeight;
+          bottom = top +
+              (evLayout.prepHeight ?? TimelineBlockMetrics.prepMinHeight);
         } else {
           top = mapper!.yFor(range.start);
           bottom = mapper!.yFor(range.end);
@@ -1520,11 +1502,7 @@ class ParticipantThreadPainter extends CustomPainter {
           }
         }
       }
-      // Сплошной цвет зоны — инверсия цвета капсул пары, как у обычных
-      // пилюль (радиальный градиент и белая каемка отменены пользователем).
-      zoneFill
-        ..color = zone.color
-        ..shader = null;
+      zoneFill.color = zone.color;
       final zonePath = collisionZonePath(rect, zonePills);
       canvas.drawPath(zonePath, zoneFill);
       final pathBounds = zonePath.getBounds();

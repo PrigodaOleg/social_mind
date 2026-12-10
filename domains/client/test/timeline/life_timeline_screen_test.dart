@@ -935,23 +935,14 @@ void main() {
       return size.height + margin;
     }
 
-    testWidgets('неколлидирующие карточки (включая free) одной высоты, '
-        'коллидирующие не ниже минимума (П4: компактные карточки)',
-        (tester) async {
+    testWidgets('все карточки (включая free) одной высоты', (tester) async {
       await pumpView(tester);
 
-      // Неколлайдеры демо-дня: «Фокус-блок» 11–13 (одиночка) и
-      // free-карточки — единая высота minCardHeight.
-      final solo = <double>[
+      // Демо-события сегодняшнего дня в Сжатом (дефолтный режим).
+      final heights = <double>[
         cardHeightOf(tester, 'Фокус-блок: демо трека'),
-      ];
-      // Коллайдеры: цепочка «Обед ∩ Звонок ∩ Закупка», «Ужин ∩ prep»,
-      // «Репетиция». П4: карточки компактные, тайлятся по центрам зон —
-      // высота варьируется, но не ниже минимума.
-      final colliding = <double>[
         cardHeightOf(tester, 'Обед с Аней'),
         cardHeightOf(tester, 'Звонок с продюсером'),
-        cardHeightOf(tester, 'Закупка снаряжения'),
         cardHeightOf(tester, 'Семейный ужин'),
         cardHeightOf(tester, 'Репетиция группы'),
       ];
@@ -975,19 +966,15 @@ void main() {
         final margin = container.margin is EdgeInsets
             ? (container.margin as EdgeInsets).vertical
             : 0.0;
-        solo.add(tester.getSize(find.ancestor(
+        heights.add(tester.getSize(find.ancestor(
           of: find.byWidget(element.widget),
           matching: find.byType(Container),
         ).first).height + margin);
       }
 
-      for (final h in solo) {
-        expect(h, closeTo(solo.first, 0.5),
-            reason: 'неколлидирующие карточки в Сжатом — единая высота');
-      }
-      for (final h in colliding) {
-        expect(h, greaterThanOrEqualTo(56 - 0.5),
-            reason: 'коллидирующая карточка не ниже minCardHeight');
+      for (final h in heights) {
+        expect(h, closeTo(heights.first, 0.5),
+            reason: 'карточки в Сжатом обязаны быть единой высоты');
       }
     });
 
@@ -1183,37 +1170,34 @@ void main() {
           .evaluate()
           .map((e) => tester.getRect(find.byWidget(e.widget)))
           .toList();
-      expect(rects.length, greaterThanOrEqualTo(2),
-          reason: 'карточки коллайдеров нарисованы');
+      expect(rects.length, greaterThanOrEqualTo(2));
 
-      // Инварант П4 в канвасных координатах (debugPillLayouts): у каждой
-      // overlap-зоны нижняя карточка-коллайдер кончается в её центре или
-      // верхняя начинается в нём (граница карточек == центр зоны).
-      // Prep-зоны (24px, пилюля время-истинна) не сидят на границе
-      // карточек — их пропускаем.
-      final layouts = s.debugPillLayouts as Map<String, dynamic>;
-      var checked = 0;
+      // Зоны в координатах канвы, карточки — глобальные: дельта
+      // (граница - центр зоны) обязана быть ОДНОЙ для всех зон
+      // (граница == центр зоны у каждой), иначе зона съехала.
+      final deltas = <double>[];
       for (final zone in zones) {
-        if ((zone.width as double) != TimelineGeometry.pillWidth) continue;
-        final c = ((zone.top as double) + (zone.bottom as double)) / 2;
-        final a = layouts[zone.pillKeys.first]!;
-        final b = layouts[zone.pillKeys[1]]!;
-        final aBottom = (a.top as double) + (a.height as double);
-        final matches = [
-          (aBottom - c).abs(),
-          ((b.top as double) - c).abs(),
-        ].reduce(math.min);
-        expect(matches, lessThanOrEqualTo(0.5),
-            reason: 'граница карточек == центр зоны (зона '
-                '${zone.pillKeys}: c=$c, aBot=$aBottom, bTop=${b.top})');
-        checked++;
+        final c = (zone.top as double) + (zone.bottom as double);
+        double? best;
+        for (final r in rects) {
+          for (final edge in [r.top, r.bottom]) {
+            final d = edge - c / 2;
+            if (best == null || d.abs() < best.abs()) best = d;
+          }
+        }
+        expect(best, isNotNull,
+            reason: 'у каждой зоны есть граница карточек рядом с центром');
+        deltas.add(best!);
       }
-      expect(checked, greaterThanOrEqualTo(2),
-          reason: 'в демо-дне есть overlap-зоны');
+      for (final d in deltas) {
+        expect(d, closeTo(deltas.first, 0.5),
+            reason: 'граница карточек == центр нарисованной зоны '
+                '(было $deltas — зона съехала с границы)');
+      }
     });
 
     testWidgets('итерация 7: prep-коллизия «ужин ↔ дорога в студию» — '
-        'пилюли время-истинны, зона = пересечение спанов (П4)', (tester) async {
+        'пилюля репетиции НЕ растянута в зону', (tester) async {
       await pumpView(tester);
       final s = stateOf(tester);
       expect(s.debugScaleMode, TimelineScaleMode.compressed);
@@ -1244,21 +1228,20 @@ void main() {
       final rehearsal = layouts[rehearsalKey]!;
       final dinner = layouts[dinnerKey]!;
 
-      // П4: пилюля ВСЕГДА время-истинна. С ужином встречается prep-пилюля
-      // репетиции [18:20..19:00]; пилюля репетиции [19:00..21:30] не
-      // растягивается в зону — её старт не выше конца зоны (конец ужина).
-      expect(rehearsal.pillTop, isNotNull);
-      expect(rehearsal.pillTop!, greaterThanOrEqualTo(zone.bottom - 0.5),
-          reason: 'пилюля репетиции время-истинна, не растянута в зону');
-      // Пилюля ужина время-истинна: её конец == низ зоны (18:45).
-      expect(dinner.pillBottom, closeTo(zone.bottom, 0.5));
-      // Верх зоны = ряд prep-старта (18:20) — время-истинный ряд
-      // prep-пилюли репетиции.
-      expect(zone.top, closeTo(rehearsal.prepPillTop!, 0.5),
+      // Прежде пилюля репетиции растягивалась вверх до bc-overlap и
+      // накрывала prep-пилюлю «Дорога в студию» — коллизия выглядела как
+      // «Репетиция ∩ Ужин» (device-фидбек). Теперь при prep-коллизии
+      // (события не пересекаются, prep B заходит в A) пилюля B не
+      // растягивается: с ужином встречается prep-пилюля.
+      expect(rehearsal.pillTop, isNull,
+          reason: 'пилюля репетиции не растягивается вверх в зону');
+      // Пилюля ужина растянута вниз до дальнего края зоны.
+      expect(dinner.pillBottom, closeTo(zone.bottom, 0.5),
+          reason: 'пилюля ужина доходит до низа зоны');
+      // Зона сидит ровно на prep-пилюле репетиции: prep-карточка —
+      // полноправный кусок цепочки, её верх == центр зоны.
+      expect((zone.top + zone.bottom) / 2, closeTo(rehearsal.prepTop!, 0.5),
           reason: 'зона пересекает prep-пилюлю «Дорога в студию»');
-      // Prep-КАРТОЧКА — полноправный кусок цепочки: стыкуется с дном
-      // карточки ужина (prep-коллизия — в уровень её дна).
-      expect(rehearsal.prepTop, closeTo(dinner.top + dinner.height, 0.5));
       // Ширина зоны = ширина самой узкой пилюли пары: prep-мини-капсула
       // 24px (device-фидбек «зона шире пилюли дороги»).
       expect(zone.width, TimelineGeometry.prepPillWidth);
@@ -1442,6 +1425,12 @@ void main() {
       s.debugSetViewedDay(wed);
       await tester.pump(const Duration(seconds: 1));
 
+      Future<double> scrollOffsetOf() async {
+        final c =
+            (s._verticalControllers as Map)['personal'] as ScrollController;
+        return c.offset;
+      }
+
       Future<void> pullPrevDay() async {
         // Живой драг ВНИЗ у ВЕРХНЕЙ границы → предыдущий день (упор):
         // у нижней границы тягой вниз позиция уходит ВНУТРЬ диапазона,
@@ -1552,6 +1541,9 @@ void main() {
     // убивал баллистику _TabSnapPhysics — коммит по порогу 60px умирал в
     // тот же кадр, свайп снова требовал пол-экрана (device-фидбек A15:
     // свайп 100px вкладку не менял). Сеттл остаётся только после пинча.
+    dynamic stateOf(WidgetTester tester) =>
+        tester.state(find.byType(LifeTimelineView));
+
     Future<void> pumpView(WidgetTester tester) async {
       tester.view.physicalSize = const Size(1080, 2340);
       tester.view.devicePixelRatio = 3.0;
@@ -1793,8 +1785,11 @@ void main() {
             .map((w) => w.painter as HoursPainter)
             .toList();
         final mainHours = hoursPainters.reduce((a, b) =>
-            a.boundaryLabels.length >= b.boundaryLabels.length ? a : b);
-        for (final l in mainHours.boundaryLabels) {
+            (a.boundaryLabels ?? const []).length >=
+                    (b.boundaryLabels ?? const []).length
+                ? a
+                : b);
+        for (final l in mainHours.boundaryLabels ?? const <({String text, double y})>[]) {
           lines.add('axis ${l.text}@${l.y.toStringAsFixed(1)}');
         }
         return lines;
@@ -1901,27 +1896,23 @@ void main() {
       );
       final painters = threadPainters(tester);
       // Раньше: один keyFor(event, 15:00) на оба события — одна запись
-      // layoutOverrides, карточка звонка читала раскладку сведения (дыра).
-      // П4: ось одна на все нити — равные старты дают ОБЩИЙ РЯД ПИЛЮЛИ
-      // y(15:00) (одна минута = один Y); карточные верхи — центры СВОИХ
-      // зон (Звонок ∩ Обед, Сведение ∩ Звонок) и не обязаны совпадать.
-      final producerLayout = painters.first.mapper?.layoutForRange(producer);
-      final masteringLayout = painters[1].mapper?.layoutForRange(mastering);
-      expect(producerLayout?.pillTop, isNotNull);
-      expect(masteringLayout?.pillTop, isNotNull);
-      expect(masteringLayout!.pillTop, producerLayout!.pillTop,
-          reason: 'равные старты — общий ряд пилюли (одна минута = один Y)');
-      expect(masteringLayout.height,
-          greaterThanOrEqualTo(TimelineBlockMetrics.minCardHeight - 0.5),
-          reason: 'коллидирующая карточка не ниже minCardHeight');
-      expect(producerLayout.height,
-          greaterThanOrEqualTo(TimelineBlockMetrics.minCardHeight - 0.5));
-      // Пилюли время-истинны: старт общий, КОНЦЫ — разные ряды оси.
-      expect(masteringLayout.pillBottom, isNotNull);
-      expect(masteringLayout.pillBottom,
-          isNot(producerLayout.pillBottom),
-          reason: 'разные концы (16:20/16:30) — разные ряды: range-ключи '
-              'не слиплись');
+      // layoutOverrides, карточка звонка читала раскладку сведения (дыра),
+      // растяжка пары писала в тот же ключ (пилюля «не по правилу сжатия»).
+      final producerTop = painters.first.mapper?.layoutForRange(producer).top;
+      final masteringTop =
+          painters[1].mapper?.layoutForRange(mastering).top;
+      expect(producerTop, isNotNull);
+      expect(masteringTop, isNotNull);
+      expect(masteringTop, isNot(producerTop),
+          reason: 'события с равными стартами делят одну раскладку — '
+              'range-ключи не работают');
+      // Пилюля сведения (Оля) не растянута чужой парой: её нить (мастеринг,
+      // разбор, репетиция) не имеет пересечений с мастерингом.
+      final masteringLayout =
+          painters[1].mapper?.layoutForRange(mastering);
+      expect(masteringLayout?.pillTop, isNull,
+          reason: 'пилюля сведения растянута парой сквозь участников');
+      expect(masteringLayout?.pillBottom, isNull);
     });
 
     testWidgets('общая задача — карточка на странице КАЖДОГО участника '
@@ -1959,8 +1950,11 @@ void main() {
           .map((w) => w.painter as HoursPainter)
           .toList();
       final main = hoursPainters.reduce((a, b) =>
-          a.boundaryLabels.length >= b.boundaryLabels.length ? a : b);
-      final labels = main.boundaryLabels;
+          (a.boundaryLabels ?? const []).length >=
+                  (b.boundaryLabels ?? const []).length
+              ? a
+              : b);
+      final labels = main.boundaryLabels ?? const [];
       expect(labels.length, greaterThanOrEqualTo(10),
           reason: 'метки дня присутствуют');
       for (var i = 0; i < labels.length; i++) {
@@ -2232,16 +2226,10 @@ void main() {
 
       final painters = threadPainters(tester);
       expect(painters, isNotEmpty);
-      // Контентная высота канвы последней сборки (naturalBottom + extra
-      // упаковщика): сеточный heightForRange легитимно меньше, когда курсор
-      // упаковщика растянул цепочку вниз.
-      final state = tester.state(find.byType(LifeTimelineView)) as dynamic;
-      final canvasH = state.debugCanvasHeight as double;
-      expect(canvasH, greaterThan(0));
       for (final p in painters) {
         expect(p.threadBottom, isNotNull,
             reason: 'в демо-дне есть контент — нить обязана получить клип');
-        expect(p.threadBottom!, lessThanOrEqualTo(canvasH + 0.5));
+        expect(p.threadBottom!, lessThanOrEqualTo(p.mapper!.heightForRange()));
         // Клип покрывает весь контент нити (низ последней карточки).
         var maxBottom = 0.0;
         for (final c in p.capsules) {
@@ -2486,4 +2474,6 @@ DateTime _todayMid() {
   final n = DateTime.now();
   return DateTime(n.year, n.month, n.day);
 }
+
+DateTime _mid(DateTime d) => DateTime(d.year, d.month, d.day);
 

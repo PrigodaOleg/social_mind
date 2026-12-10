@@ -120,7 +120,6 @@ class TimelineBlockLayout {
     required this.height,
     this.prepTop,
     this.prepHeight,
-    this.prepPillTop,
     this.pillTop,
     this.pillBottom,
     this.flushBottom = false,
@@ -135,11 +134,6 @@ class TimelineBlockLayout {
   /// Y верхней границы prep-буфера; null — буфер не задан или в линейном
   /// режиме считается пропорционально с учётом столкновений (виджетом).
   final double? prepTop;
-
-  /// Время-истинный РЯД старта prep-ПИЛЮЛИ (осевой движок, П4): пилюля
-  /// prep заходит в пересекаемую по времени пилюлю, prep-КАРТОЧКА — нет
-  /// (она пакетируется в цепочку). null — нет prep или движок не задан.
-  final double? prepPillTop;
 
   /// Высота prep-буфера (в сжатом режиме фиксированная).
   final double? prepHeight;

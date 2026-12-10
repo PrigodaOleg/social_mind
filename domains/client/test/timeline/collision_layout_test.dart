@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import 'package:closers/repository/models/models.dart';
-import 'package:closers/timeline/coordinate_mapper.dart';
 import 'package:closers/timeline/collision_layout.dart';
 import 'package:closers/timeline/graph_resolver.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -61,7 +60,7 @@ void main() {
 
   group('resolveScaledCollisions: пара коллайдеров', () {
     late CollisionLayout layout;
-    late double aTop, aBottom, bTop;
+    late double aTop, aBottom, bTop, bBottom;
     late double aPillTop, aPillBottom, bPillTop, bPillBottom;
 
     setUp(() {
@@ -80,6 +79,7 @@ void main() {
       aTop = layout.events[keys.first]!.cardTop;
       aBottom = aTop + layout.events[keys.first]!.cardHeight;
       bTop = layout.events[keys.last]!.cardTop;
+      bBottom = bTop + layout.events[keys.last]!.cardHeight;
       aPillTop = layout.events[keys.first]!.pillTop;
       aPillBottom = layout.events[keys.first]!.pillBottom;
       bPillTop = layout.events[keys.last]!.pillTop;
@@ -481,96 +481,6 @@ void main() {
         expect(out.map((l) => l.text), ['00:00', '23:00', '00:00'],
             reason: 'конец суток трактуется как 24:00, не как 00:00');
       });
-    });
-  });
-  group('Осевой движок транзиентов (П4)', () {
-    final d0 = DateTime(2026, 12, 3);
-    DateTime at(int h, [int m = 0]) => d0.add(Duration(hours: h, minutes: m));
-    test('ось строго монотонна (нет инверсий)', () {
-      final axis = resolveTransientAxis([
-        TransientBlock(key: 'a', start: at(13), end: at(14), hasPill: true),
-        TransientBlock(key: 'b', start: at(13, 30), end: at(14, 30), hasPill: true),
-      ]);
-      for (var i = 1; i < axis.moments.length; i++) {
-        expect(axis.yFor[axis.moments[i]]!,
-            greaterThan(axis.yFor[axis.moments[i - 1]]!));
-      }
-    });
-
-    test('общая задача на двух нитях: один Y старта и конца', () {
-      final axis = resolveTransientAxis([
-        TransientBlock(key: 'me-rep', start: at(19), end: at(21, 30), columns: const [0], hasPill: true),
-        TransientBlock(key: 'drum-rep', start: at(19), end: at(21, 30), columns: const [1], hasPill: true),
-      ]);
-      // Пилюли обеих нитей — один спан [y(19)..y(21:30)].
-      expect(axis.blocks['me-rep']!.pillTop, axis.blocks['drum-rep']!.pillTop);
-      expect(axis.blocks['me-rep']!.pillBottom, axis.blocks['drum-rep']!.pillBottom);
-    });
-
-    test('prep-пилюля честно пересекает пересекаемую по времени пилюлю', () {
-      final axis = resolveTransientAxis([
-        TransientBlock(key: 'grey', start: at(17, 30), end: at(18, 45), hasPill: true),
-        TransientBlock(
-          key: 'road',
-          start: at(19),
-          end: at(21, 30),
-          prepStart: at(18, 20),
-          hasPill: true,
-        ),
-      ]);
-      final prep = axis.blocks['road']!;
-      // Prep-ПИЛЮЛЯ время-истинна: ряд старта prep (18:20) ВНУТРИ серой
-      // пилюли [y(17:30)..y(18:45)] — капсула честно пересекает её.
-      expect(prep.prepPillTop!, lessThan(axis.blocks['grey']!.pillBottom!));
-      // prep-КАРТОЧКА — нет: начинается в уровень дна карточки серой.
-      expect(prep.prepTop!, axis.blocks['grey']!.cardBottom);
-      final zone = axis.zones.single;
-      expect(zone.aKey, 'grey');
-      expect(zone.bKey, 'road');
-      expect(zone.prepCollision, isTrue);
-    });
-
-    test('граница коллидирующих карточек = центр зоны', () {
-      final axis = resolveTransientAxis([
-        TransientBlock(key: 'a', start: at(15), end: at(16, 20), hasPill: true),
-        TransientBlock(key: 'b', start: at(16), end: at(17), hasPill: true),
-      ]);
-      final zone = axis.zones.single;
-      final a = axis.blocks['a']!;
-      final b = axis.blocks['b']!;
-      final mid = zone.top + (zone.bottom - zone.top) / 2;
-      expect(a.cardBottom, closeTo(mid, 0.5));
-      expect(b.cardTop, closeTo(mid, 0.5));
-    });
-
-    test('минимум между соседними транзиентами = высота карточки + зазор', () {
-      final axis = resolveTransientAxis([
-        TransientBlock(key: 'a', start: at(13), end: at(14), hasPill: true),
-        TransientBlock(key: 'b', start: at(14), end: at(15), hasPill: true),
-      ]);
-      final ys = axis.moments.map((m) => axis.yFor[m]!).toList();
-      for (var i = 1; i < ys.length; i++) {
-        expect(
-            ys[i] - ys[i - 1],
-            greaterThanOrEqualTo(TimelineBlockMetrics.minCardHeight +
-                TimelineBlockMetrics.blockGap -
-                0.001));
-      }
-    });
-
-    test('каждый транзиент события присутствует в списке осевых моментов', () {
-      final axis = resolveTransientAxis([
-        TransientBlock(
-          key: 'ev',
-          start: at(17, 30),
-          end: at(18, 45),
-          prepStart: at(16, 50),
-          hasPill: true,
-        ),
-      ], extraMoments: [at(0), at(24)]);
-      for (final m in [at(16, 50), at(17, 30), at(18, 45)]) {
-        expect(axis.yFor.containsKey(m), isTrue, reason: 'нет транзиента $m');
-      }
     });
   });
 }
