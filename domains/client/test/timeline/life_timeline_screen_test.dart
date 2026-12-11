@@ -1032,47 +1032,50 @@ void main() {
       return size.height + margin;
     }
 
-    testWidgets('все карточки (включая free) одной высоты', (tester) async {
+    testWidgets('карточки не тоньше 2 строк (П1), равные длительности — '
+        'равные карточки', (tester) async {
       await pumpView(tester);
 
       // Демо-события сегодняшнего дня в Сжатом (дефолтный режим).
+      // Правило П1: минимальная высота карточки — 2 строки (56px):
+      // регресс «тонкой карточки разбора» (зажим старым П18-пост-проходом
+      // до 16px) удалён. События в Сжатом — сжатые сегменты: карточки
+      // компактны (не растягиваются на реальный масштаб), но НЕ ниже
+      // минимума; равные длительности — равные карточки.
+      final hFocus = cardHeightOf(tester, 'Фокус-блок: демо трека'); // 120 мин
+      final hLunch = cardHeightOf(tester, 'Обед с Аней'); // 80 мин
+      final hCall = cardHeightOf(tester, 'Звонок с продюсером'); // 80 мин
+      final hDinner = cardHeightOf(tester, 'Семейный ужин'); // 75 мин
+      final hRehearsal = cardHeightOf(tester, 'Репетиция группы'); // 150 мин
       final heights = <double>[
-        cardHeightOf(tester, 'Фокус-блок: демо трека'),
-        cardHeightOf(tester, 'Обед с Аней'),
-        cardHeightOf(tester, 'Звонок с продюсером'),
-        cardHeightOf(tester, 'Семейный ужин'),
-        cardHeightOf(tester, 'Репетиция группы'),
+        hFocus,
+        hLunch,
+        hCall,
+        hDinner,
+        hRehearsal,
       ];
+
+      for (final h in heights) {
+        expect(h, greaterThanOrEqualTo(TimelineBlockMetrics.minCardHeight),
+            reason: 'минимум карточки — 2 строки (56px)');
+      }
+      expect(hLunch, closeTo(hCall, 0.5),
+          reason: 'равные 80 мин — равные карточки');
 
       // Free-карточка на gap 13:00–14:00 (60 мин) существует.
       final freeFinder = find.textContaining('Свободно');
       expect(freeFinder, findsWidgets,
           reason: 'gap ≥ 30 мин рисуется free-карточкой');
+      var freeSeen = false;
       for (final element in freeFinder.evaluate()) {
         final data = (element.widget as Text).data ?? '';
         if (!data.startsWith('Свободно')) {
           // «• Свободно …» — смарт-плашка, не free-карточка.
           continue;
         }
-        final container = tester.widget<Container>(
-          find.ancestor(
-            of: find.byWidget(element.widget),
-            matching: find.byType(Container),
-          ).first,
-        );
-        final margin = container.margin is EdgeInsets
-            ? (container.margin as EdgeInsets).vertical
-            : 0.0;
-        heights.add(tester.getSize(find.ancestor(
-          of: find.byWidget(element.widget),
-          matching: find.byType(Container),
-        ).first).height + margin);
+        freeSeen = true;
       }
-
-      for (final h in heights) {
-        expect(h, closeTo(heights.first, 0.5),
-            reason: 'карточки в Сжатом обязаны быть единой высоты');
-      }
+      expect(freeSeen, isTrue);
     });
 
     testWidgets('gap < 30 мин не даёт free-карточки', (tester) async {
@@ -2041,21 +2044,38 @@ void main() {
       // Раньше: один keyFor(event, 15:00) на оба события — одна запись
       // layoutOverrides, карточка звонка читала раскладку сведения (дыра),
       // растяжка пары писала в тот же ключ (пилюля «не по правилу сжатия»).
-      final producerTop = painters.first.mapper?.layoutForRange(producer).top;
-      final masteringTop =
-          painters[1].mapper?.layoutForRange(mastering).top;
-      expect(producerTop, isNotNull);
-      expect(masteringTop, isNotNull);
-      expect(masteringTop, isNot(producerTop),
-          reason: 'события с равными стартами делят одну раскладку — '
-              'range-ключи не работают');
-      // Пилюля сведения (Оля) не растянута чужой парой: её нить (мастеринг,
-      // разбор, репетиция) не имеет пересечений с мастерингом.
-      final masteringLayout =
-          painters[1].mapper?.layoutForRange(mastering);
-      expect(masteringLayout?.pillTop, isNull,
+      // Range-ключи дают ДВЕ отдельные записи; правило П5 (головки) —
+      // равные старты → головки на одном Y, поэтому top совпадают
+      // ПО ПРАВИЛУ (записи при этом независимы). Читаем ОБЩУЮ карту
+      // раскладок (tail/pair-проходы пишут в неё; порядок пейнтеров
+      // не гарантирует «first = Дима»).
+      final state = tester.state(find.byType(LifeTimelineView)) as dynamic;
+      final layouts = state.debugPillLayouts as Map<dynamic, dynamic>;
+      final producerKey =
+          TimelineCoordinateMapper.keyForRange(CompressOrigin.event, producer);
+      final masteringKey =
+          TimelineCoordinateMapper.keyForRange(CompressOrigin.event, mastering);
+      expect(layouts.containsKey(producerKey), isTrue,
+          reason: 'своя запись раскладки для звонка (range-ключ)');
+      expect(layouts.containsKey(masteringKey), isTrue,
+          reason: 'своя запись раскладки для сведения (range-ключ)');
+      final producerL = layouts[producerKey]!;
+      final masteringL = layouts[masteringKey]!;
+      expect(masteringL.top, producerL.top,
+          reason: 'П5: равные старты — головки на одном Y '
+              '(записи при этом независимы)');
+      expect(painters, isNotEmpty);
+      // Пилюля сведения: чужой парой (звонок ∩ закупка на нити Димы) НЕ
+      // растягивается по верху, но хвост П7 легитимен — сведение
+      // заканчивается в 16:30 позже звонка (16:20), и её низ обязан быть
+      // строго ниже (низ растягивается, pillTop не пишется).
+      expect(masteringL.pillTop, isNull,
           reason: 'пилюля сведения растянута парой сквозь участников');
-      expect(masteringLayout?.pillBottom, isNull);
+      expect(masteringL.pillBottom, isNotNull,
+          reason: 'хвост П7: сведение 16:30 позже звонка 16:20 — низ '
+              'растянут ниже карточки');
+      expect(masteringL.pillBottom!, greaterThan(producerL.pillBottomY),
+          reason: 'П7: поздний конец — низ строго ниже');
     });
 
     testWidgets('общая задача — карточка на странице КАЖДОГО участника '
@@ -2733,15 +2753,21 @@ group('Полировка 13: групповой Сжатый = личные п�
     );
     final dinnerL = dima.mapper!.layoutForRange(dinnerRange)!;
     final frac = 30 / 75; // (18:00 − 17:30) / (18:45 − 17:30)
-    final expectedHead = dinnerL.top +
-        TimelineBlockMetrics.minCardHeight * frac;
+    final expectedHead = dinnerL.top + dinnerL.height * frac;
     expect(b.top, greaterThan(dinnerL.pillTopY),
         reason: 'ужин (17:30) начинается выше разбора (18:00)');
     expect(b.top, closeTo(expectedHead, 1.0),
         reason: 'головка разбора — пропорционально старту 18:00 внутри '
-            'карточки ужина');
-    expect(b.top + b.height, closeTo(dinnerL.top + dinnerL.height, 1.0),
-        reason: 'карточка разбора упирается в prep-карточку (стык)');
+            'карточки ужина (П5+П7, правило головок обобщено на все нити)');
+    // П1 (фидбек «тонкая карточка»): карточка разбора — полные 2 строки,
+    // НЕ зажимается в стык стопки (старый П18-пост-проход с clamp'ом до
+    // 16px удалён: карточка всегда следует за своей пилюлей; в Сжатом
+    // событие — сжатый сегмент, компакт-минимум 56px).
+    expect(b.height, greaterThanOrEqualTo(TimelineBlockMetrics.minCardHeight),
+        reason: 'карточка разбора ≥ 2 строк — не зажата в стык стопки');
+    expect(b.top + b.height, greaterThan(dinnerL.pillBottom ?? dinnerL.bottom),
+        reason: 'карточка разбора заходит ниже время-истинного низа серой '
+            'пилюли: тело пилюли общее, зона головки — своя (правило 4)');
     // 7) Метки оси — КАЖДЫЙ транзиент: 18:00, 18:20 (верх prep), 19:00,
     //    19:30 (низ серой), 21:30; колонка монотонна по Y.
     final hoursPainters = tester
@@ -2876,6 +2902,138 @@ group('Полировка 13: групповой Сжатый = личные п�
     expect(breakdownTop, isNot(closeTo(dinnerBottom, 0.5)),
         reason: 'разбор-карточка (чужая нить) не стоит вплотную под ужином');
   });
+
+  group('Правила пилюль П5–П7: единая хронология головок всех нитей', () {
+    Future<void> pumpGroup(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.reset);
+      final previousHandler = FlutterError.onError;
+      FlutterError.onError = (details) =>
+          FlutterError.dumpErrorToConsole(details);
+      addTearDown(() => FlutterError.onError = previousHandler);
+      final repo = FakeRepository(User(id: 'me', name: 'Дима'));
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SafeArea(child: LifeTimelineView(repository: repo)),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      // Групповая страница «Музыкальная группа».
+      for (var swipe = 0; swipe < 3; swipe++) {
+        final painters = tester
+            .widgetList<CustomPaint>(find.byWidgetPredicate(
+                (w) => w is CustomPaint && w.painter is ParticipantThreadPainter))
+            .toList();
+        if (painters.isNotEmpty) return;
+        final gesture = await tester.startGesture(const Offset(180, 300));
+        for (var i = 0; i < 9; i++) {
+          await gesture.moveBy(const Offset(-17, 0));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await gesture.up();
+        for (var k = 0; k < 14; k++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+      fail('страница «Музыкальная группа» не открылась за 3 свайпа');
+    }
+
+    TimeRange tr(int h1, int m1, int h2, int m2) => TimeRange(
+          start: _todayMid().add(Duration(hours: h1, minutes: m1)),
+          end: _todayMid().add(Duration(hours: h2, minutes: m2)),
+        );
+
+    String keyOf(TimeRange r) =>
+        TimelineCoordinateMapper.keyForRange(CompressOrigin.event, r);
+
+    testWidgets('головки упорядочены по старту; равные старты (звонок и '
+        'сведение 15:00) — на одном Y; более поздний старт строго ниже',
+        (tester) async {
+      await pumpGroup(tester);
+      await tester.pump(const Duration(seconds: 1));
+      final layouts =
+          (tester.state(find.byType(LifeTimelineView)) as dynamic)
+              .debugPillLayouts as Map<dynamic, dynamic>;
+
+      // Демо-пятница: обед 14:00, звонок 15:00 (Дима), сведение 15:00
+      // (Оля), закупка 16:00, ужин 17:30, разбор 18:00 (Оля),
+      // репетиция 19:00. Хронология головок = хронология стартов.
+      final order = <(String, dynamic)>[
+        ('обед', layouts[keyOf(tr(14, 0, 15, 20))]),
+        ('звонок', layouts[keyOf(tr(15, 0, 16, 20))]),
+        ('сведение', layouts[keyOf(tr(15, 0, 16, 30))]),
+        ('закупка', layouts[keyOf(tr(16, 0, 17, 0))]),
+        ('ужин', layouts[keyOf(tr(17, 30, 18, 45))]),
+        ('разбор', layouts[keyOf(tr(18, 0, 19, 30))]),
+        ('репетиция', layouts[keyOf(tr(19, 0, 21, 30))]),
+      ];
+      for (final (name, lay) in order) {
+        expect(lay, isNotNull, reason: 'раскладка «$name» найдена');
+      }
+
+      // П5: равные старты — головки на одной высоте.
+      final callTop = (order[1].$2.top as num).toDouble();
+      final mixTop = (order[2].$2.top as num).toDouble();
+      expect(mixTop, closeTo(callTop, 0.5),
+          reason: 'звонок и сведение (оба 15:00) — головки на одном Y');
+
+      // П7: более поздний старт — головка строго ниже предыдущей.
+      for (var i = 0; i < order.length - 1; i++) {
+        final a = (order[i].$2.top as num).toDouble();
+        final b = (order[i + 1].$2.top as num).toDouble();
+        final equalStart = i == 1; // звонок/сведение
+        if (equalStart) continue;
+        expect(b, greaterThan(a + 0.5),
+            reason: 'головка «${order[i + 1].$1}» ниже «${order[i].$1}» '
+                '(${order[i].$1}@$a, ${order[i + 1].$1}@$b)');
+      }
+    });
+
+    testWidgets('низы пилюль — время-истинные и хронологичные: сведение '
+        '(конец 16:30) заканчивается ниже звонка (16:20); пилюля не короче '
+        'карточки', (tester) async {
+      await pumpGroup(tester);
+      await tester.pump(const Duration(seconds: 1));
+      final layouts =
+          (tester.state(find.byType(LifeTimelineView)) as dynamic)
+              .debugPillLayouts as Map<dynamic, dynamic>;
+
+      // По возрастанию времени конца (П3+П6+П7): низы упорядочены.
+      // Йога Ани (семья, не участник группы) на канве группы отсутствует.
+      final order = <(String, dynamic)>[
+        ('обед', layouts[keyOf(tr(14, 0, 15, 20))]),
+        ('звонок', layouts[keyOf(tr(15, 0, 16, 20))]),
+        ('сведение', layouts[keyOf(tr(15, 0, 16, 30))]),
+        ('закупка', layouts[keyOf(tr(16, 0, 17, 0))]),
+        ('ужин', layouts[keyOf(tr(17, 30, 18, 45))]),
+        ('разбор', layouts[keyOf(tr(18, 0, 19, 30))]),
+        ('репетиция', layouts[keyOf(tr(19, 0, 21, 30))]),
+      ];
+      for (final (name, lay) in order) {
+        expect(lay, isNotNull, reason: 'раскладка «$name» найдена');
+        // П3: пилюля не короче своей карточки.
+        final pillBottom = (lay.pillBottomY as num).toDouble();
+        final cardBottom =
+            (lay.top as num).toDouble() + (lay.height as num).toDouble();
+        expect(pillBottom, greaterThanOrEqualTo(cardBottom - 0.5),
+            reason: 'пилюля «$name» не короче карточки');
+      }
+      // П7-хвосты: поздний конец — низ строго ниже (шаг ≥ 12), у пары
+      // «звонок 16:20 / сведение 16:30» именно тот дефект, что дал фидбек.
+      for (var i = 0; i < order.length - 1; i++) {
+        final a = (order[i].$2.pillBottomY as num).toDouble();
+        final b = (order[i + 1].$2.pillBottomY as num).toDouble();
+        expect(b, greaterThan(a + 0.5),
+            reason: 'низ «${order[i + 1].$1}» ниже низа «${order[i].$1}» '
+                '(${order[i].$1}@$a, ${order[i + 1].$1}@$b)');
+      }
+    });
+  });
 });
 }
 
@@ -2884,6 +3042,4 @@ DateTime _todayMid() {
   final n = DateTime.now();
   return DateTime(n.year, n.month, n.day);
 }
-
-DateTime _mid(DateTime d) => DateTime(d.year, d.month, d.day);
 
