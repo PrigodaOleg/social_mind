@@ -1948,6 +1948,10 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     // Каждый список сортируется по времени: участники приходят в порядке
     // schedulables, «соседние по списку» ≠ «соседние по времени» — без
     // сортировки зонами становились пары ужин↔обед и репетиция↔утро.
+    // Классическая prep-коллизия (П16), найденная pair-проходом ниже:
+    // контекст для пост-прохода порядка головок чужих цепочек (см. после
+    // групп растяжки).
+    ({TimeRange a, double aHead, double styk, int chain})? p16Stack;
     final groups = [
       for (final g in stretchGroups ?? [refs])
         [...g]
@@ -2046,20 +2050,26 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           final prepCollision = !b.start.isBefore(a.end);
           if (prepCollision) {
             // Классическая prep-коллизия (события не пересекаются, prep B
-            // заходит в A): пилюли В УПАКОВАННЫХ координатах канвы. Серая
-            // пилюля A = карточка + заход 24px в prep-пилюлю (пропорциональна
-            // карточке, «18:45» — честный транзиент её нижнего края), prep-
-            // пилюля B = prep-карточка..головка красной (стык). Линза = их
-            // честное пересечение [верх prep .. верх prep+24] с «!» в
-            // центре. П16 привязывала пилюли к СЕТКЕ (yFor(18:20)/
-            // yFor(18:45)): при дрейфе упакованной цепочки серая пилюля
-            // растягивалась на ~3 высоты карточки, а красная карточка
-            // уезжала по сетке вниз (device-фидбек «пилюля семейный ужин
-            // так растянулась»).
-            final prepPillTopPacked = bLayout.prepTop;
-            if (prepPillTopPacked != null) {
+            // заходит в A): пилюли В УПАКОВАННЫХ координатах канвы, зона
+            // СИММЕТРИЧНА вокруг стыка карточек S (низ серой == верх
+            // prep-карточки, инвариант «граница == центр зоны» держится и
+            // здесь): линза = [S−12 .. S+12] — честное пересечение
+            // нарисованных капсул (серая до S+12, prep-пилюля с S−12).
+            // Prep-карточка == середина зоны (правило П16), видимый хвост
+            // prep-пилюли ниже зоны = prepMin−12 ≈ 26px — размером с саму
+            // зону (device-фидбек «prep пилюля стала слишком короткой, хвост
+            // едва виден»). Прежняя привязка к СЕТКЕ (yFor) и вариант
+            // «зона = [S .. S+24]» давали хвост 14px и дыру при дрейфе
+            // цепочки. Транзиенты монотонны: головка серой (17:30) → верх
+            // линзы (18:20) → стык (центр «!») → низ линзы (18:45) →
+            // головка красной (19:00).
+            final styk = bLayout.prepTop;
+            if (styk != null) {
+              const zoneHalf = 12.0;
+              final zoneTop = styk - zoneHalf;
+              final zoneBottom = styk + zoneHalf;
               final grayPillBottom = math.max(
-                prepPillTopPacked + 24.0,
+                zoneBottom,
                 aLayout.top + aLayout.height,
               );
               final aNew = TimelineBlockLayout(
@@ -2076,7 +2086,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 height: bLayout.height,
                 prepTop: bLayout.prepTop,
                 prepHeight: bLayout.prepHeight,
-                prepPillTop: prepPillTopPacked,
+                prepPillTop: zoneTop,
                 prepPillBottom: bLayout.pillTopY,
                 pillTop: bLayout.pillTop,
                 pillBottom: bLayout.pillBottom,
@@ -2090,17 +2100,24 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 pillTarget[bKey] = bNew;
               }
               zones.add(CollisionZone(
-                top: prepPillTopPacked,
-                bottom: prepPillTopPacked + 24.0,
+                top: zoneTop,
+                bottom: zoneBottom,
                 width: TimelineGeometry.prepPillWidth,
                 color: pairColor,
                 pillKeys: [aKey, bKey],
-                // Зона честного пересечения НАРИСОВАННЫХ капсул (PathOps
-                // пейнтера даёт ровно её); «граница == центр» из обычных
-                // коллизий не применяется — пилюля A выступает ниже
-                // компактной карточки.
+                // Зона — честное пересечение НАРИСОВАННЫХ капсул (PathOps
+                // пейнтера даёт ровно её); центр == стыку карточек.
                 timeTrue: true,
               ));
+              // Контекст для пост-прохода порядка головок чужих цепочек:
+              // события других нитей, начинающиеся внутри стопки, встают
+              // ниже (см. после групп растяжки).
+              p16Stack = (
+                a: a,
+                aHead: aLayout.top,
+                styk: styk,
+                chain: chainOfRef[ref.model.id] ?? gi,
+              );
             }
           } else {
             // bc — СЕРЕДИНА ВИЗУАЛЬНОЙ границы между блоками A и B: у B блоком
@@ -2155,6 +2172,98 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           }
         }
         prevRef = ref;
+      }
+    }
+    // Порядок головок пилюль чужих цепочек внутри П16-стопки (device-фидбек
+    // «2 серые пилюли перед репетицией начинаются на одном уровне, хотя у
+    // одной 17:30, у другой 18:00»): цепочки независимы (П17), но событие
+    // ДРУГОЙ нити, начинающееся ВНУТРИ стопки («Разбор записи» Оли 18:00 ∈
+    // ужин 17:30–18:45), обязано встать головкой НИЖЕ более раннего —
+    // пропорционально его карточке — и упереться низом карточки в
+    // prep-карточку (стык S). Головка пилюли == верх карточки, поэтому
+    // порядок головок = порядок карточек; зоны линзы начинаются ниже обеих
+    // головок. Каскад: последующие блоки этой цепочки едут на дельту низа.
+    if (isGroup && p16Stack != null) {
+      final p = p16Stack;
+      final aLen = p.a.end.difference(p.a.start);
+      for (final ref in refs) {
+        final trx = ref.timeRange!;
+        if (trx == p.a) continue;
+        final chainX = chainOfRef[ref.model.id] ?? stretchGroups.length;
+        if (chainX == p.chain) continue; // своя цепочка — упаковка независима
+        if (!trx.start.isAfter(p.a.start)) continue; // только более поздние
+        if (!trx.start.isBefore(p.a.end)) continue; // старт внутри стопки
+        final keyX =
+            TimelineCoordinateMapper.keyForRange(CompressOrigin.event, trx);
+        final lay = overrides[keyX];
+        if (lay == null) continue;
+        final frac =
+            trx.start.difference(p.a.start).inMilliseconds / aLen.inMilliseconds;
+        final minTop = p.aHead + cardH * frac;
+        final maxTop = math.max(p.aHead + 1.0, p.styk - 12.0);
+        final newTop =
+            math.min(math.max(minTop, lay.top), maxTop).toDouble();
+        if (newTop <= lay.top + 0.5) continue; // уже ниже — порядок ок
+        final newHeight = math.max(p.styk - newTop, 16.0);
+        final newBottom = newTop + newHeight;
+        final delta = newBottom - lay.bottom;
+        void writeX(TimelineBlockLayout src, Map<String, TimelineBlockLayout> m,
+                String k) =>
+            m[k] = TimelineBlockLayout(
+              top: newTop,
+              height: newHeight,
+              prepTop: src.prepTop,
+              prepHeight: src.prepHeight,
+              prepPillTop: src.prepPillTop,
+              prepPillBottom: src.prepPillBottom,
+              pillTop: src.pillTop,
+              pillBottom: src.pillBottom,
+              flushBottom: src.flushBottom,
+              pillExtended: src.pillExtended,
+              pillTimeTrue: src.pillTimeTrue,
+            );
+        writeX(lay, overrides, keyX);
+        final pillMap = threadPillOverrides?[chainX];
+        if (pillMap != null && pillMap.containsKey(keyX)) {
+          writeX(pillMap[keyX]!, pillMap, keyX);
+        }
+        // Каскад вниз: блоки этой цепочки ниже X едут на дельту низа (низ
+        // карточки X вырос к стыку). Вверх не двигаем — зазор легитимен.
+        if (delta > 0.5) {
+          for (final other in refs) {
+            if (identical(other, ref)) continue;
+            final tro = other.timeRange!;
+            final chainO = chainOfRef[other.model.id] ?? stretchGroups.length;
+            if (chainO != chainX) continue;
+            final keyO =
+                TimelineCoordinateMapper.keyForRange(CompressOrigin.event, tro);
+            final layO = overrides[keyO];
+            if (layO == null || layO.top < lay.bottom - 0.5) continue;
+            void shiftO(TimelineBlockLayout src,
+                    Map<String, TimelineBlockLayout> m, String k) =>
+                m[k] = TimelineBlockLayout(
+                  top: src.top + delta,
+                  height: src.height,
+                  prepTop: src.prepTop == null ? null : src.prepTop! + delta,
+                  prepHeight: src.prepHeight,
+                  prepPillTop:
+                      src.prepPillTop == null ? null : src.prepPillTop! + delta,
+                  prepPillBottom: src.prepPillBottom == null
+                      ? null
+                      : src.prepPillBottom! + delta,
+                  pillTop: src.pillTop == null ? null : src.pillTop! + delta,
+                  pillBottom:
+                      src.pillBottom == null ? null : src.pillBottom! + delta,
+                  flushBottom: src.flushBottom,
+                  pillExtended: src.pillExtended,
+                  pillTimeTrue: src.pillTimeTrue,
+                );
+            shiftO(layO, overrides, keyO);
+            if (pillMap != null && pillMap.containsKey(keyO)) {
+              shiftO(pillMap[keyO]!, pillMap, keyO);
+            }
+          }
+        }
       }
     }
     // Прибавка к высоте дня: упаковка сдвинула блоки ниже естественной

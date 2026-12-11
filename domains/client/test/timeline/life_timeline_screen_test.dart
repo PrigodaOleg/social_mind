@@ -1363,6 +1363,23 @@ void main() {
           reason: 'prep-карточка встык с красной карточкой');
       expect(rehearsal.prepTop, greaterThanOrEqualTo(zone.top),
           reason: 'prep-карточка — от середины зоны, не выше prep-пилюли');
+      // Зона симметрична вокруг стыка карточек (низ серой == верх
+      // prep-карточки == центр зоны); prep-карточка == середина зоны
+      // (правило П16), prep-пилюля начинается на ползоны выше стыка —
+      // видимый хвост ниже зоны ≈ размеру самой зоны (фидбек «prep пилюля
+      // стала слишком короткой, хвост едва виден»).
+      final styk = dinner.top + dinner.height;
+      expect((zone.top + zone.bottom) / 2, closeTo(styk, 0.5),
+          reason: 'центр зоны = стыку карточек ужин/prep');
+      expect(rehearsal.prepTop!, closeTo(styk, 0.5),
+          reason: 'prep-карточка — с середины зоны коллизии');
+      expect(rehearsal.prepPillTop!, closeTo(styk - 12, 0.5),
+          reason: 'prep-пилюля начинается на ползоны (12px) выше стыка');
+      final visibleTail = rehearsal.prepPillBottom! - zone.bottom;
+      expect(visibleTail, closeTo(rehearsal.prepHeight! - 12, 0.5),
+          reason: 'видимый хвост prep = prepMin − 12');
+      expect(visibleTail, greaterThanOrEqualTo(20),
+          reason: 'хвост prep-пилюли виден (размером с зону ~24px)');
       // Хронология 4 транзиентов по Y: верх серой < верх prep («18:20»)
       // < низ серой («18:45») < головка красной (= хвост prep, «19:00»).
       expect(dinner.pillTopY, lessThan(rehearsal.prepPillTop!));
@@ -2607,8 +2624,20 @@ group('Полировка 13: групповой Сжатый = личные п�
         dinnerLayout.height,
         lessThanOrEqualTo(24.5),
         reason: 'серая пилюля выступает ниже карточки не глубже 24px');
-    expect(rehearsalLayout.prepPillTop, closeTo(rehearsalLayout.prepTop!, 0.5),
-        reason: 'prep-пилюля = prep-карточка (упакованные координаты)');
+    // Зона симметрична вокруг стыка карточек: центр = низ серой карточки =
+    // верх prep-карточки (инвариант «граница == центр» держится и в П16).
+    expect((zone.top + zone.bottom) / 2,
+        closeTo(dinnerLayout.top + dinnerLayout.height, 0.5),
+        reason: 'центр зоны = стыку карточек ужин/prep');
+    expect(
+        dinnerLayout.pillBottom! - dinnerLayout.top - dinnerLayout.height,
+        closeTo(12, 0.5),
+        reason: 'серая пилюля выступает ниже карточки на ползоны (12px)');
+    expect(rehearsalLayout.prepPillTop,
+        closeTo(rehearsalLayout.prepTop! - 12, 0.5),
+        reason: 'prep-пилюля начинается на 12px выше стыка (верх линзы); '
+            'старый ассерт «prep-пилюля = prep-карточка» давал хвост 14px '
+            '(фидбек «prep пилюля стала слишком короткой»)');
   });
 
   testWidgets('prep-стопка «Разбор записи ∩ Репетиция» (события '
@@ -2685,7 +2714,35 @@ group('Полировка 13: групповой Сжатый = личные п�
         reason: 'prep-карточка встык к красной карточке');
     expect(b.top, lessThan(r.top),
         reason: 'карточка разбора на своей цепочке стоит выше красной');
-    // 6) Метки оси — КАЖДЫЙ транзиент: 18:00, 18:20 (верх prep), 19:00,
+    // 6) Порядок головок серых пилюль в стопке (фидбек «2 серые пилюли
+    //    начинаются на одном уровне, хотя у одной 17:30, у другой 18:00»):
+    //    ужин (нить Димы, 17:30) — выше, разбор (нить Оли, 18:00) — ниже,
+    //    головка пропорциональна старту внутри карточки ужина, низ карточки
+    //    разбора упирается в prep-карточку (стык).
+    final dinnerRange = TimeRange(
+      start: day.add(const Duration(hours: 17, minutes: 30)),
+      end: day.add(const Duration(hours: 18, minutes: 45)),
+    );
+    final dinnerKey = TimelineCoordinateMapper.keyForRange(
+      CompressOrigin.event,
+      dinnerRange,
+    );
+    final dima = painters.firstWhere(
+      (p) => p.capsules.any((c) => c.$4 == dinnerKey),
+      orElse: () => fail('нить Димы с «Семейным ужином» не найдена'),
+    );
+    final dinnerL = dima.mapper!.layoutForRange(dinnerRange)!;
+    final frac = 30 / 75; // (18:00 − 17:30) / (18:45 − 17:30)
+    final expectedHead = dinnerL.top +
+        TimelineBlockMetrics.minCardHeight * frac;
+    expect(b.top, greaterThan(dinnerL.pillTopY),
+        reason: 'ужин (17:30) начинается выше разбора (18:00)');
+    expect(b.top, closeTo(expectedHead, 1.0),
+        reason: 'головка разбора — пропорционально старту 18:00 внутри '
+            'карточки ужина');
+    expect(b.top + b.height, closeTo(dinnerL.top + dinnerL.height, 1.0),
+        reason: 'карточка разбора упирается в prep-карточку (стык)');
+    // 7) Метки оси — КАЖДЫЙ транзиент: 18:00, 18:20 (верх prep), 19:00,
     //    19:30 (низ серой), 21:30; колонка монотонна по Y.
     final hoursPainters = tester
         .widgetList<CustomPaint>(find.byWidgetPredicate(
