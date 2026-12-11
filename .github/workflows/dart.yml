@@ -620,6 +620,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # В образе windows-latest больше нет unzip, а subosito/flutter-action
+      # распаковывает SDK именно им (фейл «unzip: command not found», кейс PR #97).
+      - name: Install unzip (Windows)
+        if: runner.os == 'Windows'
+        run: choco install unzip -y --no-progress
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
