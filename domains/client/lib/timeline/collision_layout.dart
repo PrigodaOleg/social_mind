@@ -306,6 +306,12 @@ PillLabelLayout pillLabelLayout(
   // device-фидбек «наложения меток времени»). Вторая и далее в пороге
   // labelHeight прячется: момент времени остаётся виден сдвинутой меткой
   // пилюли рядом; наезд двух осевых недопустим.
+  //
+  // Этот проход ЗАВЕРШАЕТСЯ целиком до развоза меток пилюль: иначе ещё
+  // не подавленная ось блокировала «вниз»-кандидата метки пилюли
+  // (clearOfAxis), и метка уезжала ВВЕРХ за предыдущую ось — колонка
+  // читалась «19:00 над 18:45» (Наблюдение 23, групповой Сжатый Чт:
+  // ужин 17:30–18:45 + репетиция 19:00–21:30 без prep; device + тест).
   double? lastKeptAxisY;
   for (final (ai, axis) in axisLabels.indexed) {
     if (lastKeptAxisY != null &&
@@ -314,6 +320,16 @@ PillLabelLayout pillLabelLayout(
       continue;
     }
     lastKeptAxisY = axis.y;
+  }
+
+  // Метки пилюль против осевых: совпадение текста подавляет осевую,
+  // разный текст развозит по Y — наезд недопустим. Кандидат сдвига
+  // ТОЛЬКО с хронологически-согласной стороны: база ниже оси — метка
+  // позднего момента, сдвиг вниз (за ось); база выше — сдвиг вверх.
+  // Ближайшая сторона давала инверсию: метка «19:00» (база 388, ниже
+  // оси «18:45»@378) уезжала на 366 — ВЫШЕ оси предыдущего момента.
+  for (final (ai, axis) in axisLabels.indexed) {
+    if (suppressed.contains(ai)) continue;
     final onAxis = [
       for (final l in labels)
         if (l.visible && (baseY(l) + l.dy - axis.y).abs() < labelHeight) l,
@@ -326,12 +342,13 @@ PillLabelLayout pillLabelLayout(
       continue;
     }
 
-    // Разный текст: развозим по Y — наезд недопустим.
+    // Разный текст: развозим по Y (одна согласная сторона).
     for (final l in onAxis) {
       if (!l.visible) continue;
       final base = baseY(l);
-      final candidates = [axis.y - labelHeight, axis.y + labelHeight]
-        ..sort((p, q) => (p - base).abs().compareTo((q - base).abs()));
+      final candidates = [
+        base >= axis.y ? axis.y + labelHeight : axis.y - labelHeight,
+      ];
       double? moved;
       for (final c in candidates) {
         final clearOfPills = labels.every((other) =>

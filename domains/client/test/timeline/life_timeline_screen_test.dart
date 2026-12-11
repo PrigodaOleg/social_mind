@@ -2703,6 +2703,51 @@ group('Полировка 13: групповой Сжатый = личные п�
     expect(find.text('17:30–18:45'), findsWidgets,
         reason: 'masked-карточка без строки времени');
   });
+
+  testWidgets('Наблюдение 23: групповой Сжатый Чт (репетиция БЕЗ prep) — '
+      'дедуп-сдвиг не уводит «19:00» выше «18:45» (device: «19:00 над '
+      '18:45»)', (tester) async {
+    await pumpView(tester);
+    await openBandPage(tester);
+    // Четверг текущей недели: ужин 17:30–18:45 + репетиция 19:00–21:30
+    // без prep-буфера (prep — только на «сегодня»). Соседние карточки
+    // цепочки (зазор 10px < labelHeight 12) заводили дедуп в сценарий
+    // «разный текст»: сдвиг ближайшей стороной уезжал ВВЕРХ за ось
+    // «18:45» — колонка читалась «19:00 над 18:45».
+    final n = DateTime.now();
+    final today = DateTime(n.year, n.month, n.day);
+    final thursday = today.subtract(Duration(days: today.weekday - 4));
+    final state = tester.state(find.byType(LifeTimelineView)) as dynamic;
+    state.debugSetViewedDay(thursday);
+    for (var k = 0; k < 6; k++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    // Основной HoursPainter канвы (оверлей соседа даёт неполный набор).
+    final hoursPainters = tester
+        .widgetList<CustomPaint>(find.byWidgetPredicate(
+            (w) => w is CustomPaint && w.painter is HoursPainter))
+        .map((w) => w.painter as HoursPainter)
+        .toList();
+    final main = hoursPainters.reduce((a, b2) =>
+        a.boundaryLabels.length >= b2.boundaryLabels.length ? a : b2);
+    final labels = main.boundaryLabels;
+    // Моменты присутствуют (текст-дедуп мог спрятать осевую, но метка
+    // пилюли обязана представлять момент).
+    final texts = [for (final l in labels) l.text];
+    expect(texts, contains('18:45'), reason: 'транзиент «18:45» в колонке');
+    expect(texts, contains('19:00'), reason: 'транзиент «19:00» в колонке');
+    // Хронология: «19:00» (поздний момент) НИЖЕ «18:45» (ранний).
+    double yOf(String t) => labels.firstWhere((l) => l.text == t).y;
+    expect(yOf('19:00'), greaterThanOrEqualTo(yOf('18:45') + 0.5),
+        reason: '«19:00»@${yOf('19:00')} ниже «18:45»@${yOf('18:45')}');
+    // И вся колонка монотонна по Y (без сортировки — инвариант порядка).
+    var prevY = double.negativeInfinity;
+    for (final l in labels) {
+      expect(l.y, greaterThanOrEqualTo(prevY - 0.5),
+          reason: 'колонка меток монотонна по Y (${l.text}@${l.y})');
+      prevY = l.y;
+    }
+  });
 });
 }
 
