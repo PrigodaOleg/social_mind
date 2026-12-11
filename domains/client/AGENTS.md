@@ -64,6 +64,16 @@
   «Администратор» — у «Менеджера приложения» облачная подпись не может
   создать distribution-сертификат), -allowProvisioningUpdates; заливка —
   fastlane pilot (ios/fastlane/Fastfile; каталог именно fastlane, не fast).
+- Краш iOS-приложения на устройстве: сначала смотри `build_version` в
+  `.ips` — локальный билд получает номер из pubspec (1.0.0+1 → «1»),
+  CI-билд — run_number воркфлоу («4» и далее). Так различают, ЧЕЙ билд упал.
+  Debug-сборка Xcode 16+ НЕ запускается с иконки (без отладчика): Swift-код
+  вынесен в `Runner.debug.dylib`, краш `swift_getObjectType` в
+  `GeneratedPluginRegistrant` (кейс 12.12: «приложение падает на iPhone» —
+  это был старый локальный debug-билд, TestFlight Release в порядке; под
+  ios-deploy/lldb тот же билд работал — маскировало проблему). На устройство
+  «для пользования» ставить только Release (`flutter build ios --release` +
+  ios-deploy) или TestFlight; debug — только под flutter run/attach.
 
 Кодогенерация: команда запуска `build_runner` в репозитории не найдена (пакет есть в
 `pubspec.yaml:89`, но скрипта вызова нет). Существующий `lib/local_storage/isar/isar_storage.g.dart`
