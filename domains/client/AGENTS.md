@@ -74,6 +74,14 @@
   ios-deploy/lldb тот же билд работал — маскировало проблему). На устройство
   «для пользования» ставить только Release (`flutter build ios --release` +
   ios-deploy) или TestFlight; debug — только под flutter run/attach.
+- Foreground-показ пушей на iOS делает сам firebase_messaging —
+  `setForegroundNotificationPresentationOptions(alert/badge/sound: true)`
+  (по умолчанию все false — пуши при открытом приложении молча не
+  показываются). Локальный show из `onMessage` НЕ помогает: firebase_messaging
+  перехватывает delegate UNUserNotificationCenter и возвращает пустые
+  presentation options для чужих (локальных) уведомлений — iOS подавляет их
+  без ошибок («request added, hasError: 0», а баннера нет). Локальный показ
+  оставлен только для data-only сообщений (кейс 12.12, пуши №3–№6).
 
 Кодогенерация: команда запуска `build_runner` в репозитории не найдена (пакет есть в
 `pubspec.yaml:89`, но скрипта вызова нет). Существующий `lib/local_storage/isar/isar_storage.g.dart`
