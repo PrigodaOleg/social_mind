@@ -1888,35 +1888,21 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       }
       // Классическая prep-коллизия (события НЕ пересекаются, prep-буфер
       // заходит в предыдущее событие — «Занят» 17:30–18:45 ∩ «Дорога в
-      // студию» 18:20–19:00): стопка время-истинна. Четыре транзиента по
-      // возрастанию Y и времени: верх серой пилюли (17:30), верх prep-
-      // пилюли (18:20), низ серой пилюли (18:45), низ prep-пилюли (19:00)
-      // == головка красной пилюли == стык с её карточкой. Карточка события
-      // встаёт головкой на yFor(старт), prep-карточка — от середины зоны
-      // коллизии до неё встык; карточки не наезжают (top >= cursor
-      // проверяется). Прежняя цепочная позиция (prep встык под серой
-      // карточкой) врала временем: prep-пилюля рисовалась [18:45..19:15]
-      // вместо [18:20..19:00] — «prep оторвалась» от серой, зона
-      // превращалась в круг внутри серой пилюли (device-фидбек П16).
+      // студию» 18:20–19:00): стопка КОМПАКТНА (prep-карточка встык после
+      // серой, красная — после prep), вся в УПАКОВАННЫХ координатах
+      // цепочки — как остальной Сжатый. Четыре транзиента по возрастанию Y:
+      // верх серой пилюли (17:30), верх prep-пилюли (18:20), низ серой
+      // пилюли (18:45), низ prep-пилюли (19:00) == головка красной == стык
+      // с её карточкой; пилюльную геометрию ставит pair-проход ниже.
+      // П16 пробовала якорить карточку B на yFor(19:00) (сетка), но при
+      // дрейфе цепочки (компактные стопки коллайдеров выше) красная
+      // карточка уезжала вниз, оставляя дыру до prep-карточки, а серая
+      // пилюля тянулась через всю дыру (device-фидбек: «пилюля семейный
+      // ужин так растянулась»). Метки транзиентов ставит колонка по
+      // УПАКОВАННЫМ позициям — канва не заявляет сеточных времен здесь.
       double? prepPillTop;
       double? prepPillBottom;
       var prepHeight = hasPrep ? TimelineBlockMetrics.prepMinHeight : null;
-      if (hasPrep && !prepStack && collides && chainCursor >= 0) {
-        final prevEndY = mapper.yFor(chainPrevEnd);
-        final prepPillTopY = mapper.yFor(prepStart);
-        final headY = mapper.yFor(tr.start);
-        final maxPrepTop =
-            headY - TimelineBlockMetrics.prepMinHeight.toDouble();
-        if (headY >= chainCursor && maxPrepTop >= chainCursor) {
-          prepPillTop = prepPillTopY;
-          prepPillBottom = headY;
-          top = headY;
-          prepTop = ((prepPillTopY + prevEndY) / 2)
-              .clamp(chainCursor.toDouble(), maxPrepTop)
-              .toDouble();
-          prepHeight = top - prepTop;
-        }
-      }
       // Range-ключ уникален (см. выше): прямая запись, каждый блок
       // хранит свою раскладку.
       overrides[key] = TimelineBlockLayout(
@@ -2060,56 +2046,59 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           final prepCollision = !b.start.isBefore(a.end);
           if (prepCollision) {
             // Классическая prep-коллизия (события не пересекаются, prep B
-            // заходит в A): пилюли время-истинны, растяжек нет. Серая пилюля
-            // A — [yFor(a.start)..yFor(a.end)] (низ — честный транзиент
-            // «18:45», ниже компактной карточки), prep-пилюля B —
-            // [yFor(prepStart)..yFor(b.start)]: головка «18:20» честная,
-            // хвост ровно на головке красной пилюли (стык). Пересечение
-            // серой и prep — [18:20..18:45]: зона = ЧЕСТНАЯ линза
-            // PathOps-пересечения нарисованных капсул с «!» в центре
-            // (пейнтер), прежняя синтетическая зона [bc±12] с дотягиванием
-            // prep-капсулы вверх давала круг внутри серой пилюли (П16).
-            // Геометрия время-истинна и НЕ зависит от нити — пишется в
-            // общую карту (пилюли Д/О/Л синхронны по построению).
-            final aEndY = mapper.yFor(a.end);
-            final prepPillTopY = mapper.yFor(bPrepStart);
-            final aNew = TimelineBlockLayout(
-              top: aLayout.top,
-              height: aLayout.height,
-              prepTop: aLayout.prepTop,
-              prepHeight: aLayout.prepHeight,
-              pillTop: aLayout.pillTop,
-              pillBottom: aEndY,
-              pillTimeTrue: true,
-            );
-            final bNew = TimelineBlockLayout(
-              top: bLayout.top,
-              height: bLayout.height,
-              prepTop: bLayout.prepTop,
-              prepHeight: bLayout.prepHeight,
-              prepPillTop: prepPillTopY,
-              prepPillBottom: bLayout.pillTopY,
-              pillTop: bLayout.pillTop,
-              pillBottom: bLayout.pillBottom,
-            );
-            overrides[aKey] = aNew;
-            overrides[bKey] = bNew;
-            if (!identical(pillTarget, overrides)) {
-              // Чтение пар в цепочке — из карты своей нити: последующие
-              // пары (B-C) обязаны видеть время-истинную геометрию.
-              pillTarget[aKey] = aNew;
-              pillTarget[bKey] = bNew;
-            }
-            if (aEndY > prepPillTopY + 1) {
+            // заходит в A): пилюли В УПАКОВАННЫХ координатах канвы. Серая
+            // пилюля A = карточка + заход 24px в prep-пилюлю (пропорциональна
+            // карточке, «18:45» — честный транзиент её нижнего края), prep-
+            // пилюля B = prep-карточка..головка красной (стык). Линза = их
+            // честное пересечение [верх prep .. верх prep+24] с «!» в
+            // центре. П16 привязывала пилюли к СЕТКЕ (yFor(18:20)/
+            // yFor(18:45)): при дрейфе упакованной цепочки серая пилюля
+            // растягивалась на ~3 высоты карточки, а красная карточка
+            // уезжала по сетке вниз (device-фидбек «пилюля семейный ужин
+            // так растянулась»).
+            final prepPillTopPacked = bLayout.prepTop;
+            if (prepPillTopPacked != null) {
+              final grayPillBottom = math.max(
+                prepPillTopPacked + 24.0,
+                aLayout.top + aLayout.height,
+              );
+              final aNew = TimelineBlockLayout(
+                top: aLayout.top,
+                height: aLayout.height,
+                prepTop: aLayout.prepTop,
+                prepHeight: aLayout.prepHeight,
+                pillTop: aLayout.pillTop,
+                pillBottom: grayPillBottom,
+                pillTimeTrue: true,
+              );
+              final bNew = TimelineBlockLayout(
+                top: bLayout.top,
+                height: bLayout.height,
+                prepTop: bLayout.prepTop,
+                prepHeight: bLayout.prepHeight,
+                prepPillTop: prepPillTopPacked,
+                prepPillBottom: bLayout.pillTopY,
+                pillTop: bLayout.pillTop,
+                pillBottom: bLayout.pillBottom,
+              );
+              overrides[aKey] = aNew;
+              overrides[bKey] = bNew;
+              if (!identical(pillTarget, overrides)) {
+                // Чтение пар в цепочке — из карты своей нити: последующие
+                // пары (B-C) обязаны видеть время-истинную геометрию.
+                pillTarget[aKey] = aNew;
+                pillTarget[bKey] = bNew;
+              }
               zones.add(CollisionZone(
-                top: prepPillTopY,
-                bottom: aEndY,
+                top: prepPillTopPacked,
+                bottom: prepPillTopPacked + 24.0,
                 width: TimelineGeometry.prepPillWidth,
                 color: pairColor,
                 pillKeys: [aKey, bKey],
-                // Зона честного временного пересечения: центр = середина
-                // [18:20..18:45], инвариант «граница == центр» не
-                // применяется (пилюли время-истинны, карточки компактны).
+                // Зона честного пересечения НАРИСОВАННЫХ капсул (PathOps
+                // пейнтера даёт ровно её); «граница == центр» из обычных
+                // коллизий не применяется — пилюля A выступает ниже
+                // компактной карточки.
                 timeTrue: true,
               ));
             }
