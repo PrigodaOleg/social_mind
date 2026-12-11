@@ -2598,8 +2598,8 @@ group('Полировка 13: групповой Сжатый = личные п�
 
   testWidgets('prep-стопка «Разбор записи ∩ Репетиция» (события '
       'пересекаются): головка честна, серая пилюля заходит в красную на 24px '
-      '(стандартная линза), prep-пилюля целиком в зонном цвете, зазоры '
-      '10px, метки всех транзиентов', (tester) async {
+      '(стандартная линза), prep-пилюля целиком в зонном цвете, карточки '
+      'цепочек независимы, метки всех транзиентов', (tester) async {
     await pumpView(tester);
     await openBandPage(tester);
 
@@ -2660,13 +2660,16 @@ group('Полировка 13: групповой Сжатый = личные п�
     );
     expect(prepZone.top, closeTo(r.prepTop!, 0.5));
     expect(prepZone.bottom, closeTo(r.prepTop! + r.prepHeight!, 0.5));
-    // 5) Стопка карточек с обычным зазором blockGap 10px: серая → prep →
-    //    красная; карточки зеркалят свои пилюли (prep-карточка — часть
-    //    раскладки репетиции).
-    expect(r.prepTop! - b.bottom, closeTo(10, 0.5),
-        reason: 'зазор серая → prep-карточка = blockGap');
-    expect(r.top - (r.prepTop! + r.prepHeight!), closeTo(10, 0.5),
-        reason: 'зазор prep-карточка → красная = blockGap');
+    // 5) Пер-нитная упаковка (П17): карточка репетиции упакована на цепочке
+    //    владельца (Дима), карточка разбора — на цепочке Оли. Стопки
+    //    карточек «серая → prep → красная» на нити Оли больше нет (цепочки
+    //    независимы, чужая карточка места не резервирует); prep-карточка
+    //    стыкуется с красной (время-истинная головка, П16).
+    expect(r.top - (r.prepTop! + r.prepHeight!), closeTo(0, 0.5),
+        reason: 'prep-карточка встык к красной карточке');
+    expect(b.bottom, lessThanOrEqualTo(r.prepTop!),
+        reason: 'карточка разбора (своя цепочка) не резервирует место '
+            'prep-карточки');
     // 6) Метки оси — КАЖДЫЙ транзиент: 18:00, 18:20 (верх prep), 19:00,
     //    19:30 (низ серой), 21:30; колонка монотонна по Y.
     final hoursPainters = tester
@@ -2747,6 +2750,59 @@ group('Полировка 13: групповой Сжатый = личные п�
           reason: 'колонка меток монотонна по Y (${l.text}@${l.y})');
       prevY = l.y;
     }
+  });
+
+  testWidgets('события разных нитей не сдвигают карточки друг друга '
+      '(«Занят семейные дела» ∩ «Разбор записи» на пересечении — '
+      'резервирование места чужой невидимой карточки)', (tester) async {
+    // Групповой Сжатый, сегодня: ужин (17:30–18:45, masked на моей нити)
+    // и разбор записи Оли (18:00–19:30, masked на её нити) пересекаются
+    // по времени. Прежде карточка Оли ставилась ВПЛОТНУЮ под ужин единым
+    // курсором — карточки разных нитей резервировали место друг друга,
+    // хотя видна всегда только одна (фильтр по выделенной нити), а зоны
+    // и растяжка между разными нитями не рисуются. Теперь цепочки
+    // независимы: раскладка каждого события — своя, без зависимости от
+    // чужих карточек.
+    await pumpView(tester);
+    await openBandPage(tester);
+    final layouts = (tester.state(find.byType(LifeTimelineView)) as dynamic)
+        .debugPillLayouts as Map<dynamic, dynamic>;
+    expect(layouts.length, greaterThanOrEqualTo(2),
+        reason: 'раскладки событий дня');
+    // Раскладка каждой нити честна: верх карточки события без prep равен
+    // сеточному yFor(старт) маппера, когда своя цепочка не поднимала
+    // курсор выше (события разных нитей больше не толкают друг друга).
+    // Инвариант отсутствия наезда на «вплотную»-упаковку чужой нити
+    // проверяем на демо-данных: у пары ужин∩разбор верх разбор-карточки
+    // НЕ совпадает с низом ужин-карточки (в старой единой цепочке был
+    // бы ровно bottom ужина).
+    final keys = layouts.keys.cast<String>().toList();
+    // Range-ключи: ужин 17:30–18:45 и разбор 18:00–19:30 (сегодня) —
+    // строим тем же keyForRange, что упаковщик.
+    final n = DateTime.now();
+    final day = DateTime(n.year, n.month, n.day);
+    final dinnerKey = TimelineCoordinateMapper.keyForRange(
+      CompressOrigin.event,
+      TimeRange(
+        start: day.add(const Duration(hours: 17, minutes: 30)),
+        end: day.add(const Duration(hours: 18, minutes: 45)),
+      ),
+    );
+    final breakdownKey = TimelineCoordinateMapper.keyForRange(
+      CompressOrigin.event,
+      TimeRange(
+        start: day.add(const Duration(hours: 18)),
+        end: day.add(const Duration(hours: 19, minutes: 30)),
+      ),
+    );
+    expect(keys, contains(dinnerKey), reason: 'ужин в раскладке');
+    expect(keys, contains(breakdownKey), reason: 'разбор в раскладке');
+    final dinner = layouts[dinnerKey] as dynamic;
+    final breakdown = layouts[breakdownKey] as dynamic;
+    final dinnerBottom = (dinner.top as num) + (dinner.height as num);
+    final breakdownTop = breakdown.top as num;
+    expect(breakdownTop, isNot(closeTo(dinnerBottom, 0.5)),
+        reason: 'разбор-карточка (чужая нить) не стоит вплотную под ужином');
   });
 });
 }

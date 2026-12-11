@@ -1699,6 +1699,32 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     // безопасен.
     DateTime? prevEventEnd;
     String? prevEventKey;
+    // Групповой вид: события РАЗНЫХ нитей не конфликтуют (зоны и растяжка
+    // пилюль уже пер-нитные, карточка видна только у выделенного) — и
+    // положение карточек не должно зависеть друг от друга (device-фидбек:
+    // «карточки раздвинуты, хотя не конфликтуют; резервировали место чужой
+    // невидимой карточки»). Цепочка упаковки — НА НИТЬ: своя курсорная
+    // последовательность у каждого участника; сон/free — общие блоки,
+    // поднимают курсоры всех нитей. Пилюля в Сжатом = карточке, поэтому
+    // пилюли каждой нити едут со своей цепочкой; на одной нити всё как
+    // раньше (вплотную при коллизии, растяжка пар, зоны).
+    final isGroup = stretchGroups != null;
+    final Map<Object, int> chainOfRef = {};
+    if (isGroup) {
+      for (final (gi, g) in stretchGroups.indexed) {
+        for (final r in g) {
+          // Общая задача (participantIds) живёт на нескольких нитях:
+          // раскладка одна (range-ключ) — берём первую нить.
+          chainOfRef.putIfAbsent(r.model.id, () => gi);
+        }
+      }
+    }
+    // +1 — solo-цепочка для событий вне нитей (защитный fallback).
+    final chainCount = isGroup ? stretchGroups.length + 1 : 0;
+    final chainCursors = List<double>.filled(chainCount, -1.0);
+    final chainPrevEnds = List<DateTime?>.filled(chainCount, null);
+    final chainPrevKeys = List<String?>.filled(chainCount, null);
+    var sharedCursor = -1.0; // общие блоки (сон/free) в групповом
     for (final entry in entries) {
       final tr = entry.tr;
       if (entry.isSleep) {
@@ -1709,15 +1735,25 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         final key =
             TimelineCoordinateMapper.keyFor(CompressOrigin.sleep, tr.start);
         final naturalTop = mapper.yFor(tr.start);
+        final base = isGroup ? sharedCursor : cursor;
         final top =
-            cursor >= 0 ? cursor + TimelineBlockMetrics.blockGap : naturalTop;
+            base >= 0 ? base + TimelineBlockMetrics.blockGap : naturalTop;
         final height = mapper.expandedKeys.contains(key)
             ? mapper.heightForRange(from: tr.start, to: tr.end)
             : TimelineCoordinateMapper.compressedHeightDefault;
         sleepBlocks.add((range: tr, top: top, height: height));
-        cursor = top + height;
-        prevEventEnd = null;
-        prevEventKey = null;
+        if (isGroup) {
+          sharedCursor = top + height;
+          for (var i = 0; i < chainCount; i++) {
+            if (chainCursors[i] < top + height) chainCursors[i] = top + height;
+            chainPrevEnds[i] = null;
+            chainPrevKeys[i] = null;
+          }
+        } else {
+          cursor = top + height;
+          prevEventEnd = null;
+          prevEventKey = null;
+        }
         continue;
       }
       if (entry.isFree) {
@@ -1728,17 +1764,27 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         // оставлял лишние ~10px зазора после карточки; device-фидбек
         // «промежутки между карточками должны подчиняться сжатию»).
         final natural = mapper.yFor(tr.start);
+        final base = isGroup ? sharedCursor : cursor;
         final top =
-            cursor >= 0 ? cursor + TimelineBlockMetrics.blockGap : natural;
+            base >= 0 ? base + TimelineBlockMetrics.blockGap : natural;
         freeCards.add(_FreeCardLayout(
           range: tr,
           top: top,
           height: cardH,
           commonFree: entry.common,
         ));
-        cursor = top + cardH;
-        prevEventEnd = null;
-        prevEventKey = null;
+        if (isGroup) {
+          sharedCursor = top + cardH;
+          for (var i = 0; i < chainCount; i++) {
+            if (chainCursors[i] < top + cardH) chainCursors[i] = top + cardH;
+            chainPrevEnds[i] = null;
+            chainPrevKeys[i] = null;
+          }
+        } else {
+          cursor = top + cardH;
+          prevEventEnd = null;
+          prevEventKey = null;
+        }
         continue;
       }
       final ref = entry.ref!;
@@ -1757,6 +1803,15 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       // явно развернул) — единственное исключение, там честный масштаб.
       final expanded = mapper.expandedKeys.contains(key);
       final height = expanded ? natural.height : cardH;
+      // Цепочка этого события: групповой — нить участника (события вне
+      // нитей — solo-цепочка, защитный fallback); личный — единственная.
+      // Коллизия/вплотную — только внутри своей цепочки: события разных
+      // нитей упаковываются независимо.
+      final chain =
+          isGroup ? (chainOfRef[ref.model.id] ?? stretchGroups.length) : 0;
+      final chainCursor = isGroup ? chainCursors[chain] : cursor;
+      final chainPrevEnd = isGroup ? chainPrevEnds[chain] : prevEventEnd;
+      final chainPrevKey = isGroup ? chainPrevKeys[chain] : prevEventKey;
       // Верх карточки. Коллайдер с предыдущим событием — ВПЛОТНУЮ к его
       // нижней границе: зазор blockGap разрывал стык, и граница карточек
       // переставала совпадать с центром зоны. Неколлидирующая
@@ -1772,14 +1827,16 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       // стопки «серая → prep → красная» идут с обычным зазором blockGap
       // (не вплотную): головка B честна по времени, коллизию показывают
       // пилюли и зоны, а не растяжка карточек.
-      final prepStack =
-          hasPrep && prevEventEnd != null && tr.start.isBefore(prevEventEnd);
-      final collides = prevEventEnd != null && prepStart.isBefore(prevEventEnd);
+      final prepStack = hasPrep &&
+          chainPrevEnd != null &&
+          tr.start.isBefore(chainPrevEnd);
+      final collides =
+          chainPrevEnd != null && prepStart.isBefore(chainPrevEnd);
       var top = natural.top;
-      if (cursor >= 0) {
+      if (chainCursor >= 0) {
         if (prepStack) {
           // Prep-карточка встраивается в стопку с зазором с обеих сторон.
-          top = cursor +
+          top = chainCursor +
               TimelineBlockMetrics.blockGap +
               TimelineBlockMetrics.prepMinHeight +
               TimelineBlockMetrics.blockGap;
@@ -1788,13 +1845,14 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           // max с natural.top подпускал real-scale огрызки между сжатыми
           // сегментами — лишний зазор после free-карточки). Коллайдер —
           // вплотную к курсору.
-          top = collides ? cursor : cursor + TimelineBlockMetrics.blockGap;
-          if (collides && prevEventKey != null) {
+          top =
+              collides ? chainCursor : chainCursor + TimelineBlockMetrics.blockGap;
+          if (collides && chainPrevKey != null) {
             // Предыдущая карточка убирает нижний container-margin (3px):
             // геометрическая стыковка без этого оставляла визуальную щель
             // (bug «расстояние слишком большое»).
-            final prev = overrides[prevEventKey]!;
-            overrides[prevEventKey] = TimelineBlockLayout(
+            final prev = overrides[chainPrevKey]!;
+            overrides[chainPrevKey] = TimelineBlockLayout(
               top: prev.top,
               height: prev.height,
               prepTop: prev.prepTop,
@@ -1811,18 +1869,21 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         }
       }
       var prepTop = hasPrep
-          ? (prepStack && cursor >= 0
+          ? (prepStack && chainCursor >= 0
               // Стопка: prep-карточка ровно через blockGap после серой
               // (top содержит prepMin + blockGap сверху — обратный расчёт
               // дал бы двойной зазор).
-              ? cursor + TimelineBlockMetrics.blockGap
+              ? chainCursor + TimelineBlockMetrics.blockGap
               : top - TimelineBlockMetrics.prepMinHeight)
           : null;
-      if (hasPrep && cursor >= 0 && !prepStack && prepTop! < cursor) {
+      if (hasPrep &&
+          chainCursor >= 0 &&
+          !prepStack &&
+          prepTop! < chainCursor) {
         // Prep-буфер не наезжает на предыдущую карточку: пристыковывается
         // к ней (у коллайдера — ровно без зазора: prep — полноправный
         // кусок цепочки, см. инвариант границы ниже).
-        prepTop = cursor;
+        prepTop = chainCursor;
         top = prepTop + TimelineBlockMetrics.prepMinHeight;
       }
       // Классическая prep-коллизия (события НЕ пересекаются, prep-буфер
@@ -1840,18 +1901,18 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       double? prepPillTop;
       double? prepPillBottom;
       var prepHeight = hasPrep ? TimelineBlockMetrics.prepMinHeight : null;
-      if (hasPrep && !prepStack && collides && cursor >= 0) {
-        final prevEndY = mapper.yFor(prevEventEnd);
+      if (hasPrep && !prepStack && collides && chainCursor >= 0) {
+        final prevEndY = mapper.yFor(chainPrevEnd);
         final prepPillTopY = mapper.yFor(prepStart);
         final headY = mapper.yFor(tr.start);
         final maxPrepTop =
             headY - TimelineBlockMetrics.prepMinHeight.toDouble();
-        if (headY >= cursor && maxPrepTop >= cursor) {
+        if (headY >= chainCursor && maxPrepTop >= chainCursor) {
           prepPillTop = prepPillTopY;
           prepPillBottom = headY;
           top = headY;
           prepTop = ((prepPillTopY + prevEndY) / 2)
-              .clamp(cursor.toDouble(), maxPrepTop)
+              .clamp(chainCursor.toDouble(), maxPrepTop)
               .toDouble();
           prepHeight = top - prepTop;
         }
@@ -1866,9 +1927,23 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         prepPillTop: prepPillTop,
         prepPillBottom: prepPillBottom,
       );
-      cursor = top + height;
-      prevEventEnd = tr.end;
-      prevEventKey = key;
+      if (isGroup) {
+        chainCursors[chain] = top + height;
+        chainPrevEnds[chain] = tr.end;
+        chainPrevKeys[chain] = key;
+        // Событие поднимает и общий курсор: free/сон — ОБЩИЕ блоки (видны
+        // всегда, не привязаны к нити) и не имеют права наезжать на
+        // карточки ЛЮБОЙ цепочки. Обратное направление (общие блоки
+        // clamp-ят все chainCursors) — выше. Без этого late free-карточка
+        // (10:00–11:00, 21:30–00:00) вставала на midday-позицию
+        // sharedCursor поверх утренних блоков, а колонка меток — с
+        // инверсиями («10:00»@58 рядом с «07:30»@48).
+        if (top + height > sharedCursor) sharedCursor = top + height;
+      } else {
+        cursor = top + height;
+        prevEventEnd = tr.end;
+        prevEventKey = key;
+      }
     }
     // Рост пилюль смежных коллайдеров (семантика коллизий): карточки не
     // наезжают, но пилюли соседних по раскладке событий, пересекающихся по
@@ -2094,10 +2169,14 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       }
     }
     // Прибавка к высоте дня: упаковка сдвинула блоки ниже естественной
-    // сетки — последняя карточка не должна вылезать за канву.
+    // сетки — последняя карточка не должна вылезать за канву. Групповой:
+    // максимум пер-нитных курсоров (цепочки независимы).
     _debugLastPillLayouts = overrides;
     final naturalBottom = mapper.heightForRange();
-    final extra = (cursor - naturalBottom).clamp(0.0, double.infinity);
+    final packedBottom = isGroup
+        ? chainCursors.fold<double>(-1.0, math.max)
+        : cursor;
+    final extra = (packedBottom - naturalBottom).clamp(0.0, double.infinity);
     // Маппер с переопределениями: переиспользуем базовый, дописав overrides
     // (layoutForRange проверяет их первыми).
     return (
@@ -4280,7 +4359,12 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
 
     // Карточки выбранного участника (справа от нитей).
     final selectedId = _selectedUserId ?? widget.repository.me.id;
-    final cardsLeft = threadsWidth + 12;
+    // Расстояние карточки от нити — как на личной странице: визуальный
+    // край карточки (Positioned.left + внутренний margin 12) на 6px правее
+    // края пилюли крайней нити (личный: box 67 + 12 = 79, пилюля до 73).
+    // Крайняя нить: центр axisX + (n-1)*tw, правый край пилюли
+    // = threadsWidth - 1 → cardsLeft = threadsWidth - 7.
+    final cardsLeft = threadsWidth - 7;
     // Ширина карточек: вся ширина правее нитей (минимум 240), как в личном
     // режиме карточка тянется до правого края.
     final cardWidth = math.max(

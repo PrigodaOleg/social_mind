@@ -374,6 +374,75 @@ PillLabelLayout pillLabelLayout(
       }
     }
   }
+
+  // Воскрешение спрятанных меток НАЧАЛА (П17, пер-нитные цепочки):
+  // разные нити упаковывают карточки независимо — пилюли разных нитей
+  // легитимно встают на один Y с РАЗНЫМИ моментами (ужин 17:30 цепочки
+  // Димы и разбор 18:00 цепочки Оли на одной строке канвы). Жадная
+  // видимость прячет начало поздней в списке (start-vs-start), а ось
+  // того же Y прячет ось-ось дедуп — момент терялся целиком (device/
+  // тест «18:00 пропала из колонки»). Если текст спрятанного начала
+  // отличается от текстов всех видимых меток в пороге — ставим его на
+  // свободный Y ниже/выше (хронологически согласная сторона); конец не
+  // воскрешаем (момент конца уже прикрыт осевой или видимой меткой
+  // начала — прежнее поведение, до П17); совпадающий текст не
+  // воскрешаем (текст-дедуп: колонка не должна дублировать время).
+  int momentOf(String text) {
+    final parts = text.split(':');
+    if (parts.length != 2) return -1;
+    final h = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    if (h == null || m == null) return -1;
+    return h * 60 + m;
+  }
+
+  for (final l in labels) {
+    if (l.visible || l.isEnd) continue;
+    final base = baseY(l);
+    final text = textOf(l);
+    final near = [
+      for (final other in labels)
+        if (!identical(other, l) &&
+            other.visible &&
+            (baseY(other) + other.dy - base).abs() < labelHeight)
+          other,
+    ];
+    if (near.isEmpty) continue;
+    if (near.any((o) => textOf(o) == text)) continue;
+    // Момент уже показан удержанной осевой с тем же текстом рядом?
+    final axisSameText = axisLabels.indexed.any((e) {
+      final (j, a) = e;
+      return !suppressed.contains(j) &&
+          a.text == text &&
+          (a.y - base).abs() < labelHeight;
+    });
+    if (axisSameText) continue;
+    final lm = momentOf(text);
+    var maxCollider = near.first;
+    for (final o in near.skip(1)) {
+      if (momentOf(textOf(o)) > momentOf(textOf(maxCollider))) {
+        maxCollider = o;
+      }
+    }
+    final dir =
+        lm >= momentOf(textOf(maxCollider)) ? 1 : -1;
+    for (var step = 1; step <= 3; step++) {
+      final c = base + dir * labelHeight * step;
+      final clearOfPills = labels.every((other) =>
+          identical(other, l) ||
+          !other.visible ||
+          (baseY(other) + other.dy - c).abs() >= labelHeight);
+      final clearOfAxis = axisLabels.indexed.every((e) {
+        final (j, other) = e;
+        return suppressed.contains(j) || (other.y - c).abs() >= labelHeight;
+      });
+      if (clearOfPills && clearOfAxis) {
+        l.visible = true;
+        l.dy = c - base;
+        break;
+      }
+    }
+  }
   return PillLabelLayout(labels: labels, suppressedAxis: suppressed);
 }
 
