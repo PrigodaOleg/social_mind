@@ -60,8 +60,10 @@
   ветка в UI — должна содержать файл воркфлоу, т.е. браться от свежего
   main). Чтобы опубликовать готовую фичу: мерж `main -> release/testflight`
   или dispatch. Секреты: APPSTORE_ISSUER_ID / APPSTORE_KEY_ID /
-  APPSTORE_P8_BASE64 + CLOSERS_IOS_*; подпись облачная (API key,
-  -allowProvisioningUpdates), заливка — fastlane pilot (ios/fast/Fastfile).
+  APPSTORE_P8_BASE64 + CLOSERS_IOS_*; подпись облачная (API key, роль
+  «Администратор» — у «Менеджера приложения» облачная подпись не может
+  создать distribution-сертификат), -allowProvisioningUpdates; заливка —
+  fastlane pilot (ios/fastlane/Fastfile; каталог именно fastlane, не fast).
 
 Кодогенерация: команда запуска `build_runner` в репозитории не найдена (пакет есть в
 `pubspec.yaml:89`, но скрипта вызова нет). Существующий `lib/local_storage/isar/isar_storage.g.dart`
