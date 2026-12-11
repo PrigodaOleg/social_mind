@@ -9,10 +9,15 @@
 
 name: iOS TestFlight
 
+# Публикация в TestFlight — ОСОЗНАННОЕ действие, НЕ на каждый мерж в main:
+#   - вручную: Actions → iOS TestFlight → Run workflow (ветка выбирается в UI,
+#     ветка должна содержать этот файл — т.е. ответвляться от свежего main);
+#   - автоматически: push в release/testflight (когда фича готова, мержим
+#     main -> release/testflight). Обычные PR и мержи в main НЕ публикуют билды.
 on:
   workflow_dispatch:
   push:
-    branches: ["main"]
+    branches: ["release/testflight"]
     paths: ["domains/client/**", ".github/workflows/ios-testflight.yml"]
 
 concurrency:

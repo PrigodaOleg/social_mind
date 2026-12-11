@@ -54,6 +54,14 @@
   («Multiple artifacts named github-pages» — кейс 06.12). В текущей схеме
   перезапуск безопасен (`overwrite: true` у upload-artifact), транзиентные
   фейлы deploy-pages ретраятся в том же ране (3 попытки).
+- TestFlight (iOS) публикуется ОСОЗНАННО, не на каждый мерж в main
+  (решение 11.12): `ios-testflight.yml` срабатывает только на push в
+  `release/testflight` или ручной dispatch (Actions → iOS TestFlight,
+  ветка в UI — должна содержать файл воркфлоу, т.е. браться от свежего
+  main). Чтобы опубликовать готовую фичу: мерж `main -> release/testflight`
+  или dispatch. Секреты: APPSTORE_ISSUER_ID / APPSTORE_KEY_ID /
+  APPSTORE_P8_BASE64 + CLOSERS_IOS_*; подпись облачная (API key,
+  -allowProvisioningUpdates), заливка — fastlane pilot (ios/fast/Fastfile).
 
 Кодогенерация: команда запуска `build_runner` в репозитории не найдена (пакет есть в
 `pubspec.yaml:89`, но скрипта вызова нет). Существующий `lib/local_storage/isar/isar_storage.g.dart`
