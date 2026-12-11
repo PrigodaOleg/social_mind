@@ -1,0 +1,100 @@
+# Сборка Kinnee iOS и публикация в TestFlight.
+# Подпись — облачная, через App Store Connect API key (без сертификатов в секретах):
+# xcodebuild сам создаёт/скачивает сертификаты и профили с -allowProvisioningUpdates.
+# Требуемые секреты:
+#   CLOSERS_*                    — Firebase-конфиг (уже есть в репо-секретах)
+#   APPSTORE_ISSUER_ID           — Issuer ID ключа App Store Connect API
+#   APPSTORE_KEY_ID              — Key ID того же ключа
+#   APPSTORE_P8_BASE64           — .p8 ключ (base64 от содержимого файла)
+
+name: iOS TestFlight
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main"]
+    paths: ["domains/client/**", ".github/workflows/ios-testflight.yml"]
+
+concurrency:
+  group: ios-testflight-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  upload-testflight:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.2
+          cache: true
+
+      - name: Install dependencies
+        working-directory: domains/client
+        run: flutter pub get
+
+      - name: Set up App Store Connect API key
+        env:
+          APPSTORE_P8_BASE64: ${{ secrets.APPSTORE_P8_BASE64 }}
+          APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+        run: |
+          KEY_PATH="$RUNNER_TEMP/AuthKey_${APPSTORE_KEY_ID}.p8"
+          echo -n "$APPSTORE_P8_BASE64" | base64 --decode > "$KEY_PATH"
+          echo "APPSTORE_P8_PATH=$KEY_PATH" >> "$GITHUB_ENV"
+
+      # Сначала собираем флаттер-артефакты (AOT, Generated.xcconfig, pod install)
+      # без подписи; затем архивируем через xcodebuild с облачной подписью.
+      - name: Build Flutter (Release, unsigned)
+        working-directory: domains/client
+        run: |
+          flutter build ios --release --no-codesign \
+            --build-number=${{ github.run_number }} \
+            --dart-define=CLOSERS_PROJECT_ID=${{ secrets.CLOSERS_PROJECT_ID }} \
+            --dart-define=CLOSERS_PROJECT_NUMBER=${{ secrets.CLOSERS_PROJECT_NUMBER }} \
+            --dart-define=CLOSERS_DATABASE_URL=${{ secrets.CLOSERS_DATABASE_URL }} \
+            --dart-define=CLOSERS_IOS_API_KEY=${{ secrets.CLOSERS_IOS_API_KEY }} \
+            --dart-define=CLOSERS_IOS_APP_ID=${{ secrets.CLOSERS_IOS_APP_ID }}
+
+      - name: Archive (cloud signing)
+        working-directory: domains/client
+        run: |
+          xcodebuild -workspace ios/Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$GITHUB_WORKSPACE/build/Runner.xcarchive" \
+            -authenticationKeyPath "$APPSTORE_P8_PATH" \
+            -authenticationKeyID "${{ secrets.APPSTORE_KEY_ID }}" \
+            -authenticationKeyIssuerID "${{ secrets.APPSTORE_ISSUER_ID }}" \
+            -allowProvisioningUpdates \
+            archive
+
+      - name: Export IPA (app-store-connect)
+        working-directory: domains/client
+        run: |
+          xcodebuild -exportArchive \
+            -archivePath "$GITHUB_WORKSPACE/build/Runner.xcarchive" \
+            -exportOptionsPlist ios/ExportOptions.plist \
+            -exportPath "$GITHUB_WORKSPACE/build/ipa" \
+            -authenticationKeyPath "$APPSTORE_P8_PATH" \
+            -authenticationKeyID "${{ secrets.APPSTORE_KEY_ID }}" \
+            -authenticationKeyIssuerID "${{ secrets.APPSTORE_ISSUER_ID }}" \
+            -allowProvisioningUpdates
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kinnee-ipa-${{ github.run_number }}
+          path: build/ipa/*.ipa
+          retention-days: 7
+
+      - name: Upload to TestFlight
+        working-directory: domains/client/ios
+        env:
+          APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+          APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+          IPA_PATH: ${{ github.workspace }}/build/ipa/Runner.ipa
+        run: fastlane ios testflight
