@@ -61,7 +61,12 @@ List<Model> buildDemoGraph(String myId) {
   final monday = today.subtract(Duration(days: today.weekday - 1));
 
   final models = <Model>[
-    me, wife, drummer, guitarist, family, band,
+    me,
+    wife,
+    drummer,
+    guitarist,
+    family,
+    band,
   ];
 
   DateTime at(DateTime day, int hour, [int minute = 0]) =>
@@ -97,8 +102,10 @@ List<Model> buildDemoGraph(String myId) {
     final sleepDrummer = sleepFor(drummer, day, at(day, 7), sfx);
     final sleepGuitarist = sleepFor(guitarist, day, at(day, 8), sfx);
     for (final (owner, sleep) in [
-      (me, sleepMe), (wife, sleepWife),
-      (drummer, sleepDrummer), (guitarist, sleepGuitarist),
+      (me, sleepMe),
+      (wife, sleepWife),
+      (drummer, sleepDrummer),
+      (guitarist, sleepGuitarist),
     ]) {
       registerUserNode(owner, sleep);
       models.add(sleep);
@@ -314,15 +321,16 @@ List<Model> buildDemoGraph(String myId) {
   }
 
   // Политика домена группы: всё открыто.
-  band.notificationPolicy = const NotificationPolicy(mode: NotificationMode.allowAll);
+  band.notificationPolicy =
+      const NotificationPolicy(mode: NotificationMode.allowAll);
 
   // --- Список покупок семьи (бэклог; часть задач «по пути») ---
   final groceries = TaskList(
     id: 'list-groceries',
     title: 'Покупки семьи',
   );
-  final shopPoint = const GeoPoint(
-      lat: 55.7580, lng: 37.6175, label: 'Супермаркет у студии');
+  final shopPoint =
+      const GeoPoint(lat: 55.7580, lng: 37.6175, label: 'Супермаркет у студии');
   final bread = Task(
     id: 'task-bread',
     title: 'Хлеб',
@@ -383,23 +391,24 @@ class TimelinePalette {
   final Color textSecondary;
   final Color chipBg;
 
-  static TimelinePalette of(Brightness brightness) => brightness == Brightness.dark
-      ? const TimelinePalette(
-          background: Color(0xFF111215),
-          card: Color(0xFF1A1C22),
-          border: Color(0x14FFFFFF), // white 8%
-          textPrimary: Color(0xFFF5F5F7),
-          textSecondary: Color(0xFF9BA0AA),
-          chipBg: Color(0xFF22252D),
-        )
-      : const TimelinePalette(
-          background: Color(0xFFF6F7F9),
-          card: Color(0xFFFFFFFF),
-          border: Color(0x14000000), // black 8%
-          textPrimary: Color(0xFF1C1E22),
-          textSecondary: Color(0xFF7A8090),
-          chipBg: Color(0xFFEEF0F4),
-        );
+  static TimelinePalette of(Brightness brightness) =>
+      brightness == Brightness.dark
+          ? const TimelinePalette(
+              background: Color(0xFF111215),
+              card: Color(0xFF1A1C22),
+              border: Color(0x14FFFFFF), // white 8%
+              textPrimary: Color(0xFFF5F5F7),
+              textSecondary: Color(0xFF9BA0AA),
+              chipBg: Color(0xFF22252D),
+            )
+          : const TimelinePalette(
+              background: Color(0xFFF6F7F9),
+              card: Color(0xFFFFFFFF),
+              border: Color(0x14000000), // black 8%
+              textPrimary: Color(0xFF1C1E22),
+              textSecondary: Color(0xFF7A8090),
+              chipBg: Color(0xFFEEF0F4),
+            );
 }
 
 /// Человекочитаемая подпись состояния (вместо runtimeType в UI).
@@ -669,8 +678,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     if (_canvasBox != null) return _canvasBox;
     // Активная страница; фолбэк — недельный вьюпорт (пинч работает и в
     // «Неделе», где страниц пейджера нет), затем любой смонтированный.
-    final ctx =
-        _viewportKeys[_activePageKey]?.currentContext ??
+    final ctx = _viewportKeys[_activePageKey]?.currentContext ??
         _viewportKeys['week']?.currentContext;
     final box = (ctx ?? _anyViewportContext())?.findRenderObject();
     if (box is! RenderBox) return null;
@@ -690,9 +698,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     if (_activePointers.length < 2) return;
     final pts = _activePointers.values.toList();
     final span = (pts[0] - pts[1]).distance;
-    if (span <= 0 ||
-        _pinchStartSpan == null ||
-        _pinchStartPxPerHour == null) {
+    if (span <= 0 || _pinchStartSpan == null || _pinchStartPxPerHour == null) {
       return;
     }
     // Комфортный коэффициент: сырой span даёт слишком резкую тягу.
@@ -872,8 +878,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         focalY ?? (hasClients ? controller.position.viewportDimension / 2 : 0);
     final startOffset =
         _pinchStartScrollOffset ?? (hasClients ? controller.offset : 0);
-    final anchorMoment =
-        _momentAtContentY(startOffset + anchorViewportY);
+    final anchorMoment = _momentAtContentY(startOffset + anchorViewportY);
     setState(() {
       _scaleMode = target;
       // «Сжатый» — дефолтный зум (фиксированный масштаб), «Шкала» стартует
@@ -1074,30 +1079,32 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                               _onPageChanged(i, domains);
                             },
                             children: [
-                            for (final domain in domains)
-                              Builder(builder: (context) {
-                                final pageResolved =
-                                    domain == null ? resolved : _resolveFor(domain.id);
-                                final pagePlan = domain == null
-                                    ? plan
-                                    : _engine.evaluateDay(
-                                        day: _dayStart(),
-                                        activeNodes: pageResolved.schedulables,
-                                        states: pageResolved.states,
-                                        geoNodes: pageResolved.geoNodes,
-                                        focusUserId: widget.repository.me.id,
-                                      );
-                                return _buildTimeline(
-                                   pageResolved,
-                                   pagePlan,
-                                   palette,
-                                   brightness,
-                                   group: domain != null,
-                                   pageKey: domain?.id ?? 'personal',
-                                   domainId: domain?.id,
-                                   viewportH: constraints.maxHeight,
-                                 );
-                              }),
+                              for (final domain in domains)
+                                Builder(builder: (context) {
+                                  final pageResolved = domain == null
+                                      ? resolved
+                                      : _resolveFor(domain.id);
+                                  final pagePlan = domain == null
+                                      ? plan
+                                      : _engine.evaluateDay(
+                                          day: _dayStart(),
+                                          activeNodes:
+                                              pageResolved.schedulables,
+                                          states: pageResolved.states,
+                                          geoNodes: pageResolved.geoNodes,
+                                          focusUserId: widget.repository.me.id,
+                                        );
+                                  return _buildTimeline(
+                                    pageResolved,
+                                    pagePlan,
+                                    palette,
+                                    brightness,
+                                    group: domain != null,
+                                    pageKey: domain?.id ?? 'personal',
+                                    domainId: domain?.id,
+                                    viewportH: constraints.maxHeight,
+                                  );
+                                }),
                             ],
                           ),
                         );
@@ -1127,7 +1134,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 if (_pullIndicator.abs() >= 8) ...[
                   Padding(
                     padding: const EdgeInsets.only(bottom: 4),
-                    child: _buildDayPullHint(palette) ?? const SizedBox.shrink(),
+                    child:
+                        _buildDayPullHint(palette) ?? const SizedBox.shrink(),
                   ),
                 ],
                 // Нижний закрепленный док (Thumb Zone): строка 1 — недельный
@@ -1136,8 +1144,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 _BottomControlDock(
                   palette: palette,
                   domains: resolved.domainsById.values.toList(),
-                  activeDomainId:
-                      _mode == TimelineMode.domainOverview ? _activeDomainId : null,
+                  activeDomainId: _mode == TimelineMode.domainOverview
+                      ? _activeDomainId
+                      : null,
                   mode: _mode,
                   weekMode: _weekMode,
                   viewedDay: viewedDay,
@@ -1180,10 +1189,21 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   static String _dayTitle(DateTime day, {required bool isToday}) {
     const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
     const months = [
-      'янв', 'фев', 'мар', 'апр', 'мая', 'июн',
-      'июл', 'авг', 'сен', 'окт', 'ноя', 'дек',
+      'янв',
+      'фев',
+      'мар',
+      'апр',
+      'мая',
+      'июн',
+      'июл',
+      'авг',
+      'сен',
+      'окт',
+      'ноя',
+      'дек',
     ];
-    final base = '${weekdays[day.weekday - 1]}, ${day.day} ${months[day.month - 1]}';
+    final base =
+        '${weekdays[day.weekday - 1]}, ${day.day} ${months[day.month - 1]}';
     return isToday ? '$base • Сегодня' : base;
   }
 
@@ -1223,8 +1243,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   }
 
   void _animateToDomain(String domainId) {
-    final index = _domainsByActivity(_resolve())
-        .indexWhere((d) => d?.id == domainId);
+    final index =
+        _domainsByActivity(_resolve()).indexWhere((d) => d?.id == domainId);
     setState(() {
       _mode = TimelineMode.domainOverview;
       _activeDomainId = domainId;
@@ -1314,7 +1334,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                     }),
                     child: Text(
                       '${_weekdayShort(day)} ${day.day}',
-                      textAlign: day == today ? TextAlign.center : TextAlign.start,
+                      textAlign:
+                          day == today ? TextAlign.center : TextAlign.start,
                       style: TextStyle(
                         color: day == today
                             ? palette.textPrimary
@@ -1383,7 +1404,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                                 painter: WeekDayPainter(
                                   dayStart: day,
                                   pxPerHour: _pxPerHour,
-                                  slots: day == today ? plan.slots : const [],  // (см. _isRealToday ниже)
+                                  slots: day == today
+                                      ? plan.slots
+                                      : const [], // (см. _isRealToday ниже)
                                   schedulables: dayResolved.schedulables,
                                   threadWidth: group
                                       ? TimelineGeometry.trackColumnWidthWeek
@@ -1477,8 +1500,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         sleep.add(range);
         labels[TimelineCoordinateMapper.keyFor(
             CompressOrigin.sleep, range.start)] = 'Сон';
-      } else if (gap.isFree &&
-          gap.duration >= const Duration(minutes: 30)) {
+      } else if (gap.isFree && gap.duration >= const Duration(minutes: 30)) {
         // Free-слоты сжимаются уже с 30 минут (device-фидбек: окно 70 мин
         // «Свободно 1 ч 10 мин» рисовалось в реальном масштабе — вокруг
         // карточки 56px висела пустота в пол-слота; «промежутки между
@@ -1542,9 +1564,13 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// занимает место между карточками. Возвращает прибавку к высоте дня,
   /// если упаковка вытолкнула последний блок за естественную высоту канвы —
   /// её обязан добавить в canvasHeight вызывающий.
-  (TimelineCoordinateMapper, double, List<CollisionZone>, List<_FreeCardLayout>,
-          List<_SleepBlock>)
-      _packPersonalBlocks(
+  (
+    TimelineCoordinateMapper,
+    double,
+    List<CollisionZone>,
+    List<_FreeCardLayout>,
+    List<_SleepBlock>
+  ) _packPersonalBlocks(
     ResolvedContext resolved,
     TimelinePlan plan,
     TimelineCoordinateMapper mapper,
@@ -1613,34 +1639,50 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         for (final ref in refs)
           if (ref.occupiedRange.duration > Duration.zero) ref.occupiedRange,
         for (final gap in plan.smartGaps)
-          if (gap.kind == SmartGapKind.sleep) TimeRange(
-            start: gap.start,
-            end: gap.end,
-          ),
+          if (gap.kind == SmartGapKind.sleep)
+            TimeRange(
+              start: gap.start,
+              end: gap.end,
+            ),
       ];
       slots = [
         for (final free in freeTimeIntervals(busy, dayStart))
           (range: free, common: false),
       ];
     }
-    final entries = <({TimeRange tr, SchedulableRef? ref, bool isFree,
-        bool isSleep, bool common})>[
+    final entries = <({
+      TimeRange tr,
+      SchedulableRef? ref,
+      bool isFree,
+      bool isSleep,
+      bool common
+    })>[
       for (final r in sleepRanges)
         (tr: r, ref: null, isFree: false, isSleep: true, common: false),
       for (final slot in slots)
-        (tr: slot.range, ref: null, isFree: true, isSleep: false,
-            common: slot.common),
+        (
+          tr: slot.range,
+          ref: null,
+          isFree: true,
+          isSleep: false,
+          common: slot.common
+        ),
       for (final ref in refs)
-        (tr: ref.timeRange!, ref: ref, isFree: false, isSleep: false,
-            common: false),
+        (
+          tr: ref.timeRange!,
+          ref: ref,
+          isFree: false,
+          isSleep: false,
+          common: false
+        ),
     ]..sort((a, b) {
-      final byStart = a.tr.start.compareTo(b.tr.start);
-      if (byStart != 0) return byStart;
-      // Стабильный порядок при равных стартах: сон (подсон) раньше free-
-      // куска и события — List.sort в Dart не стабилен.
-      int rank(e) => e.isSleep ? 0 : (e.isFree ? 1 : 2);
-      return rank(a) - rank(b);
-    });
+        final byStart = a.tr.start.compareTo(b.tr.start);
+        if (byStart != 0) return byStart;
+        // Стабильный порядок при равных стартах: сон (подсон) раньше free-
+        // куска и события — List.sort в Dart не стабилен.
+        int rank(e) => e.isSleep ? 0 : (e.isFree ? 1 : 2);
+        return rank(a) - rank(b);
+      });
 
     final zones = <CollisionZone>[];
     final overrides = <String, TimelineBlockLayout>{};
@@ -1667,9 +1709,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         final key =
             TimelineCoordinateMapper.keyFor(CompressOrigin.sleep, tr.start);
         final naturalTop = mapper.yFor(tr.start);
-        final top = cursor >= 0
-            ? cursor + TimelineBlockMetrics.blockGap
-            : naturalTop;
+        final top =
+            cursor >= 0 ? cursor + TimelineBlockMetrics.blockGap : naturalTop;
         final height = mapper.expandedKeys.contains(key)
             ? mapper.heightForRange(from: tr.start, to: tr.end)
             : TimelineCoordinateMapper.compressedHeightDefault;
@@ -1687,9 +1728,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         // оставлял лишние ~10px зазора после карточки; device-фидбек
         // «промежутки между карточками должны подчиняться сжатию»).
         final natural = mapper.yFor(tr.start);
-        final top = cursor >= 0
-            ? cursor + TimelineBlockMetrics.blockGap
-            : natural;
+        final top =
+            cursor >= 0 ? cursor + TimelineBlockMetrics.blockGap : natural;
         freeCards.add(_FreeCardLayout(
           range: tr,
           top: top,
@@ -1709,8 +1749,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       // запись затирала раскладку первого, и карточка рисовалась на месте
       // соседа. Range-ключ уникален — оба блока хранятся, курсор двигается
       // мимо обоих.
-      final key = TimelineCoordinateMapper.keyForRange(CompressOrigin.event,
-          tr);
+      final key =
+          TimelineCoordinateMapper.keyForRange(CompressOrigin.event, tr);
       final natural = mapper.layoutForRange(tr);
       // ЕДИНАЯ высота карточек в Сжатом: достаточная для текста в 2 строки
       // (title + диапазон времени). Развёрнутый сжатый блок (пользователь
@@ -1725,19 +1765,16 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       // предыдущим событием (prep «Дорога в студию» 18:20–19:00 ↔ «Семейный
       // ужин» до 18:45). Маскировать коллизию нельзя (device-фидбек): в
       // Шкале её режет движок, в Сжатом — вплотную упаковка + зона ниже.
-      final prepStart = hasPrep
-          ? tr.start.subtract(ref.prepBuffer!.duration)
-          : tr.start;
+      final prepStart =
+          hasPrep ? tr.start.subtract(ref.prepBuffer!.duration) : tr.start;
       // Prep-стопка (семантика «А», утверждена рисунком): событие B с
       // prep-буфером, САМО СОБЫТИЕ пересекается с предыдущим. Карточки
       // стопки «серая → prep → красная» идут с обычным зазором blockGap
       // (не вплотную): головка B честна по времени, коллизию показывают
       // пилюли и зоны, а не растяжка карточек.
-      final prepStack = hasPrep &&
-          prevEventEnd != null &&
-          tr.start.isBefore(prevEventEnd);
-      final collides =
-          prevEventEnd != null && prepStart.isBefore(prevEventEnd);
+      final prepStack =
+          hasPrep && prevEventEnd != null && tr.start.isBefore(prevEventEnd);
+      final collides = prevEventEnd != null && prepStart.isBefore(prevEventEnd);
       var top = natural.top;
       if (cursor >= 0) {
         if (prepStack) {
@@ -1751,9 +1788,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           // max с natural.top подпускал real-scale огрызки между сжатыми
           // сегментами — лишний зазор после free-карточки). Коллайдер —
           // вплотную к курсору.
-          top = collides
-              ? cursor
-              : cursor + TimelineBlockMetrics.blockGap;
+          top = collides ? cursor : cursor + TimelineBlockMetrics.blockGap;
           if (collides && prevEventKey != null) {
             // Предыдущая карточка убирает нижний container-margin (3px):
             // геометрическая стыковка без этого оставляла визуальную щель
@@ -1764,9 +1799,13 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
               height: prev.height,
               prepTop: prev.prepTop,
               prepHeight: prev.prepHeight,
+              prepPillTop: prev.prepPillTop,
+              prepPillBottom: prev.prepPillBottom,
               pillTop: prev.pillTop,
               pillBottom: prev.pillBottom,
               flushBottom: true,
+              pillExtended: prev.pillExtended,
+              pillTimeTrue: prev.pillTimeTrue,
             );
           }
         }
@@ -1786,13 +1825,46 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         prepTop = cursor;
         top = prepTop + TimelineBlockMetrics.prepMinHeight;
       }
+      // Классическая prep-коллизия (события НЕ пересекаются, prep-буфер
+      // заходит в предыдущее событие — «Занят» 17:30–18:45 ∩ «Дорога в
+      // студию» 18:20–19:00): стопка время-истинна. Четыре транзиента по
+      // возрастанию Y и времени: верх серой пилюли (17:30), верх prep-
+      // пилюли (18:20), низ серой пилюли (18:45), низ prep-пилюли (19:00)
+      // == головка красной пилюли == стык с её карточкой. Карточка события
+      // встаёт головкой на yFor(старт), prep-карточка — от середины зоны
+      // коллизии до неё встык; карточки не наезжают (top >= cursor
+      // проверяется). Прежняя цепочная позиция (prep встык под серой
+      // карточкой) врала временем: prep-пилюля рисовалась [18:45..19:15]
+      // вместо [18:20..19:00] — «prep оторвалась» от серой, зона
+      // превращалась в круг внутри серой пилюли (device-фидбек П16).
+      double? prepPillTop;
+      double? prepPillBottom;
+      var prepHeight = hasPrep ? TimelineBlockMetrics.prepMinHeight : null;
+      if (hasPrep && !prepStack && collides && cursor >= 0) {
+        final prevEndY = mapper.yFor(prevEventEnd);
+        final prepPillTopY = mapper.yFor(prepStart);
+        final headY = mapper.yFor(tr.start);
+        final maxPrepTop =
+            headY - TimelineBlockMetrics.prepMinHeight.toDouble();
+        if (headY >= cursor && maxPrepTop >= cursor) {
+          prepPillTop = prepPillTopY;
+          prepPillBottom = headY;
+          top = headY;
+          prepTop = ((prepPillTopY + prevEndY) / 2)
+              .clamp(cursor.toDouble(), maxPrepTop)
+              .toDouble();
+          prepHeight = top - prepTop;
+        }
+      }
       // Range-ключ уникален (см. выше): прямая запись, каждый блок
       // хранит свою раскладку.
       overrides[key] = TimelineBlockLayout(
         top: top,
         height: height,
         prepTop: prepTop,
-        prepHeight: hasPrep ? TimelineBlockMetrics.prepMinHeight : null,
+        prepHeight: prepHeight,
+        prepPillTop: prepPillTop,
+        prepPillBottom: prepPillBottom,
       );
       cursor = top + height;
       prevEventEnd = tr.end;
@@ -1834,137 +1906,191 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       }
       var prevRef = group.first;
       for (var i = 1; i < group.length; i++) {
-      final ref = group[i];
-      final a = prevRef.timeRange!;
-      final b = ref.timeRange!;
-      // Зона коллизии и для prep-пересечения (b.start может быть ПОСЛЕ
-      // a.end, но prep-буфер B заходит в A — маскировать нельзя).
-      final bPrep = ref.prepBuffer;
-      final bPrepStart = bPrep != null && bPrep.duration > Duration.zero
-          ? b.start.subtract(bPrep.duration)
-          : b.start;
-      final aKey =
-          TimelineCoordinateMapper.keyForRange(CompressOrigin.event, a);
-      final bKey =
-          TimelineCoordinateMapper.keyForRange(CompressOrigin.event, b);
-      final aLayout = pillTarget[aKey] ?? overrides[aKey]!;
-      final bLayout = pillTarget[bKey] ?? overrides[bKey]!;
-      final pairColor = collisionZoneColor([
-        domainColorFor(
-          prevRef.model,
-          resolved.domainsById,
-          const Color(0xFF7C5CFF),
-        ),
-        domainColorFor(
-          ref.model,
-          resolved.domainsById,
-          const Color(0xFF7C5CFF),
-        ),
-      ]);
-      if (bPrep != null &&
-          bPrep.duration > Duration.zero &&
-          b.start.isBefore(a.end)) {
-        // Prep-стопка: САМО СОБЫТИЕ B пересекается с A (не только его
-        // prep-буфер). Семантика «А» (утверждена рисунком): головка B
-        // честна по времени — НЕ тянется вверх (растяжка накрывала
-        // prep-пилюлю «Дорога в студию»), пилюля A продолжается вниз
-        // ВНУТРЬ пилюли B на 24px — линза пересечения серой и красной
-        // капсул выглядит как стандартная одинарная коллизия («!» в
-        // центре). Prep-пилюля B красится целиком: зона = её спан, а
-        // пересечение серой и prep-капсул — сама prep-капсула (PathOps
-        // в пейнтере даёт ровно её, «!» по центру). Пилюльная растяжка
-        // A пишется в ОБЩУЮ карту: колонка меток (общая для всех нитей)
-        // ставит «конец серой» на низ расширенной пилюли; карточная
-        // геометрия (top/height/prep) не трогается.
-        const stackOverlap = 12.0;
-        overrides[aKey] = TimelineBlockLayout(
-          top: aLayout.top,
-          height: aLayout.height,
-          prepTop: aLayout.prepTop,
-          prepHeight: aLayout.prepHeight,
-          pillTop: aLayout.pillTop,
-          pillBottom: bLayout.pillTopY + 2 * stackOverlap,
-          pillExtended: true,
-        );
-        // Линза [головка B, головка B + 24], ширина пилюли.
-        zones.add(CollisionZone(
-          top: bLayout.pillTopY,
-          bottom: bLayout.pillTopY + 2 * stackOverlap,
-          width: TimelineGeometry.pillWidth,
-          color: pairColor,
-          pillKeys: [aKey, bKey],
-        ));
-        // Prep-пилюля целиком (ширина prep-капсулы).
-        final pTop = bLayout.prepTop;
-        final pH = bLayout.prepHeight;
-        if (pTop != null && pH != null) {
+        final ref = group[i];
+        final a = prevRef.timeRange!;
+        final b = ref.timeRange!;
+        // Зона коллизии и для prep-пересечения (b.start может быть ПОСЛЕ
+        // a.end, но prep-буфер B заходит в A — маскировать нельзя).
+        final bPrep = ref.prepBuffer;
+        final bPrepStart = bPrep != null && bPrep.duration > Duration.zero
+            ? b.start.subtract(bPrep.duration)
+            : b.start;
+        final aKey =
+            TimelineCoordinateMapper.keyForRange(CompressOrigin.event, a);
+        final bKey =
+            TimelineCoordinateMapper.keyForRange(CompressOrigin.event, b);
+        final aLayout = pillTarget[aKey] ?? overrides[aKey]!;
+        final bLayout = pillTarget[bKey] ?? overrides[bKey]!;
+        final pairColor = collisionZoneColor([
+          domainColorFor(
+            prevRef.model,
+            resolved.domainsById,
+            const Color(0xFF7C5CFF),
+          ),
+          domainColorFor(
+            ref.model,
+            resolved.domainsById,
+            const Color(0xFF7C5CFF),
+          ),
+        ]);
+        if (bPrep != null &&
+            bPrep.duration > Duration.zero &&
+            b.start.isBefore(a.end)) {
+          // Prep-стопка: САМО СОБЫТИЕ B пересекается с A (не только его
+          // prep-буфер). Семантика «А» (утверждена рисунком): головка B
+          // честна по времени — НЕ тянется вверх (растяжка накрывала
+          // prep-пилюлю «Дорога в студию»), пилюля A продолжается вниз
+          // ВНУТРЬ пилюли B на 24px — линза пересечения серой и красной
+          // капсул выглядит как стандартная одинарная коллизия («!» в
+          // центре). Prep-пилюля B красится целиком: зона = её спан, а
+          // пересечение серой и prep-капсул — сама prep-капсула (PathOps
+          // в пейнтере даёт ровно её, «!» по центру). Пилюльная растяжка
+          // A пишется в ОБЩУЮ карту: колонка меток (общая для всех нитей)
+          // ставит «конец серой» на низ расширенной пилюли; карточная
+          // геометрия (top/height/prep) не трогается.
+          const stackOverlap = 12.0;
+          overrides[aKey] = TimelineBlockLayout(
+            top: aLayout.top,
+            height: aLayout.height,
+            prepTop: aLayout.prepTop,
+            prepHeight: aLayout.prepHeight,
+            prepPillTop: aLayout.prepPillTop,
+            prepPillBottom: aLayout.prepPillBottom,
+            pillTop: aLayout.pillTop,
+            pillBottom: bLayout.pillTopY + 2 * stackOverlap,
+            pillExtended: true,
+            pillTimeTrue: aLayout.pillTimeTrue,
+          );
+          // Линза [головка B, головка B + 24], ширина пилюли.
           zones.add(CollisionZone(
-            top: pTop,
-            bottom: pTop + pH,
-            width: TimelineGeometry.prepPillWidth,
+            top: bLayout.pillTopY,
+            bottom: bLayout.pillTopY + 2 * stackOverlap,
+            width: TimelineGeometry.pillWidth,
             color: pairColor,
             pillKeys: [aKey, bKey],
           ));
-        }
-      } else if (b.start.isBefore(a.end) || bPrepStart.isBefore(a.end)) {
-        // bc — СЕРЕДИНА ВИЗУАЛЬНОЙ границы между блоками A и B: у B блоком
-        // считается и prep-карточка (она часть блока, гоч «prep-карточка —
-        // полноправный кусок цепочки»). Инвариант: граница карточек ==
-        // центр зоны пересечения — иначе зона съезжает с границы (баг
-        // «граница не по центру зоны» у событий с prep-буфером).
-        final bBlockTop = bLayout.prepTop ?? bLayout.top;
-        final bc = (aLayout.bottom + bBlockTop) / 2;
-        const overlap = 12.0;
-        pillTarget[aKey] = TimelineBlockLayout(
-          top: aLayout.top,
-          height: aLayout.height,
-          prepTop: aLayout.prepTop,
-          prepHeight: aLayout.prepHeight,
-          pillTop: aLayout.pillTop,
-          pillBottom: bc + overlap,
-        );
-        pillTarget[bKey] = TimelineBlockLayout(
-          top: bLayout.top,
-          height: bLayout.height,
-          prepTop: bLayout.prepTop,
-          prepHeight: bLayout.prepHeight,
-          // Головка с иконкой B спускается в свою карточку ниже зоны —
-          // только при ПЕРЕСЕЧЕНИИ СОБЫТИЙ. При prep-коллизии (события не
-          // пересекаются, prep B заходит в A) растягивать пилюлю B вверх
-          // НЕЛЬЗЯ: она накрывала prep-пилюлю «Дорога в студию», и
-          // коллизия выглядела как «Репетиция ∩ Ужин» (device-фидбек).
-          // В prep-случае встречаются пилюля A и prep-пилюля B: пилюля A
-          // растянута вниз до bc+overlap, prep-пилюля B начинается ровно
-          // на границе (prepTop == cursor == bc) и уходит ниже зоны.
-          pillTop: b.start.isBefore(a.end) ? bc - overlap : bLayout.pillTop,
-          pillBottom: bLayout.pillBottom,
-        );
-        // Зона пересечения растянутых пилюль: ровно [bc-overlap, bc+overlap] —
-        // пилюля A растянута до bc+overlap, B до bc-overlap, поэтому зона
-        // СИММЕТРИЧНА вокруг точки встречи и её центр == границе карточек
-        // (item 1, iter. 4: инвариант cardBoundary == collisionZoneCenter,
-        // как в Шкале; прежний кламп к aPillTop/bPillBottom уезжал центром
-        // зоны от границы на коротких карточках).
-        final zoneTop = bc - overlap;
-        final zoneBottom = bc + overlap;
-        if (zoneBottom > zoneTop) {
-          // Ширина зоны = ширина самой УЗКОЙ из встретившихся пилюль: при
-          // prep-коллизии с пилюлей A встречается prep-мини-капсула B
-          // (24px) — зона её ширины, а не 30px события (device-фидбек:
-          // зона «вылезала» за узкую прозрачную пилюлю дороги).
+          // Prep-пилюля целиком (ширина prep-капсулы).
+          final pTop = bLayout.prepTop;
+          final pH = bLayout.prepHeight;
+          if (pTop != null && pH != null) {
+            zones.add(CollisionZone(
+              top: pTop,
+              bottom: pTop + pH,
+              width: TimelineGeometry.prepPillWidth,
+              color: pairColor,
+              pillKeys: [aKey, bKey],
+            ));
+          }
+        } else if (b.start.isBefore(a.end) || bPrepStart.isBefore(a.end)) {
           final prepCollision = !b.start.isBefore(a.end);
-          zones.add(CollisionZone(
-            top: zoneTop,
-            bottom: zoneBottom,
-            width: prepCollision
-                ? TimelineGeometry.prepPillWidth
-                : TimelineGeometry.pillWidth,
-            color: pairColor,
-            pillKeys: [aKey, bKey],
-          ));
+          if (prepCollision) {
+            // Классическая prep-коллизия (события не пересекаются, prep B
+            // заходит в A): пилюли время-истинны, растяжек нет. Серая пилюля
+            // A — [yFor(a.start)..yFor(a.end)] (низ — честный транзиент
+            // «18:45», ниже компактной карточки), prep-пилюля B —
+            // [yFor(prepStart)..yFor(b.start)]: головка «18:20» честная,
+            // хвост ровно на головке красной пилюли (стык). Пересечение
+            // серой и prep — [18:20..18:45]: зона = ЧЕСТНАЯ линза
+            // PathOps-пересечения нарисованных капсул с «!» в центре
+            // (пейнтер), прежняя синтетическая зона [bc±12] с дотягиванием
+            // prep-капсулы вверх давала круг внутри серой пилюли (П16).
+            // Геометрия время-истинна и НЕ зависит от нити — пишется в
+            // общую карту (пилюли Д/О/Л синхронны по построению).
+            final aEndY = mapper.yFor(a.end);
+            final prepPillTopY = mapper.yFor(bPrepStart);
+            final aNew = TimelineBlockLayout(
+              top: aLayout.top,
+              height: aLayout.height,
+              prepTop: aLayout.prepTop,
+              prepHeight: aLayout.prepHeight,
+              pillTop: aLayout.pillTop,
+              pillBottom: aEndY,
+              pillTimeTrue: true,
+            );
+            final bNew = TimelineBlockLayout(
+              top: bLayout.top,
+              height: bLayout.height,
+              prepTop: bLayout.prepTop,
+              prepHeight: bLayout.prepHeight,
+              prepPillTop: prepPillTopY,
+              prepPillBottom: bLayout.pillTopY,
+              pillTop: bLayout.pillTop,
+              pillBottom: bLayout.pillBottom,
+            );
+            overrides[aKey] = aNew;
+            overrides[bKey] = bNew;
+            if (!identical(pillTarget, overrides)) {
+              // Чтение пар в цепочке — из карты своей нити: последующие
+              // пары (B-C) обязаны видеть время-истинную геометрию.
+              pillTarget[aKey] = aNew;
+              pillTarget[bKey] = bNew;
+            }
+            if (aEndY > prepPillTopY + 1) {
+              zones.add(CollisionZone(
+                top: prepPillTopY,
+                bottom: aEndY,
+                width: TimelineGeometry.prepPillWidth,
+                color: pairColor,
+                pillKeys: [aKey, bKey],
+                // Зона честного временного пересечения: центр = середина
+                // [18:20..18:45], инвариант «граница == центр» не
+                // применяется (пилюли время-истинны, карточки компактны).
+                timeTrue: true,
+              ));
+            }
+          } else {
+            // bc — СЕРЕДИНА ВИЗУАЛЬНОЙ границы между блоками A и B: у B блоком
+            // считается и prep-карточка (она часть блока, гоч «prep-карточка —
+            // полноправный кусок цепочки»). Инвариант: граница карточек ==
+            // центр зоны пересечения — иначе зона съезжает с границы (баг
+            // «граница не по центру зоны» у событий с prep-буфером).
+            final bBlockTop = bLayout.prepTop ?? bLayout.top;
+            final bc = (aLayout.bottom + bBlockTop) / 2;
+            const overlap = 12.0;
+            pillTarget[aKey] = TimelineBlockLayout(
+              top: aLayout.top,
+              height: aLayout.height,
+              prepTop: aLayout.prepTop,
+              prepHeight: aLayout.prepHeight,
+              pillTop: aLayout.pillTop,
+              pillBottom: bc + overlap,
+            );
+            pillTarget[bKey] = TimelineBlockLayout(
+              top: bLayout.top,
+              height: bLayout.height,
+              prepTop: bLayout.prepTop,
+              prepHeight: bLayout.prepHeight,
+              // Головка с иконкой B спускается в свою карточку ниже зоны —
+              // только при ПЕРЕСЕЧЕНИИ СОБЫТИЙ. При prep-коллизии (события не
+              // пересекаются, prep B заходит в A) растягивать пилюлю B вверх
+              // НЕЛЬЗЯ: она накрывала prep-пилюлю «Дорога в студию», и
+              // коллизия выглядела как «Репетиция ∩ Ужин» (device-фидбек).
+              // В prep-случае встречаются пилюля A и prep-пилюля B: пилюля A
+              // растянута вниз до bc+overlap, prep-пилюля B начинается ровно
+              // на границе (prepTop == cursor == bc) и уходит ниже зоны.
+              pillTop: b.start.isBefore(a.end) ? bc - overlap : bLayout.pillTop,
+              pillBottom: bLayout.pillBottom,
+            );
+            // Зона пересечения растянутых пилюль: ровно [bc-overlap, bc+overlap] —
+            // пилюля A растянута до bc+overlap, B до bc-overlap, поэтому зона
+            // СИММЕТРИЧНА вокруг точки встречи и её центр == границе карточек
+            // (item 1, iter. 4: инвариант cardBoundary == collisionZoneCenter,
+            // как в Шкале; прежний кламп к aPillTop/bPillBottom уезжал центром
+            // зоны от границы на коротких карточках).
+            final zoneTop = bc - overlap;
+            final zoneBottom = bc + overlap;
+            if (zoneBottom > zoneTop) {
+              zones.add(CollisionZone(
+                top: zoneTop,
+                bottom: zoneBottom,
+                width: TimelineGeometry.pillWidth,
+                color: pairColor,
+                pillKeys: [aKey, bKey],
+              ));
+            }
+          }
         }
-      }
-      prevRef = ref;
+        prevRef = ref;
       }
     }
     // Прибавка к высоте дня: упаковка сдвинула блоки ниже естественной
@@ -2084,8 +2210,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         for (final (tr, common) in splitFreeBySyncWindows(
           [
             for (final gap in plan.smartGaps)
-              if (gap.isFree &&
-                  gap.duration >= const Duration(minutes: 30))
+              if (gap.isFree && gap.duration >= const Duration(minutes: 30))
                 TimeRange(
                   start: gap.start.isBefore(dayStart) ? dayStart : gap.start,
                   end: gap.end.isAfter(dayEnd) ? dayEnd : gap.end,
@@ -2113,8 +2238,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     }
     List<_SleepBlock> packedSleepBlocks = const [];
     // Пер-нитные растяжки пилюль (group): индекс участника → его оверрайды.
-    final threadPillMaps =
-        <int, Map<String, TimelineBlockLayout>>{};
+    final threadPillMaps = <int, Map<String, TimelineBlockLayout>>{};
     if (_scaleMode == TimelineScaleMode.compressed) {
       (packedMapper, packExtra, collisionZones, freeCards, packedSleepBlocks) =
           _packPersonalBlocks(resolved, plan, mapper, dayStart,
@@ -2273,7 +2397,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         contentBottom = math.max(contentBottom, packedMapper.yFor(gap.end));
       }
     }
-    final double? threadBottom = !group && contentBottom > 0 ? contentBottom : null;
+    final double? threadBottom =
+        !group && contentBottom > 0 ? contentBottom : null;
     // Высота дня: контентная (нить/сетка/тонировка обрезаны по контенту,
     // «конец дня» у нижней границы вьюпорта), для пустого дня и группы —
     // полная высота суток.
@@ -2334,9 +2459,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           _daySlide == null &&
           _dayDragMotion != 0 &&
           _dayDragNeighborDay != null) {
-        _dayDragNeighborCanvas ??=
-            _buildNeighborTimeline(_dayDragNeighborDay!, palette, brightness,
-                domainId: domainId);
+        _dayDragNeighborCanvas ??= _buildNeighborTimeline(
+            _dayDragNeighborDay!, palette, brightness,
+            domainId: domainId);
         final neighbor = _dayDragNeighborCanvas;
         if (neighbor != null) {
           final down = _dayDragMotion > 0;
@@ -2493,8 +2618,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           // вьюпорта maxScrollExtent = реальный хвост контента
           // (jumpTo(max) в _startDaySlide/_endDaySlide открывает день
           // концом; в Сжатом max ≈ 0 — день весь виден).
-          final inBoxH =
-              motion < 0 ? viewportH : math.max(canvasHeight, _slideOutCanvasHeight ?? canvasHeight);
+          final inBoxH = motion < 0
+              ? viewportH
+              : math.max(canvasHeight, _slideOutCanvasHeight ?? canvasHeight);
           final slideH = math.max(
             canvasHeight,
             _slideOutCanvasHeight ?? canvasHeight,
@@ -2535,16 +2661,20 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
               final rideRel = math.min(_slideOverscroll, dDock);
               final dock = rideRel - _slideFromOffset + outH;
               final newTopStart = motion > 0
-                  ? math.max(outH, viewportH - _slideOverscroll) + rideRel - _slideFromOffset
+                  ? math.max(outH, viewportH - _slideOverscroll) +
+                      rideRel -
+                      _slideFromOffset
                   : inStart;
-              final p1 = motion > 0 ? math.max(0.0, newTopStart - dock) : travel;
+              final p1 =
+                  motion > 0 ? math.max(0.0, newTopStart - dock) : travel;
               final p2 = motion > 0 ? dock : travel2;
               final t1 = p1 > 0
-                  ? Curves.easeOutCubic.transform((slide.value / 0.65).clamp(0.0, 1.0))
+                  ? Curves.easeOutCubic
+                      .transform((slide.value / 0.65).clamp(0.0, 1.0))
                   : 1.0;
               final t2 = p1 > 0
-                  ? Curves.easeOutCubic.transform(
-                      ((slide.value - 0.65) / 0.35).clamp(0.0, 1.0))
+                  ? Curves.easeOutCubic
+                      .transform(((slide.value - 0.65) / 0.35).clamp(0.0, 1.0))
                   : Curves.easeOutCubic.transform(slide.value);
               return ClipRect(
                 child: Stack(
@@ -2633,12 +2763,12 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// [_slideFromDay] через [_dayBuildOverride]. Скролл-смещение уходящего дня
   /// восстанавливается трансформом (свой контроллер стартует с 0 — никаких
   /// assert'ов на initialScrollOffset за границами чужой раскладки).
-  Widget _buildSlideOutTimeline(TimelinePalette palette, Brightness brightness) {
+  Widget _buildSlideOutTimeline(
+      TimelinePalette palette, Brightness brightness) {
     final from = _slideFromDay;
     if (from == null) return const SizedBox.shrink();
     _dayBuildOverride = from;
-    final domainId =
-        _slidePageKey == 'personal' ? null : _slidePageKey;
+    final domainId = _slidePageKey == 'personal' ? null : _slidePageKey;
     try {
       final r = domainId == null ? _resolve() : _resolveFor(domainId);
       final p = _engine.evaluateDay(
@@ -2863,7 +2993,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
 
   /// Тестовый конец упор-жеста (отпускание пальца): флаги жеста сбрасываются.
   @visibleForTesting
-  void debugPullEnd() {    // Живой драг дня (item 7): конец жеста — доседить/откатить как на
+  void debugPullEnd() {
+    // Живой драг дня (item 7): конец жеста — доседить/откатить как на
     // устройстве (ScrollEnd-путь), чтобы тесты шли тем же флоу.
     if (_dayDragOffset > 0 || _dayDragMotion != 0) {
       _settleDayDrag();
@@ -2897,9 +3028,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
 
   void _switchScaleModeByPull(int direction) {
     _switchScaleMode(
-      direction > 0
-          ? TimelineScaleMode.compressed
-          : TimelineScaleMode.scaled,
+      direction > 0 ? TimelineScaleMode.compressed : TimelineScaleMode.scaled,
     );
   }
 
@@ -3148,11 +3277,27 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   Widget? _buildDayPullHint(TimelinePalette palette) {
     if (_pullIndicator.abs() < 8 || _pullDirection == 0) return null;
     const weekdaysGen = [
-      'понедельнику', 'вторнику', 'среде', 'четвергу', 'пятнице', 'субботе', 'воскресенью',
+      'понедельнику',
+      'вторнику',
+      'среде',
+      'четвергу',
+      'пятнице',
+      'субботе',
+      'воскресенью',
     ];
     const months = [
-      'янв', 'фев', 'мар', 'апр', 'мая', 'июн',
-      'июл', 'авг', 'сен', 'окт', 'ноя', 'дек',
+      'янв',
+      'фев',
+      'мар',
+      'апр',
+      'мая',
+      'июн',
+      'июл',
+      'авг',
+      'сен',
+      'окт',
+      'ноя',
+      'дек',
     ];
     final target = _dayStart().add(Duration(days: _pullDirection));
     return Text(
@@ -3244,7 +3389,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       final l = mapper.layoutForRange(dayRefs[i].timeRange!);
       labelSpans.add((
         top: math.max(pillSpans[i].top, l.top),
-        bottom: l.pillExtended
+        // Время-истинная пилюля (классическая prep-коллизия) и расширенная
+        // (prep-стопка): низ пилюли — честный момент времени, метка на нём.
+        bottom: l.pillExtended || l.pillTimeTrue
             ? pillSpans[i].bottom
             : math.min(pillSpans[i].bottom, l.bottom),
       ));
@@ -3255,13 +3402,15 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         final tr = ref.timeRange!;
         if (m == tr.start) return labelSpans[i].top;
         if (m == tr.end) return labelSpans[i].bottom;
-        // Prep-буфер: верх prep-карточки — транзиент «18:20»
-        // (каждый транзиент стопки имеет метку).
+        // Prep-буфер: верх prep-ПИЛЮЛИ — транзиент «18:20» (классическая
+        // prep-коллизия — время-истинная головка; prep-стопка — верх
+        // prep-карточки). Каждый транзиент стопки имеет метку.
         final pr = ref.prepBuffer;
         if (pr != null &&
             pr.duration > Duration.zero &&
             m == tr.start.subtract(pr.duration)) {
-          return mapper.layoutForRange(tr).prepTop ?? labelSpans[i].top;
+          final l = mapper.layoutForRange(tr);
+          return l.prepPillTop ?? l.prepTop ?? labelSpans[i].top;
         }
       }
       for (final f in freeCards) {
@@ -3310,9 +3459,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       for (final l in labelLayout.labels)
         if (l.visible)
           (
-            text: l.isEnd
-                ? pillTexts[l.pillIndex].$2
-                : pillTexts[l.pillIndex].$1,
+            text:
+                l.isEnd ? pillTexts[l.pillIndex].$2 : pillTexts[l.pillIndex].$1,
             y: (l.isEnd
                     ? labelSpans[l.pillIndex].bottom
                     : labelSpans[l.pillIndex].top) +
@@ -3347,7 +3495,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     // дедупа легитимны (тест «метки в хронологическом порядке»).
     final personalColumnSet = compressed
         ? null
-        : Set.of(monotonicTimeLabels([...visibleBoundaryLabels, ...timeLabels]));
+        : Set.of(
+            monotonicTimeLabels([...visibleBoundaryLabels, ...timeLabels]));
     final personalBoundaryLabels = personalColumnSet == null
         ? visibleBoundaryLabels
         : [
@@ -3748,7 +3897,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       final l = mapper.layoutForRange(dayRefs[i].timeRange!);
       labelSpans.add((
         top: math.max(pillSpans[i].top, l.top),
-        bottom: l.pillExtended
+        // Время-истинная пилюля (классическая prep-коллизия) и расширенная
+        // (prep-стопка): низ пилюли — честный момент времени.
+        bottom: l.pillExtended || l.pillTimeTrue
             ? pillSpans[i].bottom
             : math.min(pillSpans[i].bottom, l.bottom),
       ));
@@ -3759,13 +3910,15 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         final tr = ref.timeRange!;
         if (m == tr.start) return labelSpans[i].top;
         if (m == tr.end) return labelSpans[i].bottom;
-        // Prep-буфер: верх prep-карточки — транзиент «18:20»
-        // (каждый транзиент стопки имеет метку).
+        // Prep-буфер: верх prep-ПИЛЮЛИ — транзиент «18:20» (классическая
+        // prep-коллизия — время-истинная головка; prep-стопка — верх
+        // prep-карточки).
         final pr = ref.prepBuffer;
         if (pr != null &&
             pr.duration > Duration.zero &&
             m == tr.start.subtract(pr.duration)) {
-          return mapper.layoutForRange(tr).prepTop ?? labelSpans[i].top;
+          final l = mapper.layoutForRange(tr);
+          return l.prepPillTop ?? l.prepTop ?? labelSpans[i].top;
         }
       }
       for (final f in freeCards) {
@@ -3832,9 +3985,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       for (final l in labelLayout.labels)
         if (l.visible)
           (
-            text: l.isEnd
-                ? pillTexts[l.pillIndex].$2
-                : pillTexts[l.pillIndex].$1,
+            text:
+                l.isEnd ? pillTexts[l.pillIndex].$2 : pillTexts[l.pillIndex].$1,
             y: (l.isEnd
                     ? labelSpans[l.pillIndex].bottom
                     : labelSpans[l.pillIndex].top) +
@@ -3877,8 +4029,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     // чужой нити, шторка показывала чужие заголовки.
     final refByKey = <String, SchedulableRef>{
       for (final ref in dayRefs)
-        TimelineCoordinateMapper.keyForRange(CompressOrigin.event,
-            ref.timeRange!): ref,
+        TimelineCoordinateMapper.keyForRange(
+            CompressOrigin.event, ref.timeRange!): ref,
     };
     final keyThreads = <String, Set<int>>{};
     for (var i = 0; i < participants.length; i++) {
@@ -3893,8 +4045,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
             .add(i);
       }
     }
-    bool zoneOnThread(CollisionZone zone, int i) => zone.pillKeys
-        .every((k) => keyThreads[k]?.contains(i) ?? false);
+    bool zoneOnThread(CollisionZone zone, int i) =>
+        zone.pillKeys.every((k) => keyThreads[k]?.contains(i) ?? false);
     final threadZones = <List<CollisionZone>>[
       for (var i = 0; i < participants.length; i++)
         [
@@ -3922,11 +4074,11 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       // линия не задевает иконку. Y — по готовому спану пилюли (та же
       // геометрия [drawnPillSpans], что рисует нить).
       final spanIdx = dayRefs.indexOf(ref);
-      final y = (spanIdx >= 0 ? pillSpans[spanIdx].top : mapper.yFor(tr.start)) +
-          TimelineGeometry.pillMinHeight;
-      final masked =
-          slotVisibilityFor(ref, domainId: _activeDomainId ?? '') !=
-              SlotVisibility.full;
+      final y =
+          (spanIdx >= 0 ? pillSpans[spanIdx].top : mapper.yFor(tr.start)) +
+              TimelineGeometry.pillMinHeight;
+      final masked = slotVisibilityFor(ref, domainId: _activeDomainId ?? '') !=
+          SlotVisibility.full;
       final color = masked
           ? palette.textSecondary
           : domainColorFor(
@@ -4149,7 +4301,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           child: needsHScroll
               ? SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
-                  physics: _pinching ? const NeverScrollableScrollPhysics() : null,
+                  physics:
+                      _pinching ? const NeverScrollableScrollPhysics() : null,
                   child: threadsZone,
                 )
               : SizedBox(
@@ -4248,7 +4401,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// (вне сжатых сегментов heightForRange считает по pxPerHour): пилюля
   /// «болталась» поверх сна и не совпадала ни с карточками, ни с осью
   /// (device-фидбек «пилюли неконтролируемо болтаются», A15).
-  static bool _refOnDay(SchedulableRef ref, DateTime dayStart, DateTime dayEnd) {
+  static bool _refOnDay(
+      SchedulableRef ref, DateTime dayStart, DateTime dayEnd) {
     final tr = ref.timeRange;
     return tr != null &&
         !tr.end.isBefore(dayStart) &&
@@ -4350,8 +4504,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     for (final user in participants) {
       final busy = <TimeRange>[];
       final caps = <(TimeRange, Color, bool, String)>[];
-      final preps =
-          <(TimeRange, TimeRange, Color, bool, String)>[];
+      final preps = <(TimeRange, TimeRange, Color, bool, String)>[];
       for (final ref in resolved.schedulables) {
         // Общая задача (participantIds) видна на нити каждого участника
         // (device-фидбек «общие задачи — пилюли на нескольких нитях»).
@@ -4396,8 +4549,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         if (state.ownerId != user.id || state is! SleepState) continue;
         final range = state.validRange;
         if (range == null) continue;
-        if (range.end.isBefore(dayStart) ||
-            !range.start.isBefore(dayEnd)) {
+        if (range.end.isBefore(dayStart) || !range.start.isBefore(dayEnd)) {
           continue;
         }
         busy.add(range);
@@ -4443,9 +4595,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     const coral = Color(0xFFFF7043);
 
     if (sleepRange != null && sleepRange.contains(moment)) return indigo;
-    final hoursSinceMeal = lastMeal == null
-        ? null
-        : moment.difference(lastMeal).inMinutes / 60.0;
+    final hoursSinceMeal =
+        lastMeal == null ? null : moment.difference(lastMeal).inMinutes / 60.0;
     if (fatigue >= 0.5 && moment.hour >= 14) return coral;
     if (hoursSinceMeal != null && hoursSinceMeal >= 4) return amber;
     return emerald;
@@ -5111,8 +5262,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                           ref.asSchedulable.notificationPolicy =
                               NotificationPolicy(
                             mode: mode,
-                            allowedDomainIds: current?.allowedDomainIds ??
-                                const <String>{},
+                            allowedDomainIds:
+                                current?.allowedDomainIds ?? const <String>{},
                             allowedUserIds:
                                 current?.allowedUserIds ?? const <String>{},
                             allowUrgentBreakthrough:
@@ -5246,7 +5397,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
       builder: (sheetContext) {
-        final sheetPalette = TimelinePalette.of(Theme.of(sheetContext).brightness);
+        final sheetPalette =
+            TimelinePalette.of(Theme.of(sheetContext).brightness);
         return StatefulBuilder(
           builder: (context, setSheetState) {
             // Свежий resolve на каждое изменение: шаринг/пресеты мутируют
@@ -5332,8 +5484,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                               },
                               onToggleDomain: (domainId, share) {
                                 setSheetState(() {});
-                                setState(() =>
-                                    _toggleStateSharing(state, domainId, share));
+                                setState(() => _toggleStateSharing(
+                                    state, domainId, share));
                               },
                               rationale: state.isPredicted
                                   ? _predictionRationaleFor(state)
@@ -5475,8 +5627,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        backgroundColor: TimelinePalette.of(Theme.of(dialogContext).brightness)
-            .card,
+        backgroundColor:
+            TimelinePalette.of(Theme.of(dialogContext).brightness).card,
         surfaceTintColor: Colors.transparent,
         title: const Text('Новый период жизни'),
         content: TextField(
@@ -5521,9 +5673,6 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   }
 }
 
-
-
-
 /// Умное окно: тихая плашка «Свободно 2ч 30м · Окно фокуса» с кнопкой
 /// «+ Задача» и предложением из бэклога. В сжатом режиме Y через [mapper].
 /// Упакованная Y-позиция «сейчас» в личном Сжатом: момент внутри события —
@@ -5544,9 +5693,8 @@ double packedNowY(
     if (!m.isBefore(tr.start) && !m.isAfter(tr.end)) {
       final span = pillSpans[i];
       final duration = tr.end.difference(tr.start).inMilliseconds;
-      final fraction = duration > 0
-          ? m.difference(tr.start).inMilliseconds / duration
-          : 0.0;
+      final fraction =
+          duration > 0 ? m.difference(tr.start).inMilliseconds / duration : 0.0;
       return span.top + (span.bottom - span.top) * fraction;
     }
   }
@@ -5666,8 +5814,8 @@ class _NowLineState extends State<_NowLine> {
                     ),
                   ),
                   Expanded(
-                    child: Container(
-                        height: 1.5, color: const Color(0xFFFF375F)),
+                    child:
+                        Container(height: 1.5, color: const Color(0xFFFF375F)),
                   ),
                 ],
               )
@@ -5724,8 +5872,8 @@ class _GroupThreadsData {
 /// на оси, не кликается. Заменяет «расплывчатые» пустые зоны между
 /// карточками. Плашка «Все свободны» при полностью пустом дне — отдельно.
 class _FreeTimeCard extends StatelessWidget {
-  const _FreeTimeCard({required this.range, required this.palette,
-      this.onAddTask});
+  const _FreeTimeCard(
+      {required this.range, required this.palette, this.onAddTask});
 
   final TimeRange range;
   final TimelinePalette palette;
@@ -5824,8 +5972,8 @@ class _CommonFreeCard extends StatelessWidget {
     final mins = minutes % 60;
     final label = hours > 0
         ? (mins > 0
-              ? 'Все свободны • $hours ч $mins мин'
-              : 'Все свободны • $hours ч')
+            ? 'Все свободны • $hours ч $mins мин'
+            : 'Все свободны • $hours ч')
         : 'Все свободны • $mins мин';
     return Container(
       margin: const EdgeInsets.only(left: 12, right: 4, bottom: 3),
@@ -5894,9 +6042,8 @@ class _SmartGapBlock extends StatelessWidget {
   Widget build(BuildContext context) {
     final m = mapper;
     final top = m?.yFor(gap.start) ?? timeToY(dayStart, gap.start, pxPerHour);
-    final height =
-        m?.heightForRange(from: gap.start, to: gap.end) ??
-            gap.duration.inMinutes / 60.0 * pxPerHour;
+    final height = m?.heightForRange(from: gap.start, to: gap.end) ??
+        gap.duration.inMinutes / 60.0 * pxPerHour;
     if (height < 40) {
       // То же правило, что и в _NowLine: пустой блок — только как
       // Positioned-ребёнок канвы Stack, иначе канва схлопывается в
@@ -6088,8 +6235,9 @@ class _SleepZoneBlock extends StatelessWidget {
     final minutes = gap.duration.inMinutes;
     final hours = minutes ~/ 60;
     final mins = minutes % 60;
-    final durLabel =
-        hours > 0 ? (mins > 0 ? '$hours ч $mins мин' : '$hours ч') : '$mins мин';
+    final durLabel = hours > 0
+        ? (mins > 0 ? '$hours ч $mins мин' : '$hours ч')
+        : '$mins мин';
 
     if (compressed) {
       final top = packedTop ?? mapper.yFor(gap.start);
@@ -6110,31 +6258,31 @@ class _SleepZoneBlock extends StatelessWidget {
           radius: 12,
         ),
         child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: indigo.withValues(alpha: subtle ? 0.06 : 0.12),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: indigo.withValues(alpha: 0.25)),
-        ),
-        child: Row(
-          children: [
-            const Text('😴', style: TextStyle(fontSize: 12)),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                'Сон · $durLabel  (${_hm(gap.start)}–${_hm(gap.end)})',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: palette.textPrimary,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: indigo.withValues(alpha: subtle ? 0.06 : 0.12),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: indigo.withValues(alpha: 0.25)),
+          ),
+          child: Row(
+            children: [
+              const Text('😴', style: TextStyle(fontSize: 12)),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Сон · $durLabel  (${_hm(gap.start)}–${_hm(gap.end)})',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: palette.textPrimary,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
               ),
-            ),
-          ],
-        ),
+            ],
+          ),
         ),
       );
       final pos = cardLeft != null
@@ -6226,7 +6374,9 @@ class _GroupAvatarHeader extends StatelessWidget {
         children: [
           // Центр i-го аватара = axisX + i * trackColumnWidth (сетка нитей):
           // отступ 42 = axisX − trackColumnWidth/2, дальше по колонке 32.
-          SizedBox(width: TimelineGeometry.axisX - TimelineGeometry.trackColumnWidth / 2),
+          SizedBox(
+              width: TimelineGeometry.axisX -
+                  TimelineGeometry.trackColumnWidth / 2),
           for (final user in participants)
             SizedBox(
               width: TimelineGeometry.trackColumnWidth,
@@ -6407,7 +6557,8 @@ class _StateSheetCard extends StatelessWidget {
 }
 
 /// Кнопка «+ Задача».
-class _AddTaskButton extends StatelessWidget {  const _AddTaskButton({required this.palette, required this.onTap});
+class _AddTaskButton extends StatelessWidget {
+  const _AddTaskButton({required this.palette, required this.onTap});
 
   final TimelinePalette palette;
   final VoidCallback onTap;
@@ -6494,8 +6645,7 @@ class _EventBlock extends StatelessWidget {
     // коллизии — раскладку даёт движок (prepTop/prepHeight в override).
     final prepTop = hasPrep
         ? top -
-            (layout?.prepHeight ??
-                prep.duration.inMinutes / 60.0 * pxPerHour)
+            (layout?.prepHeight ?? prep.duration.inMinutes / 60.0 * pxPerHour)
         : top;
     final prepHeight = top - prepTop;
 
@@ -6708,7 +6858,8 @@ class _EventCard extends StatelessWidget {
     final card = Opacity(
       opacity: 1,
       child: Container(
-        margin: EdgeInsets.only(left: 12, right: 4, bottom: flushBottom ? 0 : 3),
+        margin:
+            EdgeInsets.only(left: 12, right: 4, bottom: flushBottom ? 0 : 3),
         padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(
           color: palette.card,
@@ -6880,7 +7031,8 @@ class _AvatarStack extends StatelessWidget {
 
 /// Аватарка: кружок с инициалом (или url-картинка, если есть).
 class _Avatar extends StatelessWidget {
-  const _Avatar({required this.user, required this.palette, this.selected = false});
+  const _Avatar(
+      {required this.user, required this.palette, this.selected = false});
 
   final User user;
   final TimelinePalette palette;
@@ -7056,8 +7208,7 @@ class _SidePanel extends StatelessWidget {
               size: 15,
               color: palette.textSecondary,
             ),
-            text:
-                '${_hm(gap.start)}–${_hm(gap.end)} · ${gap.title}',
+            text: '${_hm(gap.start)}–${_hm(gap.end)} · ${gap.title}',
           ),
         const SizedBox(height: 16),
         Text(
@@ -7174,8 +7325,6 @@ class _ParticipantRow extends StatelessWidget {
 String _hm(DateTime t) =>
     '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
-
-
 /// Индикатор доступности рядом с аватаром: зелёная точка = «на связи»,
 /// перечёркнутый колокольчик = «не беспокоить, доступны только срочные».
 class _AvailabilityDot extends StatelessWidget {
@@ -7197,8 +7346,7 @@ class _AvailabilityDot extends StatelessWidget {
         // Обводка цветом фона: точка состыкована с концом нити (белая
         // рамка давала «отрыв» от нити на цветном фоне).
         border: Border.all(
-          color:
-              TimelinePalette.of(Theme.of(context).brightness).background,
+          color: TimelinePalette.of(Theme.of(context).brightness).background,
           width: 1.2,
         ),
       ),
@@ -7259,8 +7407,8 @@ class _BottomControlDockState extends State<_BottomControlDock> {
   int get _activeTabIndex =>
       widget.mode == TimelineMode.personalFocus ? 0 : _domainIndex + 1;
 
-  int get _domainIndex => widget.domains
-      .indexWhere((d) => d.id == widget.activeDomainId);
+  int get _domainIndex =>
+      widget.domains.indexWhere((d) => d.id == widget.activeDomainId);
 
   @override
   void didUpdateWidget(_BottomControlDock oldWidget) {
@@ -7285,9 +7433,8 @@ class _BottomControlDockState extends State<_BottomControlDock> {
     if (!_tabsController.hasClients) return;
     final viewport = _tabsController.position.viewportDimension;
     final itemWidth = _tabItemWidth;
-    final target =
-        (_activeTabIndex * itemWidth + itemWidth / 2 - viewport / 2)
-            .clamp(0.0, _tabsController.position.maxScrollExtent);
+    final target = (_activeTabIndex * itemWidth + itemWidth / 2 - viewport / 2)
+        .clamp(0.0, _tabsController.position.maxScrollExtent);
     _tabsController.animateTo(
       target,
       duration: const Duration(milliseconds: 260),
@@ -7332,8 +7479,9 @@ class _BottomControlDockState extends State<_BottomControlDock> {
                             child: _WeekScrubberDay(
                               day: days[i],
                               isToday: days[i] == realToday,
-                              isActive: days[i] == DateTime(
-                                  viewed.year, viewed.month, viewed.day),
+                              isActive: days[i] ==
+                                  DateTime(
+                                      viewed.year, viewed.month, viewed.day),
                               eventCount:
                                   widget.eventsForDay(days[i]).clamp(0, 5),
                               weekdayLabel: weekdays[i],
@@ -7448,7 +7596,8 @@ class _WeekScrubberDay extends StatelessWidget {
               style: TextStyle(
                 color: isActive ? const Color(0xFF7C5CFF) : accent,
                 fontSize: 11,
-                fontWeight: isActive || isToday ? FontWeight.w700 : FontWeight.w500,
+                fontWeight:
+                    isActive || isToday ? FontWeight.w700 : FontWeight.w500,
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
@@ -7539,7 +7688,6 @@ class _DockTab extends StatelessWidget {
     );
   }
 }
-
 
 /// Тактильный пейджер вкладок «Лично/домены»: коммит соседней вкладки на
 /// отпускании по порогу 60px — как вертикальный упор дня (device-фидбек:

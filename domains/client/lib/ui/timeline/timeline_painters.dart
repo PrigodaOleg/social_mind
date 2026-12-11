@@ -366,7 +366,8 @@ class HoursPainter extends CustomPainter {
   /// paintLimit). Типографика ЕДИНАЯ с часовыми метками и метками пилюль
   /// (item 2, iter. 4): fontSize 10, табличные цифры, центр колонки меток
   /// (timeLabelX), якорь y-6 — переключение режима не двигает метки.
-  void _paintBoundaryLabels(Canvas canvas, Size size, TimelineCoordinateMapper m) {
+  void _paintBoundaryLabels(
+      Canvas canvas, Size size, TimelineCoordinateMapper m) {
     if (boundaryLabels.isEmpty) return;
     final textPainter = TextPainter(textDirection: TextDirection.ltr);
     for (final label in boundaryLabels) {
@@ -412,7 +413,8 @@ class HoursPainter extends CustomPainter {
       final y = segTop + hour.difference(from).inMinutes / 60.0 * pxPerHour;
       if (paintLimit != null && y > paintLimit! + 1) break;
       if (hour.hour > 0) {
-        canvas.drawLine(Offset(TimelineGeometry.bgLeft, y), Offset(size.width, y), line);
+        canvas.drawLine(
+            Offset(TimelineGeometry.bgLeft, y), Offset(size.width, y), line);
       }
       if (showLabels && !_hourLabelHidden(y)) {
         // Типографика едина с метками пилюль/boundary (item 2, iter. 4):
@@ -579,6 +581,7 @@ class LifeAxisPainter extends CustomPainter {
   /// Пилюли событий на оси (Pill Nodes, стиль Structured): диапазон, цвет
   /// и иконка события — рисуется в верхней «головке» капсулы.
   final List<(TimeRange, Color, IconData?)> pills;
+
   /// Мини-капсулы prep-буферов на оси (ширина 24, обводка без заливки):
   /// (диапазон prep, диапазон СОБЫТИЯ, цвет). Диапазон события нужен для
   /// range-ключа раскладки (keyForRange) — prep-капсула читает упакованную
@@ -635,8 +638,7 @@ class LifeAxisPainter extends CustomPainter {
       shaderStops = null;
     } else {
       double yForHour(int hour) =>
-          mapper?.yFor(dayStart.add(Duration(hours: hour))) ??
-              hour * pxPerHour;
+          mapper?.yFor(dayStart.add(Duration(hours: hour))) ?? hour * pxPerHour;
       final stops = [
         for (final stop in threadStops)
           (yForHour(stop.hour) / height).clamp(0.0, 1.0),
@@ -661,8 +663,7 @@ class LifeAxisPainter extends CustomPainter {
     // мы его только предсказываем), выше — сплошная нить.
     final nowY = nowMoment == null
         ? null
-        : mapper?.yFor(nowMoment!) ??
-              timeToY(dayStart, nowMoment!, pxPerHour);
+        : mapper?.yFor(nowMoment!) ?? timeToY(dayStart, nowMoment!, pxPerHour);
     // Пунктир прогноза: полоски 5px с шагом 9px, прозрачность 0.55 —
     // тот же градиент (остановки выровнены по мапперу), затемнённый.
     Paint? fadedPaint;
@@ -672,7 +673,9 @@ class LifeAxisPainter extends CustomPainter {
         ..shader = LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [for (final c in shaderColors) c.withValues(alpha: c.a * 0.55)],
+          colors: [
+            for (final c in shaderColors) c.withValues(alpha: c.a * 0.55)
+          ],
           stops: shaderStops,
         ).createShader(Rect.fromLTWH(x, 0, widthFree, height));
     }
@@ -716,8 +719,8 @@ class LifeAxisPainter extends CustomPainter {
     // TimelineCoordinateMapper.layoutForRange); в линейном — пропорционально
     // времени. Геометрия собирается заранее: контур рисуется до пилюль
     // событий и повторно внутри зон пересечения (см. ниже).
-    final compressed = mapper != null &&
-        mapper!.mode == TimelineScaleMode.compressed;
+    final compressed =
+        mapper != null && mapper!.mode == TimelineScaleMode.compressed;
     final prepStroke = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.1;
@@ -736,10 +739,15 @@ class LifeAxisPainter extends CustomPainter {
         // Единая геометрия с prep-карточкой: раскладка берётся из
         // layoutForRange события по его ПОЛНОМУ диапазону (range-key,
         // keyForRange) — упаковка сдвигает мини-капсулу вместе с карточкой.
+        // Классическая prep-коллизия: prep-пилюля время-истинна
+        // (prepPillTop/Bottom — головка «18:20» честная, хвост на головке
+        // своей пилюли), карточка цепочки не отражает её время.
         final evLayout = mapper!.layoutForRange(evRange);
-        top = evLayout.prepTop ??
+        top = evLayout.prepPillTop ??
+            evLayout.prepTop ??
             mapper!.yFor(range.end) - TimelineBlockMetrics.prepMinHeight;
-        bottom = top + (evLayout.prepHeight ?? TimelineBlockMetrics.prepMinHeight);
+        bottom = evLayout.prepPillBottom ??
+            top + (evLayout.prepHeight ?? TimelineBlockMetrics.prepMinHeight);
       } else {
         top = mapper!.yFor(range.start);
         bottom = mapper!.yFor(range.end);
@@ -971,8 +979,7 @@ class LifeAxisPainter extends CustomPainter {
     for (final (rrect, color) in prepRects) {
       final ownZones = [
         for (final zone in collisionZones)
-          if (zone.top >= rrect.top - 0.5 &&
-              zone.bottom <= rrect.bottom + 0.5)
+          if (zone.top >= rrect.top - 0.5 && zone.bottom <= rrect.bottom + 0.5)
             zone,
       ];
       if (ownZones.isEmpty) continue;
@@ -1140,7 +1147,9 @@ class DiagonalHatchPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(DiagonalHatchPainter oldDelegate) =>
-      color != oldDelegate.color || gap != oldDelegate.gap || radius != oldDelegate.radius;
+      color != oldDelegate.color ||
+      gap != oldDelegate.gap ||
+      radius != oldDelegate.radius;
 }
 
 /// Зона сна: мягкая диагональная штриховка индиго на всю ширину контента.
@@ -1167,7 +1176,8 @@ class SleepZonePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(SleepZonePainter oldDelegate) => color != oldDelegate.color;
+  bool shouldRepaint(SleepZonePainter oldDelegate) =>
+      color != oldDelegate.color;
 }
 
 /// Один сегмент градиента нити участника: час -> цвет.
@@ -1315,11 +1325,14 @@ class ParticipantThreadPainter extends CustomPainter {
           top = timeToY(dayStart, range.start, pxPerHour);
           bottom = timeToY(dayStart, range.end, pxPerHour);
         } else if (compressedMode) {
+          // Классическая prep-коллизия: prep-пилюля время-истинна
+          // (prepPillTop/Bottom), иначе — упакованная prep-карточка.
           final evLayout = mapper!.layoutForRange(evRange);
-          top = evLayout.prepTop ??
+          top = evLayout.prepPillTop ??
+              evLayout.prepTop ??
               mapper!.yFor(range.end) - TimelineBlockMetrics.prepMinHeight;
-          bottom = top +
-              (evLayout.prepHeight ?? TimelineBlockMetrics.prepMinHeight);
+          bottom = evLayout.prepPillBottom ??
+              top + (evLayout.prepHeight ?? TimelineBlockMetrics.prepMinHeight);
         } else {
           top = mapper!.yFor(range.start);
           bottom = mapper!.yFor(range.end);
@@ -1456,8 +1469,10 @@ class ParticipantThreadPainter extends CustomPainter {
           );
         }
       } else {
-        final top = mapper?.yFor(range.start) ?? timeToY(dayStart, range.start, pxPerHour);
-        final bottom = mapper?.yFor(range.end) ?? timeToY(dayStart, range.end, pxPerHour);
+        final top = mapper?.yFor(range.start) ??
+            timeToY(dayStart, range.start, pxPerHour);
+        final bottom =
+            mapper?.yFor(range.end) ?? timeToY(dayStart, range.end, pxPerHour);
         final h = (bottom - top).clamp(4.0, double.infinity);
         final rect = Rect.fromLTWH(x - widthBusy / 2, top, widthBusy, h);
         capsule.color = masked ? color.withValues(alpha: 0.25) : color;
@@ -1557,8 +1572,7 @@ class ParticipantThreadPainter extends CustomPainter {
     final colors = [for (final s in stops) s.color];
     final aligned = [
       for (final s in stops)
-        (m.yFor(dayStart.add(Duration(hours: s.hour))) / h)
-            .clamp(0.0, 1.0),
+        (m.yFor(dayStart.add(Duration(hours: s.hour))) / h).clamp(0.0, 1.0),
     ];
     aligned[0] = 0.0;
     aligned[aligned.length - 1] = 1.0;
@@ -1727,16 +1741,25 @@ Color domainColor(String domainId) {
 /// Иконка бейджа события по смыслу (seed-заголовки + общий fallback).
 IconData badgeIconFor(Model model) {
   final title = model.title.toLowerCase();
-  if (title.contains('спорт') || title.contains('зал') || title.contains('gym')) {
+  if (title.contains('спорт') ||
+      title.contains('зал') ||
+      title.contains('gym')) {
     return Icons.fitness_center;
   }
-  if (title.contains('репетиц') || title.contains('музык') || title.contains('band')) {
+  if (title.contains('репетиц') ||
+      title.contains('музык') ||
+      title.contains('band')) {
     return Icons.music_note;
   }
-  if (title.contains('ужин') || title.contains('обед') || title.contains('обед') || title.contains('кухн')) {
+  if (title.contains('ужин') ||
+      title.contains('обед') ||
+      title.contains('обед') ||
+      title.contains('кухн')) {
     return Icons.dinner_dining;
   }
-  if (title.contains('стендап') || title.contains('встреча') || title.contains('митинг')) {
+  if (title.contains('стендап') ||
+      title.contains('встреча') ||
+      title.contains('митинг')) {
     return Icons.groups_2;
   }
   if (title.contains('врач') || title.contains('клиник')) {
@@ -1787,16 +1810,14 @@ class WeekDayPainter extends CustomPainter {
       for (final ref in schedulables) {
         if (ref.timeRange == null) continue;
         final involved = participants.any(
-          (u) =>
-              ref.ownerUserId == u.id || ref.model.parents[u.id] != null,
+          (u) => ref.ownerUserId == u.id || ref.model.parents[u.id] != null,
         );
         if (involved) busy.add(ref.timeRange!);
       }
       busy.sort((a, b) => a.start.compareTo(b.start));
       final merged = <TimeRange>[];
       for (final range in busy) {
-        if (merged.isNotEmpty &&
-            !range.start.isAfter(merged.last.end)) {
+        if (merged.isNotEmpty && !range.start.isAfter(merged.last.end)) {
           final last = merged.removeLast();
           merged.add(TimeRange(
             start: last.start,
@@ -1850,8 +1871,7 @@ class WeekDayPainter extends CustomPainter {
         final tr = ref.timeRange;
         if (tr == null) return false;
         return participants.every(
-          (u) =>
-              ref.ownerUserId == u.id || ref.model.parents[u.id] != null,
+          (u) => ref.ownerUserId == u.id || ref.model.parents[u.id] != null,
         );
       }).length;
       if (commonCount > 0) {

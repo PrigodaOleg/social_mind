@@ -120,10 +120,13 @@ class TimelineBlockLayout {
     required this.height,
     this.prepTop,
     this.prepHeight,
+    this.prepPillTop,
+    this.prepPillBottom,
     this.pillTop,
     this.pillBottom,
     this.flushBottom = false,
     this.pillExtended = false,
+    this.pillTimeTrue = false,
   });
 
   /// Y верхней границы карточки (без prep-буфера).
@@ -138,6 +141,15 @@ class TimelineBlockLayout {
 
   /// Высота prep-буфера (в сжатом режиме фиксированная).
   final double? prepHeight;
+
+  /// Время-истинная геометрия prep-ПИЛЮЛИ на оси (классическая prep-
+  /// коллизия: события не пересекаются, prep-буфер заходит в предыдущее
+  /// событие). Головка = yFor(старт prep) — честный транзиент «18:20»,
+  /// хвост = yFor(старт события) — ровно на головке своей пилюли (стык).
+  /// null — prep-пилюля рисуется по prep-карточке цепочки (prepTop/
+  /// prepHeight). Пишутся ТОЛЬКО парой.
+  final double? prepPillTop;
+  final double? prepPillBottom;
 
   /// Y-геометрия ПИЛЮЛИ на оси, если она не совпадает с карточкой:
   /// в «Шкале» с коллизиями карточки режутся границами по центру
@@ -160,6 +172,12 @@ class TimelineBlockLayout {
   /// карточным границам (§8) для таких событий не применяется: время
   /// остаётся монотонным по Y (19:30 ниже 19:00).
   final bool pillExtended;
+
+  /// Пилюля время-истинна ДО КОНЦА события: pillBottom = yFor(конец
+  /// события) и может выступать ниже компактной карточки (классическая
+  /// prep-коллизия: низ серой пилюли — честный транзиент «18:45», метка
+  /// встаёт на пилюлю, кламп к карточным границам не применяется).
+  final bool pillTimeTrue;
 
   double get pillTopY => pillTop ?? top;
   double get pillBottomY => pillBottom ?? bottom;
@@ -215,9 +233,7 @@ class TimelineBlockLayout {
     motion > 0 ? outHeight - slideFrom : inHeight + slideFrom,
     1.0,
   );
-  final travel2 = motion < 0
-      ? math.max(0.0, viewportH - inHeight)
-      : 0.0;
+  final travel2 = motion < 0 ? math.max(0.0, viewportH - inHeight) : 0.0;
   final t = math.max(travel, minTravel);
   return (travel: t, inStart: motion * t, travel2: travel2);
 }
@@ -342,14 +358,14 @@ class TimelineCoordinateMapper {
           !c.$1.end.isBefore(start) &&
           !c.$1.start.isAfter(end)),
     ]..sort((a, b) {
-      // Детерминированный порядок: по началу, при равных стартах — по
-      // происхождению (sleep > event > freeGap): List.sort в Dart не
-      // стабилен, а без tie-break порядок кандидатов зависел бы от порядка
-      // итерации Map.
-      final byStart = a.$1.start.compareTo(b.$1.start);
-      if (byStart != 0) return byStart;
-      return a.$2.index.compareTo(b.$2.index);
-    });
+        // Детерминированный порядок: по началу, при равных стартах — по
+        // происхождению (sleep > event > freeGap): List.sort в Dart не
+        // стабилен, а без tie-break порядок кандидатов зависел бы от порядка
+        // итерации Map.
+        final byStart = a.$1.start.compareTo(b.$1.start);
+        if (byStart != 0) return byStart;
+        return a.$2.index.compareTo(b.$2.index);
+      });
 
     final result = <MappedSegment>[];
     var cursor = start;
@@ -368,7 +384,8 @@ class TimelineCoordinateMapper {
       }
       if (segStart.isAfter(cursor)) {
         // Честный зазор до блока.
-        result.add(HourSegment(start: cursor, end: segStart, pxPerHour: pxPerHour));
+        result.add(
+            HourSegment(start: cursor, end: segStart, pxPerHour: pxPerHour));
       }
       result.add(CompressedSegment(
         start: segStart,
@@ -377,10 +394,9 @@ class TimelineCoordinateMapper {
         // Событие — по range-ключу (см. [keyForRange]); writer
         // (_makeMapper) кладёт подпись под тем же ключом клипнутого
         // диапазона. Сон и free-гэп — по старту, как раньше.
-        label: labelsByKey[
-                origin == CompressOrigin.event
-                    ? keyForRange(origin, range)
-                    : keyFor(origin, range.start)] ??
+        label: labelsByKey[origin == CompressOrigin.event
+                ? keyForRange(origin, range)
+                : keyFor(origin, range.start)] ??
             switch (origin) {
               CompressOrigin.sleep => 'Сон',
               CompressOrigin.event => 'Событие',
@@ -497,8 +513,7 @@ class TimelineCoordinateMapper {
     // обязаны получить одну и ту же геометрию блока. Событие — по
     // range-ключу ([keyForRange]): события с равными стартами делили один
     // ключ и читали чужую раскладку.
-    final override =
-        layoutOverrides[keyForRange(CompressOrigin.event, range)];
+    final override = layoutOverrides[keyForRange(CompressOrigin.event, range)];
     if (override != null) return override;
     final top = yFor(range.start);
     final rawHeight = heightForRange(from: range.start, to: range.end);

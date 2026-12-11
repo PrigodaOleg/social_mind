@@ -1274,6 +1274,10 @@ void main() {
       // (граница == центр зоны у каждой), иначе зона съехала.
       final deltas = <double>[];
       for (final zone in zones) {
+        // Время-истинная зона (классическая prep-коллизия, П16): центр —
+        // середина пересечения пилюль [18:20..18:45], карточки компактные —
+        // инвариант «граница == центр» на неё не распространяется.
+        if (zone.timeTrue == true) continue;
         final c = (zone.top as double) + (zone.bottom as double);
         double? best;
         for (final r in rects) {
@@ -1329,16 +1333,40 @@ void main() {
       // накрывала prep-пилюлю «Дорога в студию» — коллизия выглядела как
       // «Репетиция ∩ Ужин» (device-фидбек). Теперь при prep-коллизии
       // (события не пересекаются, prep B заходит в A) пилюля B не
-      // растягивается: с ужином встречается prep-пилюля.
+      // растягивается: с ужином встречается время-истинная prep-пилюля.
       expect(rehearsal.pillTop, isNull,
           reason: 'пилюля репетиции не растягивается вверх в зону');
-      // Пилюля ужина растянута вниз до дальнего края зоны.
+      // П16: стопка время-истинна. Низ пилюли ужина = yFor(18:45) —
+      // честный транзиент (ниже компактной карточки), prep-пилюля —
+      // [yFor(18:20)..yFor(19:00)], хвост ровно на головке красной.
+      expect(dinner.pillTimeTrue, isTrue,
+          reason: 'пилюля ужина время-истинна: низ = конец события');
       expect(dinner.pillBottom, closeTo(zone.bottom, 0.5),
-          reason: 'пилюля ужина доходит до низа зоны');
-      // Зона сидит ровно на prep-пилюле репетиции: prep-карточка —
-      // полноправный кусок цепочки, её верх == центр зоны.
-      expect((zone.top + zone.bottom) / 2, closeTo(rehearsal.prepTop!, 0.5),
-          reason: 'зона пересекает prep-пилюлю «Дорога в студию»');
+          reason: 'низ пилюли ужина = низ зоны (честное пересечение)');
+      // Зона = честная линза [верх prep-пилюли .. низ серой пилюли]:
+      // верх — транзиент «18:20», низ — «18:45».
+      expect(zone.top, closeTo(rehearsal.prepPillTop!, 0.5),
+          reason: 'верх зоны = верх prep-пилюли (транзиент «18:20»)');
+      expect(zone.bottom, closeTo(dinner.pillBottom, 0.5),
+          reason: 'низ зоны = низ серой пилюли (транзиент «18:45»)');
+      // Хвост prep-пилюли = головка красной (стык; карточки компактны,
+      // головка красной стоит на упакованной позиции цепочки).
+      expect(rehearsal.prepPillBottom, closeTo(rehearsal.pillTopY, 0.5),
+          reason: 'prep-пилюля встык с красной: хвост = её головка');
+      // Карточка события начинается ровно на хвосте prep-пилюли,
+      // prep-карточка встык с красной карточкой (без blockGap).
+      expect(rehearsal.top, closeTo(rehearsal.prepPillBottom!, 0.5),
+          reason: 'красная карточка начинается ровно на хвосте prep-пилюли');
+      expect(rehearsal.prepTop! + rehearsal.prepHeight!,
+          closeTo(rehearsal.top, 0.5),
+          reason: 'prep-карточка встык с красной карточкой');
+      expect(rehearsal.prepTop, greaterThanOrEqualTo(zone.top),
+          reason: 'prep-карточка — от середины зоны, не выше prep-пилюли');
+      // Хронология 4 транзиентов по Y: верх серой < верх prep («18:20»)
+      // < низ серой («18:45») < головка красной (= хвост prep, «19:00»).
+      expect(dinner.pillTopY, lessThan(rehearsal.prepPillTop!));
+      expect(rehearsal.prepPillTop!, lessThan(dinner.pillBottom!));
+      expect(dinner.pillBottom!, lessThan(rehearsal.pillTopY));
       // Ширина зоны = ширина самой узкой пилюли пары: prep-мини-капсула
       // 24px (device-фидбек «зона шире пилюли дороги»).
       expect(zone.width, TimelineGeometry.prepPillWidth);
@@ -2494,7 +2522,7 @@ group('Полировка 13: групповой Сжатый = личные п�
       .toList();
 
   testWidgets('коллизия «серая пилюля ∩ prep» на своей нити рендерится '
-      'как в личном: растяжка пилюли ужина + зона prep-ширины '
+      'как в личном: время-истинные пилюли + зона prep-ширины '
       '(фидбек: «в Сжатом отображаются раздельно, хотя должны как в '
       'личном режиме»)', (tester) async {
     await pumpView(tester);
@@ -2531,7 +2559,8 @@ group('Полировка 13: групповой Сжатый = личные п�
         dimaPainter.capsules.firstWhere((c) => c.$4 == dinnerKey);
     expect(dinnerCapsule.$3, isTrue, reason: 'ужин чужого домена masked');
 
-    // 1) Растяжка как в личном: пилюля ужина вытянута вниз в зону.
+    // 1) Время-истинная пилюля ужина: низ = yFor(18:45), честный транзиент
+    //    (П16: растяжек нет, стопка время-истинна на КАЖДОЙ нити).
     final dinnerLayout = dimaPainter.mapper?.layoutForRange(
       TimeRange(
         start: day.add(const Duration(hours: 17, minutes: 30)),
@@ -2540,8 +2569,9 @@ group('Полировка 13: групповой Сжатый = личные п�
     );
     expect(dinnerLayout, isNotNull);
     expect(dinnerLayout!.pillBottom, isNotNull,
-        reason: 'пилюля ужина на нити Димы не растянута в prep-зону '
-            'репетиции — рендерится НЕ как в личном');
+        reason: 'пилюля ужина не время-истинна: низ должен быть yFor(18:45)');
+    expect(dinnerLayout.pillTimeTrue, isTrue,
+        reason: 'пилюля ужина время-истинна (низ ниже компактной карточки)');
 
     // 2) Зона prep-коллизии живёт на нити Димы (prep «Дорога в студию»).
     final zone = dimaPainter.collisionZones.firstWhere(
@@ -2550,6 +2580,20 @@ group('Полировка 13: групповой Сжатый = личные п�
     );
     expect(zone.width, TimelineGeometry.prepPillWidth,
         reason: 'prep-коллизия — зона ширины prep-пилюли');
+    // 3) Синхронность: prep-пилюля репетиции время-истинна и на ЧУЖОЙ
+    //    нити (геометрия в общей карте — Д/О/Л головки/хвосты одно время).
+    final rehearsalLayout = dimaPainter.mapper?.layoutForRange(
+      TimeRange(
+        start: day.add(const Duration(hours: 19)),
+        end: day.add(const Duration(hours: 21, minutes: 30)),
+      ),
+    );
+    expect(rehearsalLayout!.prepPillTop, isNotNull,
+        reason: 'prep-пилюля время-истинна');
+    expect(zone.top, closeTo(rehearsalLayout.prepPillTop!, 0.5),
+        reason: 'верх зоны = верх prep-пилюли («18:20»)');
+    expect(zone.bottom, closeTo(dinnerLayout.pillBottom!, 0.5),
+        reason: 'низ зоны = низ серой пилюли («18:45»)');
   });
 
   testWidgets('prep-стопка «Разбор записи ∩ Репетиция» (события '
