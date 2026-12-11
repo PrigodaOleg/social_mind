@@ -74,11 +74,24 @@ class PushNotificationService {
     // Запрашиваем разрешения (на iOS/macOS - обязательно)
     await messaging.requestPermission(alert: true, badge: true, sound: true);
 
-    // Форграунд-показ (по умолчанию FCM не показывает уведомления в форграунде)
+    // Форграунд-показ notification-пушей: баннер показывает сам Firebase.
+    // Важно: flutter_local_notifications здесь помочь не может - firebase_messaging
+    // перехватывает delegate UNUserNotificationCenter и для чужих (локальных)
+    // уведомлений возвращает пустые presentation options, iOS молча их подавляет
+    // (диагностика 12.12, iPhone 14 Pro: request добавлялся, баннера не было).
+    await messaging.setForegroundNotificationPresentationOptions(
+      alert: true,
+      badge: true,
+      sound: true,
+    );
+
+    // Локальную копию показываем только для data-only сообщений: баннер
+    // notification-пушей уже показан системой, локальный show дал бы дубль.
     FirebaseMessaging.onMessage.listen((RemoteMessage message) {
+      if (message.notification != null) return;
       _showLocalNotification(
-        title: message.notification?.title ?? 'Closers',
-        body: message.notification?.body ?? message.data['body'] ?? '',
+        title: message.data['title'] ?? 'Closers',
+        body: message.data['body'] ?? '',
       );
     });
 
@@ -117,8 +130,23 @@ class PushNotificationService {
   Future<void> _showLocalNotification({required String title, required String body}) async {
     const androidDetails = AndroidNotificationDetails('closers_events', 'События Closers',
         importance: Importance.defaultImportance, priority: Priority.defaultPriority);
-    const iosDetails = DarwinNotificationDetails();
-    const macosDetails = DarwinNotificationDetails();
+    // Без явных present-флагов плагин вернёт пустые presentation options -
+    // iOS при открытом приложении молча не покажет уведомление ни баннером,
+    // ни в центре (проверено на iOS 16: request добавлен, но suppressed).
+    const iosDetails = DarwinNotificationDetails(
+      presentBanner: true,
+      presentList: true,
+      presentAlert: true,
+      presentSound: true,
+      presentBadge: true,
+    );
+    const macosDetails = DarwinNotificationDetails(
+      presentBanner: true,
+      presentList: true,
+      presentAlert: true,
+      presentSound: true,
+      presentBadge: true,
+    );
     const details = NotificationDetails(android: androidDetails, iOS: iosDetails, macOS: macosDetails);
     await _localNotifications.show(
       id: DateTime.now().millisecondsSinceEpoch.remainder(100000),
