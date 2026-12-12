@@ -95,6 +95,33 @@
   созданный офлайн, навсегда остается без аутентификации RTDB: строгие
   правила БД режут и синк, и запись push_tokens (Permission denied; кейс
   12.12, P20: логин при выключенном Wi-Fi).
+- RuStore Push Kit (устройства без GMS, кейс 12.12): провайдеры пушей —
+  реестр `PushProvider` в `lib/notifications/` (gms = FCM, rustore = RuStore;
+  каждый доступный провайдер пишет свой токен в RTDB `push_tokens/<uid>/<deviceId>`
+  с полем `provider`, отправитель выбирает канал по этому полю; записи без
+  поля = gms, легаси). Провайдер rustore включается только
+  `--dart-define=RUSTORE_PROJECT_ID`; без него (CI!) в манифесте пустой
+  project_id — проверено, `RuStorePushClientInitProvider` НЕ крашит (пустое
+  значение безопасно). ID проекта не секрет, но лежит и в GH-секрете
+  RUSTORE_PROJECT_ID; S2S-токен отправки — GH-секрет RUSTORE_SERVICE_TOKEN
+  (POST https://vkpns.rustore.ru/v1/projects/<ID>/messages:send, Bearer,
+  формат как FCM legacy; чужой/фейковый токен → «not a valid FCM registration
+  token»). Грабли сборки: pushclient 7.6.0 тянет androidx.work 2.7.1, и на
+  старте краш «Failed to create an instance of androidx.work.impl.WorkDatabase»
+  (AYYA Android 11) — лечится work-runtime-ktx 2.11.2 в `android/app/build.gradle`
+  + keep-правило `-keep class androidx.work.impl.WorkDatabase_Impl { <init>(); }`
+  в `proguard-rules.pro` (R8 full mode срезает no-arg конструктор, создаваемый
+  рефлексией; сборки Android без этих двух правок падают при запуске).
+  Foreground-семантика RuStore — как iOS, а не как FCM-Android: notification-пуш
+  SDK показывает САМ (в т.ч. форграунд, канал `ru.mail.vkpns.default_notification_channel`),
+  локальный show даст дубль; data-only по-прежнему показываем сами.
+  Флаг `PushMessage.displayedByProvider` разводит эти случаи. Условия работы
+  канала: RuStore установлен/поддерживает пуши/авторизован + фон разрешен
+  (`RustorePushClient.available()`); подпись APK должна совпадать с SHA-256,
+  зарегистрированным в консоли RuStore (наши — debug-ключ; CI-подпись раннера
+  токен НЕ получит). Плагин flutter_rustore_push → проект из своего nexus
+  `nexus-external.vkteam.ru`; JVM-конфликт плагина (1.8 vs 21) решен хуком
+  KotlinCompile в корневом `android/build.gradle`.
 
 Кодогенерация: команда запуска `build_runner` в репозитории не найдена (пакет есть в
 `pubspec.yaml:89`, но скрипта вызова нет). Существующий `lib/local_storage/isar/isar_storage.g.dart`

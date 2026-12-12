@@ -13,9 +13,33 @@ subprojects {
     project.evaluationDependsOn(':app')
 }
 
+// flutter_rustore_push собран под старый тулчейн: Java 1.8 в compileOptions,
+// но без явного jvmTarget для Kotlin - Kotlin 2.4 ставит 21 по умолчанию, и
+// Gradle падает на несовпадении JVM-target Java/Kotlin-компиляций. AGP 9
+// запрещает трогать android{} чужого проекта, поэтому конфигурируем задачи
+// KotlinCompile плагина напрямую (класс должен быть в buildscript classpath).
+subprojects { subproject ->
+    if (subproject.name != 'flutter_rustore_push') return
+    subproject.tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8)
+        }
+    }
+}
+
 tasks.register("clean", Delete) {
     delete rootProject.buildDir
 }
 buildscript {
     ext.kotlin_version = '2.4.10'
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+    dependencies {
+        // Для хука JVM-target ниже: класс KotlinCompile должен быть загружаем
+        // из корневого проекта (версия совпадает с settings.gradle).
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
+    }
 }
