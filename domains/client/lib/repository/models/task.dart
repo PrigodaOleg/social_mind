@@ -1,6 +1,6 @@
 part of 'models.dart';
 // ignore: must_be_immutable
-class Task extends Model {
+class Task extends Model with Schedulable, GeoTagged {
   Task({
     super.title,
     super.id,
@@ -11,16 +11,34 @@ class Task extends Model {
     this.createdAt,
     this.dueAt,
     this.completedAt,
-  });
+    TimeRange? timeRange,
+    TimeBuffer? prepBuffer,
+    Duration? recoveryDuration,
+    List<String>? participantIds,
+    GeoPoint? geoPoint,
+    double? geoRadiusMeters,
+  }) {
+    // Поля capability-примесей не могут инициализироваться через super
+    // (Model не объявляет их именованными параметрами) - присваиваем в теле.
+    this.timeRange = timeRange;
+    this.prepBuffer = prepBuffer;
+    this.recoveryDuration = recoveryDuration ?? Duration.zero;
+    this.participantIds = participantIds ?? <String>[];
+    this.geoPoint = geoPoint;
+    this.geoRadiusMeters = geoRadiusMeters ?? 500;
+  }
 
-  Task.fromJson(super.json) :
-    isCompleted = (json['isCompleted'] ?? false) as bool,
-    originatorId = (json['originatorId'] ?? '') as String,
-    executorId = (json['executorId'] ?? '') as String,
-    createdAt = DateTime.tryParse((json['createdAt'] ?? '') as String),
-    dueAt = DateTime.tryParse((json['dueAt'] ?? '') as String),
-    completedAt = DateTime.tryParse((json['completedAt'] ?? '') as String),
-    super.fromJson();
+  Task.fromJson(Map<String, dynamic> json)
+      : isCompleted = (json['isCompleted'] ?? false) as bool,
+        originatorId = json['originatorId']?.toString() ?? '',
+        executorId = json['executorId']?.toString() ?? '',
+        createdAt = DateTime.tryParse(json['createdAt']?.toString() ?? ''),
+        dueAt = DateTime.tryParse(json['dueAt']?.toString() ?? ''),
+        completedAt = DateTime.tryParse(json['completedAt']?.toString() ?? ''),
+        super.fromJson(json) {
+    readSchedulableFromJson(json);
+    readGeoFromJson(json);
+  }
     
   @override
   // ignore: overridden_fields
@@ -76,14 +94,17 @@ class Task extends Model {
   }
 
   @override
-  Map<String, dynamic> toJson() => super.toJson()..addAll({
-    "isCompleted": isCompleted,
-    "originatorId": originatorId, 
-    "executorId": executorId, 
-    "createdAt": createdAt?.toIso8601String(),
-    "dueAt": dueAt?.toIso8601String(),
-    "completedAt": completedAt?.toIso8601String(),
-  });
+  Map<String, dynamic> toJson() => super.toJson()
+    ..addAll(schedulableToJson())
+    ..addAll(geoToJson())
+    ..addAll({
+      "isCompleted": isCompleted,
+      "originatorId": originatorId,
+      "executorId": executorId,
+      "createdAt": createdAt?.toIso8601String(),
+      "dueAt": dueAt?.toIso8601String(),
+      "completedAt": completedAt?.toIso8601String(),
+    });
 
   @override
   List<Object> get props => super.props + [
@@ -93,5 +114,7 @@ class Task extends Model {
     createdAt?.millisecondsSinceEpoch ?? -1,
     dueAt?.millisecondsSinceEpoch ?? -1,
     completedAt?.millisecondsSinceEpoch ?? -1,
+    timeRange ?? '',
+    geoPoint ?? '',
   ];
 }

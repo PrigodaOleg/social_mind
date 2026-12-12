@@ -63,7 +63,7 @@ import 'app_localizations_ru.dart';
 /// property.
 abstract class AppLocalizations {
   AppLocalizations(String locale)
-    : localeName = intl.Intl.canonicalizedLocale(locale.toString());
+      : localeName = intl.Intl.canonicalizedLocale(locale.toString());
 
   final String localeName;
 
@@ -85,14 +85,14 @@ abstract class AppLocalizations {
   /// of delegates is preferred or required.
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
-        delegate,
-        ...GlobalMaterialLocalizations.delegates,
-      ];
+    delegate,
+    ...GlobalMaterialLocalizations.delegates,
+  ];
 
   /// A list of this localizations delegate's supported locales.
   static const List<Locale> supportedLocales = <Locale>[
     Locale('en'),
-    Locale('ru'),
+    Locale('ru')
   ];
 
   /// No description provided for @applicationTitle.
@@ -166,12 +166,6 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'Существующий пользователь'**
   String get loginExistingUserButtonText;
-
-  /// No description provided for @loginAddStorageHintText.
-  ///
-  /// In ru, this message translates to:
-  /// **'Добавить удаленное хранилище'**
-  String get loginAddStorageHintText;
 
   /// No description provided for @loginExistingUserActionLabel.
   ///
@@ -580,6 +574,54 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'от {actor}'**
   String notificationsFrom(String actor);
+
+  /// No description provided for @lifeTimelineTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Life & Energy'**
+  String get lifeTimelineTitle;
+
+  /// No description provided for @lifeTimelineModePersonal.
+  ///
+  /// In ru, this message translates to:
+  /// **'Лично'**
+  String get lifeTimelineModePersonal;
+
+  /// No description provided for @lifeTimelineModeGroup.
+  ///
+  /// In ru, this message translates to:
+  /// **'Группа'**
+  String get lifeTimelineModeGroup;
+
+  /// No description provided for @lifeTimelineHints.
+  ///
+  /// In ru, this message translates to:
+  /// **'Подсказки контекста'**
+  String get lifeTimelineHints;
+
+  /// No description provided for @lifeTimelineParticipants.
+  ///
+  /// In ru, this message translates to:
+  /// **'Участники'**
+  String get lifeTimelineParticipants;
+
+  /// No description provided for @lifeTimelineNoHints.
+  ///
+  /// In ru, this message translates to:
+  /// **'Движок не нашёл подсказок'**
+  String get lifeTimelineNoHints;
+
+  /// No description provided for @lifeTimelineEnergy.
+  ///
+  /// In ru, this message translates to:
+  /// **'Энергия'**
+  String get lifeTimelineEnergy;
+
+  /// No description provided for @lifeTimelineMood.
+  ///
+  /// In ru, this message translates to:
+  /// **'Настроение'**
+  String get lifeTimelineMood;
 }
 
 class _AppLocalizationsDelegate
@@ -609,9 +651,8 @@ AppLocalizations lookupAppLocalizations(Locale locale) {
   }
 
   throw FlutterError(
-    'AppLocalizations.delegate failed to load unsupported locale "$locale". This is likely '
-    'an issue with the localizations generation tool. Please file an issue '
-    'on GitHub with a reproducible sample app and the gen-l10n configuration '
-    'that was used.',
-  );
+      'AppLocalizations.delegate failed to load unsupported locale "$locale". This is likely '
+      'an issue with the localizations generation tool. Please file an issue '
+      'on GitHub with a reproducible sample app and the gen-l10n configuration '
+      'that was used.');
 }

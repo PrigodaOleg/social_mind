@@ -98,7 +98,8 @@ class _AppState extends State<App> {
         ContactListPage.routeName: ContactListPage.new,
         UserProfilePage.routeName: UserProfilePage.new,
         InvitationPage.routeName: InvitationPage.new,
-        NotificationsPage.routeName: NotificationsPage.new
+        NotificationsPage.routeName: NotificationsPage.new,
+        LifeTimelinePage.routeName: LifeTimelinePage.new
       });
   }
 

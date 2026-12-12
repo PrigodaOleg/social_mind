@@ -60,6 +60,10 @@ class HomeView extends StatelessWidget {
             icon: const Icon(Icons.contacts)
           ),
           IconButton(
+            onPressed: () {n.pushNamed(LifeTimelinePage.routeName);},
+            icon: const Icon(Icons.timeline)
+          ),
+          IconButton(
             onPressed: () {
               repository.myId = null;
               n.pushNamed(LoginPage.routeName);},
