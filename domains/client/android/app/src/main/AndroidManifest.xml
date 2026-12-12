@@ -41,6 +41,13 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- RuStore Push Kit: ID проекта из консоли RuStore. Значение приходит
+             через dart-define RUSTORE_PROJECT_ID (android/app/build.gradle);
+             на CI оно пустое - Dart-слой провайдера выключен
+             (см. RuStorePushProvider.isAvailable). -->
+        <meta-data
+            android:name="ru.rustore.sdk.pushclient.project_id"
+            android:value="${rustoreProjectId}" />
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility?hl=en and

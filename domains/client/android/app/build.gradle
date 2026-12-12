@@ -25,6 +25,23 @@ if (flutterVersionName == null) {
     flutterVersionName = '1.0'
 }
 
+// dart-defines от flutter tool приходят как base64-значения через запятую.
+// Из них берём RUSTORE_PROJECT_ID - ID пуш-проекта в консоли RuStore
+// (см. RuStorePushProvider). На CI dart-define нет: значение пустое,
+// Dart-слой провайдера выключен и нативный pushclient не используется.
+def dartDefines = [:]
+if (project.hasProperty('dart-defines')) {
+    project.property('dart-defines').toString().split(',').each { entry ->
+        if (!entry.isEmpty()) {
+            def pair = new String(entry.decodeBase64(), 'UTF-8').split('=', 2)
+            if (pair.length == 2) {
+                dartDefines[pair[0]] = pair[1]
+            }
+        }
+    }
+}
+def rustoreProjectId = dartDefines.get('RUSTORE_PROJECT_ID', '')
+
 android {
     namespace "app.kinnee.mobile"
     compileSdk flutter.compileSdkVersion
@@ -57,6 +74,7 @@ android {
         versionCode flutterVersionCode.toInteger()
         versionName flutterVersionName
         multiDexEnabled true
+        manifestPlaceholders += [rustoreProjectId: rustoreProjectId]
     }
 
     buildTypes {
@@ -64,6 +82,7 @@ android {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig signingConfigs.debug
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 }
@@ -77,4 +96,11 @@ dependencies {
     implementation(platform("org.jetbrains.kotlin:kotlin-bom:1.8.22"))
     // Required by flutter_local_notifications core library desugaring.
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'
+    // Поднимаем WorkManager поверх 2.7.1 из RuStore pushclient: (1) его
+    // obfuscated-бандл скомпилирован против новых androidx - на 2.7.1+Room 2.2.5
+    // рефлективное создание WorkDatabase_Impl падает на старте приложения
+    // (диагностика 12.12, AYYA Android 11); первым стартующим был 2.11+
+    // (Room 2.7). (2) R8 full mode в release срезает no-arg конструктор
+    // WorkDatabase_Impl - см. proguard-rules.pro.
+    implementation("androidx.work:work-runtime-ktx:2.11.2")
 }

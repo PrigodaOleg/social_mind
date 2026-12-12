@@ -57,6 +57,9 @@ dependencies:
   # notifications
   firebase_messaging: ^16.7.1
   flutter_local_notifications: ^22.3.3
+  # RuStore Push Kit - канал пушей для Android-устройств без GMS;
+  # включается сборкой с --dart-define=RUSTORE_PROJECT_ID=<ID из консоли RuStore>
+  flutter_rustore_push: ^7.6.0
 
   # repository
   equatable: ^2.0.5

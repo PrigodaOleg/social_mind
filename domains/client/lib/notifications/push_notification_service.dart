@@ -2,26 +2,39 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:firebase_messaging/firebase_messaging.dart';
 
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/notifications/push_provider.dart';
+import 'package:kinnee/notifications/providers/gms_push_provider.dart';
+import 'package:kinnee/notifications/providers/rustore_push_provider.dart';
 
 /// Сервис пуш-уведомлений.
 ///
-/// Платформенная поддержка:
-///   - android/ios/web/macos: firebase_messaging (FCM).
-///   - linux/windows: FCM не поддерживается - только локальные уведомления
-///     при запущенном приложении (события приходят по подписке на реестры).
-///
-/// Токены устройств хранятся в RTDB: push_tokens/<userId>/<deviceId>.
+/// Каналы доставки - провайдеры (см. PushProvider); инициализируются все
+/// доступные на устройстве, каждый сохраняет свой токен в RTDB:
+/// `push_tokens/<userId>/<deviceId>` {token, platform, provider}. Отправитель
+/// выбирает канал по полю provider.
+///   - gms: firebase_messaging (android/ios/macos с GMS);
+///   - rustore: RuStore Push Kit (android без GMS; требует сборку с
+///     --dart-define=RUSTORE_PROJECT_ID).
+/// linux/windows: FCM/RuStore не поддерживаются - только локальные
+/// уведомления при запущенном приложении (события приходят по подписке на
+/// реестры).
 /// Пуши - только UX-уведомления, не транспорт данных.
 class PushNotificationService {
   PushNotificationService._();
   static final PushNotificationService instance = PushNotificationService._();
 
   final FlutterLocalNotificationsPlugin _localNotifications = FlutterLocalNotificationsPlugin();
+  final Set<String> _initializedProviders = {};
   bool _initialized = false;
-  bool _messagingInitialized = false;
+
+  /// Провайдеры, доступные на этой платформе (доступность на устройстве
+  /// дополнительно проверяет каждый провайдер в isAvailable()).
+  static List<PushProvider> _providers() => [
+        GmsPushProvider(),
+        if (!kIsWeb && Platform.isAndroid) RuStorePushProvider(),
+      ];
 
   /// Инициализация локальных уведомлений (вызывается один раз из main()).
   Future<void> initLocalNotifications() async {
@@ -51,44 +64,73 @@ class PushNotificationService {
     }
   }
 
-  /// Инициализация FCM после логина (когда репозиторий знает myId).
-  /// Вызывается из App.locateUser после repository.init.
+  /// Инициализация провайдеров пушей после логина (когда репозиторий знает myId).
+  /// Вызывается из App.locateUser после repository.init (fire-and-forget -
+  /// старт приложения не ждёт сеть).
   Future<void> initOnLogin(Repository repository) async {
     await initLocalNotifications();
-    if (_messagingInitialized) return;
-    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS || Platform.isMacOS)) {
-      // FCM-сеть может не отвечать: не даём старту приложения зависнуть
-      // на requestPermission/getToken - ограничиваем ожидание таймаутом.
-      await _initFirebaseMessaging(repository).timeout(
-        const Duration(seconds: 15),
-        onTimeout: () {
-          print('FirebaseMessaging init timed out');
-        },
-      );
-      _messagingInitialized = true;
+    for (final provider in _providers()) {
+      await _initProvider(provider, repository);
     }
   }
 
-  Future<void> _initFirebaseMessaging(Repository repository) async {
-    final messaging = FirebaseMessaging.instance;
-    // Запрашиваем разрешения (на iOS/macOS - обязательно)
-    await messaging.requestPermission(alert: true, badge: true, sound: true);
-
-    // Форграунд-показ (по умолчанию FCM не показывает уведомления в форграунде)
-    FirebaseMessaging.onMessage.listen((RemoteMessage message) {
-      _showLocalNotification(
-        title: message.notification?.title ?? 'Closers',
-        body: message.notification?.body ?? message.data['body'] ?? '',
+  Future<void> _initProvider(PushProvider provider, Repository repository) async {
+    if (_initializedProviders.contains(provider.id)) return;
+    try {
+      // Сеть может не отвечать: не даём инициализации провайдера зависнуть.
+      await _doInitProvider(provider, repository).timeout(
+        const Duration(seconds: 20),
+        onTimeout: () {
+          print('Push provider ${provider.id} init timed out');
+        },
       );
-    });
-
-    // Сохраняем токен устройства
-    final token = await messaging.getToken();
-    await _saveToken(repository, token);
-    messaging.onTokenRefresh.listen((token) => _saveToken(repository, token));
+      _initializedProviders.add(provider.id);
+    } catch (e) {
+      print('Push provider ${provider.id} init failed: $e');
+    }
   }
 
-  Future<void> _saveToken(Repository repository, String? token) async {
+  Future<void> _doInitProvider(PushProvider provider, Repository repository) async {
+    if (!await provider.isAvailable()) return;
+    await provider.start(
+      onMessage: _handlePushMessage,
+      onTokenRefresh: (token) => _saveToken(repository, provider.id, token),
+    );
+    // Сохраняем токен устройства (по нему отправитель находит канал доставки).
+    final token = await provider.getToken();
+    if (token != null) {
+      await _saveToken(repository, provider.id, token);
+    }
+  }
+
+  void _handlePushMessage(PushMessage message) {
+    if (message.title != null || message.body != null) {
+      // Notification-пуш при открытом приложении:
+      //   - iOS/macOS: баннер показывает сам firebase_messaging через
+      //     setForegroundNotificationPresentationOptions (см. GmsPushProvider);
+      //   - Android + gms: firebase_messaging в форграунде notification-пуши
+      //     НЕ показывает - без локального show пуш молча теряется
+      //     (диагностика 12.12, POCO HyperOS / P20 EMUI: dumpsys notification
+      //     новой записи не создает);
+      //   - Android + rustore: SDK показывает сам (см. displayedByProvider) -
+      //     локальный show дал бы дубль (диагностика 12.12, AYYA: две записи -
+      //     каналы ru.mail.vkpns.* и closers_events).
+      if (!kIsWeb && Platform.isAndroid && !message.displayedByProvider) {
+        _showLocalNotification(
+          title: message.title ?? message.data['title'] ?? 'Closers',
+          body: message.body ?? message.data['body'] ?? '',
+        );
+      }
+      return;
+    }
+    // Data-only сообщение: локальный show на всех платформах.
+    _showLocalNotification(
+      title: message.data['title'] ?? 'Closers',
+      body: message.data['body'] ?? '',
+    );
+  }
+
+  Future<void> _saveToken(Repository repository, String providerId, String? token) async {
     if (token == null || repository.myId == null) return;
     try {
       final deviceId = token.hashCode.toString(); // упрощенный deviceId по токену
@@ -104,6 +146,7 @@ class PushNotificationService {
           await storageEntry.value.saveRaw('push_tokens/${repository.myId}/$deviceId', {
             'token': token,
             'platform': defaultTargetPlatform.name,
+            'provider': providerId,
           });
         } catch (e) {
           print('Failed to save push token to ${storageEntry.key}: $e');
@@ -117,8 +160,23 @@ class PushNotificationService {
   Future<void> _showLocalNotification({required String title, required String body}) async {
     const androidDetails = AndroidNotificationDetails('closers_events', 'События Closers',
         importance: Importance.defaultImportance, priority: Priority.defaultPriority);
-    const iosDetails = DarwinNotificationDetails();
-    const macosDetails = DarwinNotificationDetails();
+    // Без явных present-флагов плагин вернёт пустые presentation options -
+    // iOS при открытом приложении молча не покажет уведомление ни баннером,
+    // ни в центре (проверено на iOS 16: request добавлен, но suppressed).
+    const iosDetails = DarwinNotificationDetails(
+      presentBanner: true,
+      presentList: true,
+      presentAlert: true,
+      presentSound: true,
+      presentBadge: true,
+    );
+    const macosDetails = DarwinNotificationDetails(
+      presentBanner: true,
+      presentList: true,
+      presentAlert: true,
+      presentSound: true,
+      presentBadge: true,
+    );
     const details = NotificationDetails(android: androidDetails, iOS: iosDetails, macOS: macosDetails);
     await _localNotifications.show(
       id: DateTime.now().millisecondsSinceEpoch.remainder(100000),
