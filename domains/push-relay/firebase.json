@@ -1,0 +1,9 @@
+{
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "push-relay",
+      "ignore": ["node_modules", ".git", "*.log"]
+    }
+  ]
+}

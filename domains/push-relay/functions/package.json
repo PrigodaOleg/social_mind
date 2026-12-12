@@ -1,0 +1,16 @@
+{
+  "name": "push-relay-functions",
+  "description": "Kinnee push relay: RTDB trigger -> FCM / RuStore Push Kit",
+  "private": true,
+  "engines": { "node": "20" },
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test test/",
+    "serve": "firebase emulators:start --only functions,database",
+    "deploy": "firebase deploy --only functions"
+  },
+  "dependencies": {
+    "firebase-admin": "^12.7.0",
+    "firebase-functions": "^6.1.0"
+  }
+}

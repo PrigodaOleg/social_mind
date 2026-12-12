@@ -455,6 +455,18 @@ void main() {
       expect(json.contains('d1'), true);
     });
 
+    test('coarse rules for server carry action (relay filter)', () {
+      // Серверный релей фильтрует по грубым правилам: без action off-правило
+      // выглядело бы как notify, и пуш уходил бы вопреки настройке.
+      final rules = NotificationRules(rules: [
+        const NotificationRule(sourceDomainIds: ['d1'], action: NotificationAction.off),
+        const NotificationRule(minPriority: NotificationPriority.high, action: NotificationAction.notify),
+      ]);
+      final entries = rules.coarseRulesForServer()['coarse_rules'] as List;
+      expect((entries.first as Map)['action'], 'off');
+      expect((entries.last as Map)['action'], 'notify');
+    });
+
     test('rules json roundtrip', () {
       final rules = NotificationRules(rules: [
         const NotificationRule(eventTypes: ['task_assigned'], minPriority: NotificationPriority.high, action: NotificationAction.silent),
