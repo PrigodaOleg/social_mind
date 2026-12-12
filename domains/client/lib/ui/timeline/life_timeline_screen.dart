@@ -2016,6 +2016,112 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         prevEventKey = key;
       }
     }
+    // — П19 «раздвижка под карточку в 2 строки» (фидбек пользователя,
+    // ФИНАЛЬНАЯ семантика; ранняя версия со сжатием карточки отменена):
+    // карточка при множественной коллизии НЕ сжимается — остаётся
+    // минимальной в 2 строки (56px), а всё, что ВИДИМО ВМЕСТЕ с ней и
+    // лежит ниже её головы в зоне наезда, сдвигается вниз на величину
+    // наезда (растяжка). Проход стоит ДО pair/tail: пилюли, prep-капсулы
+    // и зоны (стопка «А», 24px-линза) считаются уже на раздвинутой
+    // геометрии; между транзиентами появляется расстояние на высоту
+    // растяжки (принято пользователем). «Видимы вместе» = пересечение
+    // «owner ∪ participants» — карточки, не видимые ни при одном
+    // выбранном, друг друга не двигают (колонка Димы не ломается о
+    // невидимую карточку Оли). Равные головки П5 не двигаются: граница
+    // учитывается только СТРОГО ниже верхней границы карточки. Сдвиг
+    // поднимает и курсоры цепочек (packedBottom = max(chainCursors)),
+    // общие блоки (free-карточки, сон) едут вместе с колонкой.
+    if (isGroup) {
+      final visByKey = <String, Set<String>>{};
+      final chainByKey = <String, int>{};
+      final layKeys = <String>[];
+      for (final ref in refs) {
+        final tr = ref.timeRange!;
+        final key =
+            TimelineCoordinateMapper.keyForRange(CompressOrigin.event, tr);
+        if (!overrides.containsKey(key)) continue;
+        visByKey[key] = {
+          ref.ownerUserId,
+          ...ref.participantIds,
+        };
+        final chain = chainOfRef[ref.model.id];
+        if (chain != null) chainByKey[key] = chain;
+        layKeys.add(key);
+      }
+      // Фикпойнт: раздвижка может открыть новый наезд ниже — повторяем
+      // (сдвиги только вниз, зазоры растут — сходится; guard от патологий).
+      for (var guard = 0; guard < 8; guard++) {
+        var moved = false;
+        final bounds = <({double top, Set<String> vis})>[
+          for (final key in layKeys)
+            ...[
+              (top: overrides[key]!.top, vis: visByKey[key]!),
+              if (overrides[key]!.prepTop != null)
+                (top: overrides[key]!.prepTop!, vis: visByKey[key]!),
+            ],
+        ];
+        for (final key in layKeys) {
+          final lay = overrides[key]!;
+          final cardBottom = lay.top + lay.height;
+          double? limit;
+          for (final b in bounds) {
+            if (b.top <= lay.top + 0.5) continue;
+            if (visByKey[key]!.intersection(b.vis).isEmpty) continue;
+            if (limit == null || b.top < limit) limit = b.top;
+          }
+          if (limit == null || cardBottom <= limit + 0.5) continue;
+          final stretch = cardBottom - limit;
+          final limitV = limit;
+          bool shifts(String k) =>
+              overrides[k]!.top >= limitV - 0.5 &&
+              visByKey[key]!.intersection(visByKey[k]!).isNotEmpty;
+          for (final k in layKeys) {
+            if (!shifts(k)) continue;
+            overrides[k] = _shiftLayoutBy(overrides[k]!, stretch);
+            // Карточная геометрия ОБЩАЯ (П17): записи нитей едут вместе —
+            // head-проход писал туда полные копии.
+            final threadMaps = threadPillOverrides;
+            if (threadMaps != null) {
+              for (final pillMap in threadMaps.values) {
+                if (pillMap.containsKey(k)) {
+                  pillMap[k] = _shiftLayoutBy(pillMap[k]!, stretch);
+                }
+              }
+            }
+            final chain = chainByKey[k];
+            if (chain != null && chainCursors[chain] < overrides[k]!.bottom) {
+              chainCursors[chain] = overrides[k]!.bottom;
+            }
+            if (overrides[k]!.bottom > sharedCursor) {
+              sharedCursor = overrides[k]!.bottom;
+            }
+          }
+          for (var i = 0; i < freeCards.length; i++) {
+            final f = freeCards[i];
+            if (f.top >= limitV - 0.5) {
+              freeCards[i] = _FreeCardLayout(
+                range: f.range,
+                top: f.top + stretch,
+                height: f.height,
+                commonFree: f.commonFree,
+              );
+            }
+          }
+          for (var i = 0; i < sleepBlocks.length; i++) {
+            final s = sleepBlocks[i];
+            if (s.top >= limitV - 0.5) {
+              sleepBlocks[i] = (
+                range: s.range,
+                top: s.top + stretch,
+                height: s.height,
+              );
+            }
+          }
+          moved = true;
+        }
+        if (!moved) break;
+      }
+    }
     // Рост пилюль смежных коллайдеров (семантика коллизий): карточки не
     // наезжают, но пилюли соседних по раскладке событий, пересекающихся по
     // времени, растягиваются навстречу друг другу вокруг середины зазора —
@@ -2303,94 +2409,6 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         }
         lastEnd = e.tr.end;
         lastBottom = math.max(lastBottom, target);
-      }
-    }
-    // — П19 «карточка в упор при множественной коллизии» (device-фидбек
-    // сборки 34: карточка Оли «Занят · Личное время 18:00–19:30» наехала
-    // на prep-карточку «Дорога в студию»: верх prep 644 < низ карточки
-    // 666.4). Головка по П7 встала пропорционально внутри пилюли ужина
-    // (чужой цепочки), а prep-стек П16 ЧУЖОЙ цепочки занял это место.
-    // Цепочки П17 независимы — карточку чужой цепочки двигать нельзя;
-    // вместо этого карточка сжимается ОТ ГОЛОВКИ до верха следующей
-    // ковидимой карточки/prep колонки (в упор, без наезда), а размер
-    // несёт ПИЛЮЛЯ — она уже растянута (стопка «А» ext / хвост П6–П7).
-    // Равные головки (П5, полное перекрытие) не трогаются: граница
-    // считается только СТРОГО ниже верхней границы карточки. Карточки,
-    // не видимые вместе ни при одном выбранном (множества «owner ∪
-    // participants» не пересекаются), друг друга не сжимают — иначе
-    // колонка Димы ломалась бы о невидимую карточку Оли.
-    if (isGroup) {
-      final visByKey = <String, Set<String>>{};
-      final layKeys = <String>[];
-      for (final ref in refs) {
-        final tr = ref.timeRange!;
-        final key =
-            TimelineCoordinateMapper.keyForRange(CompressOrigin.event, tr);
-        if (!overrides.containsKey(key)) continue;
-        visByKey[key] = {
-          ref.ownerUserId,
-          ...ref.participantIds,
-        };
-        layKeys.add(key);
-      }
-      final bounds = <({double top, Set<String> vis})>[
-        for (final key in layKeys)
-          ...[
-            (top: overrides[key]!.top, vis: visByKey[key]!),
-            if (overrides[key]!.prepTop != null)
-              (top: overrides[key]!.prepTop!, vis: visByKey[key]!),
-          ],
-      ];
-      for (final key in layKeys) {
-        final lay = overrides[key]!;
-        double? limit;
-        for (final b in bounds) {
-          // Строго ниже верхней границы: равные головки — легитимное
-          // полное перекрытие по П5; своя prep (выше своей карточки) —
-          // тоже мимо.
-          if (b.top <= lay.top + 0.5) continue;
-          if (visByKey[key]!.intersection(b.vis).isEmpty) continue;
-          if (limit == null || b.top < limit) limit = b.top;
-        }
-        if (limit != null && lay.bottom > limit + 0.5) {
-          final squeezed = TimelineBlockLayout(
-            top: lay.top,
-            height: limit - lay.top,
-            prepTop: lay.prepTop,
-            prepHeight: lay.prepHeight,
-            prepPillTop: lay.prepPillTop,
-            prepPillBottom: lay.prepPillBottom,
-            pillTop: lay.pillTop,
-            pillBottom: lay.pillBottom,
-            flushBottom: lay.flushBottom,
-            pillExtended: lay.pillExtended,
-            pillTimeTrue: lay.pillTimeTrue,
-          );
-          overrides[key] = squeezed;
-          // Карточная геометрия ОБЩАЯ (П17): записи нитей несут свою
-          // пилюлю, но top/height карточки обязаны совпасть с общей
-          // картой — head-проход писал туда полные копии.
-          final threadMaps = threadPillOverrides;
-          if (threadMaps != null) {
-            for (final pillMap in threadMaps.values) {
-              final tl = pillMap[key];
-              if (tl == null) continue;
-              pillMap[key] = TimelineBlockLayout(
-                top: squeezed.top,
-                height: squeezed.height,
-                prepTop: tl.prepTop,
-                prepHeight: tl.prepHeight,
-                prepPillTop: tl.prepPillTop,
-                prepPillBottom: tl.prepPillBottom,
-                pillTop: tl.pillTop,
-                pillBottom: tl.pillBottom,
-                flushBottom: tl.flushBottom,
-                pillExtended: tl.pillExtended,
-                pillTimeTrue: tl.pillTimeTrue,
-              );
-            }
-          }
-        }
       }
     }
     _debugLastPillLayouts = overrides;

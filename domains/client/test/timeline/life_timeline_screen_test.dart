@@ -2632,27 +2632,42 @@ group('Полировка 13: групповой Сжатый = личные п�
         reason: 'верх зоны = верх prep-пилюли («18:20»)');
     expect(zone.bottom, closeTo(dinnerLayout.pillBottom!, 0.5),
         reason: 'низ зоны = низ серой пилюли («18:45»)');
-    // 4) Компактность стопки (регресс «пилюля семейный ужин так
-    //    растянулась»): prep-карточка встык после карточки ужина (дыры до
-    //    красной нет), серая пилюля выступает ниже карточки не глубже
-    //    линзы (24px), prep-пилюля в упакованных координатах (не сетка).
+    // 4) П19 (раздвижка): prep-карточка отодвинута от ужина вниз —
+    //    встала ВПЛОТНУЮ под карточку «Занят · Личное время» (нить
+    //    Оли, [18:00..19:30]); зазор ужин→prep = высота растяжки,
+    //    между транзиентами появилось расстояние (принято).
+    final layouts = (tester.state(find.byType(LifeTimelineView)) as dynamic)
+        .debugPillLayouts as Map<dynamic, dynamic>;
+    final breakdownLayout = layouts[TimelineCoordinateMapper.keyForRange(
+      CompressOrigin.event,
+      TimeRange(
+        start: day.add(const Duration(hours: 18)),
+        end: day.add(const Duration(hours: 19, minutes: 30)),
+      ),
+    )];
+    expect(breakdownLayout, isNotNull,
+        reason: 'карточка «Занят · Личное время» в общей карте');
     expect(rehearsalLayout.prepTop,
-        closeTo(dinnerLayout.top + dinnerLayout.height, 0.5),
-        reason: 'prep-карточка встык после карточки ужина — дыры нет');
-    expect(dinnerLayout.pillBottom! -
-        dinnerLayout.top -
-        dinnerLayout.height,
-        lessThanOrEqualTo(24.5),
-        reason: 'серая пилюля выступает ниже карточки не глубже 24px');
-    // Зона симметрична вокруг стыка карточек: центр = низ серой карточки =
-    // верх prep-карточки (инвариант «граница == центр» держится и в П16).
+        closeTo(breakdownLayout.top + breakdownLayout.height, 0.5),
+        reason: 'prep-карточка встык ПОД карточкой «Занят · Личное время» '
+            '(П19 раздвижка)');
+    expect(rehearsalLayout.prepTop!, greaterThan(dinnerLayout.bottom),
+        reason: 'prep отодвинута от ужина — расстояние растяжки');
+    // Серая пилюля тянется до низа зоны (стык S + 12): пересечение с
+    // prep-пилюлей остаётся честным и после раздвижки. Прежний инвариант
+    // «выступ не глубже 24px» действовал только без растяжки.
+    expect(dinnerLayout.pillBottom!,
+        closeTo(rehearsalLayout.prepTop! + 12, 0.5),
+        reason: 'серая пилюля доходит до низа зоны (S+12)');
+    // Зона симметрична вокруг СТЫКА prep-карточки с карточкой над ней
+    // (инвариант «граница == центр» — стык теперь под карточкой Оли).
     expect((zone.top + zone.bottom) / 2,
-        closeTo(dinnerLayout.top + dinnerLayout.height, 0.5),
-        reason: 'центр зоны = стыку карточек ужин/prep');
+        closeTo(rehearsalLayout.prepTop!, 0.5),
+        reason: 'центр зоны = стыку карточек «Занят»/prep');
     expect(
         dinnerLayout.pillBottom! - dinnerLayout.top - dinnerLayout.height,
-        closeTo(12, 0.5),
-        reason: 'серая пилюля выступает ниже карточки на ползоны (12px)');
+        closeTo(zone.bottom - dinnerLayout.bottom, 0.5),
+        reason: 'выступ серой пилюли ниже карточки = низ зоны');
     expect(rehearsalLayout.prepPillTop,
         closeTo(rehearsalLayout.prepTop! - 12, 0.5),
         reason: 'prep-пилюля начинается на 12px выше стыка (верх линзы); '
@@ -2759,19 +2774,22 @@ group('Полировка 13: групповой Сжатый = личные п�
     expect(b.top, closeTo(expectedHead, 1.0),
         reason: 'головка разбора — пропорционально старту 18:00 внутри '
             'карточки ужина (П5+П7, правило головок обобщено на все нити)');
-    // П19 (фидбек сборки 34: «карточка поместилась от головки до
-    // следующей карточки в упор»): карточка разбора сжата от головки
-    // до ВЕРХА prep-карточки репетиции — наезда нет; размер несёт
-    // серая пилюля (стопка «А», ext). Старый ассерт «≥ 56, не зажата
-    // в стык» отменён пользователем: зазор головка→prep (33.6px)
-    // меньше компакт-минимума, карточка обязана уступить.
+    // П19 (фидбек пользователя, ФИНАЛЬНАЯ семантика — раздвижка вместо
+    // сжатия): карточка разбора остаётся минимальной в 2 строки (56px),
+    // prep-карточка репетиции отодвигается ВНИЗ на высоту наезда и
+    // встаёт ВПЛОТНУЮ под карточку; пилюля (стопка «А») продолжается
+    // ниже карточки. Между транзиентами появляется расстояние растяжки
+    // (prep уехала от ужина вниз).
+    expect(b.height, greaterThanOrEqualTo(TimelineBlockMetrics.minCardHeight),
+        reason: 'карточка НЕ сжимается — минимум 2 строки (П19)');
     expect(b.top + b.height, closeTo(r.prepTop!, 0.5),
-        reason: 'низ карточки разбора ${b.top + b.height} = верху '
-            'prep-карточки ${r.prepTop} — в упор, без наезда (П19)');
-    expect(b.height, lessThan(TimelineBlockMetrics.minCardHeight),
-        reason: 'зазор меньше компакт-минимума — карточка сжата');
+        reason: 'низ карточки ${b.top + b.height} = верху prep-карточки '
+            '${r.prepTop} — в упор, наезда нет (П19)');
+    expect(r.prepTop!, greaterThan(dinnerL.bottom),
+        reason: 'prep отодвинута от ужина вниз — расстояние растяжки '
+            'между транзиентами');
     expect(b.pillBottom!, greaterThan(b.top + b.height),
-        reason: 'пилюля продолжается ниже сжатой карточки: размер несёт '
+        reason: 'пилюля продолжается ниже карточки: размер несёт '
             'пилюля на нити');
     // 7) Метки оси — КАЖДЫЙ транзиент: 18:00, 18:20 (верх prep), 19:00,
     //    19:30 (низ серой), 21:30; колонка монотонна по Y.
@@ -2812,6 +2830,10 @@ group('Полировка 13: групповой Сжатый = личные п�
     }
     final prepRect = tester.getRect(find.byWidgetPredicate(
         (w) => w.runtimeType.toString() == '_PrepCard'));
+    // Карточка в 2 строки — строка времени на месте (раздвижка, не сжатие).
+    expect(find.text('18:00–19:30'), findsWidgets,
+        reason: 'карточка «Занят · Личное время» показывает интервал '
+            '(минимум 2 строки, П19)');
     final cardRects = tester
         .widgetList(find.byWidgetPredicate((w) =>
             w.runtimeType.toString() == '_MaskedEventCard' ||
