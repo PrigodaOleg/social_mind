@@ -15,6 +15,7 @@ import 'package:closers/timeline/coordinate_mapper.dart';
 import 'package:closers/ui/timeline/life_timeline_screen.dart';
 import 'package:closers/ui/timeline/timeline_painters.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderIgnorePointer, RenderObject;
 import 'package:flutter_test/flutter_test.dart';
 
 /// Фейковый Repository: таймлайн-экран в демо работает на моковом графе,
@@ -2533,7 +2534,10 @@ group('Полировка 13: групповой Сжатый = личные п�
             (w) => w is CustomPaint && w.painter is ThreadLinksPainter))
         .cast<CustomPaint?>()
         .firstWhere(
-          (p) => (p!.painter as ThreadLinksPainter).links.length >= 2,
+          // Только факт наличия пейнтера: он рисуется на групповой
+          // странице всегда, но в дни без общих задач links пуст
+          // (Пт демо — репетиция «сегодня», links.length < 2).
+          (p) => p != null,
           orElse: () => null,
         );
     for (var swipe = 0; swipe < 3; swipe++) {
@@ -2651,8 +2655,12 @@ group('Полировка 13: групповой Сжатый = личные п�
         closeTo(breakdownLayout.top + breakdownLayout.height, 0.5),
         reason: 'prep-карточка встык ПОД карточкой «Занят · Личное время» '
             '(П19 раздвижка)');
-    expect(rehearsalLayout.prepTop!, greaterThan(dinnerLayout.bottom),
-        reason: 'prep отодвинута от ужина — расстояние растяжки');
+    expect(rehearsalLayout.prepTop,
+        closeTo(dinnerLayout.bottom, 0.5),
+        reason: 'низ серой карточки дорисован до стыка S = prep top = '
+            'центр зоны (дефект сборки 36: «карточка оторвалась от дороги '
+            'в студию»); прежняя семантика «prep отодвинута на растяжку» '
+            'заменена пользователем');
     // Серая пилюля тянется до низа зоны (стык S + 12): пересечение с
     // prep-пилюлей остаётся честным и после раздвижки. Прежний инвариант
     // «выступ не глубже 24px» действовал только без растяжки.
@@ -2768,12 +2776,17 @@ group('Полировка 13: групповой Сжатый = личные п�
     );
     final dinnerL = dima.mapper!.layoutForRange(dinnerRange)!;
     final frac = 30 / 75; // (18:00 − 17:30) / (18:45 − 17:30)
-    final expectedHead = dinnerL.top + dinnerL.height * frac;
+    // Головки считаются на head-проходе — ДО П19-extend (карточка ужина
+    // дорисована до стыка ПОСЛЕ раскладки головок и не двигает их):
+    // пропорциональность берётся по компактной карточке (56px).
+    final expectedHead =
+        dinnerL.top + TimelineBlockMetrics.minCardHeight * frac;
     expect(b.top, greaterThan(dinnerL.pillTopY),
         reason: 'ужин (17:30) начинается выше разбора (18:00)');
     expect(b.top, closeTo(expectedHead, 1.0),
         reason: 'головка разбора — пропорционально старту 18:00 внутри '
-            'карточки ужина (П5+П7, правило головок обобщено на все нити)');
+            'компактной карточки ужина (П5+П7; extend П19 головки не '
+            'двигает, инвариант порядка сохраняется)');
     // П19 (фидбек пользователя, ФИНАЛЬНАЯ семантика — раздвижка вместо
     // сжатия): карточка разбора остаётся минимальной в 2 строки (56px),
     // prep-карточка репетиции отодвигается ВНИЗ на высоту наезда и
@@ -2785,9 +2798,11 @@ group('Полировка 13: групповой Сжатый = личные п�
     expect(b.top + b.height, closeTo(r.prepTop!, 0.5),
         reason: 'низ карточки ${b.top + b.height} = верху prep-карточки '
             '${r.prepTop} — в упор, наезда нет (П19)');
-    expect(r.prepTop!, greaterThan(dinnerL.bottom),
-        reason: 'prep отодвинута от ужина вниз — расстояние растяжки '
-            'между транзиентами');
+    // П19-extend: карточка ужина дорисована вниз до стыка S — расстояние
+    // растяжки теперь живёт ВНУТРИ дорисованной карточки, зазора нет.
+    expect(r.prepTop!, closeTo(dinnerL.bottom, 0.5),
+        reason: 'стык S: низ дорисованной карточки ужина = верх prep; '
+            'прежняя семантика «prep отодвинута от ужина» заменена');
     expect(b.pillBottom!, greaterThan(b.top + b.height),
         reason: 'пилюля продолжается ниже карточки: размер несёт '
             'пилюля на нити');
@@ -2869,6 +2884,138 @@ group('Полировка 13: групповой Сжатый = личные п�
     expect(find.textContaining('Занят'), findsWidgets);
     expect(find.text('17:30–18:45'), findsWidgets,
         reason: 'masked-карточка без строки времени');
+  });
+
+  testWidgets('П19-стык: «Занят · Семейные дела» дорисована до стыка S '
+      '(середина зоны коллизии, верх prep) — дефект «оторвалась от дороги '
+      'в студию» (сборка 36)', (tester) async {
+    await pumpView(tester);
+    await openBandPage(tester);
+    // Дефект виден на виде Димы (по умолчанию выбран он; карточка
+    // «Семейных дел» только у него).
+    final prepRects = tester
+        .widgetList(find.byWidgetPredicate(
+            (w) => w.runtimeType.toString() == '_PrepCard'))
+        .map((w) => tester.getRect(find.byWidget(w)))
+        .toList();
+    final dinnerRect = tester.getRect(find.ancestor(
+      of: find.text('17:30–18:45'),
+      matching: find.byWidgetPredicate(
+          (w) => w.runtimeType.toString() == '_MaskedEventCard'),
+    ).first);
+    debugPrint('DBG-SEAM dinner=$dinnerRect prep=$prepRects');
+    // Дорисованная карточка: низ ровно на верху prep-карточки (стык S =
+    // центр зоны коллизии). Раньше зазор = растяжке (~22px).
+    final seamPrep = prepRects
+        .where((r) => (r.top - dinnerRect.bottom).abs() <= 12)
+        .toList();
+    expect(seamPrep, isNotEmpty,
+        reason: 'под «Семейными делами» нет prep-карточки на стыке: '
+            'dinner.bottom=${dinnerRect.bottom}, prep=$prepRects');
+    expect(dinnerRect.bottom, closeTo(seamPrep.first.top, 0.5),
+        reason: 'серая карточка не дорисована до стыка S: '
+            'низ ${dinnerRect.bottom} vs prep top ${seamPrep.first.top}');
+  });
+
+  testWidgets('окна «Все свободны» — ОДИНАРНЫЕ карточки с общим промежутком '
+      '(дефект: пары «13:00–14:00 + 14:00–17:30» от план-гэпов meal/rest)',
+      (tester) async {
+    await pumpView(tester);
+    final state = tester.state(find.byType(LifeTimelineView)) as dynamic;
+    // Пятница текущей недели: известный состав занятости.
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final monday = today.subtract(Duration(days: today.weekday - 1));
+    final friday = monday.add(const Duration(days: 4));
+    state.debugSetViewedDay(friday);
+    await openBandPage(tester);
+    final List<({TimeRange range, bool common})> slots = state.debugFreeSlots;
+    final common = slots.where((s) => s.common).map((s) => s.range).toList();
+    final gray = slots.where((s) => !s.common).map((s) => s.range).toList();
+    debugPrint('DBG-SLOTS common=$common gray=$gray');
+    // Общие окна = дополнение к объединению занятости ВСЕХ нитей:
+    // 9:50–11:00 (спортзал+recovery Димы), 13:00–17:30 (фокус-блок),
+    // 18:45–24:00 (ужин). Ночь до 9:50 занята сном/залом у кого-то.
+    TimeRange tr(double h1, double h2) => TimeRange(
+          start: friday.add(Duration(minutes: (h1 * 60).round())),
+          end: friday.add(Duration(minutes: (h2 * 60).round())),
+        );
+    expect(common.map((r) => (r.start, r.end)), [
+      (tr(9 + 50 / 60, 11).start, tr(9 + 50 / 60, 11).end),
+      (tr(13, 17.5).start, tr(13, 17.5).end),
+      (tr(18.75, 24).start, tr(18.75, 24).end),
+    ], reason: 'общие окна должны быть слитными одинарными');
+    // Дима (выбран по умолчанию) свободен ровно в общих окнах — серых нет.
+    expect(gray, isEmpty, reason: 'у Димы на Пт нет личной свободы вне общих');
+    // Рендер: зелёных карточек столько же, сколько общих окон, и границы
+    // соседних зелёных не совпадают (нет искусственного разреза).
+    final commonCards = tester
+        .widgetList(find.byWidgetPredicate(
+            (w) => w.runtimeType.toString() == '_CommonFreeCard'))
+        .toList();
+    expect(commonCards.length, common.length);
+  });
+
+  testWidgets('«+» на карточке «Все свободны» открывает шторку создания '
+      'общей задачи; созданное событие встаёт в окно', (tester) async {
+    await pumpView(tester);
+    final state = tester.state(find.byType(LifeTimelineView)) as dynamic;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final monday = today.subtract(Duration(days: today.weekday - 1));
+    state.debugSetViewedDay(monday.add(const Duration(days: 4)));
+    await openBandPage(tester);
+    // Дать баллистике пейджера/скролла ДОйти до idle: Scrollable держит
+    // IgnorePointer(ignoring) пока isScrolling — тапы по контенту мертвы.
+    for (var k = 0; k < 12; k++) {
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+    final plusFinder = find.descendant(
+      of: find.byWidgetPredicate(
+          (w) => w.runtimeType.toString() == '_CommonFreeCard'),
+      matching: find.byIcon(Icons.add),
+    );
+    expect(plusFinder, findsWidgets,
+        reason: 'на зелёных карточках нет кнопки «+»');
+    // Оверлей соседнего дня (pageKey 'slide-out') несёт СВОЙ набор зелёных
+    // карточек под IgnorePointer — тап по такому «+» уходит мимо кнопки.
+    // Тапабелен только значок живой канвы (нет ignoring-IgnorePointer в
+    // ancestry render-объекта). Const-иконка — ОДИН инстанс на обе канвы,
+    // поэтому фильтр по ЭЛЕМЕНТАМ, не по виджетам.
+    bool touchable(Element el) {
+      RenderObject? cur = el.renderObject;
+      while (cur != null) {
+        if (cur is RenderIgnorePointer && cur.ignoring) return false;
+        cur = cur.parent;
+      }
+      return true;
+    }
+
+    final touchableIcons = plusFinder
+        .evaluate()
+        .where(touchable)
+        .toList();
+    expect(touchableIcons, isNotEmpty,
+        reason: 'на живой канве нет тапабельного «+»');
+    await tester.tap(find.byElementPredicate(
+        (el) => touchableIcons.contains(el)).first);
+    for (var k = 0; k < 8; k++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('Новая общая задача'), findsOneWidget);
+    // Участники группы — чипы Оли и Лёва.
+    expect(find.text('Оля'), findsWidgets);
+    expect(find.text('Лёв'), findsWidgets);
+    await tester.enterText(find.byType(TextField), 'Совместная прогулка');
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.text('Создать'));
+    for (var k = 0; k < 10; k++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('Новая общая задача'), findsNothing,
+        reason: 'шторка не закрылась после создания');
+    // Событие на канве: карточка с заголовком.
+    expect(find.text('Совместная прогулка'), findsWidgets);
   });
 
   testWidgets('Наблюдение 23: групповой Сжатый Чт (репетиция БЕЗ prep) — '

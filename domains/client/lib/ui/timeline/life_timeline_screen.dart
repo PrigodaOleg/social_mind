@@ -767,6 +767,13 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       _debugLastPillLayouts;
   Map<String, TimelineBlockLayout> _debugLastPillLayouts = const {};
 
+  /// Свободные слоты последней сборки канвы (окна «все свободны» + серые
+  /// «Свободно») — зеркало для регресс-теста одинарных общих окон.
+  @visibleForTesting
+  List<({TimeRange range, bool common})> get debugFreeSlots =>
+      _debugLastFreeSlots;
+  List<({TimeRange range, bool common})> _debugLastFreeSlots = const [];
+
   @visibleForTesting
   TimelineScaleMode get debugScaleMode => _scaleMode;
 
@@ -1632,7 +1639,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     // объединённая занятость это гарантирует.
     final List<({TimeRange range, bool common})> slots;
     if (freeSlots != null) {
-      // Групповой вид: куски выбранного участника уже вычислены вызывающим.
+      // Групповой вид: общие окна «все свободны» уже вычислены вызывающим
+      // (дополнение к объединению занятости всех нитей, без личных кусков).
       slots = freeSlots;
     } else {
       final busy = [
@@ -2075,6 +2083,20 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           bool shifts(String k) =>
               overrides[k]!.top >= limitV - 0.5 &&
               visByKey[key]!.intersection(visByKey[k]!).isNotEmpty;
+          // Старые верхние границы сдвигаемых записей (карточек и prep):
+          // карточка, чей низ был впритык к стыку, дорисовывается вниз до
+          // нового стыка (device-фидбек: «серая карточка оторвалась от
+          // "дорога в студию" — должна заканчиваться на середине зоны
+          // коллизии»). Только записи, реально поехавшие вниз.
+          final shiftedOldTops = <double>{
+            for (final k in layKeys)
+              if (shifts(k)) ...[
+                overrides[k]!.top,
+                if (overrides[k]!.prepTop != null) overrides[k]!.prepTop!,
+              ],
+            for (final f in freeCards)
+              if (f.top >= limitV - 0.5) f.top,
+          };
           for (final k in layKeys) {
             if (!shifts(k)) continue;
             overrides[k] = _shiftLayoutBy(overrides[k]!, stretch);
@@ -2094,6 +2116,39 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
             }
             if (overrides[k]!.bottom > sharedCursor) {
               sharedCursor = overrides[k]!.bottom;
+            }
+          }
+          // Дорисовка карточки НАД стыком: низ был впритык к старому
+          // limit — теперь тянется до нового стыка (= середина зоны
+          // коллизии, верх prep-карточки). Пилюля не трогается (время-
+          // истинная/стопка «А» уже стоят, pair/tail посчитают их ниже).
+          for (final k in layKeys) {
+            if (shifts(k)) continue;
+            final other = overrides[k]!;
+            final bottom = other.top + other.height;
+            if (!shiftedOldTops
+                .any((t) => (t - bottom).abs() <= 0.5)) {
+              continue;
+            }
+            final newBottom = bottom + stretch;
+            overrides[k] = _withCardHeight(other, other.height + stretch,
+                flushBottom: true);
+            final threadMaps = threadPillOverrides;
+            if (threadMaps != null) {
+              for (final pillMap in threadMaps.values) {
+                final tl = pillMap[k];
+                if (tl != null) {
+                  pillMap[k] = _withCardHeight(tl, tl.height + stretch,
+                      flushBottom: true);
+                }
+              }
+            }
+            final chain = chainByKey[k];
+            if (chain != null && chainCursors[chain] < newBottom) {
+              chainCursors[chain] = newBottom;
+            }
+            if (newBottom > sharedCursor) {
+              sharedCursor = newBottom;
             }
           }
           for (var i = 0; i < freeCards.length; i++) {
@@ -2475,6 +2530,31 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         pillTimeTrue: true,
       );
 
+  /// Карточка с дорисованной вниз высотой (П19: карточка над стыком
+  /// тянется до нового стыка — середины зоны коллизии). Все пилюльные
+  /// и prep-поля не трогаются: pair/tail считают их на новой геометрии.
+  /// [flushBottom]: дорисованная карточка стоит ВПРИТЫК к prep-карточке —
+  /// нижний container-margin 3px убирается (иначе визуальная щель —
+  /// тот самый дефект «оторвалась»).
+  TimelineBlockLayout _withCardHeight(
+    TimelineBlockLayout src,
+    double height, {
+    bool? flushBottom,
+  }) =>
+      TimelineBlockLayout(
+        top: src.top,
+        height: height,
+        prepTop: src.prepTop,
+        prepHeight: src.prepHeight,
+        prepPillTop: src.prepPillTop,
+        prepPillBottom: src.prepPillBottom,
+        pillTop: src.pillTop,
+        pillBottom: src.pillBottom,
+        flushBottom: flushBottom ?? src.flushBottom,
+        pillExtended: src.pillExtended,
+        pillTimeTrue: src.pillTimeTrue,
+      );
+
   /// Моменты границ блоков для транзиентных меток в сжатом режиме:  /// начало/конец сжатых интервалов (сон, события > 90 мин, окна).
   /// Порог совпадает с compressThreshold маппера: личный Сжатый — 30 мин,
   /// групповой — 90.
@@ -2560,32 +2640,24 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     final List<({TimeRange range, bool common})> freeSlots;
     final dayEnd = dayStart.add(const Duration(hours: 24));
     if (group) {
-      final syncWindows = groupSyncWindows(
-        threads!.busyByUser,
-        window: TimeRange(start: dayStart, end: dayEnd),
-      );
-      // Геометрия канвы НЕ зависит от выделенной нити (фидбек A15: «пилюли
-      // должны стоять одинаково при любом выборе линии — отличаться может
-      // только набор карточек»): free-куски цепочки упаковщика = свободные
-      // гэпы ПЛАНА (окна без событий группы — ровно те сегменты, что сжимает
-      // маппер, chain↔mapper совпадают точно), а НЕ свободное время
-      // выбранного участника. Его куски меняли состав цепочки, курсор
-      // сдвигался, и пилюли всех нитей+ось съезжали при смене выделения.
-      // Разрезка окнами «все свободны» задаёт только флаг зелёной карточки.
-      freeSlots = [
-        for (final (tr, common) in splitFreeBySyncWindows(
-          [
-            for (final gap in plan.smartGaps)
-              if (gap.isFree && gap.duration >= const Duration(minutes: 30))
-                TimeRange(
-                  start: gap.start.isBefore(dayStart) ? dayStart : gap.start,
-                  end: gap.end.isAfter(dayEnd) ? dayEnd : gap.end,
-                ),
-          ].where((r) => r.duration > Duration.zero).toList(),
-          syncWindows,
-        ))
-          (range: tr, common: common),
+      // Зоны «все свободны» — ОДИНАРНЫЕ карточки с суммарным промежутком,
+      // свободным от пилюль и карточек ВСЕХ нитей вместе (device-фидбек:
+      // план-гэпы meal/rest дробили одно окно на пары «13:00–14:00 +
+      // 14:00–17:30»). Занятость = busyByUser (occupiedRange с prep/
+      // recovery + сон) — ровно то, что рисуют пилюли и карточки.
+      // ТОЛЬКО общие окна: объединение занятости не зависит от выделенной
+      // нити (гоч §8 «геометрия не зависит от выделения») — серые личные
+      // куски (свободен выбранному, занят кто-то) в цепь не попадают:
+      // они лежат внутри чужих busy-сегментов и карточкой там неоткуда
+      // встать без наезда.
+      final unionBusy = <TimeRange>[
+        for (final list in threads!.busyByUser.values) ...list,
       ];
+      freeSlots = [
+        for (final r in freeTimeIntervals(unionBusy, dayStart))
+          (range: r, common: true),
+      ];
+      _debugLastFreeSlots = freeSlots;
     } else {
       final freeBusy = [
         for (final ref in _visibleDayRefs(resolved))
@@ -5010,7 +5082,10 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           top: free.top,
           height: free.height,
           child: free.commonFree
-              ? _CommonFreeCard(range: free.range)
+              ? _CommonFreeCard(
+                  range: free.range,
+                  onAddTask: () => _showSharedTaskComposer(free.range),
+                )
               : _FreeTimeCard(range: free.range, palette: palette),
         ),
       );
@@ -5753,6 +5828,223 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     });
   }
 
+  /// Шторка создания ОБЩЕЙ задачи в окне «все свободны» (device-фидбек:
+  /// «на + должна возникать нижняя шторка с меню для создания общей
+  /// задачи»). Участники — участники активного домена (группы); событие
+  /// встаёт в окно пилюлями на всех выбранных нитях и карточкой на
+  /// странице каждого участника. Local-first: только _mockStore +
+  /// setState, без ожидания сети.
+  void _showSharedTaskComposer(TimeRange slot) {
+    final resolved = _resolve();
+    final domain = resolved.domainsById[_activeDomainId];
+    final meId = widget.repository.me.id;
+    final candidates = <User>[
+      if (domain != null)
+        for (final id in domain.participantsIds)
+          if (id != meId && resolved.usersById[id] != null)
+            resolved.usersById[id]!,
+    ];
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        final palette = TimelinePalette.of(Theme.of(sheetContext).brightness);
+        final titleController = TextEditingController();
+        var chosen = <String>{for (final u in candidates) u.id};
+        var duration = slot.duration < const Duration(hours: 1)
+            ? slot.duration
+            : const Duration(hours: 1);
+        const durationOptions = <(String, Duration)>[
+          ('30 мин', Duration(minutes: 30)),
+          ('1 ч', Duration(hours: 1)),
+          ('2 ч', Duration(hours: 2)),
+          ('Всё окно', Duration.zero), // zero = весь слот
+        ];
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            String humanDur(Duration d) {
+              final h = d.inMinutes ~/ 60;
+              final m = d.inMinutes % 60;
+              return h > 0 ? (m > 0 ? '$h ч $m мин' : '$h ч') : '$m мин';
+            }
+
+            return Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(sheetContext).viewInsets.bottom,
+              ),
+              child: Container(
+                margin: const EdgeInsets.all(12),
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: palette.card,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: palette.border),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Новая общая задача',
+                      style: TextStyle(
+                        color: palette.textPrimary,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Окно все свободны '
+                      '${_hm(slot.start)}–${_hm(slot.end)}',
+                      style: TextStyle(
+                        color: const Color(0xFF30D158),
+                        fontSize: 12,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: titleController,
+                      autofocus: true,
+                      style: TextStyle(color: palette.textPrimary),
+                      decoration: InputDecoration(
+                        hintText: 'Что сделать вместе?',
+                        hintStyle: TextStyle(color: palette.textSecondary),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide(color: palette.border),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide(
+                            color: const Color(0xFF30D158),
+                          ),
+                        ),
+                      ),
+                      onChanged: (_) => setSheetState(() {}),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Участники',
+                      style: TextStyle(
+                        color: palette.textSecondary,
+                        fontSize: 12,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final u in candidates)
+                          FilterChip(
+                            label: Text(u.name),
+                            selected: chosen.contains(u.id),
+                            onSelected: (on) => setSheetState(() {
+                              on ? chosen.add(u.id) : chosen.remove(u.id);
+                            }),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Длительность',
+                      style: TextStyle(
+                        color: palette.textSecondary,
+                        fontSize: 12,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final (lbl, d) in durationOptions)
+                          FilterChip(
+                            label: Text(d == Duration.zero
+                                ? 'Всё окно (${humanDur(slot.duration)})'
+                                : lbl),
+                            selected: duration == d,
+                            onSelected: (_) => setSheetState(
+                              () => duration = d,
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      child: TextButton(
+                        onPressed: titleController.text.trim().isEmpty ||
+                                chosen.isEmpty
+                            ? null
+                            : () {
+                                final dur = duration == Duration.zero
+                                    ? slot.duration
+                                    : duration;
+                                final end = slot.start.add(dur).isBefore(slot.end)
+                                    ? slot.start.add(dur)
+                                    : slot.end;
+                                final ev = DomainEvent(
+                                  id: 'event-shared-'
+                                      '${DateTime.now().microsecondsSinceEpoch}',
+                                  title: titleController.text.trim(),
+                                  originatorId: meId,
+                                  timeRange: TimeRange(
+                                    start: slot.start,
+                                    end: end,
+                                  ),
+                                  participantIds: chosen.toList(),
+                                );
+                                setState(() {
+                                  _mockStore[ev.id] = ev;
+                                  final me =
+                                      _mockStore[meId] as User?;
+                                  me?.children[ev.id] = ev.type;
+                                  if (domain != null) {
+                                    _mockStore[domain.id] = domain
+                                      ..children[ev.id] = ev.type;
+                                    ev.parents[domain.id] = 'Domain';
+                                  }
+                                });
+                                Navigator.of(sheetContext).pop();
+                              },
+                        style: TextButton.styleFrom(
+                          backgroundColor: titleController.text
+                                          .trim()
+                                          .isEmpty ||
+                                      chosen.isEmpty
+                                  ? palette.chipBg
+                                  : const Color(0xFF30D158)
+                                      .withValues(alpha: 0.18),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: Text(
+                          'Создать',
+                          style: TextStyle(
+                            color: titleController.text.trim().isEmpty ||
+                                    chosen.isEmpty
+                                ? palette.textSecondary
+                                : const Color(0xFF30D158),
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   /// Шторка состояний (States Bottom Sheet): личная — все прилинкованные
   /// ContextStateNode пользователя с пресетами и мгновенным шарингом по
   /// доменам; групповая — расшаренные статусы выбранного участника + обоснование
@@ -6330,11 +6622,16 @@ class _FreeTimeCard extends StatelessWidget {
 
 /// Карточка общего свободного слота «все свободны» в групповом режиме:
 /// как [_FreeTimeCard] в личном режиме, но зеленоватая (device-фидбек:
-/// «общая карточка зеленоватая»).
+/// «общая карточка зеленоватая»). «+» открывает шторку создания общей
+/// задачи в этом окне (device-фидбек: «на таких карточках нужно добавить
+/// кнопку + как на карточках "свободно" личной страницы»).
 class _CommonFreeCard extends StatelessWidget {
-  const _CommonFreeCard({required this.range});
+  const _CommonFreeCard({required this.range, this.onAddTask});
 
   final TimeRange range;
+
+  /// Быстрое действие «+ общая задача» — шторка создания.
+  final VoidCallback? onAddTask;
 
   @override
   Widget build(BuildContext context) {
@@ -6357,31 +6654,57 @@ class _CommonFreeCard extends StatelessWidget {
           color: const Color(0xFF30D158).withValues(alpha: 0.45),
         ),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: [
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Color(0xFF30D158),
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
-              fontFeatures: [FontFeature.tabularFigures()],
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Color(0xFF30D158),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+                Text(
+                  '${_hm(range.start)}–${_hm(range.end)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: const Color(0xFF30D158).withValues(alpha: 0.75),
+                    fontSize: 11,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
             ),
           ),
-          Text(
-            '${_hm(range.start)}–${_hm(range.end)}',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: const Color(0xFF30D158).withValues(alpha: 0.75),
-              fontSize: 11,
-              fontFeatures: const [FontFeature.tabularFigures()],
+          if (onAddTask != null)
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onAddTask,
+              child: Container(
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: const Color(0xFF30D158).withValues(alpha: 0.6),
+                  ),
+                ),
+                child: const Icon(
+                  Icons.add,
+                  size: 16,
+                  color: Color(0xFF30D158),
+                ),
+              ),
             ),
-          ),
         ],
       ),
     );
