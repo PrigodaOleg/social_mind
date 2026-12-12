@@ -10,6 +10,7 @@ class TaskListBloc extends Bloc<TaskEvent, TaskListState> {
     on<TaskDeleteRequested>(_onDelete);
     on<TaskCompletionRequested>(_onComplete);
     on<TaskSubmitionRequested>(_onSubmit);
+    on<TaskExecutorChanged>(_onExecutorChanged);
     on<TaskListViewModeChanged>(_onModeChanged);
     on<TaskListTitleChanged>(_onTitleChanged);
     _subscriberId = repository.addSyncListener(_onRemoteChange, (_, __) {});
@@ -61,6 +62,55 @@ class TaskListBloc extends Bloc<TaskEvent, TaskListState> {
     }
     final updated = Map<String, Task>.from(state.tasks)..[task.id] = task;
     emit(state.copyWith(list: list, tasks: updated));
+  }
+
+  Future<void> _onExecutorChanged(
+      TaskExecutorChanged event, Emitter<TaskListState> emit) async {
+    final list = state.list;
+    if (list == null) return;
+    // Пустая строка = исполнитель снят.
+    final task = event.task.copyWith(executorId: event.executorId);
+    try {
+      await repository.saveModel(task, _subscriberId);
+    } catch (e) {
+      print('TaskListBloc._onExecutorChanged: save failed: $e');
+    }
+    final updated = Map<String, Task>.from(state.tasks)..[task.id] = task;
+    emit(state.copyWith(list: list, tasks: updated));
+  }
+
+  /// Участники домена, в котором живёт список задач, - кандидаты в
+  /// исполнители. Домен достаётся по parents списка; свой id включаем
+  /// всегда (в личном домене participantsIds может быть пуст).
+  List<User> domainParticipants() {
+    final list = state.list;
+    if (list == null) return const [];
+    final domainId = list.parents.entries
+        .where((e) => e.value == 'Domain')
+        .map((e) => e.key)
+        .firstOrNull;
+    if (domainId == null) return const [];
+    final domain = repository.getModel<Domain>(domainId, _subscriberId);
+    if (domain == null) return const [];
+    final ids = <String>{selfUserId, ...domain.participantsIds};
+    final users = <User>[];
+    for (final id in ids) {
+      if (id.isEmpty) continue;
+      final user = repository.getModel<User>(id, _subscriberId);
+      if (user != null) users.add(user);
+    }
+    return users;
+  }
+
+  /// Имя пользователя по id (для подписи исполнителя на карточке задачи).
+  String? userName(String userId) {
+    if (userId.isEmpty) return null;
+    final user = repository.getModel<User>(userId, _subscriberId);
+    if (user == null) return null;
+    if (user.firstName.isNotEmpty || user.lastName.isNotEmpty) {
+      return [user.firstName, user.lastName].where((s) => s.isNotEmpty).join(' ');
+    }
+    return user.name;
   }
 
   Future<void> _onDelete(
@@ -176,6 +226,15 @@ class TaskSubmitionRequested extends TaskEvent {
       {required this.task, required this.submittedText});
   final Task task;
   final String submittedText;
+}
+
+class TaskExecutorChanged extends TaskEvent {
+  const TaskExecutorChanged({required this.task, required this.executorId});
+  final Task task;
+  final String executorId;
+
+  @override
+  List<Object> get props => [task, executorId];
 }
 
 class TaskListViewModeChanged extends TaskEvent {

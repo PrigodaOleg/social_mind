@@ -78,6 +78,7 @@ class TaskListView extends StatelessWidget {
                 background: Container(color: t.colorScheme.error),
                 child: TaskListTile(
                   title: task.title,
+                  executorName: bloc.userName(task.executorId),
                   value: task.isCompleted,
                   backgroundColor: index.isEven
                       ? t.colorScheme.surface
@@ -88,6 +89,7 @@ class TaskListView extends StatelessWidget {
                           task: task, isComplited: value)),
                   onTitleSubmitted: (value) => bloc.add(
                       TaskSubmitionRequested(task: task, submittedText: value)),
+                  onExecutorPick: () => _pickExecutor(context, task),
                 ),
               );
             },
@@ -100,6 +102,27 @@ class TaskListView extends StatelessWidget {
         );
       },
     );
+  }
+
+  Future<void> _pickExecutor(BuildContext context, Task task) async {
+    final bloc = context.read<TaskListBloc>();
+    // Контроллер принадлежит виджету диалога, а не вызывающему коду (см.
+    // комментарий в _editSettings): всё, что живёт дольше await showDialog,
+    // создаётся внутри диалога. Имена резолвим до открытия - bloc доступен
+    // только в этом контексте.
+    final participants = bloc
+        .domainParticipants()
+        .map((user) => (user.id, bloc.userName(user.id) ?? user.name))
+        .toList();
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => _ExecutorPickerDialog(
+        participants: participants,
+        currentExecutorId: task.executorId,
+      ),
+    );
+    if (selected == null) return; // отмена - не трогаем исполнителя
+    bloc.add(TaskExecutorChanged(task: task, executorId: selected));
   }
 
   Future<void> _editSettings(BuildContext context, TaskList list) async {
@@ -116,6 +139,65 @@ class TaskListView extends StatelessWidget {
     );
     if (result == null || result.isEmpty) return;
     bloc.add(TaskListTitleChanged(result));
+  }
+}
+
+class _ExecutorPickerDialog extends StatefulWidget {
+  const _ExecutorPickerDialog({
+    required this.participants,
+    required this.currentExecutorId,
+  });
+  final List<(String, String)> participants;
+  final String currentExecutorId;
+
+  @override
+  State<_ExecutorPickerDialog> createState() => _ExecutorPickerDialogState();
+}
+
+class _ExecutorPickerDialogState extends State<_ExecutorPickerDialog> {
+  late String _selected;
+
+  @override
+  void initState() {
+    super.initState();
+    _selected = widget.currentExecutorId;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    return AlertDialog(
+      title: Text(l.taskExecutorDialogTitle),
+      content: SizedBox(
+        width: 280,
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            RadioListTile<String>(
+              value: '',
+              groupValue: _selected,
+              onChanged: (value) => setState(() => _selected = value ?? ''),
+              title: Text(l.taskExecutorNone),
+            ),
+            for (final (id, name) in widget.participants)
+              RadioListTile<String>(
+                value: id,
+                groupValue: _selected,
+                onChanged: (value) => setState(() => _selected = value ?? ''),
+                title: Text(name),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(l.cancel)),
+        FilledButton(
+            onPressed: () => Navigator.pop(context, _selected),
+            child: Text(l.save)),
+      ],
+    );
   }
 }
 

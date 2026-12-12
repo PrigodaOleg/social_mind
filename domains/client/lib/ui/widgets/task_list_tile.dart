@@ -11,6 +11,8 @@ class TaskListTile extends StatelessWidget {
     this.onTitleEditingComplete,
     this.onTitleTap,
     this.onTitleTapOutside,
+    this.executorName,
+    this.onExecutorPick,
     this.backgroundColor
   });
 
@@ -22,7 +24,11 @@ class TaskListTile extends StatelessWidget {
   final VoidCallback? onTitleEditingComplete;
   final VoidCallback? onTitleTap;
   final VoidCallback? onTitleTapOutside;
+  final String? executorName;
+  final VoidCallback? onExecutorPick;
   final Color? backgroundColor;
+
+  bool get _hasExecutor => executorName != null && executorName!.isNotEmpty;
 
   @override
   Widget build(BuildContext context) {
@@ -52,7 +58,8 @@ class TaskListTile extends StatelessWidget {
                 isDense: true,
                 contentPadding: const EdgeInsets.all(0.0),
                 filled: true,
-                fillColor: backgroundColor
+                fillColor: backgroundColor,
+                helperText: _hasExecutor ? executorName : null
               ),
               onChanged: (value) => onTitleChanged?.call(value),
               onFieldSubmitted:  (value) => onTitleSubmitted?.call(value),
@@ -62,6 +69,13 @@ class TaskListTile extends StatelessWidget {
               // onEditingComplete: () => onTitleEditingComplete?.call(),
             )
           ),
+          if (onExecutorPick != null)
+            IconButton(
+              padding: const EdgeInsets.symmetric(horizontal: 4.0),
+              icon: Icon(_hasExecutor ? Icons.person : Icons.person_add_alt),
+              color: _hasExecutor ? Theme.of(context).colorScheme.primary : null,
+              onPressed: onExecutorPick,
+            ),
         ],
       ),
     );
