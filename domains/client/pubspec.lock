@@ -560,6 +560,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.0.35"
+  flutter_rustore_push:
+    dependency: "direct main"
+    description:
+      name: flutter_rustore_push
+      sha256: "77cb0be782037c81c54b4540b46e90f8e0591c2aa64aa90a3f145d269e14ee4f"
+      url: "https://pub.dev"
+    source: hosted
+    version: "7.6.0"
   flutter_test:
     dependency: "direct dev"
     description: flutter
