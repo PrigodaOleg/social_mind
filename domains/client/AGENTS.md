@@ -199,6 +199,19 @@
   (кандидаты = ось ± labelHeight), нет свободного Y → метка пилюли скрыта,
   скрытая/сдвинутая метка НЕ подавляет осевую. Геометрия пилюли: top =
   layout.pillTopY, height = (pillBottomY − top).clamp(30, ∞).
+- IconButton с `tooltip:` создаёт Tooltip со своим LongPressGestureRecognizer — он съедает
+  внешние долгие тапы по кнопке (арена). Долгий тап = отдельный GestureDetector снаружи,
+  tooltip не ставить.
+- Недельный скраббер дока — ленивый PageView с КОНЕЧНЫМ itemCount (`_kWeekAnchor*2+1`):
+  бесконечный ленивый builder даёт бесконечный maxScrollExtent и роняет _TabSnapPhysics
+  (она округляет его в createBallisticSimulation → Infinity toInt). Подписи дней —
+  `shortWeekdayLabel` (week_strip.dart, intl, точка снимается); неделя от
+  `MaterialLocalizations.firstDayOfWeekIndex`.
+- Тап по дню скраббера/календаря идёт МИМО недельного гарда `_switchDayTo` (он держит
+  упоры в пределах недели; arbitrary день обязан открываться — прямая запись `_viewedDay` +
+  `_startDaySlide`). Точки скраббера — `_weekEventCounts` (отдельный resolve с недельным
+  окном, кэш по (контекст, weekStart), сброс при мутациях графа).
+
 - Тонировка энергии под free-карточками: EnergyBackgroundPainter получает
   suppressRanges (интервалы free-карточек) и НЕ рисует тонировку свободных
   слотов внутри них — полупрозрачная карточка (alpha 0.45) пропускала полосу
