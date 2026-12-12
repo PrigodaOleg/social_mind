@@ -1132,7 +1132,18 @@ class Repository {
         try {
           await storage.value.auth(me.id, password);
         } catch (e) {
-          print('Remote storage ${storage.key} auth failed: $e');
+          if (e.toString().contains('user-not-found')) {
+            // Учетка не создалась при офлайн-первом логине (см.
+            // createUserRemoteStorages: пароль персистится до создания) -
+            // создаем ее сейчас тем же паролем.
+            try {
+              await storage.value.createUserAndAuth(me.id, password);
+            } catch (createError) {
+              print('Remote storage ${storage.key} auth failed: $e');
+            }
+          } else {
+            print('Remote storage ${storage.key} auth failed: $e');
+          }
         }
       } else {
         print('No parameter $passwordFieldName is specified for ${storage.key}');
@@ -1153,12 +1164,15 @@ class Repository {
       if (password == null) {
         if (secret == null) throw Exception('User secret for remote storage ${storage.key} is not specified');
         String password = scrypt(utf8.encode(secret), utf8.encode('${storage.key}$instance'),dklen: 32).toString();
-        await storage.value.createUserAndAuth(me.id, password);
+        // Персистим выведенный пароль ДО создания учетки: если сеть недоступна
+        // и createUserAndAuth упадет (офлайн-первый логин), пароль не потеряется -
+        // на следующем старте authRemoteStorages аутентифицируется, а при
+        // user-not-found создаст учетку тем же паролем (self-heal).
         me.secrets.setDeep(passwordFieldName, password);
-        // Персистим выведенный пароль в локальный per-user box секретов.
         final localSecrets = _localStorage.getUserSecrets(me.id) ?? me.secrets;
         localSecrets.setDeep(passwordFieldName, password);
         await _localStorage.setUserSecrets(me.id, localSecrets);
+        await storage.value.createUserAndAuth(me.id, password);
       } else {
         try {
           await storage.value.createUserAndAuth(me.id, password);
