@@ -82,6 +82,19 @@
   presentation options для чужих (локальных) уведомлений — iOS подавляет их
   без ошибок («request added, hasError: 0», а баннера нет). Локальный показ
   оставлен только для data-only сообщений (кейс 12.12, пуши №3–№6).
+- Foreground notification-пуши на Android — противоположность iOS:
+  firebase_messaging в форграунде их НЕ показывает (система показывает
+  notification-пуши только в фоне), поэтому в `onMessage` на Android
+  notification-пуш показывается локально через `flutter_local_notifications`
+  (иначе пуш при открытом приложении молча теряется: dumpsys notification
+  новой записи не создает; кейс 12.12, POCO HyperOS / P20 EMUI). На iOS тот
+  же локальный show дал бы дубль баннера.
+- Офлайн-первый логин: выведенный из секрета hashed_password персистится ДО
+  `createUserAndAuth` (сеть могла упасть), а `authRemoteStorages` при
+  `user-not-found` создает учетку тем же паролем — иначе пользователь,
+  созданный офлайн, навсегда остается без аутентификации RTDB: строгие
+  правила БД режут и синк, и запись push_tokens (Permission denied; кейс
+  12.12, P20: логин при выключенном Wi-Fi).
 
 Кодогенерация: команда запуска `build_runner` в репозитории не найдена (пакет есть в
 `pubspec.yaml:89`, но скрипта вызова нет). Существующий `lib/local_storage/isar/isar_storage.g.dart`

@@ -85,10 +85,24 @@ class PushNotificationService {
       sound: true,
     );
 
-    // Локальную копию показываем только для data-only сообщений: баннер
-    // notification-пушей уже показан системой, локальный show дал бы дубль.
     FirebaseMessaging.onMessage.listen((RemoteMessage message) {
-      if (message.notification != null) return;
+      // Notification-пуш при открытом приложении:
+      //   - iOS/macOS: баннер показывает сам firebase_messaging через
+      //     setForegroundNotificationPresentationOptions (см. выше);
+      //   - Android: firebase_messaging в форграунде notification-пуши НЕ
+      //     показывает (система показывает их только в фоне) - без локального
+      //     show пуш молча теряется (диагностика 12.12, POCO HyperOS / P20 EMUI:
+      //     dumpsys notification новой записи не создает).
+      if (message.notification != null) {
+        if (!kIsWeb && Platform.isAndroid) {
+          _showLocalNotification(
+            title: message.notification?.title ?? message.data['title'] ?? 'Closers',
+            body: message.notification?.body ?? message.data['body'] ?? '',
+          );
+        }
+        return;
+      }
+      // Data-only сообщение: локальный show на всех платформах.
       _showLocalNotification(
         title: message.data['title'] ?? 'Closers',
         body: message.data['body'] ?? '',
