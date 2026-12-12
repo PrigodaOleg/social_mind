@@ -12,6 +12,7 @@ import 'package:closers/timeline/schedule_engine.dart';
 import 'package:closers/ui/l10n/app_localizations.dart';
 import 'package:closers/timeline/collision_layout.dart';
 import 'package:closers/timeline/coordinate_mapper.dart';
+import 'package:closers/timeline/week_strip.dart';
 import 'package:closers/ui/timeline/life_timeline_screen.dart';
 import 'package:closers/ui/timeline/timeline_painters.dart';
 import 'package:flutter/material.dart';
@@ -772,11 +773,15 @@ void main() {
       final today = s.debugViewedDay;
       final todayMid = DateTime(today.year, today.month, today.day);
 
-      // Дни скраббера: неделя от понедельника просматриваемого дня.
-      final monday =
-          todayMid.subtract(Duration(days: todayMid.weekday - 1));
+      // Дни скраббера: неделя просматриваемого дня от первого дня недели
+      // по локали (в тестах en → воскресенье, firstDayOfWeekIndex = 0).
+      final fdowIdx = MaterialLocalizations.of(
+              tester.element(find.byType(LifeTimelineView)))
+          .firstDayOfWeekIndex;
+      final fdow = fdowIdx == 0 ? DateTime.sunday : fdowIdx;
+      final wsViewed = weekStartFor(todayMid, fdow);
       final scrubberDays =
-          List.generate(7, (i) => monday.add(Duration(days: i)));
+          List.generate(7, (i) => wsViewed.add(Duration(days: i)));
       final next = todayMid.add(const Duration(days: 1));
       final prev = todayMid.subtract(const Duration(days: 1));
       // Если завтра не в скраббере (сегодня воскресенье) — тапаем вчера
@@ -784,10 +789,12 @@ void main() {
       final target = scrubberDays.contains(next) ? next : prev;
       final direction = target == next ? 'up' : 'down';
 
-      // Тап по метке дня скраббера «Вт 3» (label 'weekday day').
-      const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+      // Тап по метке дня скраббера «Вт 3» (label 'weekday day') —
+      // подписи локализованы (shortWeekdayLabel), в тестовой en-локали.
+      final locale = AppLocalizations.of(
+          tester.element(find.byType(LifeTimelineView))).localeName;
       final label =
-          '${weekdays[target.weekday - 1]} ${target.day}';
+          '${shortWeekdayLabel(target, locale)} ${target.day}';
       await tester.tap(find.text(label));
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pump(const Duration(seconds: 1));
@@ -3245,6 +3252,141 @@ group('Полировка 13: групповой Сжатый = личные п�
             reason: 'низ «${order[i + 1].$1}» ниже низа «${order[i].$1}» '
                 '(${order[i].$1}@$a, ${order[i + 1].$1}@$b)');
       }
+    });
+  });
+
+  group('док: недельный скраббер и лента доменов', () {
+    // Доступ к приватному State — через dynamic (только
+    // @visibleForTesting-хелперы debugEventCountForDay/debugSetViewedDay/
+    // debugViewedDay).
+    dynamic stateOf(WidgetTester tester) =>
+        tester.state(find.byType(LifeTimelineView));
+
+    Future<void> pumpView(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.reset);
+      final repo = FakeRepository(User(id: 'me', name: 'Дима'));
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SafeArea(child: LifeTimelineView(repository: repo)),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    DateTime todayMid() => _todayMid();
+
+    testWidgets(
+        'точки скраббера честные: события вне окна «день−4ч..+28ч» считаются',
+        (tester) async {
+      await pumpView(tester);
+      final today = todayMid();
+      final monday =
+          today.subtract(Duration(days: today.weekday - DateTime.monday));
+      // Демо-граф заполняет всю текущую неделю (спортзал/фокус/ужин на Пн).
+      // Старый подсчёт считал по снапшоту резолвера с окном просматриваемого
+      // дня — для Пн, отстоящего от «сегодня» дальше ±4ч/28ч, давал 0
+      // (device-фидбек: «точки то появляются, то пропадают»).
+      expect(stateOf(tester).debugEventCountForDay(monday), greaterThan(0),
+          reason: 'события Пн недели считаются из полного графа');
+    });
+
+    testWidgets('свайп ленты назад: минус неделя, слот дня сохраняется',
+        (tester) async {
+      await pumpView(tester);
+      final wednesday = todayMid()
+          .add(Duration(days: DateTime.wednesday - todayMid().weekday));
+      stateOf(tester).debugSetViewedDay(wednesday);
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Свайп вправо по ячейке дня — коммит предыдущей недели. Драг 140px:
+      // отслеженные ~122px лежат в окне коммита физики [60, w/2]
+      // (больше 220px отскакивает обратно — delta от перевёрнутой базы
+      // превышает порог, см. _TabSnapPhysics).
+      final cell = find.text('Wed ${wednesday.day}').first;
+      await tester.dragFrom(tester.getCenter(cell), const Offset(140, 0));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(stateOf(tester).debugViewedDay as DateTime,
+          wednesday.subtract(const Duration(days: 7)),
+          reason: 'свайп ленты = прыжок на неделю, канва едет слайдом');
+    });
+
+    testWidgets('свайп ленты вперёд: плюс неделя', (tester) async {
+      await pumpView(tester);
+      final wednesday = todayMid()
+          .add(Duration(days: DateTime.wednesday - todayMid().weekday));
+      stateOf(tester).debugSetViewedDay(wednesday);
+      await tester.pump(const Duration(milliseconds: 300));
+
+      final cell = find.text('Wed ${wednesday.day}').first;
+      await tester.dragFrom(tester.getCenter(cell), const Offset(-140, 0));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(stateOf(tester).debugViewedDay as DateTime,
+          wednesday.add(const Duration(days: 7)),
+          reason: 'свайп ленты вперёд = следующая неделя');
+    });
+
+    testWidgets('тап по дню скраббера — слайд на этот день', (tester) async {
+      await pumpView(tester);
+      final wednesday = todayMid()
+          .add(Duration(days: DateTime.wednesday - todayMid().weekday));
+      stateOf(tester).debugSetViewedDay(wednesday);
+      await tester.pump(const Duration(milliseconds: 300));
+
+      final monday = wednesday.subtract(const Duration(days: 2));
+      await tester.tap(find.text('Mon ${monday.day}').first);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(stateOf(tester).debugViewedDay as DateTime, monday,
+          reason: 'тап по дню смотрит этот день');
+    });
+
+    testWidgets('долгий тап по кнопке недели открывает календарь',
+        (tester) async {
+      await pumpView(tester);
+      await tester.longPress(find.byIcon(Icons.calendar_view_week_rounded));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byType(DatePickerDialog), findsOneWidget,
+          reason: 'долгий тап — попап-календарь (месяц/год)');
+
+      // Закрываем диалог через Navigator (тап по Cancel ненадёжен
+      // в разных локалях); закрытие анимировано — оседаем.
+      tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+      await tester.pumpAndSettle();
+      expect(find.byType(DatePickerDialog), findsNothing);
+    });
+
+    testWidgets('лента доменов: «Лично» первый, домены по алфавиту',
+        (tester) async {
+      await pumpView(tester);
+      final tabTexts = tester
+          .widgetList<Text>(
+            find.descendant(
+              of: find.byWidgetPredicate(
+                  (w) => w.runtimeType.toString() == '_DockTab'),
+              matching: find.byType(Text),
+            ),
+          )
+          .map((t) => t.data ?? '')
+          .toList();
+      expect(tabTexts, isNotEmpty);
+      expect(tabTexts.first, 'Personal', reason: '«Лично» всегда слева');
+      final domains = tabTexts.sublist(1).toList();
+      domains.sort((a, b) =>
+          a.toLowerCase().compareTo(b.toLowerCase()));
+      expect(tabTexts.sublist(1), domains,
+          reason: 'домены по алфавиту, порядок фиксирован');
     });
   });
 });

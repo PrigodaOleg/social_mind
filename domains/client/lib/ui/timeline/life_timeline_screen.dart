@@ -9,6 +9,7 @@ import 'dart:async' as async;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
 
 import 'package:closers/repository/repository.dart';
 import 'package:closers/timeline/collision_layout.dart';
@@ -17,6 +18,7 @@ import 'package:closers/timeline/context_evaluators.dart';
 import 'package:closers/timeline/graph_resolver.dart';
 import 'package:closers/timeline/notification_router.dart';
 import 'package:closers/timeline/schedule_engine.dart';
+import 'package:closers/timeline/week_strip.dart';
 import 'package:closers/ui/ui.dart';
 import 'timeline_painters.dart';
 
@@ -1150,7 +1152,13 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 // строка 2 — лента «Лично» + домены.
                 _BottomControlDock(
                   palette: palette,
-                  domains: resolved.domainsById.values.toList(),
+                  // «Лично» всегда слева (индекс 0), домены по алфавиту —
+                  // порядок ленты фиксирован и не зависит от переключений.
+                  // Порядок страниц пейджера отдельный: onDomainSelect
+                  // маппит вкладку в страницу через _domainsByActivity.
+                  domains: resolved.domainsById.values.toList()
+                    ..sort((a, b) =>
+                        a.title.toLowerCase().compareTo(b.title.toLowerCase())),
                   activeDomainId: _mode == TimelineMode.domainOverview
                       ? _activeDomainId
                       : null,
@@ -1158,33 +1166,21 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                   weekMode: _weekMode,
                   viewedDay: viewedDay,
                   personalLabel: l.lifeTimelineModePersonal,
-                  eventsForDay: (day) {
-                    final dayEnd = day.add(const Duration(hours: 24));
-                    var n = 0;
-                    for (final ref in resolved.schedulables) {
-                      final tr = ref.timeRange;
-                      if (tr == null) continue;
-                      if (tr.end.isBefore(day) || tr.start.isAfter(dayEnd)) {
-                        continue;
-                      }
-                      n++;
-                    }
-                    return n;
-                  },
+                  eventsForWeek: _weekEventCounts,
                   onDomainSelect: (id) => _animateToDomain(id),
                   onPersonal: () => _animateToPage(0),
                   onWeek: () => setState(() => _weekMode = true),
                   onDayTap: (day) {
-                    // Тап по скрабберу: тот же слайд, что у упора, в
-                    // сторону тапа. День ПРАВЕЕ текущего = следующий —
-                    // слайд «вверх» (как упор вверх); день ЛЕВЕЕ =
-                    // предыдущий — слайд «вниз». Тап по текущему дню —
-                    // ничего не делаем.
+                    // Тап по скрабберу/календарю: БЕЗ недельного гарда
+                    // _switchDayTo — произвольный день обязан открываться
+                    // (лента недель бесконечная). Слайд в сторону тапа.
                     final current = _dayStart();
                     final target = DateTime(day.year, day.month, day.day);
                     if (target == current) return;
-                    final motion = target.isAfter(current) ? 1 : -1;
-                    _switchDayTo(target, motion: motion);
+                    final motion =
+                        target.isAfter(current) ? 1 : -1;
+                    setState(() => _viewedDay = target);
+                    _startDaySlide(fromDay: current, motion: motion);
                   },
                 ),
               ],
@@ -1235,6 +1231,62 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         end: _dayStart().add(const Duration(hours: 28)),
       ),
     );
+  }
+
+  // --- Честные счётчики событий для микро-точек скраббера ---
+  // Точки под днями показывают события ЛЮБОГО дня недели. Считать по
+  // снапшоту _resolve() нельзя: он режет окном «день−4ч..+28ч», и для
+  // дней вне окна точки пропадали/врали (device-фидбек: «точки то
+  // появляются, то пропадают»). Считаем отдельным resolve с НЕДЕЛЬНЫМ
+  // окном; кэш по (контекст, начало недели), сбрасывается при мутациях
+  // графа (композер, перенос задачи).
+  final Map<String, Map<DateTime, int>> _weekDotCache = {};
+
+  /// Счёт событий (Schedulable по timeRange) по каждому из 7 дней недели,
+  /// начинающейся с [weekStart], в текущем контексте (режим/домен).
+  Map<DateTime, int> _weekEventCounts(DateTime weekStart) {
+    final ws =
+        DateTime(weekStart.year, weekStart.month, weekStart.day);
+    final contextKey = _mode == TimelineMode.domainOverview
+        ? (_activeDomainId ?? '')
+        : 'personal';
+    return _weekDotCache.putIfAbsent('$contextKey|$ws', () {
+      _seedMockGraph();
+      final ctx = _resolver.resolve(
+        mode: _mode,
+        focusUserId: widget.repository.me.id,
+        domainId:
+            _mode == TimelineMode.domainOverview ? _activeDomainId : null,
+        window: TimeRange(start: ws, end: ws.add(const Duration(days: 7))),
+      );
+      final counts = <DateTime, int>{
+        for (var i = 0; i < 7; i++) ws.add(Duration(days: i)): 0,
+      };
+      for (final ref in ctx.schedulables) {
+        final tr = ref.timeRange;
+        if (tr == null) continue;
+        // Та же семантика [start, end), что у TimeRange.overlaps —
+        // точки совпадают с тем, что реально нарисовано на канве дня.
+        for (final day in counts.keys) {
+          if (tr.overlaps(TimeRange(
+              start: day, end: day.add(const Duration(hours: 24))))) {
+            counts[day] = counts[day]! + 1;
+          }
+        }
+      }
+      return counts;
+    });
+  }
+
+  /// Честный счёт событий дня (регресс-тест точек скраббера: старый
+  /// подсчёт по окну «день−4ч..+28ч» давал 0 для дней вне окна).
+  @visibleForTesting
+  int debugEventCountForDay(DateTime day) {
+    final d = DateTime(day.year, day.month, day.day);
+    // Неделя от понедельника всегда содержит [d]; ключи counts —
+    // абсолютные даты, поэтому выбор первого дня недели на результат
+    // не влияет.
+    return _weekEventCounts(weekStartFor(d, DateTime.monday))[d] ?? 0;
   }
 
   void _animateToPage(int index) {
@@ -5824,6 +5876,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     setState(() {
       if (model is Task) {
         _mockStore[model.id] = model..timeRange = newRange;
+        _weekDotCache.clear();
       }
     });
   }
@@ -5999,6 +6052,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                                 );
                                 setState(() {
                                   _mockStore[ev.id] = ev;
+                                  _weekDotCache.clear();
                                   final me =
                                       _mockStore[meId] as User?;
                                   me?.children[ev.id] = ev.type;
@@ -8065,7 +8119,7 @@ class _BottomControlDock extends StatefulWidget {
     required this.weekMode,
     required this.viewedDay,
     required this.personalLabel,
-    required this.eventsForDay,
+    required this.eventsForWeek,
     required this.onDomainSelect,
     required this.onPersonal,
     required this.onWeek,
@@ -8080,9 +8134,9 @@ class _BottomControlDock extends StatefulWidget {
   final DateTime viewedDay;
   final String personalLabel;
 
-  /// Число событий (по timeRange) в конкретный день — для микро-точек
-  /// под датами недельного скраббера.
-  final int Function(DateTime day) eventsForDay;
+  /// Счёт событий по каждому дню недели (ключ — дата, 7 дней от начала
+  /// недели) — для микро-точек под датами недельного скраббера.
+  final Map<DateTime, int> Function(DateTime weekStart) eventsForWeek;
   final void Function(String) onDomainSelect;
   final VoidCallback onPersonal;
   final VoidCallback onWeek;
@@ -8097,6 +8151,31 @@ class _BottomControlDock extends StatefulWidget {
 class _BottomControlDockState extends State<_BottomControlDock> {
   final ScrollController _tabsController = ScrollController();
 
+  // --- Недельный пейджер скраббера ---
+  // Бесконечная лента недель: страница p — неделя, отстоящая от якорной
+  // (неделя «сегодня» по локали телефона) на (p − _kWeekAnchor) недель.
+  // Якорь и первый день недели фиксируются один раз в
+  // didChangeDependencies — страницы не плывут между сборками.
+  static const int _kWeekAnchor = 100000;
+  PageController? _weekController;
+  int _firstDayOfWeek = DateTime.monday;
+  DateTime? _anchorWeek;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_weekController != null) return;
+    // MaterialLocalizations.firstDayOfWeekIndex: 0 = воскресенье,
+    // иначе индекс = номеру дня недели (1=Пн..7=Вс) первого дня.
+    final idx = MaterialLocalizations.of(context).firstDayOfWeekIndex;
+    _firstDayOfWeek = idx == 0 ? DateTime.sunday : idx;
+    _anchorWeek = weekStartFor(DateTime.now(), _firstDayOfWeek);
+    _weekController = PageController(
+      initialPage: _pageForWeek(widget.viewedDay),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) => _centerActiveTab());
+  }
+
   /// Индексы элементов ленты: «Лично» + домены (порядок фиксирован).
   int get _activeTabIndex =>
       widget.mode == TimelineMode.personalFocus ? 0 : _domainIndex + 1;
@@ -8108,18 +8187,70 @@ class _BottomControlDockState extends State<_BottomControlDock> {
   void didUpdateWidget(_BottomControlDock oldWidget) {
     super.didUpdateWidget(oldWidget);
     WidgetsBinding.instance.addPostFrameCallback((_) => _centerActiveTab());
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _centerActiveTab());
+    // День сменили не свайпом ленты (упор на канве, тап по дню другой
+    // недели, календарь) — лента плавно едет к его неделе.
+    _syncWeekPage();
   }
 
   @override
   void dispose() {
     _tabsController.dispose();
+    _weekController?.dispose();
     super.dispose();
+  }
+
+  DateTime get _anchorWeekStart =>
+      _anchorWeek ?? weekStartFor(DateTime.now(), _firstDayOfWeek);
+
+  DateTime _weekStartForPage(int page) =>
+      _anchorWeekStart.add(Duration(days: (page - _kWeekAnchor) * 7));
+
+  int _pageForWeek(DateTime day) =>
+      _kWeekAnchor +
+      weekStartFor(day, _firstDayOfWeek).difference(_anchorWeekStart).inDays ~/
+          7;
+
+  /// День недели на странице [page], сохраняющий слот просматриваемого
+  /// дня (вт → вт соседней недели): свайп ленты = прыжок на неделю.
+  DateTime _dayForPage(int page) => _weekStartForPage(page)
+      .add(Duration(days: weekDaySlot(widget.viewedDay, _firstDayOfWeek)));
+
+  void _handleWeekPageChanged(int page) {
+    final current = widget.viewedDay;
+    final target = _dayForPage(page);
+    if (target ==
+        DateTime(current.year, current.month, current.day)) {
+      return;
+    }
+    // Тактильный щелчок малой амплитуды на коммите недели.
+    HapticFeedback.selectionClick();
+    widget.onDayTap(target);
+  }
+
+  void _syncWeekPage() {
+    final c = _weekController;
+    if (c == null || !c.hasClients) return;
+    final expected = _pageForWeek(widget.viewedDay);
+    if (c.page?.round() == expected) return;
+    c.animateToPage(
+      expected,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  /// Долгий тап по кнопке недели: попап-календарь (месяц/год) с выбором
+  /// произвольного дня.
+  Future<void> _pickArbitraryDay() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: widget.viewedDay,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (picked == null || !mounted) return;
+    HapticFeedback.selectionClick();
+    widget.onDayTap(DateTime(picked.year, picked.month, picked.day));
   }
 
   /// Плавное центрирование активного домена по центру экрана (animateTo).
@@ -8141,13 +8272,12 @@ class _BottomControlDockState extends State<_BottomControlDock> {
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
-    // Неделя от понедельника недели просматриваемого дня.
     final viewed = widget.viewedDay;
     final today = DateTime.now();
     final realToday = DateTime(today.year, today.month, today.day);
-    final monday = viewed.subtract(Duration(days: viewed.weekday - 1));
-    final days = [for (var i = 0; i < 7; i++) monday.add(Duration(days: i))];
-    const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+    final normalizedViewed =
+        DateTime(viewed.year, viewed.month, viewed.day);
+    final localeName = AppLocalizations.of(context).localeName;
 
     return Container(
       decoration: BoxDecoration(
@@ -8160,49 +8290,98 @@ class _BottomControlDockState extends State<_BottomControlDock> {
           mainAxisSize: MainAxisSize.min,
           children: [
             const SizedBox(height: 6),
-            // Строка 1: недельный скраббер + кнопка недельного вида.
+            // Строка 1: недельный скраббер (бесконечный пейджер недель,
+            // свайп как у страниц с нитями) + кнопка недельного вида
+            // (тап — недельный вид, долгий тап — календарь).
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8),
               child: Row(
                 children: [
                   Expanded(
-                    child: Row(
-                      children: [
-                        for (var i = 0; i < days.length; i++)
-                          Expanded(
-                            child: _WeekScrubberDay(
-                              day: days[i],
-                              isToday: days[i] == realToday,
-                              isActive: days[i] ==
-                                  DateTime(
-                                      viewed.year, viewed.month, viewed.day),
-                              eventCount:
-                                  widget.eventsForDay(days[i]).clamp(0, 5),
-                              weekdayLabel: weekdays[i],
-                              palette: p,
-                              onTap: () => widget.onDayTap(days[i]),
-                            ),
+                    child: _weekController == null
+                        ? const SizedBox.shrink()
+                        // Горизонтальному PageView нужна явная высота:
+                        // Row дока ограничивает только ширину.
+                        : SizedBox(
+                            height: 40,
+                            child: PageView.builder(
+                              // Конечное, но огромное число страниц
+                              // («бесконечная» лента): itemBuilder ленив,
+                              // а конечный maxScrollExtent нужен физике
+                              // _TabSnapPhysics (она округляет его).
+                              itemCount: _kWeekAnchor * 2 + 1,
+                              controller: _weekController!,
+                            // Та же тактильность, что у свайпа страниц
+                            // с нитями: порог коммита 60px, флинг > 600.
+                            physics: const _TabSnapPhysics(),
+                            pageSnapping: false,
+                            // Соседняя страница строится заранее — свайп
+                            // без «пустой» половины.
+                            allowImplicitScrolling: true,
+                            onPageChanged: _handleWeekPageChanged,
+                            itemBuilder: (context, page) {
+                              final ws = _weekStartForPage(page);
+                              final counts = widget.eventsForWeek(ws);
+                              return Row(
+                                children: [
+                                  for (var i = 0; i < 7; i++)
+                                    Expanded(
+                                      child: _WeekScrubberDay(
+                                        day: ws.add(Duration(days: i)),
+                                        isToday:
+                                            ws.add(Duration(days: i)) ==
+                                                realToday,
+                                        isActive:
+                                            ws.add(Duration(days: i)) ==
+                                                normalizedViewed,
+                                        eventCount:
+                                            (counts[ws.add(Duration(
+                                                    days: i))] ??
+                                                0)
+                                            .clamp(0, 5),
+                                        weekdayLabel: shortWeekdayLabel(
+                                            ws.add(Duration(days: i)),
+                                            localeName),
+                                        palette: p,
+                                        onTap: () {
+                                          HapticFeedback.selectionClick();
+                                          widget.onDayTap(ws
+                                              .add(Duration(days: i)));
+                                        },
+                                      ),
+                                    ),
+                                ],
+                              );
+                            },
                           ),
-                      ],
-                    ),
+                          ),
                   ),
-                  IconButton(
-                    // Недельный вид: сетка на 7 дней.
-                    onPressed: widget.onWeek,
-                    icon: const Icon(Icons.calendar_view_week_rounded),
-                    iconSize: 20,
-                    constraints:
-                        const BoxConstraints.tightFor(width: 36, height: 36),
-                    padding: EdgeInsets.zero,
-                    color: p.textSecondary,
-                    tooltip: 'Недельный вид',
+                  GestureDetector(
+                    // Долгий тап: попап-календарь (месяц/год) — выбор
+                    // произвольного дня.
+                    onLongPress: _pickArbitraryDay,
+                    child: IconButton(
+                      // Недельный вид: сетка на 7 дней.
+                      onPressed: widget.onWeek,
+                      icon: const Icon(Icons.calendar_view_week_rounded),
+                      iconSize: 20,
+                      constraints: const BoxConstraints.tightFor(
+                          width: 36, height: 36),
+                      padding: EdgeInsets.zero,
+                      color: p.textSecondary,
+                      // Tooltip НЕ ставить: его собственный
+                      // LongPressGestureRecognizer съедает долгий тап
+                      // календаря (арена гестов).
+                      tooltip: null,
+                    ),
                   ),
                 ],
               ),
             ),
             const SizedBox(height: 6),
             // Строка 2: горизонтальная лента вкладок «Лично» + домены.
-            // Порядок фиксирован (по активности доменов), активная центрируется.
+            // «Лично» слева, домены по алфавиту (порядок фиксирован),
+            // активная центрируется.
             SizedBox(
               height: 44,
               child: ScrollConfiguration(
@@ -8348,12 +8527,12 @@ class _DockTab extends StatelessWidget {
         duration: const Duration(milliseconds: 150),
         alignment: Alignment.center,
         padding: const EdgeInsets.symmetric(horizontal: 14),
-        margin: const EdgeInsets.only(right: 8),
+        margin: const EdgeInsets.symmetric(horizontal: 2),
         decoration: BoxDecoration(
           color: selected ? palette.chipBg : Colors.transparent,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
-            color: selected ? color : palette.border,
+            color: selected ? color : Colors.transparent,
             width: selected ? 1.4 : 1,
           ),
         ),
