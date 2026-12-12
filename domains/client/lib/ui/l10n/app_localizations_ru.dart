@@ -34,6 +34,15 @@ class AppLocalizationsRu extends AppLocalizations {
   String get addTaskHint => 'Добавить задачу';
 
   @override
+  String get taskExecutorTooltip => 'Назначить исполнителя';
+
+  @override
+  String get taskExecutorDialogTitle => 'Исполнитель';
+
+  @override
+  String get taskExecutorNone => 'Без исполнителя';
+
+  @override
   String get loginHelloLabel => 'Привет, дорогой друг!';
 
   @override

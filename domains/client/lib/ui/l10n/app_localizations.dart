@@ -143,6 +143,24 @@ abstract class AppLocalizations {
   /// **'Добавить задачу'**
   String get addTaskHint;
 
+  /// No description provided for @taskExecutorTooltip.
+  ///
+  /// In ru, this message translates to:
+  /// **'Назначить исполнителя'**
+  String get taskExecutorTooltip;
+
+  /// No description provided for @taskExecutorDialogTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Исполнитель'**
+  String get taskExecutorDialogTitle;
+
+  /// No description provided for @taskExecutorNone.
+  ///
+  /// In ru, this message translates to:
+  /// **'Без исполнителя'**
+  String get taskExecutorNone;
+
   /// No description provided for @loginHelloLabel.
   ///
   /// In ru, this message translates to:

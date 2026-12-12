@@ -34,6 +34,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get addTaskHint => 'Add new task';
 
   @override
+  String get taskExecutorTooltip => 'Assign executor';
+
+  @override
+  String get taskExecutorDialogTitle => 'Executor';
+
+  @override
+  String get taskExecutorNone => 'No executor';
+
+  @override
   String get loginHelloLabel => 'Hi there';
 
   @override
