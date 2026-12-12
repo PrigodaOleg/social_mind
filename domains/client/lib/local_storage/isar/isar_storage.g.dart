@@ -20,35 +20,20 @@ final ModelBoxSchema = IsarGeneratedSchema(
     idName: 'id',
     embedded: false,
     properties: [
-      IsarPropertySchema(
-        name: 'modelId',
-        type: IsarType.string,
-      ),
-      IsarPropertySchema(
-        name: 'historyIdx',
-        type: IsarType.long,
-      ),
-      IsarPropertySchema(
-        name: 'modelData',
-        type: IsarType.string,
-      ),
+      IsarPropertySchema(name: 'modelId', type: IsarType.string),
+      IsarPropertySchema(name: 'historyIdx', type: IsarType.long),
+      IsarPropertySchema(name: 'modelData', type: IsarType.string),
       IsarPropertySchema(
         name: 'model',
         type: IsarType.object,
         target: 'ModelContainer',
       ),
-      IsarPropertySchema(
-        name: 'rootParentId',
-        type: IsarType.string,
-      ),
+      IsarPropertySchema(name: 'rootParentId', type: IsarType.string),
     ],
     indexes: [
       IsarIndexSchema(
         name: 'modelId_historyIdx',
-        properties: [
-          "modelId",
-          "historyIdx",
-        ],
+        properties: ["modelId", "historyIdx"],
         unique: true,
         hash: true,
       ),
@@ -189,14 +174,15 @@ class _ModelBoxUpdateImpl implements _ModelBoxUpdate {
     Object? modelData = ignore,
     Object? rootParentId = ignore,
   }) {
-    return collection.updateProperties([
-          id
-        ], {
-          if (modelId != ignore) 1: modelId as String?,
-          if (historyIdx != ignore) 2: historyIdx as int?,
-          if (modelData != ignore) 3: modelData as String?,
-          if (rootParentId != ignore) 5: rootParentId as String?,
-        }) >
+    return collection.updateProperties(
+          [id],
+          {
+            if (modelId != ignore) 1: modelId as String?,
+            if (historyIdx != ignore) 2: historyIdx as int?,
+            if (modelData != ignore) 3: modelData as String?,
+            if (rootParentId != ignore) 5: rootParentId as String?,
+          },
+        ) >
         0;
   }
 }
@@ -314,15 +300,10 @@ extension ModelBoxQueryBuilderUpdate
 
 extension ModelBoxQueryFilter
     on QueryBuilder<ModelBox, ModelBox, QFilterCondition> {
-  QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition> idEqualTo(
-    int value,
-  ) {
+  QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition> idEqualTo(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        EqualCondition(
-          property: 0,
-          value: value,
-        ),
+        EqualCondition(property: 0, value: value),
       );
     });
   }
@@ -332,24 +313,16 @@ extension ModelBoxQueryFilter
   ) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        GreaterCondition(
-          property: 0,
-          value: value,
-        ),
+        GreaterCondition(property: 0, value: value),
       );
     });
   }
 
   QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition>
-      idGreaterThanOrEqualTo(
-    int value,
-  ) {
+  idGreaterThanOrEqualTo(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        GreaterOrEqualCondition(
-          property: 0,
-          value: value,
-        ),
+        GreaterOrEqualCondition(property: 0, value: value),
       );
     });
   }
@@ -358,12 +331,7 @@ extension ModelBoxQueryFilter
     int value,
   ) {
     return QueryBuilder.apply(this, (query) {
-      return query.addFilterCondition(
-        LessCondition(
-          property: 0,
-          value: value,
-        ),
-      );
+      return query.addFilterCondition(LessCondition(property: 0, value: value));
     });
   }
 
@@ -372,10 +340,7 @@ extension ModelBoxQueryFilter
   ) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        LessOrEqualCondition(
-          property: 0,
-          value: value,
-        ),
+        LessOrEqualCondition(property: 0, value: value),
       );
     });
   }
@@ -386,11 +351,7 @@ extension ModelBoxQueryFilter
   ) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        BetweenCondition(
-          property: 0,
-          lower: lower,
-          upper: upper,
-        ),
+        BetweenCondition(property: 0, lower: lower, upper: upper),
       );
     });
   }
@@ -413,11 +374,7 @@ extension ModelBoxQueryFilter
   }) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        EqualCondition(
-          property: 1,
-          value: value,
-          caseSensitive: caseSensitive,
-        ),
+        EqualCondition(property: 1, value: value, caseSensitive: caseSensitive),
       );
     });
   }
@@ -438,10 +395,7 @@ extension ModelBoxQueryFilter
   }
 
   QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition>
-      modelIdGreaterThanOrEqualTo(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  modelIdGreaterThanOrEqualTo(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         GreaterOrEqualCondition(
@@ -459,20 +413,13 @@ extension ModelBoxQueryFilter
   }) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        LessCondition(
-          property: 1,
-          value: value,
-          caseSensitive: caseSensitive,
-        ),
+        LessCondition(property: 1, value: value, caseSensitive: caseSensitive),
       );
     });
   }
 
   QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition>
-      modelIdLessThanOrEqualTo(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  modelIdLessThanOrEqualTo(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         LessOrEqualCondition(
@@ -532,8 +479,9 @@ extension ModelBoxQueryFilter
   }
 
   QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition> modelIdContains(
-      String value,
-      {bool caseSensitive = true}) {
+    String value, {
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         ContainsCondition(
@@ -546,8 +494,9 @@ extension ModelBoxQueryFilter
   }
 
   QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition> modelIdMatches(
-      String pattern,
-      {bool caseSensitive = true}) {
+    String pattern, {
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         MatchesCondition(
@@ -562,10 +511,7 @@ extension ModelBoxQueryFilter
   QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition> modelIdIsEmpty() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        const EqualCondition(
-          property: 1,
-          value: '',
-        ),
+        const EqualCondition(property: 1, value: ''),
       );
     });
   }
@@ -573,10 +519,7 @@ extension ModelBoxQueryFilter
   QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition> modelIdIsNotEmpty() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        const GreaterCondition(
-          property: 1,
-          value: '',
-        ),
+        const GreaterCondition(property: 1, value: ''),
       );
     });
   }
@@ -588,7 +531,7 @@ extension ModelBoxQueryFilter
   }
 
   QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition>
-      historyIdxIsNotNull() {
+  historyIdxIsNotNull() {
     return QueryBuilder.apply(not(), (query) {
       return query.addFilterCondition(const IsNullCondition(property: 2));
     });
@@ -599,10 +542,7 @@ extension ModelBoxQueryFilter
   ) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        EqualCondition(
-          property: 2,
-          value: value,
-        ),
+        EqualCondition(property: 2, value: value),
       );
     });
   }
@@ -612,24 +552,16 @@ extension ModelBoxQueryFilter
   ) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        GreaterCondition(
-          property: 2,
-          value: value,
-        ),
+        GreaterCondition(property: 2, value: value),
       );
     });
   }
 
   QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition>
-      historyIdxGreaterThanOrEqualTo(
-    int? value,
-  ) {
+  historyIdxGreaterThanOrEqualTo(int? value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        GreaterOrEqualCondition(
-          property: 2,
-          value: value,
-        ),
+        GreaterOrEqualCondition(property: 2, value: value),
       );
     });
   }
@@ -638,25 +570,15 @@ extension ModelBoxQueryFilter
     int? value,
   ) {
     return QueryBuilder.apply(this, (query) {
-      return query.addFilterCondition(
-        LessCondition(
-          property: 2,
-          value: value,
-        ),
-      );
+      return query.addFilterCondition(LessCondition(property: 2, value: value));
     });
   }
 
   QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition>
-      historyIdxLessThanOrEqualTo(
-    int? value,
-  ) {
+  historyIdxLessThanOrEqualTo(int? value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        LessOrEqualCondition(
-          property: 2,
-          value: value,
-        ),
+        LessOrEqualCondition(property: 2, value: value),
       );
     });
   }
@@ -667,11 +589,7 @@ extension ModelBoxQueryFilter
   ) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        BetweenCondition(
-          property: 2,
-          lower: lower,
-          upper: upper,
-        ),
+        BetweenCondition(property: 2, lower: lower, upper: upper),
       );
     });
   }
@@ -694,11 +612,7 @@ extension ModelBoxQueryFilter
   }) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        EqualCondition(
-          property: 3,
-          value: value,
-          caseSensitive: caseSensitive,
-        ),
+        EqualCondition(property: 3, value: value, caseSensitive: caseSensitive),
       );
     });
   }
@@ -719,10 +633,7 @@ extension ModelBoxQueryFilter
   }
 
   QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition>
-      modelDataGreaterThanOrEqualTo(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  modelDataGreaterThanOrEqualTo(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         GreaterOrEqualCondition(
@@ -740,20 +651,13 @@ extension ModelBoxQueryFilter
   }) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        LessCondition(
-          property: 3,
-          value: value,
-          caseSensitive: caseSensitive,
-        ),
+        LessCondition(property: 3, value: value, caseSensitive: caseSensitive),
       );
     });
   }
 
   QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition>
-      modelDataLessThanOrEqualTo(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  modelDataLessThanOrEqualTo(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         LessOrEqualCondition(
@@ -813,8 +717,9 @@ extension ModelBoxQueryFilter
   }
 
   QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition> modelDataContains(
-      String value,
-      {bool caseSensitive = true}) {
+    String value, {
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         ContainsCondition(
@@ -827,8 +732,9 @@ extension ModelBoxQueryFilter
   }
 
   QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition> modelDataMatches(
-      String pattern,
-      {bool caseSensitive = true}) {
+    String pattern, {
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         MatchesCondition(
@@ -843,22 +749,16 @@ extension ModelBoxQueryFilter
   QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition> modelDataIsEmpty() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        const EqualCondition(
-          property: 3,
-          value: '',
-        ),
+        const EqualCondition(property: 3, value: ''),
       );
     });
   }
 
   QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition>
-      modelDataIsNotEmpty() {
+  modelDataIsNotEmpty() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        const GreaterCondition(
-          property: 3,
-          value: '',
-        ),
+        const GreaterCondition(property: 3, value: ''),
       );
     });
   }
@@ -882,7 +782,7 @@ extension ModelBoxQueryFilter
   }
 
   QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition>
-      rootParentIdIsNotNull() {
+  rootParentIdIsNotNull() {
     return QueryBuilder.apply(not(), (query) {
       return query.addFilterCondition(const IsNullCondition(property: 5));
     });
@@ -894,20 +794,13 @@ extension ModelBoxQueryFilter
   }) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        EqualCondition(
-          property: 5,
-          value: value,
-          caseSensitive: caseSensitive,
-        ),
+        EqualCondition(property: 5, value: value, caseSensitive: caseSensitive),
       );
     });
   }
 
   QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition>
-      rootParentIdGreaterThan(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  rootParentIdGreaterThan(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         GreaterCondition(
@@ -920,10 +813,7 @@ extension ModelBoxQueryFilter
   }
 
   QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition>
-      rootParentIdGreaterThanOrEqualTo(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  rootParentIdGreaterThanOrEqualTo(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         GreaterOrEqualCondition(
@@ -941,20 +831,13 @@ extension ModelBoxQueryFilter
   }) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        LessCondition(
-          property: 5,
-          value: value,
-          caseSensitive: caseSensitive,
-        ),
+        LessCondition(property: 5, value: value, caseSensitive: caseSensitive),
       );
     });
   }
 
   QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition>
-      rootParentIdLessThanOrEqualTo(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  rootParentIdLessThanOrEqualTo(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         LessOrEqualCondition(
@@ -984,10 +867,7 @@ extension ModelBoxQueryFilter
   }
 
   QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition>
-      rootParentIdStartsWith(
-    String value, {
-    bool caseSensitive = true,
-  }) {
+  rootParentIdStartsWith(String value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         StartsWithCondition(
@@ -1015,8 +895,9 @@ extension ModelBoxQueryFilter
   }
 
   QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition> rootParentIdContains(
-      String value,
-      {bool caseSensitive = true}) {
+    String value, {
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         ContainsCondition(
@@ -1029,8 +910,9 @@ extension ModelBoxQueryFilter
   }
 
   QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition> rootParentIdMatches(
-      String pattern,
-      {bool caseSensitive = true}) {
+    String pattern, {
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         MatchesCondition(
@@ -1043,25 +925,19 @@ extension ModelBoxQueryFilter
   }
 
   QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition>
-      rootParentIdIsEmpty() {
+  rootParentIdIsEmpty() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        const EqualCondition(
-          property: 5,
-          value: '',
-        ),
+        const EqualCondition(property: 5, value: ''),
       );
     });
   }
 
   QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition>
-      rootParentIdIsNotEmpty() {
+  rootParentIdIsNotEmpty() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        const GreaterCondition(
-          property: 5,
-          value: '',
-        ),
+        const GreaterCondition(property: 5, value: ''),
       );
     });
   }
@@ -1070,7 +946,8 @@ extension ModelBoxQueryFilter
 extension ModelBoxQueryObject
     on QueryBuilder<ModelBox, ModelBox, QFilterCondition> {
   QueryBuilder<ModelBox, ModelBox, QAfterFilterCondition> model(
-      FilterQuery<ModelContainer> q) {
+    FilterQuery<ModelContainer> q,
+  ) {
     return QueryBuilder.apply(this, (query) {
       return query.object(q, 4);
     });
@@ -1090,24 +967,19 @@ extension ModelBoxQuerySortBy on QueryBuilder<ModelBox, ModelBox, QSortBy> {
     });
   }
 
-  QueryBuilder<ModelBox, ModelBox, QAfterSortBy> sortByModelId(
-      {bool caseSensitive = true}) {
+  QueryBuilder<ModelBox, ModelBox, QAfterSortBy> sortByModelId({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
-      return query.addSortBy(
-        1,
-        caseSensitive: caseSensitive,
-      );
+      return query.addSortBy(1, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<ModelBox, ModelBox, QAfterSortBy> sortByModelIdDesc(
-      {bool caseSensitive = true}) {
+  QueryBuilder<ModelBox, ModelBox, QAfterSortBy> sortByModelIdDesc({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
-      return query.addSortBy(
-        1,
-        sort: Sort.desc,
-        caseSensitive: caseSensitive,
-      );
+      return query.addSortBy(1, sort: Sort.desc, caseSensitive: caseSensitive);
     });
   }
 
@@ -1123,45 +995,35 @@ extension ModelBoxQuerySortBy on QueryBuilder<ModelBox, ModelBox, QSortBy> {
     });
   }
 
-  QueryBuilder<ModelBox, ModelBox, QAfterSortBy> sortByModelData(
-      {bool caseSensitive = true}) {
+  QueryBuilder<ModelBox, ModelBox, QAfterSortBy> sortByModelData({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
-      return query.addSortBy(
-        3,
-        caseSensitive: caseSensitive,
-      );
+      return query.addSortBy(3, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<ModelBox, ModelBox, QAfterSortBy> sortByModelDataDesc(
-      {bool caseSensitive = true}) {
+  QueryBuilder<ModelBox, ModelBox, QAfterSortBy> sortByModelDataDesc({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
-      return query.addSortBy(
-        3,
-        sort: Sort.desc,
-        caseSensitive: caseSensitive,
-      );
+      return query.addSortBy(3, sort: Sort.desc, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<ModelBox, ModelBox, QAfterSortBy> sortByRootParentId(
-      {bool caseSensitive = true}) {
+  QueryBuilder<ModelBox, ModelBox, QAfterSortBy> sortByRootParentId({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
-      return query.addSortBy(
-        5,
-        caseSensitive: caseSensitive,
-      );
+      return query.addSortBy(5, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<ModelBox, ModelBox, QAfterSortBy> sortByRootParentIdDesc(
-      {bool caseSensitive = true}) {
+  QueryBuilder<ModelBox, ModelBox, QAfterSortBy> sortByRootParentIdDesc({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
-      return query.addSortBy(
-        5,
-        sort: Sort.desc,
-        caseSensitive: caseSensitive,
-      );
+      return query.addSortBy(5, sort: Sort.desc, caseSensitive: caseSensitive);
     });
   }
 }
@@ -1180,15 +1042,17 @@ extension ModelBoxQuerySortThenBy
     });
   }
 
-  QueryBuilder<ModelBox, ModelBox, QAfterSortBy> thenByModelId(
-      {bool caseSensitive = true}) {
+  QueryBuilder<ModelBox, ModelBox, QAfterSortBy> thenByModelId({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(1, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<ModelBox, ModelBox, QAfterSortBy> thenByModelIdDesc(
-      {bool caseSensitive = true}) {
+  QueryBuilder<ModelBox, ModelBox, QAfterSortBy> thenByModelIdDesc({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(1, sort: Sort.desc, caseSensitive: caseSensitive);
     });
@@ -1206,29 +1070,33 @@ extension ModelBoxQuerySortThenBy
     });
   }
 
-  QueryBuilder<ModelBox, ModelBox, QAfterSortBy> thenByModelData(
-      {bool caseSensitive = true}) {
+  QueryBuilder<ModelBox, ModelBox, QAfterSortBy> thenByModelData({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(3, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<ModelBox, ModelBox, QAfterSortBy> thenByModelDataDesc(
-      {bool caseSensitive = true}) {
+  QueryBuilder<ModelBox, ModelBox, QAfterSortBy> thenByModelDataDesc({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(3, sort: Sort.desc, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<ModelBox, ModelBox, QAfterSortBy> thenByRootParentId(
-      {bool caseSensitive = true}) {
+  QueryBuilder<ModelBox, ModelBox, QAfterSortBy> thenByRootParentId({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(5, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<ModelBox, ModelBox, QAfterSortBy> thenByRootParentIdDesc(
-      {bool caseSensitive = true}) {
+  QueryBuilder<ModelBox, ModelBox, QAfterSortBy> thenByRootParentIdDesc({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(5, sort: Sort.desc, caseSensitive: caseSensitive);
     });
@@ -1237,8 +1105,9 @@ extension ModelBoxQuerySortThenBy
 
 extension ModelBoxQueryWhereDistinct
     on QueryBuilder<ModelBox, ModelBox, QDistinct> {
-  QueryBuilder<ModelBox, ModelBox, QAfterDistinct> distinctByModelId(
-      {bool caseSensitive = true}) {
+  QueryBuilder<ModelBox, ModelBox, QAfterDistinct> distinctByModelId({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(1, caseSensitive: caseSensitive);
     });
@@ -1250,15 +1119,17 @@ extension ModelBoxQueryWhereDistinct
     });
   }
 
-  QueryBuilder<ModelBox, ModelBox, QAfterDistinct> distinctByModelData(
-      {bool caseSensitive = true}) {
+  QueryBuilder<ModelBox, ModelBox, QAfterDistinct> distinctByModelData({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(3, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<ModelBox, ModelBox, QAfterDistinct> distinctByRootParentId(
-      {bool caseSensitive = true}) {
+  QueryBuilder<ModelBox, ModelBox, QAfterDistinct> distinctByRootParentId({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(5, caseSensitive: caseSensitive);
     });
@@ -1370,14 +1241,14 @@ extension ModelBoxQueryProperty3<R1, R2>
   }
 
   QueryBuilder<ModelBox, (R1, R2, ModelContainer?), QOperations>
-      modelProperty() {
+  modelProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addProperty(4);
     });
   }
 
   QueryBuilder<ModelBox, (R1, R2, String?), QOperations>
-      rootParentIdProperty() {
+  rootParentIdProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addProperty(5);
     });
@@ -1398,21 +1269,13 @@ final OperationalBoxSchema = IsarGeneratedSchema(
     idName: 'id',
     embedded: false,
     properties: [
-      IsarPropertySchema(
-        name: 'name',
-        type: IsarType.string,
-      ),
-      IsarPropertySchema(
-        name: 'data',
-        type: IsarType.string,
-      ),
+      IsarPropertySchema(name: 'name', type: IsarType.string),
+      IsarPropertySchema(name: 'data', type: IsarType.string),
     ],
     indexes: [
       IsarIndexSchema(
         name: 'byName',
-        properties: [
-          "name",
-        ],
+        properties: ["name"],
         unique: true,
         hash: false,
       ),
@@ -1471,11 +1334,7 @@ dynamic deserializeOperationalBoxProp(IsarReader reader, int property) {
 }
 
 sealed class _OperationalBoxUpdate {
-  bool call({
-    required int id,
-    String? name,
-    String? data,
-  });
+  bool call({required int id, String? name, String? data});
 }
 
 class _OperationalBoxUpdateImpl implements _OperationalBoxUpdate {
@@ -1484,27 +1343,20 @@ class _OperationalBoxUpdateImpl implements _OperationalBoxUpdate {
   final IsarCollection<int, OperationalBox> collection;
 
   @override
-  bool call({
-    required int id,
-    Object? name = ignore,
-    Object? data = ignore,
-  }) {
-    return collection.updateProperties([
-          id
-        ], {
-          if (name != ignore) 1: name as String?,
-          if (data != ignore) 2: data as String?,
-        }) >
+  bool call({required int id, Object? name = ignore, Object? data = ignore}) {
+    return collection.updateProperties(
+          [id],
+          {
+            if (name != ignore) 1: name as String?,
+            if (data != ignore) 2: data as String?,
+          },
+        ) >
         0;
   }
 }
 
 sealed class _OperationalBoxUpdateAll {
-  int call({
-    required List<int> id,
-    String? name,
-    String? data,
-  });
+  int call({required List<int> id, String? name, String? data});
 }
 
 class _OperationalBoxUpdateAllImpl implements _OperationalBoxUpdateAll {
@@ -1532,10 +1384,7 @@ extension OperationalBoxUpdate on IsarCollection<int, OperationalBox> {
 }
 
 sealed class _OperationalBoxQueryUpdate {
-  int call({
-    String? name,
-    String? data,
-  });
+  int call({String? name, String? data});
 }
 
 class _OperationalBoxQueryUpdateImpl implements _OperationalBoxQueryUpdate {
@@ -1545,10 +1394,7 @@ class _OperationalBoxQueryUpdateImpl implements _OperationalBoxQueryUpdate {
   final int? limit;
 
   @override
-  int call({
-    Object? name = ignore,
-    Object? data = ignore,
-  }) {
+  int call({Object? name = ignore, Object? data = ignore}) {
     return query.updateProperties(limit: limit, {
       if (name != ignore) 1: name as String?,
       if (data != ignore) 2: data as String?,
@@ -1572,10 +1418,7 @@ class _OperationalBoxQueryBuilderUpdateImpl
   final int? limit;
 
   @override
-  int call({
-    Object? name = ignore,
-    Object? data = ignore,
-  }) {
+  int call({Object? name = ignore, Object? data = ignore}) {
     final q = query.build();
     try {
       return q.updateProperties(limit: limit, {
@@ -1604,66 +1447,41 @@ extension OperationalBoxQueryFilter
   ) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        EqualCondition(
-          property: 0,
-          value: value,
-        ),
+        EqualCondition(property: 0, value: value),
       );
     });
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      idGreaterThan(
-    int value,
-  ) {
+  idGreaterThan(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        GreaterCondition(
-          property: 0,
-          value: value,
-        ),
+        GreaterCondition(property: 0, value: value),
       );
     });
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      idGreaterThanOrEqualTo(
-    int value,
-  ) {
+  idGreaterThanOrEqualTo(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        GreaterOrEqualCondition(
-          property: 0,
-          value: value,
-        ),
+        GreaterOrEqualCondition(property: 0, value: value),
       );
     });
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      idLessThan(
-    int value,
-  ) {
+  idLessThan(int value) {
     return QueryBuilder.apply(this, (query) {
-      return query.addFilterCondition(
-        LessCondition(
-          property: 0,
-          value: value,
-        ),
-      );
+      return query.addFilterCondition(LessCondition(property: 0, value: value));
     });
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      idLessThanOrEqualTo(
-    int value,
-  ) {
+  idLessThanOrEqualTo(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        LessOrEqualCondition(
-          property: 0,
-          value: value,
-        ),
+        LessOrEqualCondition(property: 0, value: value),
       );
     });
   }
@@ -1674,50 +1492,36 @@ extension OperationalBoxQueryFilter
   ) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        BetweenCondition(
-          property: 0,
-          lower: lower,
-          upper: upper,
-        ),
+        BetweenCondition(property: 0, lower: lower, upper: upper),
       );
     });
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      nameIsNull() {
+  nameIsNull() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(const IsNullCondition(property: 1));
     });
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      nameIsNotNull() {
+  nameIsNotNull() {
     return QueryBuilder.apply(not(), (query) {
       return query.addFilterCondition(const IsNullCondition(property: 1));
     });
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      nameEqualTo(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  nameEqualTo(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        EqualCondition(
-          property: 1,
-          value: value,
-          caseSensitive: caseSensitive,
-        ),
+        EqualCondition(property: 1, value: value, caseSensitive: caseSensitive),
       );
     });
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      nameGreaterThan(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  nameGreaterThan(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         GreaterCondition(
@@ -1730,10 +1534,7 @@ extension OperationalBoxQueryFilter
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      nameGreaterThanOrEqualTo(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  nameGreaterThanOrEqualTo(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         GreaterOrEqualCondition(
@@ -1746,26 +1547,16 @@ extension OperationalBoxQueryFilter
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      nameLessThan(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  nameLessThan(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        LessCondition(
-          property: 1,
-          value: value,
-          caseSensitive: caseSensitive,
-        ),
+        LessCondition(property: 1, value: value, caseSensitive: caseSensitive),
       );
     });
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      nameLessThanOrEqualTo(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  nameLessThanOrEqualTo(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         LessOrEqualCondition(
@@ -1778,11 +1569,7 @@ extension OperationalBoxQueryFilter
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      nameBetween(
-    String? lower,
-    String? upper, {
-    bool caseSensitive = true,
-  }) {
+  nameBetween(String? lower, String? upper, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         BetweenCondition(
@@ -1796,10 +1583,7 @@ extension OperationalBoxQueryFilter
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      nameStartsWith(
-    String value, {
-    bool caseSensitive = true,
-  }) {
+  nameStartsWith(String value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         StartsWithCondition(
@@ -1812,10 +1596,7 @@ extension OperationalBoxQueryFilter
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      nameEndsWith(
-    String value, {
-    bool caseSensitive = true,
-  }) {
+  nameEndsWith(String value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         EndsWithCondition(
@@ -1828,7 +1609,7 @@ extension OperationalBoxQueryFilter
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      nameContains(String value, {bool caseSensitive = true}) {
+  nameContains(String value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         ContainsCondition(
@@ -1841,7 +1622,7 @@ extension OperationalBoxQueryFilter
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      nameMatches(String pattern, {bool caseSensitive = true}) {
+  nameMatches(String pattern, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         MatchesCondition(
@@ -1854,64 +1635,48 @@ extension OperationalBoxQueryFilter
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      nameIsEmpty() {
+  nameIsEmpty() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        const EqualCondition(
-          property: 1,
-          value: '',
-        ),
+        const EqualCondition(property: 1, value: ''),
       );
     });
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      nameIsNotEmpty() {
+  nameIsNotEmpty() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        const GreaterCondition(
-          property: 1,
-          value: '',
-        ),
+        const GreaterCondition(property: 1, value: ''),
       );
     });
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      dataIsNull() {
+  dataIsNull() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(const IsNullCondition(property: 2));
     });
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      dataIsNotNull() {
+  dataIsNotNull() {
     return QueryBuilder.apply(not(), (query) {
       return query.addFilterCondition(const IsNullCondition(property: 2));
     });
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      dataEqualTo(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  dataEqualTo(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        EqualCondition(
-          property: 2,
-          value: value,
-          caseSensitive: caseSensitive,
-        ),
+        EqualCondition(property: 2, value: value, caseSensitive: caseSensitive),
       );
     });
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      dataGreaterThan(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  dataGreaterThan(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         GreaterCondition(
@@ -1924,10 +1689,7 @@ extension OperationalBoxQueryFilter
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      dataGreaterThanOrEqualTo(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  dataGreaterThanOrEqualTo(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         GreaterOrEqualCondition(
@@ -1940,26 +1702,16 @@ extension OperationalBoxQueryFilter
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      dataLessThan(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  dataLessThan(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        LessCondition(
-          property: 2,
-          value: value,
-          caseSensitive: caseSensitive,
-        ),
+        LessCondition(property: 2, value: value, caseSensitive: caseSensitive),
       );
     });
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      dataLessThanOrEqualTo(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  dataLessThanOrEqualTo(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         LessOrEqualCondition(
@@ -1972,11 +1724,7 @@ extension OperationalBoxQueryFilter
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      dataBetween(
-    String? lower,
-    String? upper, {
-    bool caseSensitive = true,
-  }) {
+  dataBetween(String? lower, String? upper, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         BetweenCondition(
@@ -1990,10 +1738,7 @@ extension OperationalBoxQueryFilter
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      dataStartsWith(
-    String value, {
-    bool caseSensitive = true,
-  }) {
+  dataStartsWith(String value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         StartsWithCondition(
@@ -2006,10 +1751,7 @@ extension OperationalBoxQueryFilter
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      dataEndsWith(
-    String value, {
-    bool caseSensitive = true,
-  }) {
+  dataEndsWith(String value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         EndsWithCondition(
@@ -2022,7 +1764,7 @@ extension OperationalBoxQueryFilter
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      dataContains(String value, {bool caseSensitive = true}) {
+  dataContains(String value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         ContainsCondition(
@@ -2035,7 +1777,7 @@ extension OperationalBoxQueryFilter
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      dataMatches(String pattern, {bool caseSensitive = true}) {
+  dataMatches(String pattern, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         MatchesCondition(
@@ -2048,25 +1790,19 @@ extension OperationalBoxQueryFilter
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      dataIsEmpty() {
+  dataIsEmpty() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        const EqualCondition(
-          property: 2,
-          value: '',
-        ),
+        const EqualCondition(property: 2, value: ''),
       );
     });
   }
 
   QueryBuilder<OperationalBox, OperationalBox, QAfterFilterCondition>
-      dataIsNotEmpty() {
+  dataIsNotEmpty() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        const GreaterCondition(
-          property: 2,
-          value: '',
-        ),
+        const GreaterCondition(property: 2, value: ''),
       );
     });
   }
@@ -2089,45 +1825,35 @@ extension OperationalBoxQuerySortBy
     });
   }
 
-  QueryBuilder<OperationalBox, OperationalBox, QAfterSortBy> sortByName(
-      {bool caseSensitive = true}) {
+  QueryBuilder<OperationalBox, OperationalBox, QAfterSortBy> sortByName({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
-      return query.addSortBy(
-        1,
-        caseSensitive: caseSensitive,
-      );
+      return query.addSortBy(1, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<OperationalBox, OperationalBox, QAfterSortBy> sortByNameDesc(
-      {bool caseSensitive = true}) {
+  QueryBuilder<OperationalBox, OperationalBox, QAfterSortBy> sortByNameDesc({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
-      return query.addSortBy(
-        1,
-        sort: Sort.desc,
-        caseSensitive: caseSensitive,
-      );
+      return query.addSortBy(1, sort: Sort.desc, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<OperationalBox, OperationalBox, QAfterSortBy> sortByData(
-      {bool caseSensitive = true}) {
+  QueryBuilder<OperationalBox, OperationalBox, QAfterSortBy> sortByData({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
-      return query.addSortBy(
-        2,
-        caseSensitive: caseSensitive,
-      );
+      return query.addSortBy(2, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<OperationalBox, OperationalBox, QAfterSortBy> sortByDataDesc(
-      {bool caseSensitive = true}) {
+  QueryBuilder<OperationalBox, OperationalBox, QAfterSortBy> sortByDataDesc({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
-      return query.addSortBy(
-        2,
-        sort: Sort.desc,
-        caseSensitive: caseSensitive,
-      );
+      return query.addSortBy(2, sort: Sort.desc, caseSensitive: caseSensitive);
     });
   }
 }
@@ -2146,29 +1872,33 @@ extension OperationalBoxQuerySortThenBy
     });
   }
 
-  QueryBuilder<OperationalBox, OperationalBox, QAfterSortBy> thenByName(
-      {bool caseSensitive = true}) {
+  QueryBuilder<OperationalBox, OperationalBox, QAfterSortBy> thenByName({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(1, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<OperationalBox, OperationalBox, QAfterSortBy> thenByNameDesc(
-      {bool caseSensitive = true}) {
+  QueryBuilder<OperationalBox, OperationalBox, QAfterSortBy> thenByNameDesc({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(1, sort: Sort.desc, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<OperationalBox, OperationalBox, QAfterSortBy> thenByData(
-      {bool caseSensitive = true}) {
+  QueryBuilder<OperationalBox, OperationalBox, QAfterSortBy> thenByData({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(2, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<OperationalBox, OperationalBox, QAfterSortBy> thenByDataDesc(
-      {bool caseSensitive = true}) {
+  QueryBuilder<OperationalBox, OperationalBox, QAfterSortBy> thenByDataDesc({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(2, sort: Sort.desc, caseSensitive: caseSensitive);
     });
@@ -2177,15 +1907,17 @@ extension OperationalBoxQuerySortThenBy
 
 extension OperationalBoxQueryWhereDistinct
     on QueryBuilder<OperationalBox, OperationalBox, QDistinct> {
-  QueryBuilder<OperationalBox, OperationalBox, QAfterDistinct> distinctByName(
-      {bool caseSensitive = true}) {
+  QueryBuilder<OperationalBox, OperationalBox, QAfterDistinct> distinctByName({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(1, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<OperationalBox, OperationalBox, QAfterDistinct> distinctByData(
-      {bool caseSensitive = true}) {
+  QueryBuilder<OperationalBox, OperationalBox, QAfterDistinct> distinctByData({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(2, caseSensitive: caseSensitive);
     });
@@ -2269,21 +2001,13 @@ final ImageBoxSchema = IsarGeneratedSchema(
     idName: 'id',
     embedded: false,
     properties: [
-      IsarPropertySchema(
-        name: 'name',
-        type: IsarType.string,
-      ),
-      IsarPropertySchema(
-        name: 'imageBytes',
-        type: IsarType.byteList,
-      ),
+      IsarPropertySchema(name: 'name', type: IsarType.string),
+      IsarPropertySchema(name: 'imageBytes', type: IsarType.byteList),
     ],
     indexes: [
       IsarIndexSchema(
         name: 'name',
-        properties: [
-          "name",
-        ],
+        properties: ["name"],
         unique: true,
         hash: false,
       ),
@@ -2376,10 +2100,7 @@ dynamic deserializeImageBoxProp(IsarReader reader, int property) {
 }
 
 sealed class _ImageBoxUpdate {
-  bool call({
-    required int id,
-    String? name,
-  });
+  bool call({required int id, String? name});
 }
 
 class _ImageBoxUpdateImpl implements _ImageBoxUpdate {
@@ -2388,24 +2109,17 @@ class _ImageBoxUpdateImpl implements _ImageBoxUpdate {
   final IsarCollection<int, ImageBox> collection;
 
   @override
-  bool call({
-    required int id,
-    Object? name = ignore,
-  }) {
-    return collection.updateProperties([
-          id
-        ], {
-          if (name != ignore) 1: name as String?,
-        }) >
+  bool call({required int id, Object? name = ignore}) {
+    return collection.updateProperties(
+          [id],
+          {if (name != ignore) 1: name as String?},
+        ) >
         0;
   }
 }
 
 sealed class _ImageBoxUpdateAll {
-  int call({
-    required List<int> id,
-    String? name,
-  });
+  int call({required List<int> id, String? name});
 }
 
 class _ImageBoxUpdateAllImpl implements _ImageBoxUpdateAll {
@@ -2414,10 +2128,7 @@ class _ImageBoxUpdateAllImpl implements _ImageBoxUpdateAll {
   final IsarCollection<int, ImageBox> collection;
 
   @override
-  int call({
-    required List<int> id,
-    Object? name = ignore,
-  }) {
+  int call({required List<int> id, Object? name = ignore}) {
     return collection.updateProperties(id, {
       if (name != ignore) 1: name as String?,
     });
@@ -2431,9 +2142,7 @@ extension ImageBoxUpdate on IsarCollection<int, ImageBox> {
 }
 
 sealed class _ImageBoxQueryUpdate {
-  int call({
-    String? name,
-  });
+  int call({String? name});
 }
 
 class _ImageBoxQueryUpdateImpl implements _ImageBoxQueryUpdate {
@@ -2443,9 +2152,7 @@ class _ImageBoxQueryUpdateImpl implements _ImageBoxQueryUpdate {
   final int? limit;
 
   @override
-  int call({
-    Object? name = ignore,
-  }) {
+  int call({Object? name = ignore}) {
     return query.updateProperties(limit: limit, {
       if (name != ignore) 1: name as String?,
     });
@@ -2466,9 +2173,7 @@ class _ImageBoxQueryBuilderUpdateImpl implements _ImageBoxQueryUpdate {
   final int? limit;
 
   @override
-  int call({
-    Object? name = ignore,
-  }) {
+  int call({Object? name = ignore}) {
     final q = query.build();
     try {
       return q.updateProperties(limit: limit, {
@@ -2490,15 +2195,10 @@ extension ImageBoxQueryBuilderUpdate
 
 extension ImageBoxQueryFilter
     on QueryBuilder<ImageBox, ImageBox, QFilterCondition> {
-  QueryBuilder<ImageBox, ImageBox, QAfterFilterCondition> idEqualTo(
-    int value,
-  ) {
+  QueryBuilder<ImageBox, ImageBox, QAfterFilterCondition> idEqualTo(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        EqualCondition(
-          property: 0,
-          value: value,
-        ),
+        EqualCondition(property: 0, value: value),
       );
     });
   }
@@ -2508,24 +2208,16 @@ extension ImageBoxQueryFilter
   ) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        GreaterCondition(
-          property: 0,
-          value: value,
-        ),
+        GreaterCondition(property: 0, value: value),
       );
     });
   }
 
   QueryBuilder<ImageBox, ImageBox, QAfterFilterCondition>
-      idGreaterThanOrEqualTo(
-    int value,
-  ) {
+  idGreaterThanOrEqualTo(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        GreaterOrEqualCondition(
-          property: 0,
-          value: value,
-        ),
+        GreaterOrEqualCondition(property: 0, value: value),
       );
     });
   }
@@ -2534,12 +2226,7 @@ extension ImageBoxQueryFilter
     int value,
   ) {
     return QueryBuilder.apply(this, (query) {
-      return query.addFilterCondition(
-        LessCondition(
-          property: 0,
-          value: value,
-        ),
-      );
+      return query.addFilterCondition(LessCondition(property: 0, value: value));
     });
   }
 
@@ -2548,10 +2235,7 @@ extension ImageBoxQueryFilter
   ) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        LessOrEqualCondition(
-          property: 0,
-          value: value,
-        ),
+        LessOrEqualCondition(property: 0, value: value),
       );
     });
   }
@@ -2562,11 +2246,7 @@ extension ImageBoxQueryFilter
   ) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        BetweenCondition(
-          property: 0,
-          lower: lower,
-          upper: upper,
-        ),
+        BetweenCondition(property: 0, lower: lower, upper: upper),
       );
     });
   }
@@ -2589,11 +2269,7 @@ extension ImageBoxQueryFilter
   }) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        EqualCondition(
-          property: 1,
-          value: value,
-          caseSensitive: caseSensitive,
-        ),
+        EqualCondition(property: 1, value: value, caseSensitive: caseSensitive),
       );
     });
   }
@@ -2614,10 +2290,7 @@ extension ImageBoxQueryFilter
   }
 
   QueryBuilder<ImageBox, ImageBox, QAfterFilterCondition>
-      nameGreaterThanOrEqualTo(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  nameGreaterThanOrEqualTo(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         GreaterOrEqualCondition(
@@ -2635,11 +2308,7 @@ extension ImageBoxQueryFilter
   }) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        LessCondition(
-          property: 1,
-          value: value,
-          caseSensitive: caseSensitive,
-        ),
+        LessCondition(property: 1, value: value, caseSensitive: caseSensitive),
       );
     });
   }
@@ -2707,8 +2376,9 @@ extension ImageBoxQueryFilter
   }
 
   QueryBuilder<ImageBox, ImageBox, QAfterFilterCondition> nameContains(
-      String value,
-      {bool caseSensitive = true}) {
+    String value, {
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         ContainsCondition(
@@ -2721,8 +2391,9 @@ extension ImageBoxQueryFilter
   }
 
   QueryBuilder<ImageBox, ImageBox, QAfterFilterCondition> nameMatches(
-      String pattern,
-      {bool caseSensitive = true}) {
+    String pattern, {
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         MatchesCondition(
@@ -2737,10 +2408,7 @@ extension ImageBoxQueryFilter
   QueryBuilder<ImageBox, ImageBox, QAfterFilterCondition> nameIsEmpty() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        const EqualCondition(
-          property: 1,
-          value: '',
-        ),
+        const EqualCondition(property: 1, value: ''),
       );
     });
   }
@@ -2748,10 +2416,7 @@ extension ImageBoxQueryFilter
   QueryBuilder<ImageBox, ImageBox, QAfterFilterCondition> nameIsNotEmpty() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        const GreaterCondition(
-          property: 1,
-          value: '',
-        ),
+        const GreaterCondition(property: 1, value: ''),
       );
     });
   }
@@ -2763,106 +2428,70 @@ extension ImageBoxQueryFilter
   }
 
   QueryBuilder<ImageBox, ImageBox, QAfterFilterCondition>
-      imageBytesIsNotNull() {
+  imageBytesIsNotNull() {
     return QueryBuilder.apply(not(), (query) {
       return query.addFilterCondition(const IsNullCondition(property: 2));
     });
   }
 
   QueryBuilder<ImageBox, ImageBox, QAfterFilterCondition>
-      imageBytesElementEqualTo(
-    int value,
-  ) {
+  imageBytesElementEqualTo(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        EqualCondition(
-          property: 2,
-          value: value,
-        ),
+        EqualCondition(property: 2, value: value),
       );
     });
   }
 
   QueryBuilder<ImageBox, ImageBox, QAfterFilterCondition>
-      imageBytesElementGreaterThan(
-    int value,
-  ) {
+  imageBytesElementGreaterThan(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        GreaterCondition(
-          property: 2,
-          value: value,
-        ),
+        GreaterCondition(property: 2, value: value),
       );
     });
   }
 
   QueryBuilder<ImageBox, ImageBox, QAfterFilterCondition>
-      imageBytesElementGreaterThanOrEqualTo(
-    int value,
-  ) {
+  imageBytesElementGreaterThanOrEqualTo(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        GreaterOrEqualCondition(
-          property: 2,
-          value: value,
-        ),
+        GreaterOrEqualCondition(property: 2, value: value),
       );
     });
   }
 
   QueryBuilder<ImageBox, ImageBox, QAfterFilterCondition>
-      imageBytesElementLessThan(
-    int value,
-  ) {
+  imageBytesElementLessThan(int value) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(LessCondition(property: 2, value: value));
+    });
+  }
+
+  QueryBuilder<ImageBox, ImageBox, QAfterFilterCondition>
+  imageBytesElementLessThanOrEqualTo(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        LessCondition(
-          property: 2,
-          value: value,
-        ),
+        LessOrEqualCondition(property: 2, value: value),
       );
     });
   }
 
   QueryBuilder<ImageBox, ImageBox, QAfterFilterCondition>
-      imageBytesElementLessThanOrEqualTo(
-    int value,
-  ) {
+  imageBytesElementBetween(int lower, int upper) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        LessOrEqualCondition(
-          property: 2,
-          value: value,
-        ),
-      );
-    });
-  }
-
-  QueryBuilder<ImageBox, ImageBox, QAfterFilterCondition>
-      imageBytesElementBetween(
-    int lower,
-    int upper,
-  ) {
-    return QueryBuilder.apply(this, (query) {
-      return query.addFilterCondition(
-        BetweenCondition(
-          property: 2,
-          lower: lower,
-          upper: upper,
-        ),
+        BetweenCondition(property: 2, lower: lower, upper: upper),
       );
     });
   }
 
   QueryBuilder<ImageBox, ImageBox, QAfterFilterCondition> imageBytesIsEmpty() {
-    return not().group(
-      (q) => q.imageBytesIsNull().or().imageBytesIsNotEmpty(),
-    );
+    return not().group((q) => q.imageBytesIsNull().or().imageBytesIsNotEmpty());
   }
 
   QueryBuilder<ImageBox, ImageBox, QAfterFilterCondition>
-      imageBytesIsNotEmpty() {
+  imageBytesIsNotEmpty() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         const GreaterOrEqualCondition(property: 2, value: null),
@@ -2887,24 +2516,19 @@ extension ImageBoxQuerySortBy on QueryBuilder<ImageBox, ImageBox, QSortBy> {
     });
   }
 
-  QueryBuilder<ImageBox, ImageBox, QAfterSortBy> sortByName(
-      {bool caseSensitive = true}) {
+  QueryBuilder<ImageBox, ImageBox, QAfterSortBy> sortByName({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
-      return query.addSortBy(
-        1,
-        caseSensitive: caseSensitive,
-      );
+      return query.addSortBy(1, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<ImageBox, ImageBox, QAfterSortBy> sortByNameDesc(
-      {bool caseSensitive = true}) {
+  QueryBuilder<ImageBox, ImageBox, QAfterSortBy> sortByNameDesc({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
-      return query.addSortBy(
-        1,
-        sort: Sort.desc,
-        caseSensitive: caseSensitive,
-      );
+      return query.addSortBy(1, sort: Sort.desc, caseSensitive: caseSensitive);
     });
   }
 }
@@ -2923,15 +2547,17 @@ extension ImageBoxQuerySortThenBy
     });
   }
 
-  QueryBuilder<ImageBox, ImageBox, QAfterSortBy> thenByName(
-      {bool caseSensitive = true}) {
+  QueryBuilder<ImageBox, ImageBox, QAfterSortBy> thenByName({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(1, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<ImageBox, ImageBox, QAfterSortBy> thenByNameDesc(
-      {bool caseSensitive = true}) {
+  QueryBuilder<ImageBox, ImageBox, QAfterSortBy> thenByNameDesc({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(1, sort: Sort.desc, caseSensitive: caseSensitive);
     });
@@ -2940,8 +2566,9 @@ extension ImageBoxQuerySortThenBy
 
 extension ImageBoxQueryWhereDistinct
     on QueryBuilder<ImageBox, ImageBox, QDistinct> {
-  QueryBuilder<ImageBox, ImageBox, QAfterDistinct> distinctByName(
-      {bool caseSensitive = true}) {
+  QueryBuilder<ImageBox, ImageBox, QAfterDistinct> distinctByName({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(1, caseSensitive: caseSensitive);
     });
@@ -3011,7 +2638,7 @@ extension ImageBoxQueryProperty3<R1, R2>
   }
 
   QueryBuilder<ImageBox, (R1, R2, List<int>?), QOperations>
-      imageBytesProperty() {
+  imageBytesProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addProperty(2);
     });
@@ -3032,30 +2659,15 @@ final RegistryBoxSchema = IsarGeneratedSchema(
     idName: 'id',
     embedded: false,
     properties: [
-      IsarPropertySchema(
-        name: 'registryId',
-        type: IsarType.string,
-      ),
-      IsarPropertySchema(
-        name: 'parentId',
-        type: IsarType.string,
-      ),
-      IsarPropertySchema(
-        name: 'transactionIndex',
-        type: IsarType.long,
-      ),
-      IsarPropertySchema(
-        name: 'ttransaction',
-        type: IsarType.string,
-      ),
+      IsarPropertySchema(name: 'registryId', type: IsarType.string),
+      IsarPropertySchema(name: 'parentId', type: IsarType.string),
+      IsarPropertySchema(name: 'transactionIndex', type: IsarType.long),
+      IsarPropertySchema(name: 'ttransaction', type: IsarType.string),
     ],
     indexes: [
       IsarIndexSchema(
         name: 'registryId_transactionIndex',
-        properties: [
-          "registryId",
-          "transactionIndex",
-        ],
+        properties: ["registryId", "transactionIndex"],
         unique: true,
         hash: true,
       ),
@@ -3088,7 +2700,10 @@ int serializeRegistryBox(IsarWriter writer, RegistryBox object) {
     }
   }
   IsarCore.writeLong(
-      writer, 3, object.transactionIndex ?? -9223372036854775808);
+    writer,
+    3,
+    object.transactionIndex ?? -9223372036854775808,
+  );
   {
     final value = object.ttransaction;
     if (value == null) {
@@ -3166,14 +2781,15 @@ class _RegistryBoxUpdateImpl implements _RegistryBoxUpdate {
     Object? transactionIndex = ignore,
     Object? ttransaction = ignore,
   }) {
-    return collection.updateProperties([
-          id
-        ], {
-          if (registryId != ignore) 1: registryId as String?,
-          if (parentId != ignore) 2: parentId as String?,
-          if (transactionIndex != ignore) 3: transactionIndex as int?,
-          if (ttransaction != ignore) 4: ttransaction as String?,
-        }) >
+    return collection.updateProperties(
+          [id],
+          {
+            if (registryId != ignore) 1: registryId as String?,
+            if (parentId != ignore) 2: parentId as String?,
+            if (transactionIndex != ignore) 3: transactionIndex as int?,
+            if (ttransaction != ignore) 4: ttransaction as String?,
+          },
+        ) >
         0;
   }
 }
@@ -3297,10 +2913,7 @@ extension RegistryBoxQueryFilter
   ) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        EqualCondition(
-          property: 0,
-          value: value,
-        ),
+        EqualCondition(property: 0, value: value),
       );
     });
   }
@@ -3310,24 +2923,16 @@ extension RegistryBoxQueryFilter
   ) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        GreaterCondition(
-          property: 0,
-          value: value,
-        ),
+        GreaterCondition(property: 0, value: value),
       );
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      idGreaterThanOrEqualTo(
-    int value,
-  ) {
+  idGreaterThanOrEqualTo(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        GreaterOrEqualCondition(
-          property: 0,
-          value: value,
-        ),
+        GreaterOrEqualCondition(property: 0, value: value),
       );
     });
   }
@@ -3336,25 +2941,15 @@ extension RegistryBoxQueryFilter
     int value,
   ) {
     return QueryBuilder.apply(this, (query) {
-      return query.addFilterCondition(
-        LessCondition(
-          property: 0,
-          value: value,
-        ),
-      );
+      return query.addFilterCondition(LessCondition(property: 0, value: value));
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      idLessThanOrEqualTo(
-    int value,
-  ) {
+  idLessThanOrEqualTo(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        LessOrEqualCondition(
-          property: 0,
-          value: value,
-        ),
+        LessOrEqualCondition(property: 0, value: value),
       );
     });
   }
@@ -3365,50 +2960,36 @@ extension RegistryBoxQueryFilter
   ) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        BetweenCondition(
-          property: 0,
-          lower: lower,
-          upper: upper,
-        ),
+        BetweenCondition(property: 0, lower: lower, upper: upper),
       );
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      registryIdIsNull() {
+  registryIdIsNull() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(const IsNullCondition(property: 1));
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      registryIdIsNotNull() {
+  registryIdIsNotNull() {
     return QueryBuilder.apply(not(), (query) {
       return query.addFilterCondition(const IsNullCondition(property: 1));
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      registryIdEqualTo(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  registryIdEqualTo(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        EqualCondition(
-          property: 1,
-          value: value,
-          caseSensitive: caseSensitive,
-        ),
+        EqualCondition(property: 1, value: value, caseSensitive: caseSensitive),
       );
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      registryIdGreaterThan(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  registryIdGreaterThan(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         GreaterCondition(
@@ -3421,10 +3002,7 @@ extension RegistryBoxQueryFilter
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      registryIdGreaterThanOrEqualTo(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  registryIdGreaterThanOrEqualTo(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         GreaterOrEqualCondition(
@@ -3437,26 +3015,16 @@ extension RegistryBoxQueryFilter
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      registryIdLessThan(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  registryIdLessThan(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        LessCondition(
-          property: 1,
-          value: value,
-          caseSensitive: caseSensitive,
-        ),
+        LessCondition(property: 1, value: value, caseSensitive: caseSensitive),
       );
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      registryIdLessThanOrEqualTo(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  registryIdLessThanOrEqualTo(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         LessOrEqualCondition(
@@ -3469,11 +3037,7 @@ extension RegistryBoxQueryFilter
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      registryIdBetween(
-    String? lower,
-    String? upper, {
-    bool caseSensitive = true,
-  }) {
+  registryIdBetween(String? lower, String? upper, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         BetweenCondition(
@@ -3487,10 +3051,7 @@ extension RegistryBoxQueryFilter
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      registryIdStartsWith(
-    String value, {
-    bool caseSensitive = true,
-  }) {
+  registryIdStartsWith(String value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         StartsWithCondition(
@@ -3503,10 +3064,7 @@ extension RegistryBoxQueryFilter
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      registryIdEndsWith(
-    String value, {
-    bool caseSensitive = true,
-  }) {
+  registryIdEndsWith(String value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         EndsWithCondition(
@@ -3519,7 +3077,7 @@ extension RegistryBoxQueryFilter
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      registryIdContains(String value, {bool caseSensitive = true}) {
+  registryIdContains(String value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         ContainsCondition(
@@ -3532,7 +3090,7 @@ extension RegistryBoxQueryFilter
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      registryIdMatches(String pattern, {bool caseSensitive = true}) {
+  registryIdMatches(String pattern, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         MatchesCondition(
@@ -3545,38 +3103,32 @@ extension RegistryBoxQueryFilter
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      registryIdIsEmpty() {
+  registryIdIsEmpty() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        const EqualCondition(
-          property: 1,
-          value: '',
-        ),
+        const EqualCondition(property: 1, value: ''),
       );
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      registryIdIsNotEmpty() {
+  registryIdIsNotEmpty() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        const GreaterCondition(
-          property: 1,
-          value: '',
-        ),
+        const GreaterCondition(property: 1, value: ''),
       );
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      parentIdIsNull() {
+  parentIdIsNull() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(const IsNullCondition(property: 2));
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      parentIdIsNotNull() {
+  parentIdIsNotNull() {
     return QueryBuilder.apply(not(), (query) {
       return query.addFilterCondition(const IsNullCondition(property: 2));
     });
@@ -3588,20 +3140,13 @@ extension RegistryBoxQueryFilter
   }) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        EqualCondition(
-          property: 2,
-          value: value,
-          caseSensitive: caseSensitive,
-        ),
+        EqualCondition(property: 2, value: value, caseSensitive: caseSensitive),
       );
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      parentIdGreaterThan(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  parentIdGreaterThan(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         GreaterCondition(
@@ -3614,10 +3159,7 @@ extension RegistryBoxQueryFilter
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      parentIdGreaterThanOrEqualTo(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  parentIdGreaterThanOrEqualTo(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         GreaterOrEqualCondition(
@@ -3630,26 +3172,16 @@ extension RegistryBoxQueryFilter
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      parentIdLessThan(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  parentIdLessThan(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        LessCondition(
-          property: 2,
-          value: value,
-          caseSensitive: caseSensitive,
-        ),
+        LessCondition(property: 2, value: value, caseSensitive: caseSensitive),
       );
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      parentIdLessThanOrEqualTo(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  parentIdLessThanOrEqualTo(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         LessOrEqualCondition(
@@ -3679,10 +3211,7 @@ extension RegistryBoxQueryFilter
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      parentIdStartsWith(
-    String value, {
-    bool caseSensitive = true,
-  }) {
+  parentIdStartsWith(String value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         StartsWithCondition(
@@ -3695,10 +3224,7 @@ extension RegistryBoxQueryFilter
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      parentIdEndsWith(
-    String value, {
-    bool caseSensitive = true,
-  }) {
+  parentIdEndsWith(String value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         EndsWithCondition(
@@ -3711,7 +3237,7 @@ extension RegistryBoxQueryFilter
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      parentIdContains(String value, {bool caseSensitive = true}) {
+  parentIdContains(String value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         ContainsCondition(
@@ -3724,8 +3250,9 @@ extension RegistryBoxQueryFilter
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition> parentIdMatches(
-      String pattern,
-      {bool caseSensitive = true}) {
+    String pattern, {
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         MatchesCondition(
@@ -3738,164 +3265,114 @@ extension RegistryBoxQueryFilter
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      parentIdIsEmpty() {
+  parentIdIsEmpty() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        const EqualCondition(
-          property: 2,
-          value: '',
-        ),
+        const EqualCondition(property: 2, value: ''),
       );
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      parentIdIsNotEmpty() {
+  parentIdIsNotEmpty() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        const GreaterCondition(
-          property: 2,
-          value: '',
-        ),
+        const GreaterCondition(property: 2, value: ''),
       );
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      transactionIndexIsNull() {
+  transactionIndexIsNull() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(const IsNullCondition(property: 3));
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      transactionIndexIsNotNull() {
+  transactionIndexIsNotNull() {
     return QueryBuilder.apply(not(), (query) {
       return query.addFilterCondition(const IsNullCondition(property: 3));
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      transactionIndexEqualTo(
-    int? value,
-  ) {
+  transactionIndexEqualTo(int? value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        EqualCondition(
-          property: 3,
-          value: value,
-        ),
+        EqualCondition(property: 3, value: value),
       );
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      transactionIndexGreaterThan(
-    int? value,
-  ) {
+  transactionIndexGreaterThan(int? value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        GreaterCondition(
-          property: 3,
-          value: value,
-        ),
+        GreaterCondition(property: 3, value: value),
       );
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      transactionIndexGreaterThanOrEqualTo(
-    int? value,
-  ) {
+  transactionIndexGreaterThanOrEqualTo(int? value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        GreaterOrEqualCondition(
-          property: 3,
-          value: value,
-        ),
+        GreaterOrEqualCondition(property: 3, value: value),
       );
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      transactionIndexLessThan(
-    int? value,
-  ) {
+  transactionIndexLessThan(int? value) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(LessCondition(property: 3, value: value));
+    });
+  }
+
+  QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
+  transactionIndexLessThanOrEqualTo(int? value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        LessCondition(
-          property: 3,
-          value: value,
-        ),
+        LessOrEqualCondition(property: 3, value: value),
       );
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      transactionIndexLessThanOrEqualTo(
-    int? value,
-  ) {
+  transactionIndexBetween(int? lower, int? upper) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        LessOrEqualCondition(
-          property: 3,
-          value: value,
-        ),
+        BetweenCondition(property: 3, lower: lower, upper: upper),
       );
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      transactionIndexBetween(
-    int? lower,
-    int? upper,
-  ) {
-    return QueryBuilder.apply(this, (query) {
-      return query.addFilterCondition(
-        BetweenCondition(
-          property: 3,
-          lower: lower,
-          upper: upper,
-        ),
-      );
-    });
-  }
-
-  QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      ttransactionIsNull() {
+  ttransactionIsNull() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(const IsNullCondition(property: 4));
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      ttransactionIsNotNull() {
+  ttransactionIsNotNull() {
     return QueryBuilder.apply(not(), (query) {
       return query.addFilterCondition(const IsNullCondition(property: 4));
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      ttransactionEqualTo(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  ttransactionEqualTo(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        EqualCondition(
-          property: 4,
-          value: value,
-          caseSensitive: caseSensitive,
-        ),
+        EqualCondition(property: 4, value: value, caseSensitive: caseSensitive),
       );
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      ttransactionGreaterThan(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  ttransactionGreaterThan(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         GreaterCondition(
@@ -3908,10 +3385,7 @@ extension RegistryBoxQueryFilter
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      ttransactionGreaterThanOrEqualTo(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  ttransactionGreaterThanOrEqualTo(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         GreaterOrEqualCondition(
@@ -3924,26 +3398,16 @@ extension RegistryBoxQueryFilter
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      ttransactionLessThan(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  ttransactionLessThan(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        LessCondition(
-          property: 4,
-          value: value,
-          caseSensitive: caseSensitive,
-        ),
+        LessCondition(property: 4, value: value, caseSensitive: caseSensitive),
       );
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      ttransactionLessThanOrEqualTo(
-    String? value, {
-    bool caseSensitive = true,
-  }) {
+  ttransactionLessThanOrEqualTo(String? value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         LessOrEqualCondition(
@@ -3956,7 +3420,7 @@ extension RegistryBoxQueryFilter
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      ttransactionBetween(
+  ttransactionBetween(
     String? lower,
     String? upper, {
     bool caseSensitive = true,
@@ -3974,10 +3438,7 @@ extension RegistryBoxQueryFilter
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      ttransactionStartsWith(
-    String value, {
-    bool caseSensitive = true,
-  }) {
+  ttransactionStartsWith(String value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         StartsWithCondition(
@@ -3990,10 +3451,7 @@ extension RegistryBoxQueryFilter
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      ttransactionEndsWith(
-    String value, {
-    bool caseSensitive = true,
-  }) {
+  ttransactionEndsWith(String value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         EndsWithCondition(
@@ -4006,7 +3464,7 @@ extension RegistryBoxQueryFilter
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      ttransactionContains(String value, {bool caseSensitive = true}) {
+  ttransactionContains(String value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         ContainsCondition(
@@ -4019,7 +3477,7 @@ extension RegistryBoxQueryFilter
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      ttransactionMatches(String pattern, {bool caseSensitive = true}) {
+  ttransactionMatches(String pattern, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
         MatchesCondition(
@@ -4032,25 +3490,19 @@ extension RegistryBoxQueryFilter
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      ttransactionIsEmpty() {
+  ttransactionIsEmpty() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        const EqualCondition(
-          property: 4,
-          value: '',
-        ),
+        const EqualCondition(property: 4, value: ''),
       );
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterFilterCondition>
-      ttransactionIsNotEmpty() {
+  ttransactionIsNotEmpty() {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        const GreaterCondition(
-          property: 4,
-          value: '',
-        ),
+        const GreaterCondition(property: 4, value: ''),
       );
     });
   }
@@ -4073,80 +3525,65 @@ extension RegistryBoxQuerySortBy
     });
   }
 
-  QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy> sortByRegistryId(
-      {bool caseSensitive = true}) {
+  QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy> sortByRegistryId({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
-      return query.addSortBy(
-        1,
-        caseSensitive: caseSensitive,
-      );
+      return query.addSortBy(1, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy> sortByRegistryIdDesc(
-      {bool caseSensitive = true}) {
+  QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy> sortByRegistryIdDesc({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
-      return query.addSortBy(
-        1,
-        sort: Sort.desc,
-        caseSensitive: caseSensitive,
-      );
+      return query.addSortBy(1, sort: Sort.desc, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy> sortByParentId(
-      {bool caseSensitive = true}) {
+  QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy> sortByParentId({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
-      return query.addSortBy(
-        2,
-        caseSensitive: caseSensitive,
-      );
+      return query.addSortBy(2, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy> sortByParentIdDesc(
-      {bool caseSensitive = true}) {
+  QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy> sortByParentIdDesc({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
-      return query.addSortBy(
-        2,
-        sort: Sort.desc,
-        caseSensitive: caseSensitive,
-      );
+      return query.addSortBy(2, sort: Sort.desc, caseSensitive: caseSensitive);
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy>
-      sortByTransactionIndex() {
+  sortByTransactionIndex() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(3);
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy>
-      sortByTransactionIndexDesc() {
+  sortByTransactionIndexDesc() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(3, sort: Sort.desc);
     });
   }
 
-  QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy> sortByTtransaction(
-      {bool caseSensitive = true}) {
+  QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy> sortByTtransaction({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
-      return query.addSortBy(
-        4,
-        caseSensitive: caseSensitive,
-      );
+      return query.addSortBy(4, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy> sortByTtransactionDesc(
-      {bool caseSensitive = true}) {
+  QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy> sortByTtransactionDesc({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
-      return query.addSortBy(
-        4,
-        sort: Sort.desc,
-        caseSensitive: caseSensitive,
-      );
+      return query.addSortBy(4, sort: Sort.desc, caseSensitive: caseSensitive);
     });
   }
 }
@@ -4165,57 +3602,63 @@ extension RegistryBoxQuerySortThenBy
     });
   }
 
-  QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy> thenByRegistryId(
-      {bool caseSensitive = true}) {
+  QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy> thenByRegistryId({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(1, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy> thenByRegistryIdDesc(
-      {bool caseSensitive = true}) {
+  QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy> thenByRegistryIdDesc({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(1, sort: Sort.desc, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy> thenByParentId(
-      {bool caseSensitive = true}) {
+  QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy> thenByParentId({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(2, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy> thenByParentIdDesc(
-      {bool caseSensitive = true}) {
+  QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy> thenByParentIdDesc({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(2, sort: Sort.desc, caseSensitive: caseSensitive);
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy>
-      thenByTransactionIndex() {
+  thenByTransactionIndex() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(3);
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy>
-      thenByTransactionIndexDesc() {
+  thenByTransactionIndexDesc() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(3, sort: Sort.desc);
     });
   }
 
-  QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy> thenByTtransaction(
-      {bool caseSensitive = true}) {
+  QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy> thenByTtransaction({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(4, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy> thenByTtransactionDesc(
-      {bool caseSensitive = true}) {
+  QueryBuilder<RegistryBox, RegistryBox, QAfterSortBy> thenByTtransactionDesc({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(4, sort: Sort.desc, caseSensitive: caseSensitive);
     });
@@ -4224,29 +3667,31 @@ extension RegistryBoxQuerySortThenBy
 
 extension RegistryBoxQueryWhereDistinct
     on QueryBuilder<RegistryBox, RegistryBox, QDistinct> {
-  QueryBuilder<RegistryBox, RegistryBox, QAfterDistinct> distinctByRegistryId(
-      {bool caseSensitive = true}) {
+  QueryBuilder<RegistryBox, RegistryBox, QAfterDistinct> distinctByRegistryId({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(1, caseSensitive: caseSensitive);
     });
   }
 
-  QueryBuilder<RegistryBox, RegistryBox, QAfterDistinct> distinctByParentId(
-      {bool caseSensitive = true}) {
+  QueryBuilder<RegistryBox, RegistryBox, QAfterDistinct> distinctByParentId({
+    bool caseSensitive = true,
+  }) {
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(2, caseSensitive: caseSensitive);
     });
   }
 
   QueryBuilder<RegistryBox, RegistryBox, QAfterDistinct>
-      distinctByTransactionIndex() {
+  distinctByTransactionIndex() {
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(3);
     });
   }
 
-  QueryBuilder<RegistryBox, RegistryBox, QAfterDistinct> distinctByTtransaction(
-      {bool caseSensitive = true}) {
+  QueryBuilder<RegistryBox, RegistryBox, QAfterDistinct>
+  distinctByTtransaction({bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(4, caseSensitive: caseSensitive);
     });
@@ -4307,14 +3752,14 @@ extension RegistryBoxQueryProperty2<R>
   }
 
   QueryBuilder<RegistryBox, (R, int?), QAfterProperty>
-      transactionIndexProperty() {
+  transactionIndexProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addProperty(3);
     });
   }
 
   QueryBuilder<RegistryBox, (R, String?), QAfterProperty>
-      ttransactionProperty() {
+  ttransactionProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addProperty(4);
     });
@@ -4330,7 +3775,7 @@ extension RegistryBoxQueryProperty3<R1, R2>
   }
 
   QueryBuilder<RegistryBox, (R1, R2, String?), QOperations>
-      registryIdProperty() {
+  registryIdProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addProperty(1);
     });
@@ -4343,14 +3788,14 @@ extension RegistryBoxQueryProperty3<R1, R2>
   }
 
   QueryBuilder<RegistryBox, (R1, R2, int?), QOperations>
-      transactionIndexProperty() {
+  transactionIndexProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addProperty(3);
     });
   }
 
   QueryBuilder<RegistryBox, (R1, R2, String?), QOperations>
-      ttransactionProperty() {
+  ttransactionProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addProperty(4);
     });
@@ -4371,12 +3816,7 @@ final HistoryQueueHeadIdxSchema = IsarGeneratedSchema(
     name: 'HistoryQueueHeadIdx',
     idName: 'id',
     embedded: false,
-    properties: [
-      IsarPropertySchema(
-        name: 'value',
-        type: IsarType.long,
-      ),
-    ],
+    properties: [IsarPropertySchema(name: 'value', type: IsarType.long)],
     indexes: [],
   ),
   converter: IsarObjectConverter<int, HistoryQueueHeadIdx>(
@@ -4389,7 +3829,9 @@ final HistoryQueueHeadIdxSchema = IsarGeneratedSchema(
 
 @isarProtected
 int serializeHistoryQueueHeadIdx(
-    IsarWriter writer, HistoryQueueHeadIdx object) {
+  IsarWriter writer,
+  HistoryQueueHeadIdx object,
+) {
   IsarCore.writeLong(writer, 1, object.value);
   return object.id;
 }
@@ -4415,10 +3857,7 @@ dynamic deserializeHistoryQueueHeadIdxProp(IsarReader reader, int property) {
 }
 
 sealed class _HistoryQueueHeadIdxUpdate {
-  bool call({
-    required int id,
-    int? value,
-  });
+  bool call({required int id, int? value});
 }
 
 class _HistoryQueueHeadIdxUpdateImpl implements _HistoryQueueHeadIdxUpdate {
@@ -4427,24 +3866,17 @@ class _HistoryQueueHeadIdxUpdateImpl implements _HistoryQueueHeadIdxUpdate {
   final IsarCollection<int, HistoryQueueHeadIdx> collection;
 
   @override
-  bool call({
-    required int id,
-    Object? value = ignore,
-  }) {
-    return collection.updateProperties([
-          id
-        ], {
-          if (value != ignore) 1: value as int?,
-        }) >
+  bool call({required int id, Object? value = ignore}) {
+    return collection.updateProperties(
+          [id],
+          {if (value != ignore) 1: value as int?},
+        ) >
         0;
   }
 }
 
 sealed class _HistoryQueueHeadIdxUpdateAll {
-  int call({
-    required List<int> id,
-    int? value,
-  });
+  int call({required List<int> id, int? value});
 }
 
 class _HistoryQueueHeadIdxUpdateAllImpl
@@ -4454,10 +3886,7 @@ class _HistoryQueueHeadIdxUpdateAllImpl
   final IsarCollection<int, HistoryQueueHeadIdx> collection;
 
   @override
-  int call({
-    required List<int> id,
-    Object? value = ignore,
-  }) {
+  int call({required List<int> id, Object? value = ignore}) {
     return collection.updateProperties(id, {
       if (value != ignore) 1: value as int?,
     });
@@ -4473,9 +3902,7 @@ extension HistoryQueueHeadIdxUpdate
 }
 
 sealed class _HistoryQueueHeadIdxQueryUpdate {
-  int call({
-    int? value,
-  });
+  int call({int? value});
 }
 
 class _HistoryQueueHeadIdxQueryUpdateImpl
@@ -4486,9 +3913,7 @@ class _HistoryQueueHeadIdxQueryUpdateImpl
   final int? limit;
 
   @override
-  int call({
-    Object? value = ignore,
-  }) {
+  int call({Object? value = ignore}) {
     return query.updateProperties(limit: limit, {
       if (value != ignore) 1: value as int?,
     });
@@ -4508,13 +3933,11 @@ class _HistoryQueueHeadIdxQueryBuilderUpdateImpl
   const _HistoryQueueHeadIdxQueryBuilderUpdateImpl(this.query, {this.limit});
 
   final QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QOperations>
-      query;
+  query;
   final int? limit;
 
   @override
-  int call({
-    Object? value = ignore,
-  }) {
+  int call({Object? value = ignore}) {
     final q = query.build();
     try {
       return q.updateProperties(limit: limit, {
@@ -4535,209 +3958,151 @@ extension HistoryQueueHeadIdxQueryBuilderUpdate
       _HistoryQueueHeadIdxQueryBuilderUpdateImpl(this);
 }
 
-extension HistoryQueueHeadIdxQueryFilter on QueryBuilder<HistoryQueueHeadIdx,
-    HistoryQueueHeadIdx, QFilterCondition> {
+extension HistoryQueueHeadIdxQueryFilter
+    on
+        QueryBuilder<
+          HistoryQueueHeadIdx,
+          HistoryQueueHeadIdx,
+          QFilterCondition
+        > {
   QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QAfterFilterCondition>
-      idEqualTo(
-    int value,
-  ) {
+  idEqualTo(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        EqualCondition(
-          property: 0,
-          value: value,
-        ),
+        EqualCondition(property: 0, value: value),
       );
     });
   }
 
   QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QAfterFilterCondition>
-      idGreaterThan(
-    int value,
-  ) {
+  idGreaterThan(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        GreaterCondition(
-          property: 0,
-          value: value,
-        ),
+        GreaterCondition(property: 0, value: value),
       );
     });
   }
 
   QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QAfterFilterCondition>
-      idGreaterThanOrEqualTo(
-    int value,
-  ) {
+  idGreaterThanOrEqualTo(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        GreaterOrEqualCondition(
-          property: 0,
-          value: value,
-        ),
+        GreaterOrEqualCondition(property: 0, value: value),
       );
     });
   }
 
   QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QAfterFilterCondition>
-      idLessThan(
-    int value,
-  ) {
+  idLessThan(int value) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(LessCondition(property: 0, value: value));
+    });
+  }
+
+  QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QAfterFilterCondition>
+  idLessThanOrEqualTo(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        LessCondition(
-          property: 0,
-          value: value,
-        ),
+        LessOrEqualCondition(property: 0, value: value),
       );
     });
   }
 
   QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QAfterFilterCondition>
-      idLessThanOrEqualTo(
-    int value,
-  ) {
+  idBetween(int lower, int upper) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        LessOrEqualCondition(
-          property: 0,
-          value: value,
-        ),
+        BetweenCondition(property: 0, lower: lower, upper: upper),
       );
     });
   }
 
   QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QAfterFilterCondition>
-      idBetween(
-    int lower,
-    int upper,
-  ) {
+  valueEqualTo(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        BetweenCondition(
-          property: 0,
-          lower: lower,
-          upper: upper,
-        ),
+        EqualCondition(property: 1, value: value),
       );
     });
   }
 
   QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QAfterFilterCondition>
-      valueEqualTo(
-    int value,
-  ) {
+  valueGreaterThan(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        EqualCondition(
-          property: 1,
-          value: value,
-        ),
+        GreaterCondition(property: 1, value: value),
       );
     });
   }
 
   QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QAfterFilterCondition>
-      valueGreaterThan(
-    int value,
-  ) {
+  valueGreaterThanOrEqualTo(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        GreaterCondition(
-          property: 1,
-          value: value,
-        ),
+        GreaterOrEqualCondition(property: 1, value: value),
       );
     });
   }
 
   QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QAfterFilterCondition>
-      valueGreaterThanOrEqualTo(
-    int value,
-  ) {
+  valueLessThan(int value) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(LessCondition(property: 1, value: value));
+    });
+  }
+
+  QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QAfterFilterCondition>
+  valueLessThanOrEqualTo(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        GreaterOrEqualCondition(
-          property: 1,
-          value: value,
-        ),
+        LessOrEqualCondition(property: 1, value: value),
       );
     });
   }
 
   QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QAfterFilterCondition>
-      valueLessThan(
-    int value,
-  ) {
+  valueBetween(int lower, int upper) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        LessCondition(
-          property: 1,
-          value: value,
-        ),
-      );
-    });
-  }
-
-  QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QAfterFilterCondition>
-      valueLessThanOrEqualTo(
-    int value,
-  ) {
-    return QueryBuilder.apply(this, (query) {
-      return query.addFilterCondition(
-        LessOrEqualCondition(
-          property: 1,
-          value: value,
-        ),
-      );
-    });
-  }
-
-  QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QAfterFilterCondition>
-      valueBetween(
-    int lower,
-    int upper,
-  ) {
-    return QueryBuilder.apply(this, (query) {
-      return query.addFilterCondition(
-        BetweenCondition(
-          property: 1,
-          lower: lower,
-          upper: upper,
-        ),
+        BetweenCondition(property: 1, lower: lower, upper: upper),
       );
     });
   }
 }
 
-extension HistoryQueueHeadIdxQueryObject on QueryBuilder<HistoryQueueHeadIdx,
-    HistoryQueueHeadIdx, QFilterCondition> {}
+extension HistoryQueueHeadIdxQueryObject
+    on
+        QueryBuilder<
+          HistoryQueueHeadIdx,
+          HistoryQueueHeadIdx,
+          QFilterCondition
+        > {}
 
 extension HistoryQueueHeadIdxQuerySortBy
     on QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QSortBy> {
   QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QAfterSortBy>
-      sortById() {
+  sortById() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(0);
     });
   }
 
   QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QAfterSortBy>
-      sortByIdDesc() {
+  sortByIdDesc() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(0, sort: Sort.desc);
     });
   }
 
   QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QAfterSortBy>
-      sortByValue() {
+  sortByValue() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(1);
     });
   }
 
   QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QAfterSortBy>
-      sortByValueDesc() {
+  sortByValueDesc() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(1, sort: Sort.desc);
     });
@@ -4747,28 +4112,28 @@ extension HistoryQueueHeadIdxQuerySortBy
 extension HistoryQueueHeadIdxQuerySortThenBy
     on QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QSortThenBy> {
   QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QAfterSortBy>
-      thenById() {
+  thenById() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(0);
     });
   }
 
   QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QAfterSortBy>
-      thenByIdDesc() {
+  thenByIdDesc() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(0, sort: Sort.desc);
     });
   }
 
   QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QAfterSortBy>
-      thenByValue() {
+  thenByValue() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(1);
     });
   }
 
   QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QAfterSortBy>
-      thenByValueDesc() {
+  thenByValueDesc() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(1, sort: Sort.desc);
     });
@@ -4778,7 +4143,7 @@ extension HistoryQueueHeadIdxQuerySortThenBy
 extension HistoryQueueHeadIdxQueryWhereDistinct
     on QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QDistinct> {
   QueryBuilder<HistoryQueueHeadIdx, HistoryQueueHeadIdx, QAfterDistinct>
-      distinctByValue() {
+  distinctByValue() {
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(1);
     });
@@ -4824,7 +4189,7 @@ extension HistoryQueueHeadIdxQueryProperty3<R1, R2>
   }
 
   QueryBuilder<HistoryQueueHeadIdx, (R1, R2, int), QOperations>
-      valueProperty() {
+  valueProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addProperty(1);
     });
@@ -4845,12 +4210,7 @@ final HistoryQueueTailIdxSchema = IsarGeneratedSchema(
     name: 'HistoryQueueTailIdx',
     idName: 'id',
     embedded: false,
-    properties: [
-      IsarPropertySchema(
-        name: 'value',
-        type: IsarType.long,
-      ),
-    ],
+    properties: [IsarPropertySchema(name: 'value', type: IsarType.long)],
     indexes: [],
   ),
   converter: IsarObjectConverter<int, HistoryQueueTailIdx>(
@@ -4863,7 +4223,9 @@ final HistoryQueueTailIdxSchema = IsarGeneratedSchema(
 
 @isarProtected
 int serializeHistoryQueueTailIdx(
-    IsarWriter writer, HistoryQueueTailIdx object) {
+  IsarWriter writer,
+  HistoryQueueTailIdx object,
+) {
   IsarCore.writeLong(writer, 1, object.value);
   return object.id;
 }
@@ -4889,10 +4251,7 @@ dynamic deserializeHistoryQueueTailIdxProp(IsarReader reader, int property) {
 }
 
 sealed class _HistoryQueueTailIdxUpdate {
-  bool call({
-    required int id,
-    int? value,
-  });
+  bool call({required int id, int? value});
 }
 
 class _HistoryQueueTailIdxUpdateImpl implements _HistoryQueueTailIdxUpdate {
@@ -4901,24 +4260,17 @@ class _HistoryQueueTailIdxUpdateImpl implements _HistoryQueueTailIdxUpdate {
   final IsarCollection<int, HistoryQueueTailIdx> collection;
 
   @override
-  bool call({
-    required int id,
-    Object? value = ignore,
-  }) {
-    return collection.updateProperties([
-          id
-        ], {
-          if (value != ignore) 1: value as int?,
-        }) >
+  bool call({required int id, Object? value = ignore}) {
+    return collection.updateProperties(
+          [id],
+          {if (value != ignore) 1: value as int?},
+        ) >
         0;
   }
 }
 
 sealed class _HistoryQueueTailIdxUpdateAll {
-  int call({
-    required List<int> id,
-    int? value,
-  });
+  int call({required List<int> id, int? value});
 }
 
 class _HistoryQueueTailIdxUpdateAllImpl
@@ -4928,10 +4280,7 @@ class _HistoryQueueTailIdxUpdateAllImpl
   final IsarCollection<int, HistoryQueueTailIdx> collection;
 
   @override
-  int call({
-    required List<int> id,
-    Object? value = ignore,
-  }) {
+  int call({required List<int> id, Object? value = ignore}) {
     return collection.updateProperties(id, {
       if (value != ignore) 1: value as int?,
     });
@@ -4947,9 +4296,7 @@ extension HistoryQueueTailIdxUpdate
 }
 
 sealed class _HistoryQueueTailIdxQueryUpdate {
-  int call({
-    int? value,
-  });
+  int call({int? value});
 }
 
 class _HistoryQueueTailIdxQueryUpdateImpl
@@ -4960,9 +4307,7 @@ class _HistoryQueueTailIdxQueryUpdateImpl
   final int? limit;
 
   @override
-  int call({
-    Object? value = ignore,
-  }) {
+  int call({Object? value = ignore}) {
     return query.updateProperties(limit: limit, {
       if (value != ignore) 1: value as int?,
     });
@@ -4982,13 +4327,11 @@ class _HistoryQueueTailIdxQueryBuilderUpdateImpl
   const _HistoryQueueTailIdxQueryBuilderUpdateImpl(this.query, {this.limit});
 
   final QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QOperations>
-      query;
+  query;
   final int? limit;
 
   @override
-  int call({
-    Object? value = ignore,
-  }) {
+  int call({Object? value = ignore}) {
     final q = query.build();
     try {
       return q.updateProperties(limit: limit, {
@@ -5009,209 +4352,151 @@ extension HistoryQueueTailIdxQueryBuilderUpdate
       _HistoryQueueTailIdxQueryBuilderUpdateImpl(this);
 }
 
-extension HistoryQueueTailIdxQueryFilter on QueryBuilder<HistoryQueueTailIdx,
-    HistoryQueueTailIdx, QFilterCondition> {
+extension HistoryQueueTailIdxQueryFilter
+    on
+        QueryBuilder<
+          HistoryQueueTailIdx,
+          HistoryQueueTailIdx,
+          QFilterCondition
+        > {
   QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QAfterFilterCondition>
-      idEqualTo(
-    int value,
-  ) {
+  idEqualTo(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        EqualCondition(
-          property: 0,
-          value: value,
-        ),
+        EqualCondition(property: 0, value: value),
       );
     });
   }
 
   QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QAfterFilterCondition>
-      idGreaterThan(
-    int value,
-  ) {
+  idGreaterThan(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        GreaterCondition(
-          property: 0,
-          value: value,
-        ),
+        GreaterCondition(property: 0, value: value),
       );
     });
   }
 
   QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QAfterFilterCondition>
-      idGreaterThanOrEqualTo(
-    int value,
-  ) {
+  idGreaterThanOrEqualTo(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        GreaterOrEqualCondition(
-          property: 0,
-          value: value,
-        ),
+        GreaterOrEqualCondition(property: 0, value: value),
       );
     });
   }
 
   QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QAfterFilterCondition>
-      idLessThan(
-    int value,
-  ) {
+  idLessThan(int value) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(LessCondition(property: 0, value: value));
+    });
+  }
+
+  QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QAfterFilterCondition>
+  idLessThanOrEqualTo(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        LessCondition(
-          property: 0,
-          value: value,
-        ),
+        LessOrEqualCondition(property: 0, value: value),
       );
     });
   }
 
   QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QAfterFilterCondition>
-      idLessThanOrEqualTo(
-    int value,
-  ) {
+  idBetween(int lower, int upper) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        LessOrEqualCondition(
-          property: 0,
-          value: value,
-        ),
+        BetweenCondition(property: 0, lower: lower, upper: upper),
       );
     });
   }
 
   QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QAfterFilterCondition>
-      idBetween(
-    int lower,
-    int upper,
-  ) {
+  valueEqualTo(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        BetweenCondition(
-          property: 0,
-          lower: lower,
-          upper: upper,
-        ),
+        EqualCondition(property: 1, value: value),
       );
     });
   }
 
   QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QAfterFilterCondition>
-      valueEqualTo(
-    int value,
-  ) {
+  valueGreaterThan(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        EqualCondition(
-          property: 1,
-          value: value,
-        ),
+        GreaterCondition(property: 1, value: value),
       );
     });
   }
 
   QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QAfterFilterCondition>
-      valueGreaterThan(
-    int value,
-  ) {
+  valueGreaterThanOrEqualTo(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        GreaterCondition(
-          property: 1,
-          value: value,
-        ),
+        GreaterOrEqualCondition(property: 1, value: value),
       );
     });
   }
 
   QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QAfterFilterCondition>
-      valueGreaterThanOrEqualTo(
-    int value,
-  ) {
+  valueLessThan(int value) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(LessCondition(property: 1, value: value));
+    });
+  }
+
+  QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QAfterFilterCondition>
+  valueLessThanOrEqualTo(int value) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        GreaterOrEqualCondition(
-          property: 1,
-          value: value,
-        ),
+        LessOrEqualCondition(property: 1, value: value),
       );
     });
   }
 
   QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QAfterFilterCondition>
-      valueLessThan(
-    int value,
-  ) {
+  valueBetween(int lower, int upper) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
-        LessCondition(
-          property: 1,
-          value: value,
-        ),
-      );
-    });
-  }
-
-  QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QAfterFilterCondition>
-      valueLessThanOrEqualTo(
-    int value,
-  ) {
-    return QueryBuilder.apply(this, (query) {
-      return query.addFilterCondition(
-        LessOrEqualCondition(
-          property: 1,
-          value: value,
-        ),
-      );
-    });
-  }
-
-  QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QAfterFilterCondition>
-      valueBetween(
-    int lower,
-    int upper,
-  ) {
-    return QueryBuilder.apply(this, (query) {
-      return query.addFilterCondition(
-        BetweenCondition(
-          property: 1,
-          lower: lower,
-          upper: upper,
-        ),
+        BetweenCondition(property: 1, lower: lower, upper: upper),
       );
     });
   }
 }
 
-extension HistoryQueueTailIdxQueryObject on QueryBuilder<HistoryQueueTailIdx,
-    HistoryQueueTailIdx, QFilterCondition> {}
+extension HistoryQueueTailIdxQueryObject
+    on
+        QueryBuilder<
+          HistoryQueueTailIdx,
+          HistoryQueueTailIdx,
+          QFilterCondition
+        > {}
 
 extension HistoryQueueTailIdxQuerySortBy
     on QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QSortBy> {
   QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QAfterSortBy>
-      sortById() {
+  sortById() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(0);
     });
   }
 
   QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QAfterSortBy>
-      sortByIdDesc() {
+  sortByIdDesc() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(0, sort: Sort.desc);
     });
   }
 
   QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QAfterSortBy>
-      sortByValue() {
+  sortByValue() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(1);
     });
   }
 
   QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QAfterSortBy>
-      sortByValueDesc() {
+  sortByValueDesc() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(1, sort: Sort.desc);
     });
@@ -5221,28 +4506,28 @@ extension HistoryQueueTailIdxQuerySortBy
 extension HistoryQueueTailIdxQuerySortThenBy
     on QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QSortThenBy> {
   QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QAfterSortBy>
-      thenById() {
+  thenById() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(0);
     });
   }
 
   QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QAfterSortBy>
-      thenByIdDesc() {
+  thenByIdDesc() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(0, sort: Sort.desc);
     });
   }
 
   QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QAfterSortBy>
-      thenByValue() {
+  thenByValue() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(1);
     });
   }
 
   QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QAfterSortBy>
-      thenByValueDesc() {
+  thenByValueDesc() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(1, sort: Sort.desc);
     });
@@ -5252,7 +4537,7 @@ extension HistoryQueueTailIdxQuerySortThenBy
 extension HistoryQueueTailIdxQueryWhereDistinct
     on QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QDistinct> {
   QueryBuilder<HistoryQueueTailIdx, HistoryQueueTailIdx, QAfterDistinct>
-      distinctByValue() {
+  distinctByValue() {
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(1);
     });
@@ -5298,7 +4583,7 @@ extension HistoryQueueTailIdxQueryProperty3<R1, R2>
   }
 
   QueryBuilder<HistoryQueueTailIdx, (R1, R2, int), QOperations>
-      valueProperty() {
+  valueProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addProperty(1);
     });
@@ -5316,6 +4601,7 @@ extension HistoryQueueTailIdxQueryProperty3<R1, R2>
 final ModelContainerSchema = IsarGeneratedSchema(
   schema: IsarSchema(
     name: 'ModelContainer',
+
     embedded: true,
     properties: [],
     indexes: [],

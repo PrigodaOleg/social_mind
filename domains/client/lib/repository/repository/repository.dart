@@ -1419,7 +1419,7 @@ class Repository {
   }
 
   Future<bool> tryLogin(String userId, String secret) async {
-    bool success = true;
+    bool success = true; // TODO need better flag handle
     derivedLoginPasswords.clear();
     // Настройки подключаемых удаленных хранилищ берутся из локального
     // хранилища по введенному ID (подтягиваются на экране логина при вводе ID,
@@ -1449,10 +1449,11 @@ class Repository {
     }
     for (var storage in _remoteStorages.entries) {
       var instanceFieldName = 'remote_storages.${storage.key}.instance';
-      String? instance = loginSettings.getDeep(instanceFieldName);
+      String? instance = loginSettings.getDeep(instanceFieldName); //settingStorages instead?
       if (instance != null) {
         // todo: show error message to user
         try {
+        //TODO if .init throws exeption then 'if' will not work
           if (!await storage.value.init(
             instance,
             anonKey: loginSettings.getDeep(
@@ -1480,21 +1481,32 @@ class Repository {
         bool authSuccess = false;
         try {
         //trying signing in existing user
+        //we need somehow remove failed storage from login settings
+        print('trying auth even new ${storage.key}');
           authSuccess = await storage.value.auth(userId, password);
           if (authSuccess) {
+          print('success');
             derivedLoginPasswords[storage.key] = password;
           }
         } on InvalidCredentialException {
         //user might not exist yet
           try {
+          print('creatim new user supaif user dosen exist ${storage.key}');
             authSuccess = await storage.value.createUserAndAuth(userId, password);
+          if (authSuccess) {
+          print('success');
+            derivedLoginPasswords[storage.key] = password;
+          }
           } on UserAlreadyExistException {
           //password might be wrong
+          print('password might be wrong');
             authSuccess = false;
           } catch (_) {
             authSuccess = false;
           }
         } catch (e) {
+          print('we are skiped our exeptions');
+          print(e.toString());
           authSuccess = false;
           //network error
         }

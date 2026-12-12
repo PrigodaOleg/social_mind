@@ -44,7 +44,7 @@ dependencies:
   firebase_core: ^4.9.0
 
   # local_storage
-  isar_plus: ^1.2.6
+  isar_plus: 1.2.6
   path_provider: ^2.1.6
 
   # remote_storage
@@ -84,7 +84,7 @@ dependencies:
 
   # local_storage
   # isar_generator: ^3.1.0
-  isar_plus_flutter_libs: ^1.2.6 # Includes native binaries
+  isar_plus_flutter_libs: 1.2.6 # Includes native binaries
 
 dev_dependencies:
   flutter_test:
