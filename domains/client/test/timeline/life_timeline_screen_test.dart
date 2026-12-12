@@ -2759,15 +2759,20 @@ group('Полировка 13: групповой Сжатый = личные п�
     expect(b.top, closeTo(expectedHead, 1.0),
         reason: 'головка разбора — пропорционально старту 18:00 внутри '
             'карточки ужина (П5+П7, правило головок обобщено на все нити)');
-    // П1 (фидбек «тонкая карточка»): карточка разбора — полные 2 строки,
-    // НЕ зажимается в стык стопки (старый П18-пост-проход с clamp'ом до
-    // 16px удалён: карточка всегда следует за своей пилюлей; в Сжатом
-    // событие — сжатый сегмент, компакт-минимум 56px).
-    expect(b.height, greaterThanOrEqualTo(TimelineBlockMetrics.minCardHeight),
-        reason: 'карточка разбора ≥ 2 строк — не зажата в стык стопки');
-    expect(b.top + b.height, greaterThan(dinnerL.pillBottom ?? dinnerL.bottom),
-        reason: 'карточка разбора заходит ниже время-истинного низа серой '
-            'пилюли: тело пилюли общее, зона головки — своя (правило 4)');
+    // П19 (фидбек сборки 34: «карточка поместилась от головки до
+    // следующей карточки в упор»): карточка разбора сжата от головки
+    // до ВЕРХА prep-карточки репетиции — наезда нет; размер несёт
+    // серая пилюля (стопка «А», ext). Старый ассерт «≥ 56, не зажата
+    // в стык» отменён пользователем: зазор головка→prep (33.6px)
+    // меньше компакт-минимума, карточка обязана уступить.
+    expect(b.top + b.height, closeTo(r.prepTop!, 0.5),
+        reason: 'низ карточки разбора ${b.top + b.height} = верху '
+            'prep-карточки ${r.prepTop} — в упор, без наезда (П19)');
+    expect(b.height, lessThan(TimelineBlockMetrics.minCardHeight),
+        reason: 'зазор меньше компакт-минимума — карточка сжата');
+    expect(b.pillBottom!, greaterThan(b.top + b.height),
+        reason: 'пилюля продолжается ниже сжатой карточки: размер несёт '
+            'пилюля на нити');
     // 7) Метки оси — КАЖДЫЙ транзиент: 18:00, 18:20 (верх prep), 19:00,
     //    19:30 (низ серой), 21:30; колонка монотонна по Y.
     final hoursPainters = tester
@@ -2791,6 +2796,45 @@ group('Полировка 13: групповой Сжатый = личные п�
           reason: 'колонка меток монотонна по Y (${l.text}@${l.y})');
       prevY = l.y;
     }
+  });
+
+  testWidgets('П19: карточка «Занят · Личное время» упирается в '
+      'prep-карточку «Дорога в студию» ВПЛОТНУЮ, без наезда (фидбек '
+      'сборки 34 с A15)', (tester) async {
+    await pumpView(tester);
+    await openBandPage(tester);
+    // Карточки рендерятся для ВЫБРАННОГО: выделяем Олю (её masked-карточка
+    // 18:00–19:30 + prep/репетиция по participantIds).
+    final state = tester.state(find.byType(LifeTimelineView)) as dynamic;
+    state.debugSetSelectedUser('user-olya');
+    for (var k = 0; k < 6; k++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    final prepRect = tester.getRect(find.byWidgetPredicate(
+        (w) => w.runtimeType.toString() == '_PrepCard'));
+    final cardRects = tester
+        .widgetList(find.byWidgetPredicate((w) =>
+            w.runtimeType.toString() == '_MaskedEventCard' ||
+            w.runtimeType.toString() == '_EventCard'))
+        .map((w) => tester.getRect(find.byWidget(w)))
+        .toList();
+    expect(cardRects, isNotEmpty);
+    // Никакая карточка не наезжает на prep-карточку по вертикали.
+    for (final r in cardRects) {
+      final clear = r.bottom <= prepRect.top + 0.5 ||
+          r.top >= prepRect.bottom - 0.5;
+      expect(clear, isTrue,
+          reason: 'карточка $r наезжает на prep-карточку $prepRect '
+              '(наезд сборки 34: низ 768.4 > верх prep 746)');
+    }
+    // И карточка СРАЗУ над prep стоит вплотную (в упор), не с зазором
+    // и не перекрытием.
+    final above = cardRects
+        .where((r) => r.bottom <= prepRect.top + 0.5)
+        .reduce((a, b) => a.bottom > b.bottom ? a : b);
+    expect(above.bottom, closeTo(prepRect.top, 0.5),
+        reason: 'карточка над prep упирается в неё в упор: '
+            '${above.bottom} vs ${prepRect.top}');
   });
 
   testWidgets('«Занят»-карточка показывает интервал времени, как обычные '
