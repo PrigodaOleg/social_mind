@@ -604,37 +604,46 @@ void main() {
       s.debugPullEnd();
     });
 
-    testWidgets('медленная тяга под-пиксельными дельтами переключает режим '
-        '(A15-регрессия мёртвой зоны)', (tester) async {
-      // Регрессия «режим не переключается медленной тягой»: трение Bouncing
-      // за границей на A15 даёт 0.5–0.9 px за событие; мёртвая зона
+    testWidgets('медленная тяга под-пиксельными дельтами коммитит день '
+        'через границу недели (A15-регрессия мёртвой зоны)', (tester) async {
+      // Регрессия «медленная тяга ничего не делает»: трение Bouncing за
+      // границей на A15 даёт 0.5–0.9 px за событие; мёртвая зона
       // `delta.abs() >= 1` отбрасывала ВСЕ события такого жеста —
-      // аккумулятор стоял на нуле, порог 140 был недостижим.
+      // аккумулятор стоял на нуле. Недельного гарда больше нет: порог
+      // дня (60px) достижим и у края недели — смена уходит В СОСЕДНЮЮ
+      // неделю.
       await pumpView(tester);
       final s = stateOf(tester);
       expect(s.debugScaleMode, TimelineScaleMode.compressed);
-      // Якорь — воскресенье (край недели): смена дня невозможна, упор
-      // работает на режим (иначе порог 60 дня съел бы жест первым).
+      // Якорь — воскресенье: «вверх» = понедельник СЛЕДУЮЩЕЙ недели.
       final nowMid = _todayMid();
       final sunday = nowMid.add(Duration(days: 7 - nowMid.weekday));
       s.debugSetViewedDay(sunday);
       await tester.pump(const Duration(seconds: 1));
 
-      // 300 событий по 0.6px = 180px накопления > 140.
+      // 300 событий по 0.6px = 180px накопления > 60 (порог дня).
       s.debugPullOverscroll(List.filled(300, -0.6));
       await tester.pump(const Duration(seconds: 1));
-      await tester.pump(const Duration(seconds: 1));
-      expect(s.debugScaleMode, TimelineScaleMode.scaled,
-          reason: 'под-пиксельные дельты своего направления обязаны копиться');
+      expect(
+        s.debugViewedDay,
+        DateTime(sunday.year, sunday.month, sunday.day + 1),
+        reason: 'под-пиксельные дельты своего направления обязаны '
+            'копиться и коммитить соседний день — в том числе через '
+            'границу недели',
+      );
+      expect(s.debugScaleMode, TimelineScaleMode.compressed,
+          reason: 'смена дня (60px) съедает жест первым — режим не тронут');
 
       s.debugPullEnd();
+      await tester.pumpAndSettle();
     });
 
     testWidgets('под-пиксельный шум назад не сбрасывает накопление упора',
         (tester) async {
       // Исходная причина мёртвой зоны (2025-12): одиночный шум +0.5px
       // против тяги менял знак аккумулятора и обнулял накопление. Фильтр
-      // шума игнорирует его, накопление продолжается.
+      // шума игнорирует его, накопление продолжается — и доезжает до
+      // смены дня (у края недели — в соседнюю неделю).
       await pumpView(tester);
       final s = stateOf(tester);
       final nowMid = _todayMid();
@@ -642,8 +651,8 @@ void main() {
       s.debugSetViewedDay(sunday);
       await tester.pump(const Duration(seconds: 1));
 
-      // 100 × -0.6 (=60) + шум назад +0.5×2 (игнорируется) + 140 × -0.6
-      // (=84) → 144 > 140.
+      // 100 × -0.6 (=60 → смена дня) + шум назад +0.5×2 (игнорируется)
+      // + 140 × -0.6 (=84, копится дальше — день уже сменён).
       final deltas = <double>[
         ...List.filled(100, -0.6),
         0.5,
@@ -652,11 +661,17 @@ void main() {
       ];
       s.debugPullOverscroll(deltas);
       await tester.pump(const Duration(seconds: 1));
-      await tester.pump(const Duration(seconds: 1));
-      expect(s.debugScaleMode, TimelineScaleMode.scaled,
-          reason: 'шум назад обязан игнорироваться, накопление — жить');
+      expect(
+        s.debugViewedDay,
+        DateTime(sunday.year, sunday.month, sunday.day + 1),
+        reason: 'шум назад обязан игнорироваться: накопление дожило до '
+            'порога дня, понедельник следующей недели закоммичен',
+      );
+      expect(s.debugScaleMode, TimelineScaleMode.compressed,
+          reason: 'одно действие на жест: день сменился первым');
 
       s.debugPullEnd();
+      await tester.pumpAndSettle();
     });
 
     testWidgets('медленный живой драг под-пиксельными дельтами коммитит день',
@@ -759,6 +774,35 @@ void main() {
         s.debugViewedDay,
         DateTime(today.year, today.month, today.day - 1),
         reason: 'упор вниз = предыдущий день',
+      );
+      await tester.pumpAndSettle();
+      s.debugPullEnd();
+
+      // Через границу недели (фидбек: свайпы обязаны работать между
+      // ЛЮБЫМИ соседними днями): из Пн «вниз» = Вс ПРЕДЫДУЩЕЙ недели,
+      // из Вс «вверх» = Пн СЛЕДУЮЩЕЙ.
+      final monday = DateTime(today.year, today.month, today.day)
+          .subtract(Duration(days: today.weekday - 1));
+      s.debugSetViewedDay(monday);
+      await tester.pump(const Duration(seconds: 1));
+      s.debugPullOverscroll(List.filled(12, 8.0)); // 96px > 60
+      await tester.pump(const Duration(seconds: 1));
+      expect(
+        s.debugViewedDay,
+        monday.subtract(const Duration(days: 1)),
+        reason: 'упор вниз от понедельника = воскресенье предыдущей недели',
+      );
+      await tester.pumpAndSettle();
+      s.debugPullEnd();
+
+      s.debugSetViewedDay(monday.add(const Duration(days: 6)));
+      await tester.pump(const Duration(seconds: 1));
+      s.debugPullOverscroll(List.filled(12, -8.0)); // 96px > 60
+      await tester.pump(const Duration(seconds: 1));
+      expect(
+        s.debugViewedDay,
+        monday.add(const Duration(days: 7)),
+        reason: 'упор вверх от воскресенья = понедельник следующей недели',
       );
       await tester.pumpAndSettle();
       s.debugPullEnd();
@@ -867,8 +911,9 @@ void main() {
               'режим в этом же жесте не переключается');
       expectNoLayerErrors();
 
-      // Части 2–3: якорь Сб — у «вверх» есть сосед (Вс), после него край
-      // недели (режим по упору достижим только на краях).
+      // Части 2–3: якорь Сб — у «вверх» есть сосед (Вс), после него
+      // граница недели: Вс → Пн СЛЕДУЮЩЕЙ недели (недельного гарда
+      // больше нет — свайпы работают между любыми соседними днями).
       final monday = todayMid.subtract(Duration(days: todayMid.weekday - 1));
       s.debugSetViewedDay(monday.add(const Duration(days: 5)));
       await tester.pump(const Duration(milliseconds: 100));
@@ -879,19 +924,24 @@ void main() {
       s.debugPullEnd();
       await tester.pump(const Duration(milliseconds: 100));
 
-      // Ещё одна тяга: viewed = Вс, «вверх» = за границу недели — смена
-      // дня невозможна, упор идёт в режим (режим по упору достижим на
-      // краях недели).
+      // Ещё одна тяга: viewed = Вс, «вверх» = Пн следующей недели —
+      // день коммитится и через границу недели, режим не трогается.
       s.debugPullOverscroll([for (var i = 0; i < 20; i++) -10.0]);
       s.debugPullEnd();
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(s.debugScaleMode, TimelineScaleMode.scaled,
-          reason: 'новая тяга после слайда переключает режим');
+      await tester.pumpAndSettle();
+      expect(
+        s.debugViewedDay,
+        DateTime(monday.year, monday.month, monday.day + 7),
+        reason: 'упор от воскресенья переходит в понедельник следующей '
+            'недели (свайпы между любыми соседними днями)',
+      );
+      expect(s.debugScaleMode, TimelineScaleMode.compressed,
+          reason: 'смена дня съедает жест первым — режим не переключается');
       expectNoLayerErrors();
     });
 
-    testWidgets('откат пружины после отпускания не переключает режим '
-        'обратно (dragDetails gate)', (tester) async {
+    testWidgets('откат пружины после отпускания не коммитит и не '
+        'переключает обратно (dragDetails gate)', (tester) async {
       // КОРЕНЬ №2 «режим не переключается на устройстве»: после
       // отпускания пальца пружина Bouncing-физики возвращает позицию в
       // диапазон — её обратные дельты копились тем же механизмом и
@@ -899,10 +949,9 @@ void main() {
       // это выглядело как «упор не работает вовсе»). Обновления без
       // dragDetails (баллистика/пружина) упором не считаются.
       //
-      // День = воскресенье демо-недели: смена дня за границу недели
-      // невозможна, слайд не срабатывает — живой драг доживает до порога
-      // режима (в середине недели слайд уводит скроллбл из дерева вместе
-      // с драгом, см. соседний тест).
+      // Якорь — воскресенье, тяга вверх: сосед — Пн СЛЕДУЮЩЕЙ недели
+      // (недельного гарда нет). Отпускание коммитит день слайдом; кадры
+      // отката пружины после этого ничего не меняют.
       await pumpView(tester);
       final s = stateOf(tester);
       expect(s.debugScaleMode, TimelineScaleMode.compressed);
@@ -917,22 +966,36 @@ void main() {
       s.debugScrollToBoundary(bottom: true);
       await tester.pump(const Duration(milliseconds: 100));
 
-      // Тяга вверх с порогом режима, затем отпускание — пружина отката
-      // пойдёт в обратную сторону и НЕ должна ничего переключить.
+      // Тяга вверх за нижнюю границу (живой драг, 400px), отпускание —
+      // fake_async ScrollEnd не приходит, тот же _settleDayDrag.
       final gesture = await tester.startGesture(const Offset(180, 250));
       for (var i = 0; i < 40; i++) {
         await gesture.moveBy(const Offset(0, -10));
         await tester.pump(const Duration(milliseconds: 16));
       }
       await gesture.up();
+      s.debugPullEnd();
       await tester.pump(const Duration(milliseconds: 800));
-      expect(s.debugScaleMode, TimelineScaleMode.scaled);
+      expect(
+        s.debugViewedDay,
+        DateTime(sunday.year, sunday.month, sunday.day + 1),
+        reason: 'живой драг за порогом коммитит соседний день — '
+            'в том числе через границу недели',
+      );
+      expect(s.debugScaleMode, TimelineScaleMode.compressed,
+          reason: 'смена дня (60px) съедает жест — режим остаётся «Сжатым»');
 
-      // Прогоняем ещё кадры после отката: режим обязан остаться «Шкалой».
+      // Прогоняем ещё кадры после отката пружины: день и режим обязаны
+      // остаться на месте (обратные дельты без dragDetails не считаются).
       await tester.pump(const Duration(seconds: 1));
       await tester.pump(const Duration(seconds: 1));
-      expect(s.debugScaleMode, TimelineScaleMode.scaled,
-          reason: 'откат пружины — не замысел пользователя');
+      expect(
+        s.debugViewedDay,
+        DateTime(sunday.year, sunday.month, sunday.day + 1),
+        reason: 'откат пружины — не замысел пользователя',
+      );
+      expect(s.debugScaleMode, TimelineScaleMode.compressed,
+          reason: 'откат пружины не переключает режим обратно');
       expectNoLayerErrors();
     });
   });

@@ -3296,14 +3296,10 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
 
   /// Порог переключения «Сжатый <-> Шкала» при упоре (px).
   ///
-  /// Одно действие на жест: смена дня (60px) и смена режима (140px)
-  /// соревнуются — срабатывает то, чей порог пересечён первым, и «съедает»
-  /// жест; для второго действия нужна повторная тяга. Упор копится
-  /// монотонно, поэтому в середине недели (смена дня возможна) первым
-  /// всегда срабатывает день; режим по упору достижим там, где смена дня
-  /// невозможна — на границах недели (Пн/Вс). Основной путь смены режима —
-  /// пинч; направление упора задаёт результат: вниз (top edge) — «Сжатый»,
-  /// вверх (bottom edge) — «Шкала».
+  /// ОСТАЛОСЬ только в пороговом пути (clamping-физика /
+  /// debugPullOverscroll): живой драг дня возможен у ЛЮБОЙ границы (недельного
+  /// гарда больше нет) и съедает порог 60 первым — на устройстве режим
+  /// переключается пинчем, упор листает дни.
   static const double _modePullThreshold = 140;
 
   /// Режим-переключение по упору: одно срабатывание на жест.
@@ -3376,26 +3372,14 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         if (!_isPullCounterNoise(delta)) {
           // Бесшовный лист (item 7): живой драг за границу дня — соседняя
           // канва рендерится заранее и обе следуют за пальцем 1:1; коммит
-          // дня — на отпускании (_settleDayDrag). Старый пороговый путь
-          // (_processPullDelta) остаётся там, где смена дня невозможна
-          // (края недели: режим-переключение упорами — НЕ трогать) и для
-          // тестового входа debugPullOverscroll.
-          final motion = delta < 0 ? 1 : -1;
-          final target = _dayStart().add(Duration(days: motion));
-          final today = DateTime.now();
-          final realToday = DateTime(today.year, today.month, today.day);
-          final monday =
-              realToday.subtract(Duration(days: realToday.weekday - 1));
-          final sunday = monday.add(const Duration(days: 6));
-          final normalized = DateTime(target.year, target.month, target.day);
-          final daySwitchable = !normalized.isBefore(monday) &&
-              !normalized.isAfter(sunday) &&
-              normalized != _dayStart();
-          if (daySwitchable) {
-            _processLiveDayDrag(delta);
-          } else {
-            _processPullDelta(delta);
-          }
+          // дня — на отпускании (_settleDayDrag). Недельного гарда БОЛЬШЕ
+          // НЕТ: сосед — любой соседний день, включая переход через
+          // границу недели (Пн ↔ Вс соседних недель, фидбек). Старый
+          // пороговый путь (_processPullDelta) остаётся для clamping-
+          // физики (Overscroll-ветка) и тестового входа debugPullOverscroll;
+          // режим-переключение по упору вытеснено пинчем (смена дня
+          // возможна всюду и съедает порог 60 первым).
+          _processLiveDayDrag(delta);
         }
       }
       return false;
@@ -3522,7 +3506,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     );
   }
 
-  /// Смена дня по упору: в пределах текущей недели (там есть демо-данные).
+  /// Смена дня по упору: между ЛЮБЫМИ соседними днями (фидбек: свайп
+  /// обязан работать и через границу недели — Пн ↔ Вс соседних недель).
   /// Возвращает true, если день действительно сменился.
   bool _switchDay(int direction) {
     final next = _dayStart().add(Duration(days: direction));
@@ -3683,19 +3668,6 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// порог (гейт >= 1 делал живой драг мёртвым на медленных жестах).
   void _processLiveDayDrag(double delta) {
     final motion = delta < 0 ? 1 : -1;
-    // Цель должна существовать (в пределах недели): иначе — старый путь
-    // (накопление порога режима, «Режим-переключение упорами НЕ трогать»).
-    final target = _dayStart().add(Duration(days: motion));
-    final today = DateTime.now();
-    final realToday = DateTime(today.year, today.month, today.day);
-    final monday = realToday.subtract(Duration(days: realToday.weekday - 1));
-    final sunday = monday.add(const Duration(days: 6));
-    final normalized = DateTime(target.year, target.month, target.day);
-    if (normalized.isBefore(monday) || normalized.isAfter(sunday)) {
-      // Смена дня за границу недели невозможна — упор работает на режим.
-      _processPullDelta(delta);
-      return;
-    }
     setState(() {
       if (_dayDragMotion != motion && _dayDragOffset == 0) {
         _dayDragMotion = motion; // новое направление с нуля
@@ -3747,14 +3719,11 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     if (mounted) setState(() {});
   }
 
-  /// Смена дня с указанием цели (тап по скрабберу): [motion] — направление
-  /// слайда контента (+1 — вверх, для следующего дня).
+  /// Смена дня с указанием цели (тап по скрабберу, коммит живого драга):
+  /// [motion] — направление слайда контента (+1 — вверх, для следующего
+  /// дня). Цель — любой соседний день, включая переходы через границу
+  /// недели (Пн ↔ Вс соседних недель, фидбек).
   bool _switchDayTo(DateTime target, {required int motion}) {
-    final today = DateTime.now();
-    final realToday = DateTime(today.year, today.month, today.day);
-    final monday = realToday.subtract(Duration(days: realToday.weekday - 1));
-    final sunday = monday.add(const Duration(days: 6));
-    if (target.isBefore(monday) || target.isAfter(sunday)) return false;
     final from = _dayStart();
     final normalized = DateTime(target.year, target.month, target.day);
     if (normalized == from) return false;
