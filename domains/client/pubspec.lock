@@ -773,7 +773,7 @@ packages:
     source: hosted
     version: "1.2.6"
   isar_plus_flutter_libs:
-    dependency: "direct dev"
+    dependency: "direct main"
     description:
       name: isar_plus_flutter_libs
       sha256: "232baeaa9b28da4ecc8277348fecb3563e77b508a2c4e3803cb467317cd9c669"

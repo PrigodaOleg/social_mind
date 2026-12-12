@@ -42,6 +42,11 @@ dependencies:
 
   # local_storage
   isar_plus: ^1.2.6
+  # Нативные бинарники Isar: только регулярная зависимость попадает в
+  # release-сборку. В dev_dependencies libisar.so не линкуется в APK —
+  # IsarStorage.init падает (IsarNotReadyError), все чтения локального
+  # хранилища бросают LateInitializationError (симптом: «контакты-спиннер»).
+  isar_plus_flutter_libs: ^1.2.6
   path_provider: ^2.1.6
 
   # remote_storage
@@ -97,7 +102,6 @@ dev_dependencies:
 
   # local_storage
   # isar_generator: ^3.1.0
-  isar_plus_flutter_libs: ^1.2.6 # Includes native binaries
 
   # repository
   build_runner: ^2.4.9
