@@ -145,7 +145,6 @@ class _InvitationViewState extends State<InvitationView> {
             defaultTargetPlatform == TargetPlatform.iOS);
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: t.colorScheme.inversePrimary,
         title: Text(l.invitationsPageTitle),
       ),
       body: BlocBuilder<InvitationBloc, InvitationState>(

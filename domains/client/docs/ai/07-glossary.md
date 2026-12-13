@@ -86,3 +86,14 @@
 
 - `class RebaseCollision implements Exception` — ошибка недоступного слияния изменений в `Repository` — `lib/repository/repository/repository.dart:22`.
 - `class RemoteStorageWriteCollision implements Exception` — ошибка конкурентной записи в удалённое хранилище, бросается `FirebaseStorage.saveItems` при `FirebaseException.code == 'permission-denied'` и перехватывается в `Repository.syncWithRemoteStorage` для повторного ребейза — `lib/remote_storage/remote_storage.dart:8`, `lib/remote_storage/firebase_realtime_database.dart:139-144`, `lib/repository/repository/repository.dart:624-629`.
+
+## Экспонирование
+
+- Задуманный механизм: пользователь делится с доменами маскированными копиями своих моделей (подмножество полей). Применим к любой модели пользователя, не только к статусам.
+- Статус реализации: не реализован; расшаривание сейчас — вся нода через parents-ссылки. См. `docs/ai/01-architecture.md`, раздел «Экспонирование», и `lib/repository/models/context_state.dart` (ContextStateNode — первый частный случай).
+
+## TimelineEvent
+
+- `class TimelineEvent extends Model with Schedulable, GeoTagged` — событие календаря (встреча, поездка, тренировка): занимает слот на шкале времени; в отличие от [Task], `timeRange` обязателен (`lib/repository/models/timeline_event.dart`). Бывший `DomainEvent` — доменной привязки у класса нет: событие может жить у пользователя без домена и у любых глубоких моделей.
+- Не путать с событиями bloc'ов: `TimelineCommand` (base команд `TimelineBloc`, `lib/state/timeline/timeline.dart`) и `DomainListEvent` (base событий `DomainListBloc`, `lib/state/domain_list/domain_list.dart`).
+- Поля: `timeRange`, `prepBuffer`, `recoveryDuration`, `participantIds`, `originatorId`, гео (`geoPoint`, `geoRadiusMeters`).

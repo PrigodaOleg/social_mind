@@ -122,22 +122,33 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
     final knownTypes = widget.repository.knownRemoteStorageTypes;
     return Scaffold(
       body: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
         child: Column(
           children: [
-            Text(l.loginExistingUserActionLabel),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                l.loginExistingUserActionLabel,
+                style: TextStyle(
+                  color: TimelinePalette.of(Theme.of(context).brightness)
+                      .textSecondary,
+                  fontSize: 14,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
             TextField(
               autofocus: true,
               decoration: InputDecoration(
-                border: InputBorder.none,
                 hintText: l.loginPutIdHintText,
                 labelText: 'ID',
               ),
               onChanged: _onIdChanged,
               onSubmitted: (_) => _tryLogin(),
             ),
+            const SizedBox(height: 12),
             TextField(
               decoration: InputDecoration(
-                border: InputBorder.none,
                 hintText: l.loginPutIdHintText,
                 labelText: 'Secret',
               ),
@@ -208,9 +219,11 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
             Row(
               children: [
                 const BackButton(),
-                IconButton(
+                const SizedBox(width: 8),
+                FilledButton.icon(
                   onPressed: _tryLogin,
                   icon: const Icon(Icons.check),
+                  label: Text(l.loginExistingUserButtonText),
                 ),
               ],
             ),

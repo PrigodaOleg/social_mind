@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../l10n/app_localizations.dart';
 import 'package:kinnee/repository/repository.dart';
+import '../theme/app_theme.dart';
 
 
 
@@ -35,13 +36,21 @@ class UnknownView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    final c = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: c.inversePrimary,
         title: Text(title ?? l.unknownPageTitle),
       ),
-      body: Text(l.unknownPageText)
+      body: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Text(
+          l.unknownPageText,
+          style: TextStyle(
+            color: TimelinePalette.of(Theme.of(context).brightness)
+                .textSecondary,
+            fontSize: 14,
+          ),
+        ),
+      ),
     );
   }
 }

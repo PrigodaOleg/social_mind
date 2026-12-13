@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../ui.dart';
+import '../theme/app_theme.dart';
 
 class QrScannerPage extends StatefulWidget {
   const QrScannerPage({super.key});
@@ -69,7 +70,6 @@ class _QrScannerPageState extends State<QrScannerPage> {
     final l = AppLocalizations.of(context);
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: t.colorScheme.inversePrimary,
         title: Text(l.qrScannerTitle),
       ),
       body: Column(

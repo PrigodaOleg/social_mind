@@ -31,6 +31,17 @@ class AppLocalizationsRu extends AppLocalizations {
   String get domainListPageName => 'Близкие';
 
   @override
+  String get boardExit => 'Выйти';
+
+  @override
+  String get domainListEmpty =>
+      'Пока никого. Нажмите +, чтобы добавить близких';
+
+  @override
+  String get taskListsEmpty =>
+      'Списков задач пока нет. Нажмите +, чтобы создать';
+
+  @override
   String get addTaskHint => 'Добавить задачу';
 
   @override
@@ -59,6 +70,9 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get loginBlankUserButtonText => 'Пустой пользователь';
+
+  @override
+  String get loginSaveCredentialsTitle => 'Сохранить ID пользователя?';
 
   @override
   String get unknownPageText => 'Запрошенная страница не существует';
@@ -123,6 +137,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get newTaskList => 'Новый список задач';
 
   @override
+  String get taskListNameRequired => 'Введите название';
+
+  @override
   String get taskListName => 'Название';
 
   @override
@@ -139,6 +156,42 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get tasksListsTitle => 'Списки задач';
+
+  @override
+  String get taskListOpenDetails => 'Детали задачи';
+
+  @override
+  String get taskDetailsExecutor => 'Исполнитель';
+
+  @override
+  String get taskDetailsMe => 'Я';
+
+  @override
+  String get taskDetailsAssign => 'Назначить';
+
+  @override
+  String get taskDetailsDeadline => 'Дедлайн';
+
+  @override
+  String get taskDetailsSetDeadline => 'Назначить дедлайн';
+
+  @override
+  String get taskDetailsTime => 'Время';
+
+  @override
+  String get taskDetailsSetTime => 'Поставить на время';
+
+  @override
+  String get taskDetailsChangeTime => 'Изменить';
+
+  @override
+  String get taskDetailsDuration30m => '30 мин';
+
+  @override
+  String get taskDetailsDuration1h => '1 ч';
+
+  @override
+  String get taskDetailsDuration2h => '2 ч';
 
   @override
   String get userProjectionDescription =>
@@ -272,4 +325,28 @@ class AppLocalizationsRu extends AppLocalizations {
   String notificationsFrom(String actor) {
     return 'от $actor';
   }
+
+  @override
+  String get lifeTimelineTitle => 'Life & Energy';
+
+  @override
+  String get lifeTimelineModePersonal => 'Лично';
+
+  @override
+  String get lifeTimelineModeGroup => 'Группа';
+
+  @override
+  String get lifeTimelineHints => 'Подсказки контекста';
+
+  @override
+  String get lifeTimelineParticipants => 'Участники';
+
+  @override
+  String get lifeTimelineNoHints => 'Движок не нашёл подсказок';
+
+  @override
+  String get lifeTimelineEnergy => 'Энергия';
+
+  @override
+  String get lifeTimelineMood => 'Настроение';
 }

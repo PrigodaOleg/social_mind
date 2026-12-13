@@ -1,0 +1,15 @@
+{
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "push-relay",
+      "ignore": ["node_modules", ".git", "*.log"]
+    }
+  ],
+  "emulators": {
+    "functions": { "port": 5001 },
+    "database": { "port": 9000 },
+    "hub": { "port": 4400 },
+    "ui": { "enabled": false }
+  }
+}

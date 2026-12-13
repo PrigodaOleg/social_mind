@@ -30,93 +30,117 @@ class LoginPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final n = Navigator.of(context);
     final l = AppLocalizations.of(context);
+    final palette = TimelinePalette.of(Theme.of(context).brightness);
     return Scaffold(
-      body: Column(
-        children: [
-          Text(l.loginHelloLabel),
-          Text(l.loginActionLabel),
-          // Wrap вместо Row: три кнопки не влезают в строку на узких экранах
-          // (на Samsung Galaxy A15 / 384dp Row переполнялся на 176px).
-          Wrap(
-            spacing: 8.0,
-            runSpacing: 4.0,
-            children: [
-              TextButton(
-                // Blank
-                onPressed: () async {                  
-                  User blankUser = User(name: '');
-                  bool? isPerformed = await showModalBottomSheet(
-                    context: context,
-                    builder: (BuildContext context) {
-                      return SaveUserCredentialsPage(repository, blankUser);
-                    }
-                  );
-                  if (isPerformed == true) {
-                    repository.me = blankUser;
-                    n.pushReplacementNamed(HomePage.routeName);
-                    // local-first: инициализация/создание учеток хранилищ - в фоне, после перехода
-                    unawaited(_finishLoginSetup(() async {
-                      await repository.initRemoteStorages();
-                      String secret = const Uuid().v4();
-                      await repository.createUserRemoteStorages(secret);
-                      repository.me.secret = secret;
-                    }));
-                  }
-                },
-                child: Text(l.loginBlankUserButtonText)
-              ),
-              TextButton(
-                // Existing
-                onPressed: () async {                  
-                  User? tryingUser = await showModalBottomSheet(
-                    context: context,
-                    builder: (BuildContext context) {
-                      return LoginUserExistingPage(repository);
-                    }
-                  );
-                  if (null != tryingUser) {
-                    repository.me = tryingUser;
-                    n.pushReplacementNamed(HomePage.routeName);
-                    // Асинхронная версия set me: сохраняет пользователя,
-                    // инициализирует и аутентифицирует удаленные хранилища -
-                    // иначе на свежем устройстве /home остается без синхронизации.
-                    unawaited(_finishLoginSetup(() => repository.asyncSetMe(tryingUser)));
-                  }
-                },
-                child: Text(l.loginExistingUserButtonText),
-              ),
-              TextButton(
-                // New
-                onPressed: () async {                  
-                  User? tryingUser = await showModalBottomSheet(
-                    context: context,
-                    builder: (BuildContext context) {
-                      return CreateUserPage(repository);
-                    }
-                  );
-                  if (null == tryingUser) return;
-                  bool? isPerformed = await showModalBottomSheet(
-                    context: context,
-                    builder: (BuildContext context) {
-                      return SaveUserCredentialsPage(repository, tryingUser);
-                    }
-                  );
-                  if (isPerformed == false) return;
-                  // await repository.saveLoginSettings(tryingUser.id);
-                  repository.me = tryingUser;
-                  n.pushReplacementNamed(HomePage.routeName);
-                  // local-first: инициализация/создание учеток хранилищ - в фоне, после перехода
-                  unawaited(_finishLoginSetup(() async {
-                    await repository.initRemoteStorages();
-                    await repository.createUserRemoteStorages(tryingUser.secret);
-                    await repository.saveNewUserLoginSettings();
-                  }));
-                },
-                child: Text(l.loginNewUserButtonText),
-              )
-            ],
-          )
-        ],
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  l.loginHelloLabel,
+                  style: TextStyle(
+                    color: palette.textPrimary,
+                    fontSize: 24,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  l.loginActionLabel,
+                  style: TextStyle(
+                    color: palette.textSecondary,
+                    fontSize: 14,
+                  ),
+                ),
+                const SizedBox(height: 24),
+                // Wrap вместо Row: три кнопки не влезают в строку на узких экранах
+                // (на Samsung Galaxy A15 / 384dp Row переполнялся на 176px).
+                Wrap(
+                  spacing: 8.0,
+                  runSpacing: 8.0,
+                  children: [
+                    FilledButton(
+                      // Blank
+                      onPressed: () async {
+                        User blankUser = User(name: '');
+                        bool? isPerformed = await showModalBottomSheet(
+                          context: context,
+                          builder: (BuildContext context) {
+                            return SaveUserCredentialsPage(repository, blankUser);
+                          }
+                        );
+                        if (isPerformed == true) {
+                          repository.me = blankUser;
+                          n.pushReplacementNamed(HomePage.routeName);
+                          // local-first: инициализация/создание учеток хранилищ - в фоне, после перехода
+                          unawaited(_finishLoginSetup(() async {
+                            await repository.initRemoteStorages();
+                            String secret = const Uuid().v4();
+                            await repository.createUserRemoteStorages(secret);
+                            repository.me.secret = secret;
+                          }));
+                        }
+                      },
+                      child: Text(l.loginBlankUserButtonText)
+                    ),
+                    FilledButton.tonal(
+                      // Existing
+                      onPressed: () async {
+                        User? tryingUser = await showModalBottomSheet(
+                          context: context,
+                          builder: (BuildContext context) {
+                            return LoginUserExistingPage(repository);
+                          }
+                        );
+                        if (null != tryingUser) {
+                          repository.me = tryingUser;
+                          n.pushReplacementNamed(HomePage.routeName);
+                          // Асинхронная версия set me: сохраняет пользователя,
+                          // инициализирует и аутентифицирует удаленные хранилища -
+                          // иначе на свежем устройстве /home остается без синхронизации.
+                          unawaited(_finishLoginSetup(() => repository.asyncSetMe(tryingUser)));
+                        }
+                      },
+                      child: Text(l.loginExistingUserButtonText),
+                    ),
+                    FilledButton.tonal(
+                      // New
+                      onPressed: () async {
+                        User? tryingUser = await showModalBottomSheet(
+                          context: context,
+                          builder: (BuildContext context) {
+                            return CreateUserPage(repository);
+                          }
+                        );
+                        if (null == tryingUser) return;
+                        bool? isPerformed = await showModalBottomSheet(
+                          context: context,
+                          builder: (BuildContext context) {
+                            return SaveUserCredentialsPage(repository, tryingUser);
+                          }
+                        );
+                        if (isPerformed == false) return;
+                        repository.me = tryingUser;
+                        n.pushReplacementNamed(HomePage.routeName);
+                        // local-first: инициализация/создание учеток хранилищ - в фоне, после перехода
+                        unawaited(_finishLoginSetup(() async {
+                          await repository.initRemoteStorages();
+                          await repository.createUserRemoteStorages(tryingUser.secret);
+                        }));
+                      },
+                      child: Text(l.loginNewUserButtonText),
+                    )
+                  ],
+                )
+              ],
+            ),
+          ),
+        ),
       )
     );
   }
