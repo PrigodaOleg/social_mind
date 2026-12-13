@@ -75,7 +75,7 @@ class TaskListView extends StatelessWidget {
             itemBuilder: (_, index) {
               final task = tasks[index];
               return Padding(
-                padding: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.only(bottom: 4),
                 child: Dismissible(
                   key: ValueKey(task.id),
                   onDismissed: (_) => bloc.add(TaskDeleteRequested(task)),
@@ -91,6 +91,10 @@ class TaskListView extends StatelessWidget {
                   ),
                   child: Material(
                     color: palette.card,
+                    // Клип обязателен: внутренний Container/colorField тайла
+                    // квадратный и без клипа вылезает за скруглённые углы
+                    // (белые уголки на скруглениях).
+                    clipBehavior: Clip.antiAlias,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(14),
                       side: BorderSide(color: palette.border),
