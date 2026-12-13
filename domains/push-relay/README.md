@@ -21,7 +21,8 @@ src/relay.js   ядро: правила получателя -> каналы -> 
   |            db/transport инъектируются, Firebase-специфики - ноль)
   |-- src/intents.js   нормализация интента (clamp под 4KB FCM)
   |-- src/rules.js     грубые правила notification_rules/<uid>
-  '-- src/transport.js gms -> FCM HTTP v1 (data-only, apns contentAvailable),
+  '-- src/transport.js gms -> FCM HTTP v1 (Android data-only; iOS/macOS
+  |                      notification + contentAvailable - гибрид),
                         rustore -> RuStore Push Kit S2S
 ```
 
@@ -46,6 +47,13 @@ src/relay.js   ядро: правила получателя -> каналы -> 
 
 - `title`/`body` едут и внутри `data` — клиент показывает
   `data['title']`/`data['body']` (см. `PushNotificationService`).
+- **Показ по платформам** (device-диагностика 13.12): Android получает
+  data-only — уведомление показывает клиент (форграунд `onMessage`, фон
+  `onBackgroundMessage`). iOS/macOS получают notification payload
+  (title/body) + `contentAvailable`: локальный show клиента в форграунде
+  iOS глушится delegate'ом firebase_messaging, баннер показывает только
+  система (форграунд — `setForegroundNotificationPresentationOptions`,
+  фон/локскрин — без делегата); `data` при этом доезжает в Dart.
 - **Получатель** решён клиентом; релей только фильтрует грубыми правилами
   `notification_rules/<uid>`: первое подошедшее правило решает (семантика
   `NotificationsRules.resolve` клиента), записи без `action` — легаси = notify,
