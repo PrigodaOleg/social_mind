@@ -9,7 +9,7 @@
 /// GraphResolver'ом поверх этой map — резолвер ходит по lookup-функции и
 /// не меняется.
 ///
-/// Мутации этой нити: перенос события (TimelineEventRescheduled) и
+/// Мутации этой нити: перенос события (TimelineRescheduled) и
 /// создание общей задачи (TimelineSharedTaskCreated). Ввод статусов/сна —
 /// отдельная нить; здесь статусные правки не события bloc'а, а прямые
 /// сохранения через Repository + TimelineInit (пересборка).
@@ -23,19 +23,19 @@ import 'package:kinnee/repository/repository.dart';
 
 // --- События ---
 
-abstract class TimelineEvent {
-  const TimelineEvent();
+abstract class TimelineCommand {
+  const TimelineCommand();
 }
 
 /// Собрать/пересобрать граф из локального хранилища.
-class TimelineInit extends TimelineEvent {
+class TimelineInit extends TimelineCommand {
   const TimelineInit();
 }
 
-/// Перенос schedulable-модели (Task/DomainEvent) на новый интервал
+/// Перенос schedulable-модели (Task/TimelineEvent) на новый интервал
 /// (драг в свободный слот / скраббер).
-class TimelineEventRescheduled extends TimelineEvent {
-  const TimelineEventRescheduled({required this.id, required this.range});
+class TimelineRescheduled extends TimelineCommand {
+  const TimelineRescheduled({required this.id, required this.range});
 
   final String id;
   final TimeRange range;
@@ -43,10 +43,10 @@ class TimelineEventRescheduled extends TimelineEvent {
 
 /// Создание общей задачи композером «+»: событие прилинковывается к
 /// автору (me.children) и домену (domain.children + parents).
-class TimelineSharedTaskCreated extends TimelineEvent {
+class TimelineSharedTaskCreated extends TimelineCommand {
   const TimelineSharedTaskCreated({required this.event, this.domainId});
 
-  final DomainEvent event;
+  final TimelineEvent event;
 
   /// Домен, в контексте которого создано событие; null — личная канва.
   final String? domainId;
@@ -89,11 +89,11 @@ class TimelineState extends Equatable {
   List<Object?> get props => [modelsById, ready, revision];
 }
 
-class TimelineBloc extends Bloc<TimelineEvent, TimelineState> {
+class TimelineBloc extends Bloc<TimelineCommand, TimelineState> {
   TimelineBloc({required this.repository})
       : super(const TimelineState(modelsById: {})) {
     on<TimelineInit>(_onInit);
-    on<TimelineEventRescheduled>(_onEventRescheduled);
+    on<TimelineRescheduled>(_onEventRescheduled);
     on<TimelineSharedTaskCreated>(_onSharedTaskCreated);
     _subscriberId = repository.addSyncListener(_onRemoteChange, (_, __) {});
   }
@@ -161,7 +161,7 @@ class TimelineBloc extends Bloc<TimelineEvent, TimelineState> {
   }
 
   Future<void> _onEventRescheduled(
-      TimelineEventRescheduled event, Emitter<TimelineState> emit) async {
+      TimelineRescheduled event, Emitter<TimelineState> emit) async {
     final model = state.modelsById[event.id];
     if (model is! Schedulable) return;
     model.timeRange = event.range;

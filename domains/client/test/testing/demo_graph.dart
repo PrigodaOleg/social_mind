@@ -99,7 +99,7 @@ List<Model> buildDemoGraph(String myId) {
 
     // Спортзал: Пн/Ср/Пт (или сегодня - базовые ноды).
     if (isToday || d == 0 || d == 2 || d == 4) {
-      final gym = DomainEvent(
+      final gym = TimelineEvent(
         id: 'event-gym$sfx',
         title: 'Спортзал',
         originatorId: myId,
@@ -118,7 +118,7 @@ List<Model> buildDemoGraph(String myId) {
 
     // Фокус-блок: будни 11:00-13:00.
     if (isToday || !isWeekend) {
-      final deepWork = DomainEvent(
+      final deepWork = TimelineEvent(
         id: 'event-deep-work$sfx',
         title: 'Фокус-блок: демо трека',
         originatorId: myId,
@@ -129,7 +129,7 @@ List<Model> buildDemoGraph(String myId) {
     }
 
     // Семейный ужин: ежедневно 17:30-18:45.
-    final dinner = DomainEvent(
+    final dinner = TimelineEvent(
       id: 'event-dinner$sfx',
       title: 'Семейный ужин',
       originatorId: myId,
@@ -146,7 +146,7 @@ List<Model> buildDemoGraph(String myId) {
     // «Обед ∩ Звонок ∩ Закупка» (14:00–17:00) — проверка зон пилюль,
     // контрастной области пересечения и границ карточек по центру зон.
     if (isToday) {
-      final lunch = DomainEvent(
+      final lunch = TimelineEvent(
         id: 'event-lunch',
         title: 'Обед с Аней',
         originatorId: myId,
@@ -158,7 +158,7 @@ List<Model> buildDemoGraph(String myId) {
       registerUserNode(me, lunch);
       models.add(lunch);
 
-      final producerCall = DomainEvent(
+      final producerCall = TimelineEvent(
         id: 'event-producer-call',
         title: 'Звонок с продюсером',
         originatorId: myId,
@@ -169,7 +169,7 @@ List<Model> buildDemoGraph(String myId) {
       registerUserNode(me, producerCall);
       models.add(producerCall);
 
-      final gear = DomainEvent(
+      final gear = TimelineEvent(
         id: 'event-gear',
         title: 'Закупка снаряжения',
         originatorId: myId,
@@ -181,7 +181,7 @@ List<Model> buildDemoGraph(String myId) {
 
     // Репетиция: Пн и Чт 19:00-21:30 (сегодня - базовая нода с буфером).
     if (isToday || d == 0 || d == 3) {
-      final rehearsal = DomainEvent(
+      final rehearsal = TimelineEvent(
         id: 'event-rehearsal$sfx',
         title: 'Репетиция группы',
         originatorId: myId,
@@ -249,7 +249,7 @@ List<Model> buildDemoGraph(String myId) {
       models.addAll([moodMe, hungerMe, moodWife]);
 
       // Йога Ани сегодня 6:30-7:30.
-      final yoga = DomainEvent(
+      final yoga = TimelineEvent(
         id: 'event-yoga-anya',
         title: 'Йога',
         originatorId: wife.id,
@@ -259,7 +259,7 @@ List<Model> buildDemoGraph(String myId) {
       models.add(yoga);
 
       // Сведение трека Оли сегодня 15:00-16:30 (чужой домен, метка).
-      final mastering = DomainEvent(
+      final mastering = TimelineEvent(
         id: 'event-mastering-olya',
         title: 'Сведение трека',
         originatorId: drummer.id,
@@ -272,7 +272,7 @@ List<Model> buildDemoGraph(String myId) {
       // репетицией 19:00-21:30 на её нити — коллизия пилюль + шторка
       // согласования (device-фидбек «в группе разрешение сложнее —
       // согласовать со всеми участниками»).
-      final breakdown = DomainEvent(
+      final breakdown = TimelineEvent(
         id: 'event-breakdown-olya',
         title: 'Разбор записи',
         originatorId: drummer.id,
@@ -284,7 +284,7 @@ List<Model> buildDemoGraph(String myId) {
 
     // Йога Ани по будням (кроме сегодня - уже добавлена).
     if (!isToday && !isWeekend) {
-      final yoga = DomainEvent(
+      final yoga = TimelineEvent(
         id: 'event-yoga-anya$sfx',
         title: 'Йога',
         originatorId: wife.id,

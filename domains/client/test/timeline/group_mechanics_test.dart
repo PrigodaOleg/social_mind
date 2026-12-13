@@ -8,7 +8,7 @@ import 'package:kinnee/timeline/schedule_engine.dart';
 void main() {
   group('slotVisibilityFor', () {
     test('событие домена зрителя - full', () {
-      final event = DomainEvent(id: 'e', title: 'Ужин', originatorId: 'u1')
+      final event = TimelineEvent(id: 'e', title: 'Ужин', originatorId: 'u1')
         ..timeRange = TimeRange(
           start: DateTime(2026, 6, 1, 18),
           end: DateTime(2026, 6, 1, 19),
@@ -22,7 +22,7 @@ void main() {
     });
 
     test('чужое событие с categoryLabel - categoryOnly', () {
-      final event = DomainEvent(id: 'e2', title: 'Сведение', originatorId: 'u2')
+      final event = TimelineEvent(id: 'e2', title: 'Сведение', originatorId: 'u2')
         ..timeRange = TimeRange(
           start: DateTime(2026, 6, 1, 18),
           end: DateTime(2026, 6, 1, 19),
@@ -37,7 +37,7 @@ void main() {
     });
 
     test('чужое без метки - busyOnly «Личное время»', () {
-      final event = DomainEvent(id: 'e3', title: 'Йога', originatorId: 'u2')
+      final event = TimelineEvent(id: 'e3', title: 'Йога', originatorId: 'u2')
         ..timeRange = TimeRange(
           start: DateTime(2026, 6, 1, 18),
           end: DateTime(2026, 6, 1, 19),

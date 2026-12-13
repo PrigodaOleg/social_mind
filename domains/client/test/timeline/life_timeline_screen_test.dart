@@ -91,7 +91,7 @@ void main() {
 
     test('одно событие - ровно 3 интервала (до, событие, после), не 96', () {
       final start = DateTime(2026, 11, 29, 10);
-      final event = DomainEvent(
+      final event = TimelineEvent(
         id: 'e1',
         title: 'Встреча',
         originatorId: 'me',
@@ -109,7 +109,7 @@ void main() {
 
     test('busy-интервал не дробится на 8 пятнадцатиминуток', () {
       final start = DateTime(2026, 11, 29, 19);
-      final event = DomainEvent(
+      final event = TimelineEvent(
         id: 'e2',
         title: 'Репетиция',
         originatorId: 'me',
@@ -199,7 +199,7 @@ void main() {
   test('GeoRouteEvaluator: 3 покупки у студии подхватываются буфером репетиции', () {
     final models = buildDemoGraph('me');
     final byId = {for (final m in models) m.id: m};
-    final rehearsal = byId['event-rehearsal'] as DomainEvent;
+    final rehearsal = byId['event-rehearsal'] as TimelineEvent;
     final evaluator = const GeoRouteEvaluator();
     final geoNodes = [
       GeoNodeRef(byId['task-bread'] as Task, ownerUserId: 'me'),

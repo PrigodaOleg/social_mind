@@ -20,7 +20,7 @@ SchedulableRef _event(
 }) {
   final start = _at(startHour);
   final end = start.add(Duration(milliseconds: (hours * 3600000).round()));
-  final event = DomainEvent(
+  final event = TimelineEvent(
     id: 'event-$startHour',
     title: 'Встреча $startHour',
     originatorId: ownerUserId,
@@ -206,7 +206,7 @@ void main() {
 
   group('GraphResolver', () {
     test('собирает schedulable-ноды и состояния из children пользователя', () {
-      final event = DomainEvent(
+      final event = TimelineEvent(
         id: 'e1',
         title: 'Спортзал',
         originatorId: 'me',

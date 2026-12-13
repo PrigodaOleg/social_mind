@@ -4,8 +4,8 @@ part of 'models.dart';
 /// времени, в отличие от [Task], у которой `timeRange` может быть null
 /// (задача в бэклоге).
 // ignore: must_be_immutable
-class DomainEvent extends Model with Schedulable, GeoTagged {
-  DomainEvent({
+class TimelineEvent extends Model with Schedulable, GeoTagged {
+  TimelineEvent({
     super.id,
     super.title,
     super.description,
@@ -27,7 +27,7 @@ class DomainEvent extends Model with Schedulable, GeoTagged {
     this.geoRadiusMeters = geoRadiusMeters ?? 500;
   }
 
-  DomainEvent.fromJson(Map<String, dynamic> json)
+  TimelineEvent.fromJson(Map<String, dynamic> json)
       : originatorId = json['originatorId']?.toString() ?? '',
         super.fromJson(json) {
     readSchedulableFromJson(json);
@@ -36,12 +36,12 @@ class DomainEvent extends Model with Schedulable, GeoTagged {
 
   @override
   // ignore: overridden_fields
-  final String type = 'DomainEvent';
+  final String type = 'TimelineEvent';
 
   /// id модели User, создавшей событие.
   final String originatorId;
 
-  DomainEvent copyWith({
+  TimelineEvent copyWith({
     String? title,
     String? description,
     TimeRange? timeRange,
@@ -49,7 +49,7 @@ class DomainEvent extends Model with Schedulable, GeoTagged {
     Duration? recoveryDuration,
     List<String>? participantIds,
   }) {
-    final copy = DomainEvent(
+    final copy = TimelineEvent(
       id: id,
       title: title ?? this.title,
       description: description ?? this.description,

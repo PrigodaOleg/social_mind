@@ -5729,7 +5729,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     // Мутация через bloc: сохранение в Repository + пересборка графа
     // (UI обновится BlocListener'ом). bloc — из State: шторка вне
     // провайдера (root navigator), context.read здесь не работает.
-    _bloc.add(TimelineEventRescheduled(
+    _bloc.add(TimelineRescheduled(
       id: model.id,
       range: newRange,
     ));
@@ -5893,7 +5893,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                                 final end = slot.start.add(dur).isBefore(slot.end)
                                     ? slot.start.add(dur)
                                     : slot.end;
-                                final ev = DomainEvent(
+                                final ev = TimelineEvent(
                                   id: 'event-shared-'
                                       '${DateTime.now().microsecondsSinceEpoch}',
                                   title: titleController.text.trim(),

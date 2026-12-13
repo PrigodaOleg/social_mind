@@ -30,7 +30,7 @@ class _TestRepository extends Repository {
 
 /// Собрать блок, дождаться первого состояния после [TimelineInit].
 Future<TimelineBloc> _readyBloc(Repository repo,
-    {List<TimelineEvent> extra = const []}) async {
+    {List<TimelineCommand> extra = const []}) async {
   final bloc = TimelineBloc(repository: repo);
   final first = bloc.stream.first;
   bloc.add(const TimelineInit());
@@ -104,15 +104,15 @@ void main() {
       final newStart = DateTime(2026, 12, 14, 10);
       final newRange =
           TimeRange(start: newStart, end: newStart.add(const Duration(hours: 1)));
-      bloc.add(TimelineEventRescheduled(id: 'event-gym', range: newRange));
+      bloc.add(TimelineRescheduled(id: 'event-gym', range: newRange));
       await Future<void>.delayed(Duration.zero);
       await Future<void>.delayed(Duration.zero);
 
       // В состоянии — новый интервал.
-      final gym = bloc.state.modelsById['event-gym'] as DomainEvent;
+      final gym = bloc.state.modelsById['event-gym'] as TimelineEvent;
       expect(gym.timeRange, newRange);
       // В хранилище (прочитан свежий объект) — тоже.
-      final stored = repo.getModel<DomainEvent>('event-gym');
+      final stored = repo.getModel<TimelineEvent>('event-gym');
       expect(stored?.timeRange, newRange);
     });
 
@@ -133,7 +133,7 @@ void main() {
       addTearDown(bloc.close);
 
       final start = DateTime(2026, 12, 14, 15);
-      final ev = DomainEvent(
+      final ev = TimelineEvent(
         id: 'event-shared-1',
         title: 'Ужин всей семьёй',
         originatorId: 'me',
@@ -147,9 +147,9 @@ void main() {
       // Связи: me.children + domain.children + ev.parents.
       final meNow = bloc.state.modelsById['me'] as User;
       final domainNow = bloc.state.modelsById['domain-family'] as Domain;
-      expect(meNow.children['event-shared-1'], 'DomainEvent');
-      expect(domainNow.children['event-shared-1'], 'DomainEvent');
-      final saved = repo.getModel<DomainEvent>('event-shared-1');
+      expect(meNow.children['event-shared-1'], 'TimelineEvent');
+      expect(domainNow.children['event-shared-1'], 'TimelineEvent');
+      final saved = repo.getModel<TimelineEvent>('event-shared-1');
       expect(saved, isNotNull);
       expect(saved?.parents['domain-family'], 'Domain');
       // После пересборки событие в состоянии.

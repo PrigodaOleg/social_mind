@@ -17,7 +17,7 @@ abstract class LocalStorage {
     'TaskList': (json) => TaskList.fromJson(json),
     'ContactList': (json) => ContactList.fromJson(json),
     'Contact': (json) => Contact.fromJson(json),
-    'DomainEvent': (json) => DomainEvent.fromJson(json),
+    'TimelineEvent': (json) => TimelineEvent.fromJson(json),
     'FatigueState': (json) => FatigueState.fromJson(json),
     'MoodState': (json) => MoodState.fromJson(json),
     'SleepState': (json) => SleepState.fromJson(json),

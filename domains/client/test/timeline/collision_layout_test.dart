@@ -15,7 +15,7 @@ void main() {
     DateTime start,
     DateTime end,
   ) {
-    final event = DomainEvent(
+    final event = TimelineEvent(
       id: 'ev-$title',
       title: title,
       originatorId: 'me',
@@ -48,7 +48,7 @@ void main() {
         ],
         dayStart: day,
         pxPerHour: 76,
-        colorFor: (r) => (r.model as DomainEvent).testColor,
+        colorFor: (r) => (r.model as TimelineEvent).testColor,
       );
       expect(layout.zones, isEmpty);
       expect(layout.extraHeight, 0);
@@ -73,7 +73,7 @@ void main() {
         ],
         dayStart: day,
         pxPerHour: 76,
-        colorFor: (r) => (r.model as DomainEvent).testColor,
+        colorFor: (r) => (r.model as TimelineEvent).testColor,
       );
       final keys = layout.events.keys.toList()..sort();
       aTop = layout.events[keys.first]!.cardTop;
@@ -133,7 +133,7 @@ void main() {
         ],
         dayStart: day,
         pxPerHour: 76,
-        colorFor: (r) => (r.model as DomainEvent).testColor,
+        colorFor: (r) => (r.model as TimelineEvent).testColor,
       );
 
       expect(layout.zones.length, 2);
@@ -574,7 +574,7 @@ void main() {
 }
 
 /// Тестовая обёртка: цвет события для colorFor.
-extension _EventColor on DomainEvent {
+extension _EventColor on TimelineEvent {
   static const Map<String, Color> _colors = {
     'ev-A': Color(0xFFFF6B00),
     'ev-B': Color(0xFF00A884),
