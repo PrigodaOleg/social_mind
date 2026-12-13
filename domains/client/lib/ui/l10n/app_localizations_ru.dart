@@ -120,6 +120,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get newTaskList => 'Новый список задач';
 
   @override
+  String get taskListNameRequired => 'Введите название';
+
+  @override
   String get taskListName => 'Название';
 
   @override

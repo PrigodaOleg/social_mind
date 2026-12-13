@@ -120,6 +120,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get newTaskList => 'New task list';
 
   @override
+  String get taskListNameRequired => 'Enter a name';
+
+  @override
   String get taskListName => 'Name';
 
   @override
