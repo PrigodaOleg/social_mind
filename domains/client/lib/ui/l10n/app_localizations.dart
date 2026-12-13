@@ -347,6 +347,78 @@ abstract class AppLocalizations {
   /// **'Списки задач'**
   String get tasksListsTitle;
 
+  /// No description provided for @taskListOpenDetails.
+  ///
+  /// In ru, this message translates to:
+  /// **'Детали задачи'**
+  String get taskListOpenDetails;
+
+  /// No description provided for @taskDetailsExecutor.
+  ///
+  /// In ru, this message translates to:
+  /// **'Исполнитель'**
+  String get taskDetailsExecutor;
+
+  /// No description provided for @taskDetailsMe.
+  ///
+  /// In ru, this message translates to:
+  /// **'Я'**
+  String get taskDetailsMe;
+
+  /// No description provided for @taskDetailsAssign.
+  ///
+  /// In ru, this message translates to:
+  /// **'Назначить'**
+  String get taskDetailsAssign;
+
+  /// No description provided for @taskDetailsDeadline.
+  ///
+  /// In ru, this message translates to:
+  /// **'Дедлайн'**
+  String get taskDetailsDeadline;
+
+  /// No description provided for @taskDetailsSetDeadline.
+  ///
+  /// In ru, this message translates to:
+  /// **'Назначить дедлайн'**
+  String get taskDetailsSetDeadline;
+
+  /// No description provided for @taskDetailsTime.
+  ///
+  /// In ru, this message translates to:
+  /// **'Время'**
+  String get taskDetailsTime;
+
+  /// No description provided for @taskDetailsSetTime.
+  ///
+  /// In ru, this message translates to:
+  /// **'Поставить на время'**
+  String get taskDetailsSetTime;
+
+  /// No description provided for @taskDetailsChangeTime.
+  ///
+  /// In ru, this message translates to:
+  /// **'Изменить'**
+  String get taskDetailsChangeTime;
+
+  /// No description provided for @taskDetailsDuration30m.
+  ///
+  /// In ru, this message translates to:
+  /// **'30 мин'**
+  String get taskDetailsDuration30m;
+
+  /// No description provided for @taskDetailsDuration1h.
+  ///
+  /// In ru, this message translates to:
+  /// **'1 ч'**
+  String get taskDetailsDuration1h;
+
+  /// No description provided for @taskDetailsDuration2h.
+  ///
+  /// In ru, this message translates to:
+  /// **'2 ч'**
+  String get taskDetailsDuration2h;
+
   /// No description provided for @userProjectionDescription.
   ///
   /// In ru, this message translates to:

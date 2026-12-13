@@ -137,6 +137,21 @@ class GraphResolver {
           domainIds.add(d.id);
         }
       }
+      // Домены, слинкованные через children: реальное создание домена
+      // (Model.linkTo) проставляет children + parents и НЕ трогает
+      // domainsIds - без этого «сводный день» на реальном пользователе
+      // не видел ни домена, ни его задач (демо-граф ссылали руками).
+      for (final entry in me?.children.entries ??
+          const <MapEntry<String, String>>[]) {
+        if (entry.value != 'Domain' || domains.containsKey(entry.key)) {
+          continue;
+        }
+        final d = _getModel<Domain>(entry.key);
+        if (d != null) {
+          domains[d.id] = d;
+          domainIds.add(d.id);
+        }
+      }
     }
 
     // Дедупликация: одна и та же нода может лежать и в children пользователя,
@@ -350,8 +365,15 @@ class GraphResolver {
       geoNodes.add(GeoNodeRef(model, ownerUserId: ownerUserId));
     }
 
-    // Рекурсия по детям списков (TaskList -> Task).
-    for (final childId in model.children.keys) {
+    // Рекурсия по детям списков (TaskList -> Task). Задачи списка читаем
+    // и из карты [TaskList.tasks]: UI-создание (addTask) пишет tasks +
+    // task.parents, но НЕ children — по children лежат только задачи,
+    // слинкованные вручную (демо-граф).
+    final childIds = <String>[
+      ...model.children.keys,
+      if (model is TaskList) ...model.tasks.keys,
+    ];
+    for (final childId in childIds) {
       final child = _getModel<Model>(childId);
       if (child == null) continue;
       _collectModel(
@@ -376,23 +398,37 @@ class GraphResolver {
     Set<String>? domainIds,
   }) {
     final backlog = <SchedulableRef>[];
+    final seen = <String>{};
     final me = _getModel<User>(focusUserId);
+    void push(SchedulableRef ref) {
+      if (seen.add(ref.model.id)) backlog.add(ref);
+    }
+
     void scanChildren(Map<String, String>? children, String ownerUserId) {
       if (children == null) return;
       for (final id in children.keys) {
         final model = _getModel<Model>(id);
         if (model == null) continue;
         if (model is Schedulable && model.inBacklog) {
-          backlog.add(SchedulableRef.of(model, ownerUserId: ownerUserId));
+          push(SchedulableRef.of(model, ownerUserId: ownerUserId));
         }
-        // Внутрь списков - за задачами.
+        // Внутрь списков - за задачами. Карта [TaskList.tasks] - основной
+        // путь (его же использует TimelineBloc._collect): UI-создание
+        // (addTask) заполняет tasks + task.parents, но НЕ children -
+        // чтение children находило только задачи, слинкованные вручную
+        // (демо-граф), и шторка «Вставить в окно» на реальных данных
+        // показывала «Подходящих задач из бэклога нет».
         if (model is TaskList) {
-          for (final taskId in model.children.keys) {
+          for (final taskId in model.tasks.keys) {
             final task = _getModel<Model>(taskId);
             if (task is Schedulable && task.inBacklog) {
-              backlog.add(SchedulableRef.of(task, ownerUserId: ownerUserId));
+              push(SchedulableRef.of(task, ownerUserId: ownerUserId));
             }
           }
+        }
+        // Внутрь домена: список задач лежит домен -> список -> задача.
+        if (model is Domain) {
+          scanChildren(model.children, ownerUserId);
         }
       }
     }

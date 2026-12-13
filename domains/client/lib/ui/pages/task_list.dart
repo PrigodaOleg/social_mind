@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:kinnee/state/task_list/task_list.dart';
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/ui/widgets/task_details_sheet.dart';
 import 'package:kinnee/ui/widgets/task_list_tile.dart';
 import '../l10n/app_localizations.dart';
 
@@ -88,6 +89,8 @@ class TaskListView extends StatelessWidget {
                           task: task, isComplited: value)),
                   onTitleSubmitted: (value) => bloc.add(
                       TaskSubmitionRequested(task: task, submittedText: value)),
+                  onDetails: () => _openTaskDetails(context, bloc, task),
+                  detailsTooltip: l.taskListOpenDetails,
                 ),
               );
             },
@@ -102,8 +105,52 @@ class TaskListView extends StatelessWidget {
     );
   }
 
-  Future<void> _editSettings(BuildContext context, TaskList list) async {
-    final bloc = context.read<TaskListBloc>();
+  /// Шторка деталей задачи: исполнитель (участники домена списка), дедлайн,
+  /// время. Сохранение — TaskDetailsSaved в bloc (local-first).
+  void _openTaskDetails(
+      BuildContext context, TaskListBloc bloc, Task task) {
+    final repo = bloc.repository;
+    final me = repo.me;
+    final list = bloc.state.list;
+    // Домен списка: родители списка -> первый Domain (личный список лежит
+    // под пользователем - домена нет, кандидат в исполнители один).
+    Domain? domain;
+    if (list != null) {
+      for (final id in list.parents.keys) {
+        final d = repo.getModel<Domain>(id);
+        if (d != null) {
+          domain = d;
+          break;
+        }
+      }
+    }
+    final candidates = <User>[
+      me,
+      if (domain != null)
+        for (final pid in domain.participantsIds)
+          if (pid != me.id)
+            if (repo.getModel<User>(pid) case final User u) u,
+    ];
+    showTaskDetailsSheet(
+      context: context,
+      task: task,
+      meId: me.id,
+      candidates: candidates,
+      onSave: (result) => bloc.add(TaskDetailsSaved(
+        task: task,
+        executorId: result.executorId,
+        dueAt: result.dueAt,
+        timeRange: result.timeRange,
+        // Исполнитель всегда попадает в участников: групповый вид рисует
+        // карточку задачи на нити каждого участника (в т.ч. исполнителя).
+        participantIds: result.executorId.isEmpty
+            ? null
+            : <String>{...task.participantIds, result.executorId}.toList(),
+      )),
+    );
+  }
+
+  Future<void> _editSettings(BuildContext context, TaskList list) async {    final bloc = context.read<TaskListBloc>();
     // Контроллер принадлежит виджету диалога, а не вызывающему коду:
     // dispose после await showDialog срабатывает, пока exit-переход ещё
     // строит TextField с этим контроллером, что приводит к ассерту

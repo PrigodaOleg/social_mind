@@ -3845,7 +3845,11 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
             pxPerHour: _pxPerHour,
             mapper: mapper,
             palette: palette,
-            suggestedTask: _suggestTaskFor(gap, resolved),
+            // Плашка предпросмотра показывает первую задачу бэклога,
+            // полный список - по тапу в шторке.
+            suggestedTask: _suggestTasksFor(gap, resolved).isEmpty
+                ? null
+                : _suggestTasksFor(gap, resolved).first,
             onAddTask: (_) => _showTaskPicker(gap),
           ),
         // Слой 4.5: free-карточки свободного времени (gap ≥ 30 мин) —
@@ -4955,26 +4959,166 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     return resolved.domainsById[_activeDomainId]?.notificationPolicy;
   }
 
-  /// Задача-кандидат для умного окна: первая незанятая из бэклога.
-  SchedulableRef? _suggestTaskFor(SmartGap gap, ResolvedContext resolved) {
+  /// Задачи-кандидаты для умного окна: незанятые из бэклога (все подряд —
+  /// выбор за пользователем; раньше предлагалась только первая).
+  /// Гео-задачи привязываются ТОЛЬКО к дорожным буферам (prep) рядом с
+  /// локацией - в обычных умных окнах их не предлагаем.
+  List<SchedulableRef> _suggestTasksFor(SmartGap gap, ResolvedContext resolved) {
     final busyIds = resolved.schedulables.map((n) => n.model.id).toSet();
     final backlog = _resolver.collectBacklog(
       focusUserId: widget.repository.me.id,
       domainIds: resolved.domainIds,
     );
+    final fits = <SchedulableRef>[];
     for (final ref in backlog) {
-      if (!busyIds.contains(ref.model.id) &&
-          ref.timeRange == null &&
-          ref.occupiedRange.duration <= gap.duration) {
-        // Гео-задачи привязываются ТОЛЬКО к дорожным буферам (prep) рядом с
-        // локацией - в обычных умных окнах их не предлагаем.
-        if (ref.model is GeoTagged && (ref.model as GeoTagged).hasGeo) {
-          continue;
+      if (busyIds.contains(ref.model.id)) continue;
+      if (ref.model is GeoTagged && (ref.model as GeoTagged).hasGeo) {
+        continue;
+      }
+      fits.add(ref);
+    }
+    fits.sort((a, b) => a.model.title.compareTo(b.model.title));
+    return fits;
+  }
+
+  /// Кандидаты в исполнители задачи: локальный пользователь + участники
+  /// домена самой задачи (задача -> список -> домен; задача прямо в домене
+  /// — на один уровень короче). Не зависит от активной страницы канвы.
+  /// Пользователи читаются из [_mockStore]: usersById резолвера на личной
+  /// странице содержит только me (участников собирает лишь режим overview).
+  List<User> _taskAssigneeCandidates(Task task) {
+    final meId = widget.repository.me.id;
+    final domainIds = <String>{};
+    for (final parentId in task.parents.keys) {
+      final parent = _mockStore[parentId];
+      if (parent is Domain) {
+        domainIds.add(parent.id);
+      } else if (parent is TaskList) {
+        for (final grandId in parent.parents.keys) {
+          if (_mockStore[grandId] is Domain) domainIds.add(grandId);
         }
-        return ref;
       }
     }
-    return null;
+    final candidateIds = <String>{meId};
+    for (final domainId in domainIds) {
+      final domain = _mockStore[domainId] as Domain?;
+      if (domain != null) candidateIds.addAll(domain.participantsIds);
+    }
+    return <User>[
+      for (final id in candidateIds)
+        if (_mockStore[id] case final User u) u,
+    ];
+  }
+
+  /// Пользователь по id из графа (мимо usersById резолвера: на личной
+  /// странице он содержит только me).
+  User? _userById(String id) => _mockStore[id] is User
+      ? _mockStore[id] as User
+      : null;
+
+  /// Компактный чип исполнителя для строк шторок (имя или «Назначить»).
+  Widget _assigneeChip(
+    TimelinePalette palette, {
+    required User? current,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: current != null ? palette.chipBg : Colors.transparent,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: palette.border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.person_outline,
+                size: 14, color: palette.textSecondary),
+            const SizedBox(width: 4),
+            Text(
+              current != null && current.name.isNotEmpty
+                  ? current.name
+                  : 'Назначить',
+              style: TextStyle(
+                  color: palette.textSecondary, fontSize: 12),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Выбор исполнителя задачи с канвы/из бэклога: чипы кандидатов.
+  /// Сохранение — прямое (Repository + TimelineInit, паттерн статусных
+  /// правок), исполнитель попадает и в participantIds - карточка встанет
+  /// на нить исполнителя в групповом виде.
+  void _showAssigneePicker(SchedulableRef ref, ResolvedContext resolved) {
+    final task = ref.model;
+    if (task is! Task) return;
+    final candidates = _taskAssigneeCandidates(task);
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        final palette = TimelinePalette.of(Theme.of(sheetContext).brightness);
+        return Container(
+          margin: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: palette.card,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: palette.border),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Исполнитель · ${task.title}',
+                style: TextStyle(
+                  color: palette.textPrimary,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  FilterChip(
+                    label: const Text('Никто'),
+                    selected: task.executorId.isEmpty,
+                    onSelected: (_) {
+                      Navigator.of(sheetContext).pop();
+                      _persistStateMutation(
+                          task.copyWith(executorId: ''));
+                    },
+                  ),
+                  for (final u in candidates)
+                    FilterChip(
+                      label: Text(u.name.isEmpty ? 'Я' : u.name),
+                      selected: task.executorId == u.id,
+                      onSelected: (_) {
+                        Navigator.of(sheetContext).pop();
+                        _persistStateMutation(task.copyWith(
+                          executorId: u.id,
+                          participantIds: <String>{
+                            ...task.participantIds,
+                            u.id
+                          }.toList(),
+                        ));
+                      },
+                    ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   /// Шторка обоснования прогноза: тап по будущему участку нити.
@@ -5356,6 +5500,30 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                   style: TextStyle(color: palette.textSecondary, fontSize: 13),
                 ),
               ],
+              if (ref.model is Task) ...[
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Text(
+                      'Исполнитель:',
+                      style: TextStyle(
+                          color: palette.textSecondary, fontSize: 13),
+                    ),
+                    const SizedBox(width: 8),
+                    _assigneeChip(
+                      palette,
+                      current:
+                          _userById((ref.model as Task).executorId),
+                      onTap: () {
+                        // Шторка деталей закрывается: после сохранения
+                        // пересобирается граф, ref устареет.
+                        Navigator.of(sheetContext).pop();
+                        _showAssigneePicker(ref, resolved);
+                      },
+                    ),
+                  ],
+                ),
+              ],
               if (ref.prepBuffer != null &&
                   ref.prepBuffer!.duration > Duration.zero) ...[
                 const SizedBox(height: 6),
@@ -5465,7 +5633,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       builder: (sheetContext) {
         final palette = TimelinePalette.of(Theme.of(sheetContext).brightness);
         final resolved = _resolve();
-        final candidates = _suggestTaskFor(gap, resolved);
+        final candidates = _suggestTasksFor(gap, resolved);
         return Container(
           margin: const EdgeInsets.all(12),
           padding: const EdgeInsets.all(16),
@@ -5488,33 +5656,52 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 ),
               ),
               const SizedBox(height: 12),
-              if (candidates == null)
+              if (candidates.isEmpty)
                 Text('Подходящих задач из бэклога нет',
-                    style: TextStyle(color: palette.textSecondary)),
-              if (candidates != null)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(
-                    Icons.check_circle_outline,
-                    color: domainColor(candidates.model.id),
+                    style: TextStyle(color: palette.textSecondary))
+              else
+                Flexible(
+                  // ListTile красит фон/брызги на ближайший Material:
+                  // карточка-контейнер шторки — DecoratedBox, без
+                  // прозрачного Material ассерт фреймворка.
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: candidates.length,
+                      itemBuilder: (context, index) {
+                      final candidate = candidates[index];
+                      final task = candidate.model as Task;
+                      final executor = _userById(task.executorId);
+                      return ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          Icons.check_circle_outline,
+                          color: domainColor(candidate.model.id),
+                        ),
+                        title: Text(candidate.model.title,
+                            style:
+                                TextStyle(color: palette.textPrimary)),
+                        subtitle: Text(
+                          '${_estimatedDuration(task).inMinutes} мин',
+                          style: TextStyle(color: palette.textSecondary),
+                        ),
+                        trailing: _assigneeChip(
+                          palette,
+                          current: executor,
+                          onTap: () {
+                            Navigator.of(sheetContext).pop();
+                            _showAssigneePicker(candidate, resolved);
+                          },
+                        ),
+                        onTap: () {
+                          Navigator.of(sheetContext).pop();
+                          _scheduleTask(candidate, gap);
+                        },
+                      );
+                    },
+                      ),
                   ),
-                  title: Text(candidates.model.title,
-                      style: TextStyle(color: palette.textPrimary)),
-                  subtitle: Text(
-                    '${candidates.occupiedRange.duration.inMinutes} мин',
-                    style: TextStyle(color: palette.textSecondary),
-                  ),
-                  trailing: Text(
-                    'Поставить',
-                    style: TextStyle(
-                      color: const Color(0xFF30D158),
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  onTap: () {
-                    Navigator.of(sheetContext).pop();
-                    _scheduleTask(candidates, gap);
-                  },
                 ),
             ],
           ),
@@ -5522,6 +5709,11 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       },
     );
   }
+
+  /// Оценка длительности задачи при постановке в окно: та же величина,
+  /// которой окно и заполняется (см. [_scheduleTask]).
+  Duration _estimatedDuration(Task task) =>
+      task.prepBuffer?.duration ?? const Duration(minutes: 30);
 
   void _scheduleTask(SchedulableRef task, SmartGap gap) {
     final model = task.model;
@@ -6280,68 +6472,75 @@ class _FreeTimeCard extends StatelessWidget {
     final label = hours > 0
         ? (mins > 0 ? 'Свободно $hours ч $mins мин' : 'Свободно $hours ч')
         : 'Свободно $mins мин';
-    return Container(
-      margin: const EdgeInsets.only(left: 12, right: 4, bottom: 3),
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      alignment: Alignment.centerLeft,
-      decoration: BoxDecoration(
-        color: palette.card.withValues(alpha: 0.45),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: palette.border),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            // Две строки, как у карточек событий: название + временной
-            // интервал (device-фидбек: «на этих карточках нужно написать
-            // временной интервал, как на остальных»).
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: palette.textSecondary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+    // Тело карточки тоже открывает шторку задач окна (была тапабельна
+    // только кнопка «+» 24x24 — мимо неё легко попасть); вложенный «+»
+    // выигрывает арену жестов как внутренний распознаватель.
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onAddTask,
+      child: Container(
+        margin: const EdgeInsets.only(left: 12, right: 4, bottom: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        alignment: Alignment.centerLeft,
+        decoration: BoxDecoration(
+          color: palette.card.withValues(alpha: 0.45),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: palette.border),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              // Две строки, как у карточек событий: название + временной
+              // интервал (device-фидбек: «на этих карточках нужно написать
+              // временной интервал, как на остальных»).
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: palette.textSecondary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
-                ),
-                Text(
-                  '${_hm(range.start)}–${_hm(range.end)}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: palette.textSecondary.withValues(alpha: 0.75),
-                    fontSize: 11,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                  Text(
+                    '${_hm(range.start)}–${_hm(range.end)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: palette.textSecondary.withValues(alpha: 0.75),
+                      fontSize: 11,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
-                ),
-              ],
-            ),
-          ),
-          if (onAddTask != null)
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onAddTask,
-              child: Container(
-                width: 24,
-                height: 24,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(color: palette.border),
-                ),
-                child: Icon(
-                  Icons.add,
-                  size: 16,
-                  color: palette.textSecondary,
-                ),
+                ],
               ),
             ),
-        ],
+            if (onAddTask != null)
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onAddTask,
+                child: Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: palette.border),
+                  ),
+                  child: Icon(
+                    Icons.add,
+                    size: 16,
+                    color: palette.textSecondary,
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -6370,18 +6569,23 @@ class _CommonFreeCard extends StatelessWidget {
             ? 'Все свободны • $hours ч $mins мин'
             : 'Все свободны • $hours ч')
         : 'Все свободны • $mins мин';
-    return Container(
-      margin: const EdgeInsets.only(left: 12, right: 4, bottom: 3),
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      alignment: Alignment.centerLeft,
-      decoration: BoxDecoration(
-        color: const Color(0xFF30D158).withValues(alpha: 0.15),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: const Color(0xFF30D158).withValues(alpha: 0.45),
+    // Тело карточки открывает композер (как у _FreeTimeCard); вложенный
+    // «+» выигрывает арену жестов как внутренний распознаватель.
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onAddTask,
+      child: Container(
+        margin: const EdgeInsets.only(left: 12, right: 4, bottom: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        alignment: Alignment.centerLeft,
+        decoration: BoxDecoration(
+          color: const Color(0xFF30D158).withValues(alpha: 0.15),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: const Color(0xFF30D158).withValues(alpha: 0.45),
+          ),
         ),
-      ),
-      child: Row(
+        child: Row(
         children: [
           Expanded(
             child: Column(
@@ -6432,7 +6636,8 @@ class _CommonFreeCard extends StatelessWidget {
                 ),
               ),
             ),
-        ],
+          ],
+        ),
       ),
     );
   }

@@ -58,6 +58,7 @@ class TimelineState extends Equatable {
   const TimelineState({
     required this.modelsById,
     this.ready = false,
+    this.revision = 0,
   });
 
   /// Полный набор моделей графа: id -> модель.
@@ -66,14 +67,26 @@ class TimelineState extends Equatable {
   /// true после первой сборки графа (стартовый экран загрузки).
   final bool ready;
 
-  TimelineState copyWith({Map<String, Model>? modelsById, bool? ready}) =>
+  /// Монотонный счётчик эмиссий: пересборка графа возвращает ТЕ ЖЕ
+  /// инстансы моделей (Repository.getModel читает кэш хранилища), и
+  /// глубокое сравнение map'ов признавало новое состояние равным —
+  /// emit глушался, BlocListener молчал, канва не перестраивалась
+  /// после мутаций (рескедул, создание общей задачи).
+  final int revision;
+
+  TimelineState copyWith({
+    Map<String, Model>? modelsById,
+    bool? ready,
+    int? revision,
+  }) =>
       TimelineState(
         modelsById: modelsById ?? this.modelsById,
         ready: ready ?? this.ready,
+        revision: revision ?? this.revision,
       );
 
   @override
-  List<Object?> get props => [modelsById, ready];
+  List<Object?> get props => [modelsById, ready, revision];
 }
 
 class TimelineBloc extends Bloc<TimelineEvent, TimelineState> {
@@ -87,6 +100,9 @@ class TimelineBloc extends Bloc<TimelineEvent, TimelineState> {
 
   final Repository repository;
   late final int _subscriberId;
+
+  /// Счётчик эмиссий состояния (см. TimelineState.revision).
+  int _revision = 0;
 
   /// Входящие (remote) изменения моделей графа — пересобираем.
   void _onRemoteChange(String id, dynamic value) {
@@ -137,7 +153,11 @@ class TimelineBloc extends Bloc<TimelineEvent, TimelineState> {
       // пустой граф, экран покажет empty-state.
       print('TimelineBloc._onInit: $e');
     }
-    emit(TimelineState(modelsById: models, ready: true));
+    emit(TimelineState(
+      modelsById: models,
+      ready: true,
+      revision: ++_revision,
+    ));
   }
 
   Future<void> _onEventRescheduled(

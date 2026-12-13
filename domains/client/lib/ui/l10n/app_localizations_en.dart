@@ -138,6 +138,42 @@ class AppLocalizationsEn extends AppLocalizations {
   String get tasksListsTitle => 'Task lists';
 
   @override
+  String get taskListOpenDetails => 'Task details';
+
+  @override
+  String get taskDetailsExecutor => 'Assignee';
+
+  @override
+  String get taskDetailsMe => 'Me';
+
+  @override
+  String get taskDetailsAssign => 'Assign';
+
+  @override
+  String get taskDetailsDeadline => 'Deadline';
+
+  @override
+  String get taskDetailsSetDeadline => 'Set deadline';
+
+  @override
+  String get taskDetailsTime => 'Time';
+
+  @override
+  String get taskDetailsSetTime => 'Schedule time';
+
+  @override
+  String get taskDetailsChangeTime => 'Change';
+
+  @override
+  String get taskDetailsDuration30m => '30 min';
+
+  @override
+  String get taskDetailsDuration1h => '1 h';
+
+  @override
+  String get taskDetailsDuration2h => '2 h';
+
+  @override
   String get userProjectionDescription =>
       'A user projection is not a real user, but an entity that plays the user\'s role. Technically, you can do everything with it that you can do with a user: assign tasks, invite to domains, etc. However, the real person is only indirectly connected to their projection. If there is a communication channel with the real person, the projection\'s context can be delivered through it. If the real person exists as a user in the database, the context can be passed to them directly.';
 

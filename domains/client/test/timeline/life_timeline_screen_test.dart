@@ -32,6 +32,17 @@ class FakeRepository extends Repository {
     return repo;
   }
 
+  /// Вариант с собственным графом (минимальные графы под конкретный тест,
+  /// чтобы демо-граф богатого дня не мешал инвариантам).
+  FakeRepository.custom(MemoryLocalStorage store, User meUser)
+      : _store = store,
+        super(
+          localStorage: store,
+          remoteStorages: const {},
+        ) {
+    me = store.getItem(id: meUser.id) as User? ?? meUser;
+  }
+
   FakeRepository._(MemoryLocalStorage store)
       : _store = store,
         super(
@@ -40,6 +51,9 @@ class FakeRepository extends Repository {
         );
 
   final MemoryLocalStorage _store;
+
+  /// Чтение сохранённой модели (проверки мутаций в тестах).
+  Model? item(String id) => _store.getItem(id: id);
 }
 
 void main() {
@@ -3437,6 +3451,101 @@ group('Полировка 13: групповой Сжатый = личные п�
           a.toLowerCase().compareTo(b.toLowerCase()));
       expect(tabTexts.sublist(1), domains,
           reason: 'домены по алфавиту, порядок фиксирован');
+    });
+  });
+
+  group('шторка свободного окна: все задачи бэклога и исполнитель', () {
+    // Минимальный граф: домен с двумя участниками и списком из двух
+    // задач без времени (бэклог). Пустой день -> карточка «Свободно …»,
+    // тап открывает шторку «Вставить в окно».
+    List<Model> buildBacklogGraph(String meId) {
+      final me = User(id: meId, name: 'Дима');
+      final olya = User(id: 'u2', name: 'Оля');
+      final domain = Domain(
+        id: 'domain-1',
+        title: 'Дом',
+        originatorId: meId,
+        participantsIds: [meId, 'u2'],
+      );
+      domain.parents[meId] = 'User';
+      me.children['domain-1'] = 'Domain';
+      final list = TaskList(id: 'list-1', title: 'Дела');
+      list.parents['domain-1'] = 'Domain';
+      domain.children['list-1'] = 'TaskList';
+      final bread =
+          Task(id: 'task-bread', title: 'Купить хлеб', originatorId: meId);
+      final grandma = Task(
+          id: 'task-grandma',
+          title: 'Позвонить бабушке',
+          originatorId: meId);
+      list
+        ..addTask(bread)
+        ..addTask(grandma);
+      return [me, olya, domain, list, bread, grandma];
+    }
+
+    Future<FakeRepository> pumpBacklogView(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.reset);
+      final store =
+          MemoryLocalStorage()..seed(buildBacklogGraph('me'));
+      final repo = FakeRepository.custom(store, User(id: 'me', name: 'Дима'));
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SafeArea(child: LifeTimelineView(repository: repo)),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      return repo;
+    }
+
+    testWidgets(
+        'в шторке ОБЕ задачи бэклога; исполнитель сохраняется и попадает '
+        'в участники; постановка в окно рисует карточку', (tester) async {
+      final repo = await pumpBacklogView(tester);
+
+      // Шторка свободного окна: обе задачи бэклога (раньше показывалась
+      // только первая подходящая).
+      await tester.tap(find.textContaining('Свободно').first);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Купить хлеб'), findsWidgets);
+      expect(find.text('Позвонить бабушке'), findsWidgets);
+
+      // Чип исполнителя первой строки -> пикер -> Оля. Сохранение прямое
+      // (Repository + TimelineInit), исполнитель попадает в participantIds.
+      await tester.tap(find.text('Назначить').first);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Оля'));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      final saved = repo.item('task-bread') as Task;
+      expect(saved.executorId, 'u2',
+          reason: 'исполнитель записан в модель задачи');
+      expect(saved.participantIds, contains('u2'),
+          reason: 'исполнитель попадает в участников: карточка на его нити');
+
+      // Постановка в окно: тап по строке задачи -> timeRange -> карточка
+      // на канве (мутация через TimelineEventRescheduled).
+      await tester.tap(find.textContaining('Свободно').first);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Купить хлеб').first);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      final after = repo.item('task-bread') as Task;
+      expect(after.timeRange, isNotNull,
+          reason: 'постановка в окно записала timeRange в модель');
+      expect(find.text('Купить хлеб'), findsWidgets,
+          reason: 'задача встала в окно и нарисована карточкой');
     });
   });
 });

@@ -72,7 +72,9 @@ class Task extends Model with Schedulable, GeoTagged {
     String? executorId,
     DateTime? createdAt,
     DateTime? dueAt,
-    DateTime? completedAt
+    DateTime? completedAt,
+    TimeRange? timeRange,
+    List<String>? participantIds,
   }) {
     // Связи переносятся копией из родительского Model.copyWithLinks:
     // маршрутизация синхронизации (Repository._getParent -> кластер домена)
@@ -90,6 +92,8 @@ class Task extends Model with Schedulable, GeoTagged {
       createdAt: createdAt ?? this.createdAt,
       dueAt: dueAt ?? this.dueAt,
       completedAt: completedAt ?? this.completedAt,
+      timeRange: timeRange ?? this.timeRange,
+      participantIds: participantIds ?? this.participantIds,
     ));
   }
 
