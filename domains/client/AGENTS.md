@@ -978,3 +978,25 @@ Isar НЕ мигрирует старые БД: `Isar.open` падает (`no su
   ЭЛЕМЕНТАМ (const-иконка — один инстанс на живую канву И оверлей
   соседнего дня, byWidget даёт «Too many elements»), фильтр — нет
   RenderIgnorePointer.ignoring в ancestry element.renderObject.
+
+- Источник данных таймлайна — TimelineBloc (lib/state/timeline/), НЕ
+  мок-стор: bloc собирает граф из Repository (me + children, домены из
+  children/domainsIds, участники, TaskList.tasks) и отдаёт
+  TimelineState.modelsById; экран наполняет _mockStore в BlocListener.
+  Мутации канвы — команды bloc (TimelineEventRescheduled, 
+  TimelineSharedTaskCreated); статусные правки — прямое сохранение через
+  Repository.saveModels + TimelineInit. Bloc живёт в State экрана
+  (initState/dispose): шторки открываются через root navigator ВНЕ
+  провайдера — context.read<TimelineBloc> там бросает ProviderNotFound,
+  зовут _bloc напрямую. Демо-граф (buildDemoGraph) — только тесты:
+  FakeRepository сеет его в MemoryLocalStorage, me берётся ИЗ графа
+  (пустой User в set me перезаписывает сеяного — все children теряются).
+  Первый кадр графа может не существовать: гард «_mockStore.isEmpty →
+  пустой каркас» обязателен, иначе resolved.usersById[me]! падает.
+  MemoryLocalStorage общий — lib/testing/memory_local_storage.dart
+  (seed() синхронен: мутация map до первого await).
+  Тест-гоча ленты: тикер animateToPage стартует только со СЛЕДУЮЩЕГО
+  кадра — после debugSetViewedDay нужны ДВА pump до поиска ячейки
+  соседней недели (один pump ленту не двигает). Бэклог (timeRange null)
+  на канве не рисуется (_visibleDayRefs фильтрует), предлагается в
+  шторке «Вставить в окно».
