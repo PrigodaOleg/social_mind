@@ -4,8 +4,8 @@
 /// добавляются новыми реализациями без изменения существующего кода.
 library;
 
-import 'package:closers/repository/models/models.dart';
-import 'package:closers/timeline/graph_resolver.dart';
+import 'package:kinnee/repository/models/models.dart';
+import 'package:kinnee/timeline/graph_resolver.dart';
 
 /// Визуальный слой для отрисовки на канве (рисуется под событиями).
 class VisualLayerSpec {

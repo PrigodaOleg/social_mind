@@ -1,4 +1,4 @@
-import 'package:closers/timeline/week_strip.dart';
+import 'package:kinnee/timeline/week_strip.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

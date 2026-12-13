@@ -8,3 +8,4 @@ export 'user_profile/user_profile.dart';
 export 'invitation/invitation.dart';
 export 'notifications/event_interpreter.dart';
 export 'notifications/notifications.dart';
+export 'timeline/timeline.dart';

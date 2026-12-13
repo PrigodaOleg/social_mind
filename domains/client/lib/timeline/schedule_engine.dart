@@ -3,9 +3,9 @@
 /// новые плагины добавляются в список, не изменяя этот файл.
 library;
 
-import 'package:closers/repository/models/models.dart';
-import 'package:closers/timeline/context_evaluators.dart';
-import 'package:closers/timeline/graph_resolver.dart';
+import 'package:kinnee/repository/models/models.dart';
+import 'package:kinnee/timeline/context_evaluators.dart';
+import 'package:kinnee/timeline/graph_resolver.dart';
 
 /// Одна строка в итоговом «плане» движка: слот и его совокупная оценка.
 class TimelineSlot {

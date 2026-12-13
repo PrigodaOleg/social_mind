@@ -14,11 +14,11 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import 'package:closers/repository/models/models.dart';
-import 'package:closers/timeline/collision_layout.dart';
-import 'package:closers/timeline/coordinate_mapper.dart';
-import 'package:closers/timeline/graph_resolver.dart';
-import 'package:closers/timeline/schedule_engine.dart';
+import 'package:kinnee/repository/models/models.dart';
+import 'package:kinnee/timeline/collision_layout.dart';
+import 'package:kinnee/timeline/coordinate_mapper.dart';
+import 'package:kinnee/timeline/graph_resolver.dart';
+import 'package:kinnee/timeline/schedule_engine.dart';
 
 /// Геометрические константы канвы таймлайна.
 abstract final class TimelineGeometry {

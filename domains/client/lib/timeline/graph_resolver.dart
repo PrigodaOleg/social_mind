@@ -1,7 +1,7 @@
 /// Контекст оценки слота: результат обхода графа моделей.
 library;
 
-import 'package:closers/repository/models/models.dart';
+import 'package:kinnee/repository/models/models.dart';
 
 /// Режим работы движка.
 enum TimelineMode {

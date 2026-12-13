@@ -17,9 +17,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import 'package:closers/repository/models/models.dart';
-import 'package:closers/timeline/coordinate_mapper.dart';
-import 'package:closers/timeline/graph_resolver.dart';
+import 'package:kinnee/repository/models/models.dart';
+import 'package:kinnee/timeline/coordinate_mapper.dart';
+import 'package:kinnee/timeline/graph_resolver.dart';
 
 /// Зона пересечения пилюль в Y-координатах канвы.
 class CollisionZone {

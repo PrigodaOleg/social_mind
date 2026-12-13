@@ -560,6 +560,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.0.35"
+  flutter_rustore_push:
+    dependency: "direct main"
+    description:
+      name: flutter_rustore_push
+      sha256: "77cb0be782037c81c54b4540b46e90f8e0591c2aa64aa90a3f145d269e14ee4f"
+      url: "https://pub.dev"
+    source: hosted
+    version: "7.6.0"
   flutter_test:
     dependency: "direct dev"
     description: flutter
@@ -1466,7 +1474,7 @@ packages:
     source: hosted
     version: "1.2.1"
   web:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: web
       sha256: "868d88a33d8a87b18ffc05f9f030ba328ffefba92d6c127917a2ba740f9cfe4a"
@@ -1538,5 +1546,5 @@ packages:
     source: hosted
     version: "2.1.1"
 sdks:
-  dart: ">=3.13.0-0 <4.0.0"
+  dart: ">=3.13.0 <4.0.0"
   flutter: ">=3.41.0"

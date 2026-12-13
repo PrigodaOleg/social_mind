@@ -30,6 +30,7 @@ import 'package:kinnee/local_storage/local_storage.dart';
 import 'package:kinnee/remote_storage/firebase_realtime_database.dart';
 import 'package:kinnee/repository/repository.dart';
 import 'package:kinnee/state/invitation/invitation.dart';
+import 'package:kinnee/testing/memory_local_storage.dart';
 import 'package:kinnee/ui/l10n/app_localizations.dart';
 import 'package:kinnee/ui/pages/invitation.dart';
 
@@ -54,103 +55,6 @@ Future<bool> waitUntil(Future<bool> Function() predicate,
     await Future<void>.delayed(step);
   }
   return false;
-}
-
-/// Minimal in-memory LocalStorage (same trick as auth_e2e_test.dart):
-/// only what Repository actually touches in this scenario.
-class MemoryLocalStorage extends LocalStorage {
-  final modelsMap = <String, Model>{};
-  final registriesMap = <String, Registry>{};
-  final historyQueue = <String, Model>{};
-  String? _userId;
-
-  @override
-  Uint8List? getImage(String id) => null;
-
-  @override
-  String? getUserId() => _userId;
-
-  @override
-  Future<void> setUserId(String userId) async {
-    _userId = userId;
-  }
-
-  @override
-  dynamic getItem({required String id}) => modelsMap[id];
-
-  @override
-  Map<String, T> getItems<T>(List<String> ids) {
-    final items = <String, T>{};
-    for (final id in ids) {
-      final item = modelsMap[id];
-      if (item is T) items[id] = item as T;
-    }
-    return items;
-  }
-
-  @override
-  Future<void> storeItem(dynamic item) async {
-    await storeItems({if (item is Model) item.id: item});
-  }
-
-  @override
-  Future<int> storeItems(Map<String, dynamic> items) async {
-    for (final item in items.values) {
-      if (item is Model) {
-        // База для 3-way ребейза на коллизии: состояние ДО изменения (так же
-        // снимает head-пакет IsarStorage). Для новой модели база - само
-        // создание. putIfAbsent: база окна синхронизации - первое состояние,
-        // повторные записи в окне ее не затирают (иначе базой ребейза станет
-        // само новое состояние, ребейз сочтет поля неизмененными локально и
-        // приоритет отдаст remote - локальные правки терялись: rename домена
-        // не доезжал до второй стороны).
-        historyQueue.putIfAbsent(item.id, () => modelsMap[item.id] ?? item);
-        modelsMap[item.id] = item;
-      }
-      if (item is Registry) registriesMap[item.id!] = item;
-    }
-    return items.length;
-  }
-
-  @override
-  Future<void> deleteItem(String id) async {
-    modelsMap.remove(id);
-  }
-
-  @override
-  Registry? getRegistry({String? id, String? parentId, int count = 5}) {
-    if (id != null) return registriesMap[id];
-    if (parentId != null) {
-      // The parent's registry id is stored on Domain/User.registryId.
-      final parent = modelsMap[parentId];
-      final regId = parent is Domain
-          ? parent.registryId
-          : parent is User
-              ? parent.registryId
-              : null;
-      return regId == null ? null : registriesMap[regId];
-    }
-    return null;
-  }
-
-  @override
-  Map<String, dynamic> getNextItemsFromHistoryQueue() {
-    // Неразрушающее чтение head-пакета (как в IsarStorage): пакет живет до
-    // clearHistoryQueueHead после успешной отправки, повторный getNext до
-    // того вернет ту же базу ребейза.
-    return Map<String, dynamic>.from(historyQueue);
-  }
-
-  @override
-  void clearHistoryQueueHead() {
-    // Зеркало IsarStorage (blocker-2 ревью): слитое/отправленное состояние
-    // становится базой следующего окна, а не пустой базой - иначе второй
-    // раунд синхронизации давал ложный конфликт и rollback терял правки.
-    for (final id in modelsMap.keys) {
-      final model = modelsMap[id];
-      if (model != null) historyQueue[id] = model;
-    }
-  }
 }
 
 class TestRepository extends Repository {

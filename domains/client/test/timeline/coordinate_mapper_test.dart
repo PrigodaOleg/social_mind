@@ -1,7 +1,7 @@
 // Тесты TimelineCoordinateMapper: честная шкала vs сжатие (> 90 мин),
 // разворот по тапу, yFor/timeFor roundtrip.
-import 'package:closers/repository/models/models.dart';
-import 'package:closers/timeline/coordinate_mapper.dart';
+import 'package:kinnee/repository/models/models.dart';
+import 'package:kinnee/timeline/coordinate_mapper.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 DateTime _day(int hour, [int minute = 0]) =>

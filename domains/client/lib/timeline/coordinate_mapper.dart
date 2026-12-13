@@ -13,7 +13,7 @@ library;
 
 import 'dart:math' as math;
 
-import 'package:closers/repository/models/models.dart';
+import 'package:kinnee/repository/models/models.dart';
 
 /// Режим отображения шкалы времени.
 enum TimelineScaleMode {

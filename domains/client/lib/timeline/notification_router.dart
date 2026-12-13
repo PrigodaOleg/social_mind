@@ -4,7 +4,7 @@
 /// из фонового цикла синхронизации.
 library;
 
-import 'package:closers/repository/models/models.dart';
+import 'package:kinnee/repository/models/models.dart';
 
 /// Вердикт доставки входящего уведомления.
 enum NotificationVerdict {

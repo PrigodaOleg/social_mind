@@ -2,15 +2,15 @@ import 'dart:async';
 import 'dart:ui' as ui;
 import 'dart:typed_data';
 
-import 'package:closers/local_storage/local_storage.dart';
-import 'package:closers/repository/models/models.dart';
-import 'package:closers/repository/repository.dart';
-import 'package:closers/timeline/collision_layout.dart';
-import 'package:closers/timeline/coordinate_mapper.dart';
-import 'package:closers/timeline/schedule_engine.dart';
-import 'package:closers/ui/l10n/app_localizations.dart';
-import 'package:closers/ui/timeline/life_timeline_screen.dart';
-import 'package:closers/ui/timeline/timeline_painters.dart';
+import 'package:kinnee/local_storage/local_storage.dart';
+import 'package:kinnee/repository/models/models.dart';
+import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/timeline/collision_layout.dart';
+import 'package:kinnee/timeline/coordinate_mapper.dart';
+import 'package:kinnee/timeline/schedule_engine.dart';
+import 'package:kinnee/ui/l10n/app_localizations.dart';
+import 'package:kinnee/ui/timeline/life_timeline_screen.dart';
+import 'package:kinnee/ui/timeline/timeline_painters.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

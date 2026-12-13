@@ -1,72 +1,45 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:closers/local_storage/local_storage.dart';
-import 'package:closers/repository/models/models.dart';
-import 'package:closers/repository/repository.dart';
-import 'package:closers/timeline/coordinate_mapper.dart'
+import 'package:kinnee/local_storage/local_storage.dart';
+import 'package:kinnee/repository/models/models.dart';
+import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/testing/memory_local_storage.dart';
+import 'package:kinnee/timeline/coordinate_mapper.dart'
     show TimelineBlockMetrics, TimelineScaleMode;
-import 'package:closers/timeline/context_evaluators.dart';
-import 'package:closers/timeline/graph_resolver.dart';
-import 'package:closers/timeline/schedule_engine.dart';
-import 'package:closers/ui/l10n/app_localizations.dart';
-import 'package:closers/timeline/collision_layout.dart';
-import 'package:closers/timeline/coordinate_mapper.dart';
-import 'package:closers/timeline/week_strip.dart';
-import 'package:closers/ui/timeline/life_timeline_screen.dart';
-import 'package:closers/ui/timeline/timeline_painters.dart';
+import 'package:kinnee/timeline/context_evaluators.dart';
+import 'package:kinnee/timeline/demo_graph.dart';
+import 'package:kinnee/timeline/graph_resolver.dart';
+import 'package:kinnee/timeline/schedule_engine.dart';
+import 'package:kinnee/ui/l10n/app_localizations.dart';
+import 'package:kinnee/timeline/collision_layout.dart';
+import 'package:kinnee/timeline/coordinate_mapper.dart';
+import 'package:kinnee/timeline/week_strip.dart';
+import 'package:kinnee/ui/timeline/life_timeline_screen.dart';
+import 'package:kinnee/ui/timeline/timeline_painters.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderIgnorePointer, RenderObject;
 import 'package:flutter_test/flutter_test.dart';
 
-/// Фейковый Repository: таймлайн-экран в демо работает на моковом графе,
-/// достаточно чтобы me.id существовал и init не требовался.
+/// Фейковый Repository: локальное хранилище в памяти с сеем демо-графа —
+/// источник моделей TimelineBloc. me берётся ИЗ графа: отдельный пустой
+/// User в set me перезаписал бы сеянного (без children).
 class FakeRepository extends Repository {
-  FakeRepository(User meUser)
-      : super(
-          localStorage: _EmptyLocalStorage(),
-          remoteStorages: const {},
-        ) {
-    me = meUser;
+  factory FakeRepository(User meUser) {
+    final store = MemoryLocalStorage()..seed(buildDemoGraph(meUser.id));
+    final repo = FakeRepository._(store);
+    repo.me = store.getItem(id: meUser.id) as User? ?? meUser;
+    return repo;
   }
-}
 
-class _EmptyLocalStorage extends LocalStorage {
-  @override
-  Future<void> init() async {}
+  FakeRepository._(MemoryLocalStorage store)
+      : _store = store,
+        super(
+          localStorage: store,
+          remoteStorages: const {},
+        );
 
-  @override
-  String? getUserId() => null;
-
-  @override
-  Future<void> setUserId(String id) async {}
-
-  @override
-  String? getOperational(String key) => null;
-
-  @override
-  Future<void> setOperational(String key, String value) async {}
-
-  @override
-  Uint8List? getImage(String id) => null;
-
-  @override
-  Future<void> storeImage(String id, Uint8List imageBytes) async {}
-
-  @override
-  dynamic getOpItem(String id) => null;
-
-  @override
-  Future<void> storeOpItem(String id, dynamic item) async {}
-
-  @override
-  Model? getItem({required String id}) => null;
-
-  @override
-  Future<void> storeItem(dynamic item) => super.storeItem(item);
-
-  @override
-  Future<void> deleteItem(String id) => super.deleteItem(id);
+  final MemoryLocalStorage _store;
 }
 
 void main() {
@@ -3366,6 +3339,10 @@ group('Полировка 13: групповой Сжатый = личные п�
       final wednesday = todayMid()
           .add(Duration(days: DateTime.wednesday - todayMid().weekday));
       stateOf(tester).debugSetViewedDay(wednesday);
+      // Два pump: лента стартует animateToPage к неделе дня на первом
+      // кадре и доезжает на втором — ячейка целевой недели должна быть
+      // на ВИДИМОЙ странице до драга.
+      await tester.pump(const Duration(milliseconds: 300));
       await tester.pump(const Duration(milliseconds: 300));
 
       // Свайп вправо по ячейке дня — коммит предыдущей недели. Драг 140px:
@@ -3387,6 +3364,10 @@ group('Полировка 13: групповой Сжатый = личные п�
       final wednesday = todayMid()
           .add(Duration(days: DateTime.wednesday - todayMid().weekday));
       stateOf(tester).debugSetViewedDay(wednesday);
+      // Два pump: лента стартует animateToPage к неделе дня на первом
+      // кадре и доезжает на втором — ячейка целевой недели должна быть
+      // на ВИДИМОЙ странице до драга.
+      await tester.pump(const Duration(milliseconds: 300));
       await tester.pump(const Duration(milliseconds: 300));
 
       final cell = find.text('Wed ${wednesday.day}').first;
@@ -3407,6 +3388,12 @@ group('Полировка 13: групповой Сжатый = личные п�
       await tester.pump(const Duration(milliseconds: 300));
 
       final monday = wednesday.subtract(const Duration(days: 2));
+      // Два pump: первый строит кадр (лента стартует animateToPage к неделе
+      // целевого дня), второй завершает слайд — тап по дню соседней недели
+      // требует уже построенной страницы. Один pump не двигает ленту:
+      // тикер анимации стартует только со следующего кадра.
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(find.text('Mon ${monday.day}').first);
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pump(const Duration(milliseconds: 400));

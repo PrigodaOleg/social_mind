@@ -1,9 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:closers/repository/models/models.dart';
-import 'package:closers/timeline/graph_resolver.dart';
-import 'package:closers/timeline/notification_router.dart';
-import 'package:closers/timeline/schedule_engine.dart';
+import 'package:kinnee/repository/models/models.dart';
+import 'package:kinnee/timeline/graph_resolver.dart';
+import 'package:kinnee/timeline/notification_router.dart';
+import 'package:kinnee/timeline/schedule_engine.dart';
 
 void main() {
   group('slotVisibilityFor', () {

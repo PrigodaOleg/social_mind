@@ -1,7 +1,7 @@
-import 'package:closers/repository/models/models.dart';
-import 'package:closers/timeline/context_evaluators.dart';
-import 'package:closers/timeline/graph_resolver.dart';
-import 'package:closers/timeline/schedule_engine.dart';
+import 'package:kinnee/repository/models/models.dart';
+import 'package:kinnee/timeline/context_evaluators.dart';
+import 'package:kinnee/timeline/graph_resolver.dart';
+import 'package:kinnee/timeline/schedule_engine.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 DateTime _at(int hour, [int minute = 0]) =>

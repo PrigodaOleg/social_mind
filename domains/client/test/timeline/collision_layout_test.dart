@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
-import 'package:closers/repository/models/models.dart';
-import 'package:closers/timeline/collision_layout.dart';
-import 'package:closers/timeline/graph_resolver.dart';
+import 'package:kinnee/repository/models/models.dart';
+import 'package:kinnee/timeline/collision_layout.dart';
+import 'package:kinnee/timeline/graph_resolver.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Тесты движка коллизий «Шкалы»: карточки никогда не наезжают (граница —
