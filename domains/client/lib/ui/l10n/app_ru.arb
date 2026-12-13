@@ -6,6 +6,8 @@
     "taskListsPageName": "Списки задач",
     "taskListDefaultName": "Новый список задач",
     "domainListPageName": "Близкие",
+    "boardExit": "Выйти",
+    "domainListEmpty": "Пока никого. Нажмите +, чтобы добавить близких",
     "addTaskHint": "Добавить задачу",
     "loginHelloLabel": "Привет, дорогой друг!",
     "loginActionLabel": "Войти как:",

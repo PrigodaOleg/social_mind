@@ -6,6 +6,8 @@
     "taskListDefaultName": "New task list",
     "userProfilePageName": "Profile",
     "domainListPageName": "Closee groups",
+    "boardExit": "Sign out",
+    "domainListEmpty": "Nobody here yet. Tap + to add a closee group",
     "addTaskHint": "Add new task",
     "loginHelloLabel": "Hi there",
     "loginActionLabel": "Login as:",

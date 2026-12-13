@@ -137,6 +137,18 @@ abstract class AppLocalizations {
   /// **'Близкие'**
   String get domainListPageName;
 
+  /// No description provided for @boardExit.
+  ///
+  /// In ru, this message translates to:
+  /// **'Выйти'**
+  String get boardExit;
+
+  /// No description provided for @domainListEmpty.
+  ///
+  /// In ru, this message translates to:
+  /// **'Пока никого. Нажмите +, чтобы добавить близких'**
+  String get domainListEmpty;
+
   /// No description provided for @addTaskHint.
   ///
   /// In ru, this message translates to:
