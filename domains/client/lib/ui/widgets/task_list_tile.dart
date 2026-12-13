@@ -13,6 +13,7 @@ class TaskListTile extends StatelessWidget {
     this.onTitleTapOutside,
     this.onDetails,
     this.detailsTooltip,
+    this.executorName,
     this.backgroundColor
   });
 
@@ -26,7 +27,10 @@ class TaskListTile extends StatelessWidget {
   final VoidCallback? onTitleTapOutside;
   final VoidCallback? onDetails;
   final String? detailsTooltip;
+  final String? executorName;
   final Color? backgroundColor;
+
+  bool get _hasExecutor => executorName != null && executorName!.isNotEmpty;
 
   @override
   Widget build(BuildContext context) {
@@ -61,7 +65,10 @@ class TaskListTile extends StatelessWidget {
                 isDense: true,
                 contentPadding: const EdgeInsets.all(0.0),
                 filled: true,
-                fillColor: backgroundColor
+                fillColor: backgroundColor,
+                // Подпись исполнителя под названием (назначение - в шторке
+                // деталей): пустая строка = исполнителя нет, helper не рисуем.
+                helperText: _hasExecutor ? executorName : null
               ),
               onChanged: (value) => onTitleChanged?.call(value),
               onFieldSubmitted:  (value) => onTitleSubmitted?.call(value),

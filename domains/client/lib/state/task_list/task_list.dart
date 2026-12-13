@@ -21,6 +21,13 @@ class TaskListBloc extends Bloc<TaskEvent, TaskListState> {
   late final int _subscriberId;
   String get selfUserId => repository.myId ?? '';
 
+  /// Имя пользователя по id (подпись исполнителя на плитке задачи в списке);
+  /// пустая строка, если пользователь не найден или исполнитель не назначен.
+  String userName(String userId) {
+    final user = repository.getModel<User>(userId, _subscriberId);
+    return user?.name ?? '';
+  }
+
   void _onRemoteChange(String id, dynamic value) {
     if (value is TaskList || value is Task) {
       add(const TaskListStateInitRequested());
