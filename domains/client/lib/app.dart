@@ -5,6 +5,7 @@ import 'ui/ui.dart';
 import 'ui/navigation.dart';
 import 'repository/repository.dart';
 import 'notifications/push_notification_service.dart';
+import 'notifications/push_intent_publisher.dart';
 
 class App extends StatefulWidget {
   const App({super.key});
@@ -66,6 +67,11 @@ class _AppState extends State<App> {
         },
       ),
     );
+
+    // Публикатор push-интертов: мои модели уехали в облако -> интент для
+    // релея (см. lib/notifications/push_intent_publisher.dart). Самозакрепляется
+    // подпиской в репозитории; пуш-фича не критична, ошибки пишутся в логи.
+    PushIntentPublisher(repository);
 
     // Trying to get user and set it as actual local user
     // User account can be stored locally or remotely

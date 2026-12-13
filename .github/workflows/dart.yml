@@ -309,6 +309,12 @@ jobs:
 
       - name: Run android emulator e2e tests
         working-directory: ./domains/client
+        # Собственный таймаут степа: здоровый прогон 5-6 мин. Без него
+        # зависший тест убивается таймаутом всей джобы (60 мин), джоба
+        # получает conclusion=cancelled, шаг upload логов (if: failure())
+        # не выполняется - и диагностировать нечего (кейсы PR #100/#101:
+        # два таймаута подряд без логов).
+        timeout-minutes: 20
         run: |
           chmod +x tool/run_auth_e2e_tests.sh
           tool/run_auth_e2e_tests.sh --platform android
