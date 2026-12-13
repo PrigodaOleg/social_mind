@@ -34,45 +34,6 @@ const double _maxHourHeight = 120;
 const double _threadsTopInset = 40;
 
 
-/// Палитра и рамки в стиле Structured (Linear-like): без сиреневой
-/// тонировки Material и без теней - только тонкие рамки.
-class TimelinePalette {
-  const TimelinePalette({
-    required this.background,
-    required this.card,
-    required this.border,
-    required this.textPrimary,
-    required this.textSecondary,
-    required this.chipBg,
-  });
-
-  final Color background;
-  final Color card;
-  final Color border;
-  final Color textPrimary;
-  final Color textSecondary;
-  final Color chipBg;
-
-  static TimelinePalette of(Brightness brightness) =>
-      brightness == Brightness.dark
-          ? const TimelinePalette(
-              background: Color(0xFF111215),
-              card: Color(0xFF1A1C22),
-              border: Color(0x14FFFFFF), // white 8%
-              textPrimary: Color(0xFFF5F5F7),
-              textSecondary: Color(0xFF9BA0AA),
-              chipBg: Color(0xFF22252D),
-            )
-          : const TimelinePalette(
-              background: Color(0xFFF6F7F9),
-              card: Color(0xFFFFFFFF),
-              border: Color(0x14000000), // black 8%
-              textPrimary: Color(0xFF1C1E22),
-              textSecondary: Color(0xFF7A8090),
-              chipBg: Color(0xFFEEF0F4),
-            );
-}
-
 /// Человекочитаемая подпись состояния (вместо runtimeType в UI).
 String stateLabel(ContextStateNode state) {
   final percent = (state.intensity * 100).round();
@@ -1974,12 +1935,12 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           domainColorFor(
             prevRef.model,
             resolved.domainsById,
-            const Color(0xFF7C5CFF),
+            TimelinePalette.accent,
           ),
           domainColorFor(
             ref.model,
             resolved.domainsById,
-            const Color(0xFF7C5CFF),
+            TimelinePalette.accent,
           ),
         ]);
         if (bPrep != null &&
@@ -2465,7 +2426,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         colorFor: (ref) => domainColorFor(
           ref.model,
           resolved.domainsById,
-          const Color(0xFF7C5CFF),
+          TimelinePalette.accent,
         ),
       );
       collisionZones = layout.zones;
@@ -3782,7 +3743,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                     (
                       ref.timeRange!,
                       domainColorFor(ref.model, resolved.domainsById,
-                          const Color(0xFF7C5CFF)),
+                          TimelinePalette.accent),
                       badgeIconFor(ref.model),
                     ),
                 ],
@@ -3801,7 +3762,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                         ),
                         ref.timeRange!,
                         domainColorFor(ref.model, resolved.domainsById,
-                            const Color(0xFF7C5CFF)),
+                            TimelinePalette.accent),
                       ),
                 ],
                 // Зоны пересечения пилюль (движок коллизий «Шкалы»):
@@ -4237,7 +4198,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           : domainColorFor(
               ref.model,
               resolved.domainsById,
-              const Color(0xFF7C5CFF),
+              TimelinePalette.accent,
             );
       for (var k = 0; k + 1 < threadIdx.length; k++) {
         sharedLinks.add(ThreadPillLink(
@@ -4673,7 +4634,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         final color = domainColorFor(
           ref.model,
           resolved.domainsById,
-          const Color(0xFF7C5CFF),
+          TimelinePalette.accent,
         );
         final masked = slotVisibilityFor(
               ref,
@@ -4747,10 +4708,10 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     double fatigue = 0,
     DateTime? lastMeal,
   }) {
-    const indigo = Color(0xFF5C6BC0);
-    const emerald = Color(0xFF30D158);
-    const amber = Color(0xFFFF9F0A);
-    const coral = Color(0xFFFF7043);
+    const indigo = TimelinePalette.statusSleep;
+    const emerald = TimelinePalette.statusAwake;
+    const amber = TimelinePalette.statusHunger;
+    const coral = TimelinePalette.statusFatigue;
 
     if (sleepRange != null && sleepRange.contains(moment)) return indigo;
     final hoursSinceMeal =
@@ -4835,7 +4796,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       final accent = domainColorFor(
         ref.model,
         resolved.domainsById,
-        const Color(0xFF7C5CFF),
+        TimelinePalette.accent,
       );
       cards.add(
         Positioned(
@@ -6857,7 +6818,7 @@ class _SleepZoneBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const indigo = Color(0xFF5C6BC0);
+    const indigo = TimelinePalette.statusSleep;
     final minutes = gap.duration.inMinutes;
     final hours = minutes ~/ 60;
     final mins = minutes % 60;
@@ -7276,7 +7237,7 @@ class _EventBlock extends StatelessWidget {
     final prepHeight = top - prepTop;
 
     final domainColor =
-        domainColorFor(node.model, domainsById, const Color(0xFF7C5CFF));
+        domainColorFor(node.model, domainsById, TimelinePalette.accent);
     final accent = domainColor;
     final masked = visibility != null && visibility != SlotVisibility.full;
 
@@ -8284,7 +8245,7 @@ class _BottomControlDockState extends State<_BottomControlDock> {
                             domain.id == widget.activeDomainId,
                         palette: p,
                         color: domainColorFor(
-                            domain, const {}, const Color(0xFF7C5CFF)),
+                            domain, const {}, TimelinePalette.accent),
                         onTap: () => widget.onDomainSelect(domain.id),
                       ),
                   ],
@@ -8334,7 +8295,7 @@ class _WeekScrubberDay extends StatelessWidget {
           color: isActive ? p.chipBg : Colors.transparent,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
-            color: isActive ? const Color(0xFF7C5CFF) : Colors.transparent,
+            color: isActive ? TimelinePalette.accent : Colors.transparent,
             width: 1.2,
           ),
         ),
@@ -8345,7 +8306,7 @@ class _WeekScrubberDay extends StatelessWidget {
               '$weekdayLabel ${day.day}',
               maxLines: 1,
               style: TextStyle(
-                color: isActive ? const Color(0xFF7C5CFF) : accent,
+                color: isActive ? TimelinePalette.accent : accent,
                 fontSize: 11,
                 fontWeight:
                     isActive || isToday ? FontWeight.w700 : FontWeight.w500,

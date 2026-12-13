@@ -20,6 +20,8 @@ import 'package:kinnee/timeline/coordinate_mapper.dart';
 import 'package:kinnee/timeline/graph_resolver.dart';
 import 'package:kinnee/timeline/schedule_engine.dart';
 
+import '../theme/app_theme.dart';
+
 /// Геометрические константы канвы таймлайна.
 abstract final class TimelineGeometry {
   /// Ширина колонки времени (часовые подписи).
@@ -1726,7 +1728,7 @@ Color domainColorFor(
 Color domainColor(String domainId) {
   const palette = [
     Color(0xFF30D158), // зелёный
-    Color(0xFF7C5CFF), // фиолетовый
+    TimelinePalette.accent, // фиолетовый
     Color(0xFFFF9F0A), // оранжевый
     Color(0xFF64D2FF), // голубой
     Color(0xFFFF375F), // розовый
