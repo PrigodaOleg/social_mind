@@ -6,6 +6,7 @@
   "main": "index.js",
   "scripts": {
     "test": "node --test test/",
+    "test:emulator": "bash ../tool/run_emulator_tests.sh",
     "serve": "firebase emulators:start --only functions,database",
     "deploy": "firebase deploy --only functions"
   },

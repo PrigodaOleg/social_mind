@@ -1,58 +1,93 @@
 # Push relay (Kinnee)
 
-Серверный отправитель пушей: Firebase Cloud Function на RTDB-триггере.
-Пуш — только UX-уведомление, не путь данных (local-first): содержимое
-клиент добирает из локального хранилища.
+Серверный отправитель пушей. Архитектурное решение (13.12): **клиент публикует
+интенты, релей — модельно-независимый «насос»**. Пуш — только UX-уведомление,
+не путь данных (local-first): содержимое клиент добирает из локального
+хранилища.
 
 ## Архитектура
 
 ```
-RTDB /models/<id> (onWrite)
-        |
-   index.js  (тонкая обвязка триггера)
-        |
-   src/relay.js  (оркестратор: идемпотентность, актор, имена, чистка токенов)
-     |-- src/interpret.js    чистый диф: смена executorId -> task_assigned,
-     |                                     isCompleted false->true -> task_completed
-     |-- src/recipients.js   чистый выбор получателей (участники+наблюдатели - актор)
-     |-- src/rules.js        чистая фильтрация по грубым правилам notification_rules/<uid>
-     '-- src/transport.js    каналы: gms -> FCM HTTP v1 (firebase-admin),
-                                       rustore -> RuStore Push Kit S2S
+Приложение (любая платформа)
+  |  интерпретация СВОИХ изменений: domains/client
+  |  lib/notifications/push_intent_publisher.dart
+  |  (задача назначена/выполнена -> интенты получателям)
+  v
+RTDB /push_intents/<id>  {targetUid, kind, title, body, data}
+  |
+index.js  (адаптер Firebase: триггер + db на admin SDK; ~50 строк)
+  |
+src/relay.js   ядро: правила получателя -> каналы -> отправка (переносимо,
+  |            db/transport инъектируются, Firebase-специфики - ноль)
+  |-- src/intents.js   нормализация интента (clamp под 4KB FCM)
+  |-- src/rules.js     грубые правила notification_rules/<uid>
+  '-- src/transport.js gms -> FCM HTTP v1 (data-only, apns contentAvailable),
+                        rustore -> RuStore Push Kit S2S
 ```
 
-Чистое ядро (interpret/recipients/rules/relay) не знает о Firebase —
-тестируется `npm test` (node:test, без эмулятора).
+**Почему так**: новые типы моделей (цели, списки покупок, желания, настроение,
+будущие чаты) расширяются ТОЛЬКО в клиентском интерпретаторе — функцию
+передеплоивать не нужно. При добавлении другого бэкенда (Firestore, Appwrite)
+меняется только адаптер-файл (~30 строк: триггер + db на SDK того бэкенда);
+ядро и транспорт переезжают как есть. Тексты пуша строит клиент (локаль
+отправителя — известное ограничение, аудитория RU).
 
-## Контракт
+## Контракт интента (backend-нейтральный JSON)
 
-- **События**: `task_assigned` (создание задачи с исполнителем или смена
-  `executorId`; снятие исполнителя события не порождает) и `task_completed`
-  (`isCompleted` false→true). Семантика зеркалит локальный интерпретатор
-  клиента (`domains/client/lib/state/notifications/event_interpreter.dart`).
-- **Payload** — data-only, плоские строки:
-  `{kind, taskId, domainId, actorId, title, body}`. Клиент показывает
-  `data['title']`/`data['body']` локально (см. `PushNotificationService`).
-- **Получатели**: task_assigned → executor; task_completed →
-  participants+observers домена (по `parents` задачи); актор никогда не
-  получает собственное событие.
-- **Фильтрация**: грубые правила `notification_rules/<uid>` (первое подошедшее
-  правило решает, как `NotificationsRules.resolve` на клиенте; записи без
-  `action` — легаси = notify; нет записи = слать). Точная фильтрация —
-  локально при получении.
+```json
+{
+  "targetUid": "user-id",
+  "kind": "task_assigned",
+  "title": "Хлеб",
+  "body": "Иван: назначена задача",
+  "data": {"kind": "task_assigned", "modelId": "...", "domainId": "...", "actorId": "..."}
+}
+```
+
+- `title`/`body` едут и внутри `data` — клиент показывает
+  `data['title']`/`data['body']` (см. `PushNotificationService`).
+- **Получатель** решён клиентом; релей только фильтрует грубыми правилами
+  `notification_rules/<uid>`: первое подошедшее правило решает (семантика
+  `NotificationsRules.resolve` клиента), записи без `action` — легаси = notify,
+  нет записи = слать.
 - **Каналы**: `push_tokens/<uid>/<deviceId>` `{token, platform, provider}`;
   записи без `provider` = gms. Невалидные токены (FCM
   `registration-token-not-registered`) удаляются.
-- **Идемпотентность**: RTDB-триггер доставляет «хотя бы раз»; обработанное
-  состояние задачи хранится в `push_relay/<taskId>` `{executorId, isCompleted}`,
-  повторная доставка того же состояния событий не порождает. Гонка двух
-  одновременных срабатываний (худший случай — дубликат пуша) допустима.
+- **Идемпотентность**: триггер доставляет «хотя бы раз»; ack — удаление
+  интента. Повтор после падения до удаления — дубликат пуша (допустим).
 - **Приоритет**: всегда normal (срочности в событиях пока нет — гэп-лист).
 
-## Конфигурация
+## Проверка
 
-- Проект: `closers-cd24f`, база europe-west1 (регион задан в index.js).
-- Параметры: `RUSTORE_PROJECT_ID` (defineString, не секрет), секрет
-  `RUSTORE_SERVICE_TOKEN` (S2S-отправка RuStore) — при деплое:
+Уровень 1 — юнит: `npm test` (node:test, ядро с фейками, 23 теста).
+
+Уровень 1.5 — эмуляторы (functions + database, dry-run транспорт):
+
+```bash
+cd domains/push-relay
+npm --prefix functions run test:emulator   # 9 кейсов: отправка, off-правила, ack, битый интент
+```
+
+Требует Java 21+ (database-эмулятор) и firebase-tools (npx). Транспорт в
+dry-run логирует вместо отправки (`PUSH_RELAY_TRANSPORT=log`), регион функции
+на эмуляторе — us-central1 (`.env.local`, gitignored).
+
+Уровень 2 — полный цикл «действие в приложении → интент → релей» (вручную):
+
+```bash
+cd domains/client
+INCLUDE_PUSH_RELAY=1 tool/run_auth_e2e_tests.sh --platform android --interactive
+```
+
+Подключает функции к тем же эмуляторам, что и приложение: назначь задачу в UI
+— в логе эмулятора (`domains/client/.dart_tool/firebase_emulator/firebase.log`)
+появится `[dry-run] gms/android -> <токен>`.
+
+## Конфигурация (прод)
+
+Проект `closers-cd24f`, база europe-west1 (регион задан в index.js;
+`PUSH_RELAY_REGION` переопределяется только на эмуляторе). Параметры:
+`RUSTORE_PROJECT_ID` (defineString, default ''), секрет `RUSTORE_SERVICE_TOKEN`:
 
 ```bash
 cd domains/push-relay
@@ -60,16 +95,11 @@ firebase functions:secrets:set RUSTORE_SERVICE_TOKEN
 npm --prefix functions run deploy
 ```
 
-- Тексты уведомлений сейчас по-русски, захардкожены в relay.js
-  (`titleAndBody`); локализация на клиенте по `kind` — будущий шаг.
+## Известные ограничения (гэп-лист этапа F)
 
-## Тесты
-
-```bash
-cd domains/push-relay/functions
-npm install
-npm test
-```
-
-Интеграционный прогон — на эмуляторе (`npm run serve`, функции + database);
-нужен firebase-tools (пока не настроен).
+- Тексты на языке отправителя (RU), локализация по `kind` — будущий шаг.
+- Интенты fire-and-forget: сбой записи интента при офлайне = потерянный пуш
+  (данные при этом доедут при синке — пуш не путь данных).
+- Нет `invitation`-интентов (приглашения публикуются после этапа D).
+- Приоритет всегда normal; системной срочности (HIGH-канал Android /
+  interruptionLevel iOS) нет.

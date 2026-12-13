@@ -3,3 +3,6 @@ node_modules/
 .firebase/
 firebasesdk*.json
 service-account*.json
+functions/.secret.local
+functions/.env.local
+.dart_tool/

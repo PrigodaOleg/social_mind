@@ -1,10 +1,8 @@
-// Тесты оркестратора: фейковые db/transport, поведение идемпотентности,
-// выбор канала, грубые правила, чистка невалидных токенов.
+// Тесты intent-насоса: правила, каналы, чистка токенов, ack.
 const test = require('node:test');
 const assert = require('node:assert');
-const { handleModelWrite } = require('../src/relay');
+const { handleIntentCreated } = require('../src/relay');
 
-// Фейковая RTDB: плоская карта путей -> значение.
 function fakeDb(initial = {}) {
   const store = { ...initial };
   const removed = [];
@@ -24,166 +22,85 @@ function fakeTransport(log = []) {
   };
 }
 
-const actor = { name: 'Иван', originatorId: 'u0' };
-const base = {
-  'models/u0': { name: 'Иван', type: 'User' },
-  'models/u1': { name: 'Мария', type: 'User' },
-  'models/d1': { type: 'Domain', participantsIds: ['u0', 'u1'], observersIds: [] },
-  'models/t1': { type: 'TaskList', parents: { d1: 'Domain' } },
-  'push_tokens/u1': { dev1: { token: 'tok-u1', platform: 'android', provider: 'gms' } },
+const intent = {
+  targetUid: 'u1', kind: 'task_assigned', title: 'Хлеб', body: 'Иван: назначена задача',
+  data: { kind: 'task_assigned', modelId: 't9', domainId: 'd1', actorId: 'u0' },
 };
-const task = (over = {}) => ({
-  type: 'Task', title: 'Купить хлеб', executorId: '', isCompleted: false,
-  parents: { t1: 'TaskList', d1: 'Domain' }, originatorId: 'u0', ...over,
-});
+const devices = { dev1: { token: 'tok-1', platform: 'android', provider: 'gms' } };
+const base = { 'push_tokens/u1': devices };
 
-const sent = (log) => log.map((x) => x.data.kind);
-
-test('task created with executor: one FCM push to executor', async () => {
+test('valid intent: push sent, carrier fields in data', async () => {
   const db = fakeDb(base);
   const log = [];
-  const n = await handleModelWrite({
-    modelId: 'task1', before: null, after: task({ executorId: 'u1' }),
-    db, transport: fakeTransport(log),
-  });
-  assert.equal(n, 1);
-  assert.deepEqual(sent(log), ['task_assigned']);
+  const { sent, ok } = await handleIntentCreated({ intentId: 'i1', raw: intent, db, transport: fakeTransport(log) });
+  assert.deepEqual({ sent, ok }, { sent: 1, ok: true });
   assert.equal(log[0].provider, 'gms');
-  assert.equal(log[0].data.taskId, 'task1');
-  assert.equal(log[0].data.domainId, 'd1');
-  assert.equal(log[0].data.actorId, 'u0');
-  assert.equal(log[0].data.title, 'Купить хлеб');
-  assert.equal(log[0].data.body, 'Иван: назначена задача');
-  // Состояние релея записано
-  assert.deepEqual(db.store['push_relay/task1'], { executorId: 'u1', isCompleted: false });
+  assert.equal(log[0].token, 'tok-1');
+  assert.equal(log[0].data.title, 'Хлеб');
+  assert.equal(log[0].data.modelId, 't9');
 });
 
-test('replay of the same state: no duplicate pushes', async () => {
-  const db = fakeDb({ ...base, 'push_relay/task1': { executorId: 'u1', isCompleted: false } });
+test('off rule: no send, intent still ok', async () => {
+  const db = fakeDb({ ...base, 'notification_rules/u1': { coarse_rules: [{ sourceDomainIds: [], minPriority: 'low', action: 'off' }] } });
   const log = [];
-  const n = await handleModelWrite({
-    modelId: 'task1', before: task({ executorId: '' }), after: task({ executorId: 'u1' }),
-    db, transport: fakeTransport(log),
-  });
-  assert.equal(n, 0); // before триггера отличается, но state уже обработан
+  const { sent } = await handleIntentCreated({ intentId: 'i1', raw: intent, db, transport: fakeTransport(log) });
+  assert.equal(sent, 0);
   assert.equal(log.length, 0);
 });
 
-test('real reassignment after replay: fires for new executor', async () => {
-  const db = fakeDb({ ...base, 'push_relay/task1': { executorId: 'u0', isCompleted: false } });
-  const log = [];
-  const n = await handleModelWrite({
-    modelId: 'task1', before: task({ executorId: 'u0' }), after: task({ executorId: 'u1' }),
-    db, transport: fakeTransport(log),
-  });
-  assert.equal(n, 1); // before триггера совпадает с after? нет: state=у0, after=у1
-  assert.deepEqual(sent(log), ['task_assigned']);
-  assert.equal(log[0].data.executorId === undefined, true);
-  assert.equal(db.store['push_relay/task1'].executorId, 'u1');
-});
-
-test('completion: pushes to other participants, not actor', async () => {
-  const db = fakeDb({ ...base, 'push_relay/task1': { executorId: '', isCompleted: false } });
-  const log = [];
-  const n = await handleModelWrite({
-    modelId: 'task1', before: task(), after: task({ isCompleted: true }),
-    db, transport: fakeTransport(log),
-  });
-  assert.equal(n, 1); // u1 получает, u0 (актор) - нет
-  assert.deepEqual(sent(log), ['task_completed']);
-  assert.equal(log[0].data.actorId, 'u0');
-});
-
-test('rustore provider routes to rustore channel', async () => {
+test('no rule matched: off (mirrors client resolve)', async () => {
   const db = fakeDb({
     ...base,
-    'push_tokens/u1': {
-      dev1: { token: 'tok-gms', platform: 'android', provider: 'gms' },
-      dev2: { token: 'tok-rs', platform: 'android', provider: 'rustore' },
-    },
+    'notification_rules/u1': { coarse_rules: [{ sourceDomainIds: ['other'], minPriority: 'low', action: 'off' }] },
   });
   const log = [];
-  const n = await handleModelWrite({
-    modelId: 'task1', before: null, after: task({ executorId: 'u1' }),
-    db, transport: fakeTransport(log),
-  });
-  assert.equal(n, 2);
-  const providers = log.map((x) => x.provider).sort();
-  assert.deepEqual(providers, ['gms', 'rustore']);
+  const { sent } = await handleIntentCreated({ intentId: 'i1', raw: intent, db, transport: fakeTransport(log) });
+  assert.equal(sent, 0); // домен d1 не упомянут ни в одном правиле - off
+  assert.equal(log.length, 0);
 });
 
-test('legacy device record without provider = gms', async () => {
-  const db = fakeDb({ ...base, 'push_tokens/u1': { dev1: { token: 'tok', platform: 'android' } } });
+test('multiple devices: one push each, channel by provider', async () => {
+  const db = fakeDb({ 'push_tokens/u1': {
+    d1: { token: 'g', platform: 'android', provider: 'gms' },
+    d2: { token: 'r', platform: 'android', provider: 'rustore' },
+  } });
   const log = [];
-  await handleModelWrite({
-    modelId: 'task1', before: null, after: task({ executorId: 'u1' }),
-    db, transport: fakeTransport(log),
-  });
+  const { sent } = await handleIntentCreated({ intentId: 'i1', raw: intent, db, transport: fakeTransport(log) });
+  assert.equal(sent, 2);
+  assert.deepEqual(log.map((x) => x.provider).sort(), ['gms', 'rustore']);
+});
+
+test('legacy device without provider = gms', async () => {
+  const db = fakeDb({ 'push_tokens/u1': { d1: { token: 't', platform: 'android' } } });
+  const log = [];
+  await handleIntentCreated({ intentId: 'i1', raw: intent, db, transport: fakeTransport(log) });
   assert.equal(log[0].provider, 'gms');
 });
 
-test('off rule suppresses push', async () => {
-  const db = fakeDb({
-    ...base,
-    'notification_rules/u1': { coarse_rules: [{ sourceDomainIds: [], minPriority: 'low', action: 'off' }] },
-    'push_tokens/u1': { dev1: { token: 'tok' } },
-  });
+test('malformed intent: ok=false, no reads', async () => {
+  const db = fakeDb(base);
   const log = [];
-  const n = await handleModelWrite({
-    modelId: 'task1', before: null, after: task({ executorId: 'u1' }),
-    db, transport: fakeTransport(log),
-  });
-  assert.equal(n, 0);
+  const { sent, ok } = await handleIntentCreated({ intentId: 'i1', raw: { kind: 'x' }, db, transport: fakeTransport(log) });
+  assert.equal(ok, false);
+  assert.equal(sent, 0);
+  assert.equal(log.length, 0);
+});
+
+test('no tokens for uid: ok, nothing sent', async () => {
+  const db = fakeDb({});
+  const { sent, ok } = await handleIntentCreated({ intentId: 'i1', raw: intent, db, transport: fakeTransport([]) });
+  assert.deepEqual({ sent, ok }, { sent: 0, ok: true });
 });
 
 test('invalid token removed after failed send', async () => {
-  const db = fakeDb({ ...base, 'push_tokens/u1': { dev1: { token: 'dead' } } });
-  const log = [];
+  const db = fakeDb(base);
   const transport = async () => ({ ok: false, invalidToken: true });
-  await handleModelWrite({
-    modelId: 'task1', before: null, after: task({ executorId: 'u1' }),
-    db, transport,
-  });
+  await handleIntentCreated({ intentId: 'i1', raw: intent, db, transport });
   assert.deepEqual(db.removed, ['push_tokens/u1/dev1']);
-  assert.equal(log.length, 0);
 });
 
-test('non-task write: nothing happens', async () => {
+test('valid send: no token removals', async () => {
   const db = fakeDb(base);
-  const n = await handleModelWrite({
-    modelId: 'd1', before: null, after: { type: 'Domain', participantsIds: [] },
-    db, transport: fakeTransport([]),
-  });
-  assert.equal(n, 0);
-  assert.equal(db.store['push_relay/d1'], undefined);
-});
-
-test('deletion clears relay state', async () => {
-  const db = fakeDb({ 'push_relay/task1': { executorId: 'u1', isCompleted: false } });
-  await handleModelWrite({ modelId: 'task1', before: task(), after: null, db, transport: fakeTransport([]) });
-  assert.deepEqual(db.removed, ['push_relay/task1']);
-});
-
-test('actor without registry entry: falls back to originatorId', async () => {
-  const db = fakeDb({ ...base, 'push_relay/task1': undefined }); // нет registries/task1
-  delete db.store['push_relay/task1'];
-  const log = [];
-  await handleModelWrite({
-    modelId: 'task1', before: null, after: task({ executorId: 'u1' }),
-    db, transport: fakeTransport(log),
-  });
-  assert.equal(log[0].data.actorId, 'u0');
-});
-
-test('unknown actor uid: body falls back to generic text', async () => {
-  const db = fakeDb(base);
-  const log = [];
-  await handleModelWrite({
-    modelId: 'task1',
-    before: null,
-    after: task({ executorId: 'u1', originatorId: 'ghost' }),
-    db, transport: fakeTransport(log),
-  });
-  assert.equal(log[0].data.actorId, 'ghost');
-  assert.equal(log[0].data.body, 'Вам назначена задача');
+  await handleIntentCreated({ intentId: 'i1', raw: intent, db, transport: fakeTransport([]) });
+  assert.deepEqual(db.removed, []);
 });

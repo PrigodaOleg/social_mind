@@ -88,18 +88,46 @@ PROJECT=closers-test
 AUTH_PORT=9099
 DB_PORT=9000
 
+# INCLUDE_PUSH_RELAY=1 - подключить push-relay (domains/push-relay/functions)
+# к этим же эмуляторам: полный цикл "действие в приложении -> интент ->
+# релей". Функция работает в dry-run (PUSH_RELAY_TRANSPORT=log, регион
+# эмуляторной базы us-central1) - отправки видны в логе эмулятора вместо
+# реальных FCM/RuStore. Про push-relay - domains/push-relay/README.md.
+RELAY_DIR="$(cd "$(dirname "$0")/.." && pwd)/../push-relay/functions"
+FUNCTIONS_JSON=""
+EMULATOR_FUNCTIONS_CFG=""
+PUSH_RELAY_FLAGS=""
+if [ "${INCLUDE_PUSH_RELAY:-0}" = "1" ] && [ -d "$RELAY_DIR" ]; then
+  mkdir -p "$RELAY_DIR"
+  touch "$RELAY_DIR/.env.local"
+  grep -q '^PUSH_RELAY_TRANSPORT=' "$RELAY_DIR/.env.local" || echo 'PUSH_RELAY_TRANSPORT=log' >> "$RELAY_DIR/.env.local"
+  grep -q '^PUSH_RELAY_REGION=' "$RELAY_DIR/.env.local" || echo 'PUSH_RELAY_REGION=us-central1' >> "$RELAY_DIR/.env.local"
+  [ -f "$RELAY_DIR/.secret.local" ] || echo 'RUSTORE_SERVICE_TOKEN=dummy-emulator-token' > "$RELAY_DIR/.secret.local"
+  (cd "$RELAY_DIR" && [ -d node_modules ] || npm install --no-fund --no-audit >/dev/null)
+  FUNCTIONS_JSON='  "functions": [
+    {
+      "source": "../../push-relay/functions",
+      "codebase": "push-relay",
+      "ignore": ["node_modules", ".git", "*.log"]
+    }
+  ],
+'
+  EMULATOR_FUNCTIONS_CFG=$'\n    "functions": { "port": 5001 },'
+  PUSH_RELAY_FLAGS=",functions"
+fi
+
 # ---------------------------------------------------------------- emulator --
 mkdir -p "$EMULATOR_DIR"
 python3 tool/prepare_firebase_rules.py "$RULES_SRC" "$EMULATOR_DIR/rules.json"
 
 cat > "$EMULATOR_DIR/firebase.json" <<EOF
 {
-  "database": {
+${FUNCTIONS_JSON}  "database": {
     "rules": "rules.json"
   },
   "emulators": {
     "auth": { "port": $AUTH_PORT },
-    "database": { "port": $DB_PORT },
+    "database": { "port": $DB_PORT },${EMULATOR_FUNCTIONS_CFG}
     "hub": { "port": 4400 },
     "ui": { "enabled": false }
   }
@@ -107,7 +135,7 @@ cat > "$EMULATOR_DIR/firebase.json" <<EOF
 EOF
 
 echo "== Starting Firebase emulators (auth:$AUTH_PORT, database:$DB_PORT) =="
-(cd "$EMULATOR_DIR" && firebase emulators:start --only auth,database --project "$PROJECT" &> firebase.log &)
+(cd "$EMULATOR_DIR" && firebase emulators:start --only auth,database${PUSH_RELAY_FLAGS} --project "$PROJECT" &> firebase.log &)
 trap 'pkill -f "firebase emulators:start" 2>/dev/null || true; pkill -f "firebase-database-emulator" 2>/dev/null || true' EXIT
 
 for i in $(seq 1 90); do
