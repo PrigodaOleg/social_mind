@@ -102,6 +102,7 @@ class TaskListView extends StatelessWidget {
                     child: TaskListTile(
                       title: task.title,
                       value: task.isCompleted,
+                      executorName: bloc.userName(task.executorId),
                       backgroundColor: palette.card,
                       onValueChanged: (value) =>
                           bloc.add(TaskCompletionRequested(
@@ -171,7 +172,8 @@ class TaskListView extends StatelessWidget {
     );
   }
 
-  Future<void> _editSettings(BuildContext context, TaskList list) async {    final bloc = context.read<TaskListBloc>();
+  Future<void> _editSettings(BuildContext context, TaskList list) async {
+    final bloc = context.read<TaskListBloc>();
     // Контроллер принадлежит виджету диалога, а не вызывающему коду:
     // dispose после await showDialog срабатывает, пока exit-переход ещё
     // строит TextField с этим контроллером, что приводит к ассерту
