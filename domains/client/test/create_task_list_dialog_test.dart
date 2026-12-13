@@ -82,7 +82,7 @@ Future<void> loginAndOpenDomain(WidgetTester tester) async {
   await tester.tap(find.byIcon(Icons.group_work));
   await tester.pumpAndSettle();
 
-  await tester.tap(find.byIcon(Icons.add_circle));
+  await tester.tap(find.byIcon(Icons.add));
   await tester.pumpAndSettle();
   expect(find.text('New domain'), findsOneWidget);
 
