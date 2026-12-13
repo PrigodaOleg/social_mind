@@ -140,7 +140,11 @@ class UserProfileView extends StatelessWidget {
                   child: ConstrainedBox(
                     constraints: BoxConstraints(maxWidth: wideScreenMinWidth),
                     child: ListView.builder(
-                        padding: EdgeInsets.only(top: 10, left: 10, right: 10),
+                        padding: EdgeInsets.only(
+                            top: 10,
+                            left: 10,
+                            right: 10,
+                            bottom: MediaQuery.of(context).padding.bottom),
                         itemCount: state.userProfileRecords.length,
                         itemBuilder: (context, index) {
                           final visibleListElements = state.userProfileRecords;
@@ -181,14 +185,17 @@ class UserProfileView extends StatelessWidget {
   }
 
   Widget qrview({required QrImage qrImage}) {
-    // QR всегда на белой «тихой зоне»: в тёмной теме модули QR остаются
-    // тёмными и на тёмной карточке не видны.
-    return Container(
-      color: Colors.white,
-      padding: const EdgeInsets.all(24),
-      child: PrettyQrView(
-        qrImage: qrImage,
-        decoration: const PrettyQrDecoration(),
+    return Builder(
+      builder: (context) => Container(
+        // QR всегда на белой «тихой зоне»: в тёмной теме модули QR остаются
+        // тёмными и на тёмной карточке не видны.
+        color: Colors.white,
+        padding: EdgeInsets.fromLTRB(
+            24, 24, 24, 24 + MediaQuery.of(context).padding.bottom),
+        child: PrettyQrView(
+          qrImage: qrImage,
+          decoration: const PrettyQrDecoration(),
+        ),
       ),
     );
   }
