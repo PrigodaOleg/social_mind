@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:kinnee/repository/models/models.dart';
 import 'package:kinnee/repository/repository.dart';
 import 'package:kinnee/state/task_list/task_list.dart';
-import 'package:kinnee/testing/memory_local_storage.dart';
+import 'testing/memory_local_storage.dart';
 import 'package:kinnee/ui/l10n/app_localizations.dart';
 import 'package:kinnee/ui/pages/task_list.dart';
 import 'package:flutter_test/flutter_test.dart';

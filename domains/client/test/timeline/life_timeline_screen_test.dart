@@ -4,11 +4,11 @@ import 'dart:typed_data';
 import 'package:kinnee/local_storage/local_storage.dart';
 import 'package:kinnee/repository/models/models.dart';
 import 'package:kinnee/repository/repository.dart';
-import 'package:kinnee/testing/memory_local_storage.dart';
+import '../testing/memory_local_storage.dart';
 import 'package:kinnee/timeline/coordinate_mapper.dart'
     show TimelineBlockMetrics, TimelineScaleMode;
 import 'package:kinnee/timeline/context_evaluators.dart';
-import 'package:kinnee/timeline/demo_graph.dart';
+import '../testing/demo_graph.dart';
 import 'package:kinnee/timeline/graph_resolver.dart';
 import 'package:kinnee/timeline/schedule_engine.dart';
 import 'package:kinnee/ui/l10n/app_localizations.dart';

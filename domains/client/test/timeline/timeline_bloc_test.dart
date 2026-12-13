@@ -3,8 +3,8 @@ import 'dart:async' show unawaited;
 import 'package:kinnee/repository/models/models.dart';
 import 'package:kinnee/repository/repository.dart';
 import 'package:kinnee/state/timeline/timeline.dart';
-import 'package:kinnee/testing/memory_local_storage.dart';
-import 'package:kinnee/timeline/demo_graph.dart';
+import '../testing/demo_graph.dart';
+import '../testing/memory_local_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Repository с памятью вместо Isar: сеем список моделей синхронно
