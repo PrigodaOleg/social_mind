@@ -156,6 +156,37 @@ void main() {
     );
   });
 
+  test('task in a domain list: completion intents via indirect Task -> TaskList -> Domain link', () async {
+    final storage = MockLocalStorage();
+    final remote = MockRemoteStorage();
+    final repo = _repoWith(storage, {'remote1': remote});
+    // Задача в списке внутри домена: прямого родителя Domain нет.
+    final domain = Domain(
+      id: 'd1',
+      originatorId: 'me',
+      participantsIds: ['me', 'wife'],
+      observersIds: [],
+    );
+    final list = TaskList(id: 'tl1', title: 'Список')..parents['d1'] = 'Domain';
+    storage.storedModels['d1'] = domain;
+    storage.storedModels['tl1'] = list;
+    final task = Task(id: 't1', title: 'T', isCompleted: true, originatorId: 'me')
+      ..parents['tl1'] = 'TaskList';
+
+    final publisher = PushIntentPublisher(repo);
+    repo.outgoingSyncListeners.values.first.call([task]);
+    await Future<void>.delayed(Duration.zero);
+
+    // Без подъёма по родителям аудитория пуста и интенты не публикуются.
+    final targets = remote.saved.values.map((j) => j['targetUid']).toSet();
+    expect(targets, {'wife'});
+    expect(
+      remote.saved.values.map((j) => j['kind']),
+      everyElement('task_completed'),
+    );
+    expect(remote.saved.values.single['data']['domainId'], 'd1');
+  });
+
   test('non-task models: no intents', () async {
     final storage = MockLocalStorage();
     final remote = MockRemoteStorage();

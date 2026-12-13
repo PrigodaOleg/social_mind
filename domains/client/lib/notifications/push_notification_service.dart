@@ -123,7 +123,12 @@ class PushNotificationService {
       }
       return;
     }
-    // Data-only сообщение: локальный show на всех платформах.
+    // Data-only сообщение: локальный show на всех платформах. На iOS баннер
+    // в форграунде может подавляться (firebase_messaging перехватывает
+    // delegate UNUserNotificationCenter и возвращает пустые presentation
+    // options чужим локальным уведомлениям - диагностика 12.12, iPhone 14
+    // Pro), уведомление остаётся в Центре; в фоне локальный show доходит
+    // до показа (см. gmsMessagingBackgroundHandler).
     _showLocalNotification(
       title: message.data['title'] ?? 'Closers',
       body: message.data['body'] ?? '',
@@ -158,26 +163,7 @@ class PushNotificationService {
   }
 
   Future<void> _showLocalNotification({required String title, required String body}) async {
-    const androidDetails = AndroidNotificationDetails('closers_events', 'События Closers',
-        importance: Importance.defaultImportance, priority: Priority.defaultPriority);
-    // Без явных present-флагов плагин вернёт пустые presentation options -
-    // iOS при открытом приложении молча не покажет уведомление ни баннером,
-    // ни в центре (проверено на iOS 16: request добавлен, но suppressed).
-    const iosDetails = DarwinNotificationDetails(
-      presentBanner: true,
-      presentList: true,
-      presentAlert: true,
-      presentSound: true,
-      presentBadge: true,
-    );
-    const macosDetails = DarwinNotificationDetails(
-      presentBanner: true,
-      presentList: true,
-      presentAlert: true,
-      presentSound: true,
-      presentBadge: true,
-    );
-    const details = NotificationDetails(android: androidDetails, iOS: iosDetails, macOS: macosDetails);
+    const details = _notificationDetails;
     await _localNotifications.show(
       id: DateTime.now().millisecondsSinceEpoch.remainder(100000),
       title: title,
@@ -185,6 +171,54 @@ class PushNotificationService {
       notificationDetails: details,
     );
   }
+
+  /// Показ пуша из фоновой изоляции (firebase_messaging onBackgroundMessage,
+  /// см. gmsMessagingBackgroundHandler). Фоновая изоляция не наследует
+  /// состояние приложения: плагин локальных уведомлений там не
+  /// инициализирован - создаем и инициализируем свой инстанс. Без этого
+  /// data-only пуш при свернутом приложении молча теряется (диагностика
+  /// 13.12: POCO, приложение в фоне - в шторке пусто, FCM доставлен).
+  @pragma('vm:entry-point')
+  static Future<void> showPushFromBackground({required String title, required String body}) async {
+    final plugin = FlutterLocalNotificationsPlugin();
+    const initSettings = InitializationSettings(
+      android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+      iOS: DarwinInitializationSettings(),
+      macOS: DarwinInitializationSettings(),
+    );
+    await plugin.initialize(
+      settings: initSettings,
+      onDidReceiveNotificationResponse: (_) {},
+    );
+    await plugin.show(
+      id: DateTime.now().millisecondsSinceEpoch.remainder(100000),
+      title: title,
+      body: body,
+      notificationDetails: _notificationDetails,
+    );
+  }
+
+  static const _notificationDetails = NotificationDetails(
+    android: AndroidNotificationDetails('closers_events', 'События Closers',
+        importance: Importance.defaultImportance, priority: Priority.defaultPriority),
+    // Без явных present-флагов плагин вернёт пустые presentation options -
+    // iOS при открытом приложении молча не покажет уведомление ни баннером,
+    // ни в центре (проверено на iOS 16: request добавлен, но suppressed).
+    iOS: DarwinNotificationDetails(
+      presentBanner: true,
+      presentList: true,
+      presentAlert: true,
+      presentSound: true,
+      presentBadge: true,
+    ),
+    macOS: DarwinNotificationDetails(
+      presentBanner: true,
+      presentList: true,
+      presentAlert: true,
+      presentSound: true,
+      presentBadge: true,
+    ),
+  );
 
   /// Показ локального уведомления (для событий, обнаруженных по подписке на реестры).
   Future<void> showEvent({required String title, required String body}) async {

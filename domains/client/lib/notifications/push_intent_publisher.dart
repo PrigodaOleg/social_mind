@@ -112,6 +112,17 @@ class PushIntentPublisher {
     for (final entry in task.parents.entries) {
       if (entry.value == 'Domain') return entry.key;
     }
+    // Косвенная связь: задача в списке внутри домена (Task -> TaskList ->
+    // Domain). Без подъёма по родителям _domainAudience пуста, и интент
+    // task_completed не публикуется ни для кого (диагностика 13.12).
+    for (final entry in task.parents.entries) {
+      if (entry.value != 'TaskList') continue;
+      final list = _repo.getModel<TaskList>(entry.key);
+      if (list == null) continue;
+      for (final p in list.parents.entries) {
+        if (p.value == 'Domain') return p.key;
+      }
+    }
     return '';
   }
 

@@ -136,10 +136,12 @@ class TaskListView extends StatelessWidget {
     final list = bloc.state.list;
     // Домен списка: родители списка -> первый Domain (личный список лежит
     // под пользователем - домена нет, кандидат в исполнители один).
+    // Фильтруем по типу связи: getModel<Domain> на User-ид бросил бы каст.
     Domain? domain;
     if (list != null) {
-      for (final id in list.parents.keys) {
-        final d = repo.getModel<Domain>(id);
+      for (final entry in list.parents.entries) {
+        if (entry.value != 'Domain') continue;
+        final d = repo.getModel<Domain>(entry.key);
         if (d != null) {
           domain = d;
           break;
@@ -151,7 +153,9 @@ class TaskListView extends StatelessWidget {
       if (domain != null)
         for (final pid in domain.participantsIds)
           if (pid != me.id)
-            if (repo.getModel<User>(pid) case final User u) u,
+            // Подписка через bloc: без subscriberId getModel молча не
+            // подписывается - чужая User-модель не скачается никогда.
+            if (bloc.subscribeUser(pid) case final User u) u,
     ];
     showTaskDetailsSheet(
       context: context,
