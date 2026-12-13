@@ -39,6 +39,7 @@
     "changeTaskListViewMode": "Изменить вид",
     "editTaskListSettings": "Настройки списка задач",
     "newTaskList": "Новый список задач",
+    "taskListNameRequired": "Введите название",
     "taskListName": "Название",
     "cancel": "Отмена",
     "create": "Создать",

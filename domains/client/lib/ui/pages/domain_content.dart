@@ -12,25 +12,46 @@ class DomainContentPage extends StatelessWidget {
   Future<void> _createTaskList(BuildContext context, Domain domain) async {
     final l = AppLocalizations.of(context);
     final controller = TextEditingController();
+    // Форма с валидатором: «Создать» с пустым именем больше не закрывает
+    // диалог молча — под полем показывается ошибка, диалог остаётся открытым
+    // (тот же паттерн, что в шторке контактов).
+    final formKey = GlobalKey<FormState>();
     final created = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(l.newTaskList),
-        content: TextField(
+        content: Form(
+          key: formKey,
+          child: TextFormField(
             controller: controller,
             autofocus: true,
-            decoration: InputDecoration(labelText: l.taskListName)),
+            decoration: InputDecoration(labelText: l.taskListName),
+            validator: (value) =>
+                (value == null || value.trim().isEmpty)
+                    ? l.taskListNameRequired
+                    : null,
+            onFieldSubmitted: (_) {
+              if (formKey.currentState?.validate() ?? false) {
+                Navigator.pop(dialogContext, true);
+              }
+            },
+          ),
+        ),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(dialogContext, false),
               child: Text(l.cancel)),
           FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
+              onPressed: () {
+                if (formKey.currentState?.validate() ?? false) {
+                  Navigator.pop(dialogContext, true);
+                }
+              },
               child: Text(l.create)),
         ],
       ),
     );
-    if (created != true || controller.text.trim().isEmpty) return;
+    if (created != true) return;
     final list = TaskList(title: controller.text.trim());
     await domain.linkTo(list);
     if (context.mounted) {

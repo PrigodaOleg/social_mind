@@ -335,6 +335,12 @@ abstract class AppLocalizations {
   /// **'Новый список задач'**
   String get newTaskList;
 
+  /// No description provided for @taskListNameRequired.
+  ///
+  /// In ru, this message translates to:
+  /// **'Введите название'**
+  String get taskListNameRequired;
+
   /// No description provided for @taskListName.
   ///
   /// In ru, this message translates to:

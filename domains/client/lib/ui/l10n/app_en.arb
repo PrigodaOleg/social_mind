@@ -46,6 +46,7 @@
     "changeTaskListViewMode": "Change view",
     "editTaskListSettings": "Edit list settings",
     "newTaskList": "New task list",
+    "taskListNameRequired": "Enter a name",
     "taskListName": "Name",
     "cancel": "Cancel",
     "create": "Create",
