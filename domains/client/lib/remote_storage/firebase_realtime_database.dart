@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:kinnee/repository/repository.dart';
 import 'package:kinnee/remote_storage/remote_storage.dart';
 import 'package:kinnee/repository/models/models.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -65,12 +66,22 @@ class FirebaseStorage extends RemoteStorage {
       return false;
     }
     final auth = FirebaseAuth.instanceFor(app: app);
-    UserCredential userCredential = await auth.createUserWithEmailAndPassword(email: '$login$emailSuffix', password: password);
-    if (claim != null) {
-      await auth.currentUser?.updateDisplayName(claim);
-      await auth.currentUser?.getIdToken(true);
+    try {
+      UserCredential userCredential = await auth.createUserWithEmailAndPassword(email: '$login$emailSuffix', password: password);
+      if (claim != null) {
+        await auth.currentUser?.updateDisplayName(claim);
+        await auth.currentUser?.getIdToken(true);
+      }
+      return userCredential.user != null;
+
+    } on FirebaseAuthException catch (e) {
+       if(e.code == 'email-already-in-use'){
+        throw UserAlreadyExistException();
+       }
+      throw AuthNetworkException(e.message ?? e.code);
+    } catch (e) {
+      throw AuthNetworkException(e.toString());
     }
-    return true; // todo: обработать исключения
   }
 
   @override
@@ -80,8 +91,20 @@ class FirebaseStorage extends RemoteStorage {
       return false;
     }
     final auth = FirebaseAuth.instanceFor(app: app);
-    UserCredential userCredential = await auth.signInWithEmailAndPassword(email: '$login$emailSuffix', password: password);
-    return true;
+    try {
+      UserCredential userCredential = await auth.signInWithEmailAndPassword(email: '$login$emailSuffix', password: password);
+      return userCredential.user != null;
+
+    } on FirebaseAuthException catch (e) {
+        if(e.code == 'invalid-credential' ||
+           e.code == 'wrong-password' ||
+           e.code == 'user-not-found'){
+          throw InvalidCredentialException();
+        }
+      throw AuthNetworkException(e.message ?? e.code);
+    } catch (e) {
+      throw AuthNetworkException(e.toString());
+    }
   }
 
   @override

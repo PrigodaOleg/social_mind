@@ -1305,7 +1305,16 @@ class Repository {
         final localSecrets = _localStorage.getUserSecrets(me.id) ?? me.secrets;
         localSecrets.setDeep(passwordFieldName, password);
         await _localStorage.setUserSecrets(me.id, localSecrets);
-        await storage.value.createUserAndAuth(me.id, password);
+        try {
+          await storage.value.createUserAndAuth(me.id, password);
+        } on UserAlreadyExistException catch (e) {
+          success = false;
+          print('failed to made new user accaunt in ${storage.key}');
+        } catch (e) {
+          success = false;
+          print(e.toString());
+
+        }
       } else {
         try {
           await storage.value.createUserAndAuth(me.id, password);
@@ -1375,6 +1384,7 @@ class Repository {
     await _localStorage.setUserSettings(me.id, settings);
     await _localStorage.setUserSecrets(me.id, secrets);
   }
+
   /// Сбросить несохраненные настройки экрана логина (например, при отмене).
   void discardLoginSettings() {
     _loginSettings = null;
@@ -1463,11 +1473,13 @@ class Repository {
     }
     for (var storage in _remoteStorages.entries) {
       var instanceFieldName = 'remote_storages.${storage.key}.instance';
-      String? instance = loginSettings.getDeep(instanceFieldName); //settingStorages instead?
+      String? instance = loginSettings.getDeep(
+        instanceFieldName,
+      ); //settingStorages instead?
       if (instance != null) {
         // todo: show error message to user
         try {
-        //TODO if .init throws exeption then 'if' will not work
+          //TODO if .init throws exeption then 'if' will not work
           if (!await storage.value.init(
             instance,
             anonKey: loginSettings.getDeep(
@@ -1494,26 +1506,29 @@ class Repository {
         // ошибку init - итоговый успех складывается по всем шагам и хранилищам.
         bool authSuccess = false;
         try {
-        //trying signing in existing user
-        //we need somehow remove failed storage from login settings
-        print('trying auth even new ${storage.key}');
+          //trying signing in existing user
+          //we need somehow remove failed storage from login settings
+          print('trying auth even new ${storage.key}');
           authSuccess = await storage.value.auth(userId, password);
           if (authSuccess) {
-          print('success');
+            print('success');
             derivedLoginPasswords[storage.key] = password;
           }
         } on InvalidCredentialException {
-        //user might not exist yet
+          //user might not exist yet
           try {
-          print('creatim new user supaif user dosen exist ${storage.key}');
-            authSuccess = await storage.value.createUserAndAuth(userId, password);
-          if (authSuccess) {
-          print('success');
-            derivedLoginPasswords[storage.key] = password;
-          }
+            print('creatim new user supaif user dosen exist ${storage.key}');
+            authSuccess = await storage.value.createUserAndAuth(
+              userId,
+              password,
+            );
+            if (authSuccess) {
+              print('success');
+              derivedLoginPasswords[storage.key] = password;
+            }
           } on UserAlreadyExistException {
-          //password might be wrong
-          print('password might be wrong');
+            //password might be wrong
+            print('password might be wrong');
             authSuccess = false;
           } catch (_) {
             authSuccess = false;
