@@ -5044,7 +5044,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       builder: (sheetContext) {
         final palette = TimelinePalette.of(Theme.of(sheetContext).brightness);
         return Container(
-          margin: const EdgeInsets.all(12),
+          margin: EdgeInsets.fromLTRB(
+              12, 12, 12, 12 + MediaQuery.of(sheetContext).padding.bottom),
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             color: palette.card,
@@ -5121,7 +5122,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       builder: (sheetContext) {
         final palette = TimelinePalette.of(Theme.of(sheetContext).brightness);
         return Container(
-          margin: const EdgeInsets.all(12),
+          margin: EdgeInsets.fromLTRB(
+              12, 12, 12, 12 + MediaQuery.of(sheetContext).padding.bottom),
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             color: palette.card,
@@ -5239,7 +5241,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       builder: (sheetContext) {
         final p = TimelinePalette.of(Theme.of(sheetContext).brightness);
         return Container(
-          margin: const EdgeInsets.all(12),
+          margin: EdgeInsets.fromLTRB(
+              12, 12, 12, 12 + MediaQuery.of(sheetContext).padding.bottom),
           child: ConstrainedBox(
             constraints: BoxConstraints(
               maxHeight: MediaQuery.of(sheetContext).size.height * 0.8,
@@ -5434,7 +5437,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         final palette = TimelinePalette.of(Theme.of(sheetContext).brightness);
         final owner = resolved.usersById[ref.ownerUserId];
         return Container(
-          margin: const EdgeInsets.all(12),
+          margin: EdgeInsets.fromLTRB(
+              12, 12, 12, 12 + MediaQuery.of(sheetContext).padding.bottom),
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             color: palette.card,
@@ -5536,7 +5540,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         final palette = TimelinePalette.of(Theme.of(sheetContext).brightness);
         final current = ref.asSchedulable.notificationPolicy;
         return Container(
-          margin: const EdgeInsets.all(12),
+          margin: EdgeInsets.fromLTRB(
+              12, 12, 12, 12 + MediaQuery.of(sheetContext).padding.bottom),
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             color: palette.card,
@@ -5615,7 +5620,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         final resolved = _resolve();
         final candidates = _suggestTasksFor(gap, resolved);
         return Container(
-          margin: const EdgeInsets.all(12),
+          margin: EdgeInsets.fromLTRB(
+              12, 12, 12, 12 + MediaQuery.of(sheetContext).padding.bottom),
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             color: palette.card,
@@ -5761,7 +5767,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 bottom: MediaQuery.of(sheetContext).viewInsets.bottom,
               ),
               child: Container(
-                margin: const EdgeInsets.all(12),
+                margin: EdgeInsets.fromLTRB(
+              12, 12, 12, 12 + MediaQuery.of(sheetContext).padding.bottom),
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
                   color: palette.card,
@@ -5987,7 +5994,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
               maxChildSize: 0.92,
               expand: false,
               builder: (sheetCtx, scrollController) => Container(
-                margin: const EdgeInsets.all(12),
+                margin: EdgeInsets.fromLTRB(
+              12, 12, 12, 12 + MediaQuery.of(sheetContext).padding.bottom),
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
                 decoration: BoxDecoration(
                   color: sheetPalette.card,

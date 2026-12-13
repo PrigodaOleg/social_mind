@@ -185,14 +185,17 @@ class UserProfileView extends StatelessWidget {
   }
 
   Widget qrview({required QrImage qrImage}) {
-    // QR всегда на белой «тихой зоне»: в тёмной теме модули QR остаются
-    // тёмными и на тёмной карточке не видны.
-    return Container(
-      color: Colors.white,
-      padding: const EdgeInsets.all(24),
-      child: PrettyQrView(
-        qrImage: qrImage,
-        decoration: const PrettyQrDecoration(),
+    return Builder(
+      builder: (context) => Container(
+        // QR всегда на белой «тихой зоне»: в тёмной теме модули QR остаются
+        // тёмными и на тёмной карточке не видны.
+        color: Colors.white,
+        padding: EdgeInsets.fromLTRB(
+            24, 24, 24, 24 + MediaQuery.of(context).padding.bottom),
+        child: PrettyQrView(
+          qrImage: qrImage,
+          decoration: const PrettyQrDecoration(),
+        ),
       ),
     );
   }
