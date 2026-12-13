@@ -18,6 +18,7 @@
     "loginExistingUserActionLabel": "Введите ваш ID",
     "loginNewUserButtonText": "Новый пользователь",
     "loginBlankUserButtonText": "Пустой пользователь",
+    "loginSaveCredentialsTitle": "Сохранить ID пользователя?",
     "unknownPageText": "Запрошенная страница не существует",
     "unknownPageTitle": "Неизвестная страница",
     "contactListPageName": "Контакты",

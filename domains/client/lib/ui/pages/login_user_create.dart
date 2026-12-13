@@ -2,6 +2,7 @@ import 'package:kinnee/repository/repository.dart';
 import 'package:flutter/material.dart';
 
 import '../l10n/app_localizations.dart';
+import '../theme/app_theme.dart';
 
 /// Экран создания нового пользователя.
 ///
@@ -91,13 +92,26 @@ class CreateUserPageState extends State<StatefulWidget> {
     return Scaffold(
       body: Center(
         child: SingleChildScrollView(
-          child: Column(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Column(
             children: [
-              Text(user?.id ?? '-'),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  user?.id ?? '-',
+                  style: TextStyle(
+                    color: TimelinePalette.of(Theme.of(context).brightness)
+                        .textSecondary,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
               TextField(
                 autofocus: true,
                 decoration: const InputDecoration(
-                  border: InputBorder.none,
                   hintText: 'Please input your name',
                   labelText: 'Name'
                 ),
@@ -107,9 +121,9 @@ class CreateUserPageState extends State<StatefulWidget> {
                 },
                 onChanged: _ensureUser,
               ),
+              const SizedBox(height: 12),
               TextField(
                 decoration: const InputDecoration(
-                  border: InputBorder.none,
                   hintText: 'Please input your secret',
                   labelText: 'Secret'
                 ),
@@ -166,13 +180,16 @@ class CreateUserPageState extends State<StatefulWidget> {
                   BackButton(
                     onPressed: () => n.pop(),
                   ),
-                  IconButton(
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
                     icon: const Icon(Icons.check),
                     onPressed: _tryFinish,
+                    label: Text(l.loginNewUserButtonText),
                   ),
                 ],
               ),
             ],
+          ),
           ),
         ),
       )

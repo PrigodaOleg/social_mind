@@ -18,6 +18,7 @@
     "loginExistingUserActionLabel": "Please input your ID",
     "loginNewUserButtonText": "New user",
     "loginBlankUserButtonText": "Blank user",
+    "loginSaveCredentialsTitle": "Save user id?",
     "unknownPageText": "The requested page does not exist",
     "unknownPageTitle": "Unknown page",
     "contactListPageName": "Contacts",

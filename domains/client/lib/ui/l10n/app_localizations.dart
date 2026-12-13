@@ -209,6 +209,12 @@ abstract class AppLocalizations {
   /// **'Пустой пользователь'**
   String get loginBlankUserButtonText;
 
+  /// No description provided for @loginSaveCredentialsTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Сохранить ID пользователя?'**
+  String get loginSaveCredentialsTitle;
+
   /// No description provided for @unknownPageText.
   ///
   /// In ru, this message translates to:

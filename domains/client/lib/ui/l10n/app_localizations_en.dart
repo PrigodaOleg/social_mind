@@ -67,6 +67,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get loginBlankUserButtonText => 'Blank user';
 
   @override
+  String get loginSaveCredentialsTitle => 'Save user id?';
+
+  @override
   String get unknownPageText => 'The requested page does not exist';
 
   @override

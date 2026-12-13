@@ -69,6 +69,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get loginBlankUserButtonText => 'Пустой пользователь';
 
   @override
+  String get loginSaveCredentialsTitle => 'Сохранить ID пользователя?';
+
+  @override
   String get unknownPageText => 'Запрошенная страница не существует';
 
   @override
