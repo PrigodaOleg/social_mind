@@ -373,6 +373,19 @@ class Repository {
     int saved = await syncWithRemoteStorage(
       Map.fromEntries(outgoingSnapshot.map((item) => MapEntry(item.id, item))),
     );
+    // Побочные эффекты успешно отправленных СВОИХ моделей (push-интерты):
+    // только после успешного syncWithRemoteStorage - интент публикуется тогда
+    // же, когда данные доехали до облака; при неудаче сеть повторит весь цикл.
+    if (outgoingSnapshot.isNotEmpty && outgoingSyncListeners.isNotEmpty) {
+      // Дедуп по id (очередь может держать несколько правок одной модели в
+      // пачке) - слушателю уходит финальное состояние каждой модели.
+      final syncedModels = <String, Model>{
+        for (final item in outgoingSnapshot) item.id: item,
+      }.values.toList();
+      for (final listener in outgoingSyncListeners.values.toList()) {
+        listener(syncedModels);
+      }
+    }
     // Вызываем для каждого синхронизированного элемента событие для слушателя
     for (final id in outgoingSnapshot.map((item) => item.id).toSet()) {
       _findAndCallListeners(id);
@@ -660,6 +673,23 @@ class Repository {
 
   void removeModelsChangedListener(int id) {
     modelsChangedListeners.remove(id);
+  }
+
+  // # Исходящие модели, успешно уехавшие в удаленное хранилище (после
+  // syncWithRemoteStorage в цикле синхронизации).
+  // Зеркально к modelsChanged (те - только о ЧУЖИХ изменениях): нужен
+  // бизнес-слою для побочных эффектов СВОИХ изменений - публикация
+  // push-интертов для получателей (см. notifications/push_intent_publisher.dart).
+  final outgoingSyncListeners = <int, void Function(List<Model> models)>{};
+  int _outgoingSyncListenersCounter = 0;
+
+  int addOutgoingSyncListener(void Function(List<Model> models) listener) {
+    outgoingSyncListeners[_outgoingSyncListenersCounter] = listener;
+    return _outgoingSyncListenersCounter++;
+  }
+
+  void removeOutgoingSyncListener(int id) {
+    outgoingSyncListeners.remove(id);
   }
 
   // Диспетчер бизнес-событий реестрового конвейера. Собственные изменения

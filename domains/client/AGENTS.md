@@ -26,6 +26,21 @@
   (`flutter build apk --debug` с ретраями) и кешировании `~/.gradle` между
   запусками — см. шаги «Warm up Gradle dependencies» и «Cache Gradle» в
   `.github/workflows/dart.yml`.
+- Зависший e2e-шаг — не таймаутить джобой: e2e-android дважды висел в шаге
+  «Run android emulator e2e tests» по ~50 мин (PR #100/#101, 12.12), джоба
+  убивалась общим timeout-minutes: 60 с conclusion=cancelled, шаг upload
+  логов (`if: failure()`) не срабатывал — диагностировать нечего, rerun
+  вслепую. Здоровый прогон шага 5-6 мин, поэтому у самого шага свой
+  `timeout-minutes: 20`: висяк превращается в фейл с залитыми артефактами.
+  Общее правило: у тяжёлого шага свой таймаут меньше джобного, upload логов
+  тогда доживает.
+- Корень того висяка (диагноз от 12.12 по залитым логам): ТЕСТЫ ПРОХОДЯТ
+  («✅ Passing tests» на 2-й минуте), но `flutter test integration_test`
+  не выходит — teardown харнесса зависает недетерминированно (у #100 тот же
+  джоба выходила чисто за 5м16с). Лечится watchdog'ом в
+  `run_auth_e2e_tests.sh` (run_android_tests): `timeout 900` вокруг flutter
+  test, лог в tee; если процесс убит, а в логе есть «Passing tests» /
+  «All tests passed» — считаем успехом. Настоящие падения по-прежнему фейлят.
 - Мерж PR с branch protection: CI зелёный ещё не значит «мержится» — protection
   может требовать approving review (автор сам себе апрув оставить не может).
   Решение о мерже с `--admin` или ожидание ревью — согласуется с пользователем.

@@ -111,10 +111,13 @@ class NotificationRules {
   }
 
   /// Грубая часть правил для сервера (без actorIds - приватность).
+  /// action нужен серверу: грубые правила решают "слать ли пуш вообще",
+  /// без action off-правила выглядели бы как notify.
   Map<String, dynamic> coarseRulesForServer() => {
     'coarse_rules': rules.map((r) => {
       'sourceDomainIds': r.sourceDomainIds,
       'minPriority': r.minPriority.name,
+      'action': r.action.name,
     }).toList(),
   };
 
