@@ -31,7 +31,6 @@ class NotificationsView extends StatelessWidget {
     final b = BlocProvider.of<NotificationsBloc>(context);
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: t.colorScheme.inversePrimary,
         title: Text(l.notificationsPageTitle),
       ),
       body: BlocBuilder<NotificationsBloc, NotificationsState>(
@@ -40,28 +39,38 @@ class NotificationsView extends StatelessWidget {
             padding: const EdgeInsets.all(16),
             children: [
               Text(l.notificationsRulesTitle, style: t.textTheme.titleLarge),
-              Text(l.notificationsRulesHint),
+              Text(
+                l.notificationsRulesHint,
+                style: TextStyle(
+                  color: TimelinePalette.of(t.brightness).textSecondary,
+                  fontSize: 13,
+                ),
+              ),
               const SizedBox(height: 8),
               for (var i = 0; i < state.rules.length; i++)
-                Card(
-                  child: ListTile(
-                    title: Text(_ruleTitle(l, state.rules[i])),
-                    subtitle: Text(_ruleSubtitle(l, state.rules[i])),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.delete),
-                      onPressed: () => b.add(NotificationRuleRemoved(i)),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Card(
+                    child: ListTile(
+                      title: Text(_ruleTitle(l, state.rules[i])),
+                      subtitle: Text(_ruleSubtitle(l, state.rules[i])),
+                      trailing: IconButton(
+                        icon: const Icon(Icons.delete),
+                        onPressed: () => b.add(NotificationRuleRemoved(i)),
+                      ),
                     ),
                   ),
                 ),
               const SizedBox(height: 8),
-              ElevatedButton.icon(
+              FilledButton.icon(
                 onPressed: () => b.add(const NotificationRuleAdded(
                   NotificationRule(eventTypes: ['task_assigned', 'invitation'], action: NotificationAction.notify),
                 )),
                 icon: const Icon(Icons.add),
                 label: Text(l.notificationsAddRule),
               ),
-              ElevatedButton.icon(
+              const SizedBox(height: 8),
+              FilledButton.tonalIcon(
                 onPressed: () => b.add(const NotificationsRulesPublished()),
                 icon: const Icon(Icons.cloud_upload),
                 label: Text(l.notificationsPublishRules),
@@ -74,7 +83,14 @@ class NotificationsView extends StatelessWidget {
                   title: Text('${_eventTypeName(l, notification.eventType)}: ${notification.subjectTitle}'),
                   subtitle: Text('${l.notificationsFrom(notification.actorId)} · ${notification.time.toLocal()}'),
                 ),
-              if (state.notifications.isEmpty) Text(l.notificationsEmpty),
+              if (state.notifications.isEmpty)
+                Text(
+                  l.notificationsEmpty,
+                  style: TextStyle(
+                    color: TimelinePalette.of(t.brightness).textSecondary,
+                    fontSize: 13,
+                  ),
+                ),
             ],
           );
         },

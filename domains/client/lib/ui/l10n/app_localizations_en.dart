@@ -37,6 +37,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get domainListEmpty => 'Nobody here yet. Tap + to add a closee group';
 
   @override
+  String get taskListsEmpty => 'No task lists yet. Tap + to create one';
+
+  @override
   String get addTaskHint => 'Add new task';
 
   @override

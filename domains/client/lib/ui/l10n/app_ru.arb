@@ -8,6 +8,7 @@
     "domainListPageName": "Близкие",
     "boardExit": "Выйти",
     "domainListEmpty": "Пока никого. Нажмите +, чтобы добавить близких",
+    "taskListsEmpty": "Списков задач пока нет. Нажмите +, чтобы создать",
     "addTaskHint": "Добавить задачу",
     "loginHelloLabel": "Привет, дорогой друг!",
     "loginActionLabel": "Войти как:",

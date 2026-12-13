@@ -112,6 +112,28 @@ class AppTheme {
           fontWeight: FontWeight.w600,
         ),
       ),
+      cardTheme: CardThemeData(
+        color: p.card,
+        elevation: 0,
+        surfaceTintColor: Colors.transparent,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: p.border),
+        ),
+      ),
+      listTileTheme: ListTileThemeData(
+        iconColor: p.textSecondary,
+        titleTextStyle: TextStyle(
+          color: p.textPrimary,
+          fontSize: 15,
+          fontWeight: FontWeight.w600,
+        ),
+        subtitleTextStyle: TextStyle(
+          color: p.textSecondary,
+          fontSize: 12,
+        ),
+      ),
       iconTheme: IconThemeData(color: p.textPrimary),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         backgroundColor: TimelinePalette.accent,

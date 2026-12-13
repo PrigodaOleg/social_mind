@@ -149,6 +149,12 @@ abstract class AppLocalizations {
   /// **'Пока никого. Нажмите +, чтобы добавить близких'**
   String get domainListEmpty;
 
+  /// No description provided for @taskListsEmpty.
+  ///
+  /// In ru, this message translates to:
+  /// **'Списков задач пока нет. Нажмите +, чтобы создать'**
+  String get taskListsEmpty;
+
   /// No description provided for @addTaskHint.
   ///
   /// In ru, this message translates to:
