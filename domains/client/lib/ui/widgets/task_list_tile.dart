@@ -11,6 +11,8 @@ class TaskListTile extends StatelessWidget {
     this.onTitleEditingComplete,
     this.onTitleTap,
     this.onTitleTapOutside,
+    this.onDetails,
+    this.detailsTooltip,
     this.backgroundColor
   });
 
@@ -22,6 +24,8 @@ class TaskListTile extends StatelessWidget {
   final VoidCallback? onTitleEditingComplete;
   final VoidCallback? onTitleTap;
   final VoidCallback? onTitleTapOutside;
+  final VoidCallback? onDetails;
+  final String? detailsTooltip;
   final Color? backgroundColor;
 
   @override
@@ -62,6 +66,12 @@ class TaskListTile extends StatelessWidget {
               // onEditingComplete: () => onTitleEditingComplete?.call(),
             )
           ),
+          if (onDetails != null)
+            IconButton(
+              tooltip: detailsTooltip,
+              icon: const Icon(Icons.tune_outlined),
+              onPressed: onDetails,
+            ),
         ],
       ),
     );

@@ -138,6 +138,42 @@ class AppLocalizationsRu extends AppLocalizations {
   String get tasksListsTitle => 'Списки задач';
 
   @override
+  String get taskListOpenDetails => 'Детали задачи';
+
+  @override
+  String get taskDetailsExecutor => 'Исполнитель';
+
+  @override
+  String get taskDetailsMe => 'Я';
+
+  @override
+  String get taskDetailsAssign => 'Назначить';
+
+  @override
+  String get taskDetailsDeadline => 'Дедлайн';
+
+  @override
+  String get taskDetailsSetDeadline => 'Назначить дедлайн';
+
+  @override
+  String get taskDetailsTime => 'Время';
+
+  @override
+  String get taskDetailsSetTime => 'Поставить на время';
+
+  @override
+  String get taskDetailsChangeTime => 'Изменить';
+
+  @override
+  String get taskDetailsDuration30m => '30 мин';
+
+  @override
+  String get taskDetailsDuration1h => '1 ч';
+
+  @override
+  String get taskDetailsDuration2h => '2 ч';
+
+  @override
   String get userProjectionDescription =>
       'Проекция пользователя - это не настоящий пользователь, а некоторая сущность, которая выполняет роль пользователя. Технически с ней можно делать все то же самое, что с пользователем: назначать задачи, приглашать в домены... Однако реальный человек связан со своей проекцией только косвенно. Если существует канал связи с реальным человеком, то по нему можно попытаться доставить контекст проекции. Реальный человек существует как пользователь в базе, то контекст проекции можно передать ему непосредственно.';
 
@@ -269,4 +305,28 @@ class AppLocalizationsRu extends AppLocalizations {
   String notificationsFrom(String actor) {
     return 'от $actor';
   }
+
+  @override
+  String get lifeTimelineTitle => 'Life & Energy';
+
+  @override
+  String get lifeTimelineModePersonal => 'Лично';
+
+  @override
+  String get lifeTimelineModeGroup => 'Группа';
+
+  @override
+  String get lifeTimelineHints => 'Подсказки контекста';
+
+  @override
+  String get lifeTimelineParticipants => 'Участники';
+
+  @override
+  String get lifeTimelineNoHints => 'Движок не нашёл подсказок';
+
+  @override
+  String get lifeTimelineEnergy => 'Энергия';
+
+  @override
+  String get lifeTimelineMood => 'Настроение';
 }

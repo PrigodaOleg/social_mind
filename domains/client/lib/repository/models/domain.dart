@@ -11,13 +11,14 @@ class Domain extends Model {
     List<String>? participantsIds,
     List<String>? observersIds,
     Map<String, String>? models,
-    this.storageKey = ''
+    this.storageKey = '',
+    this.notificationPolicy,
   }) :
     participantsIds = participantsIds ?? <String>[],
     observersIds = observersIds ?? <String>[],
     registryId = registryId ?? '',
     models = models ?? <String, String>{};
-  
+
   Domain.fromJson(super.json) :
     isPersonal = (json['isPersonal'] ?? json['isCompleted'] ?? false) as bool,
     originatorId = (json['originatorId'] ?? '') as String,
@@ -26,6 +27,7 @@ class Domain extends Model {
     observersIds = List<String>.from(json['observersIds'] ?? []),
     models = Map<String, String>.from(json['models'] ?? {}),
     storageKey = (json['storageKey'] ?? '') as String,
+    notificationPolicy = NotificationPolicy.fromJson(json['notificationPolicy']),
     super.fromJson();
     
   @override
@@ -46,6 +48,10 @@ class Domain extends Model {
   /// в одном удаленном хранилище. Пустая строка - только локально.
   String storageKey;
 
+  /// Базовая политика оповещений домена (например, «коллеги с 9 до 18»);
+  /// перекрывается политикой конкретного слота.
+  NotificationPolicy? notificationPolicy;
+
   Domain copyWith({
     String? id,
     String? title,
@@ -57,6 +63,7 @@ class Domain extends Model {
     List<String>? observersIds,
     Map<String, String>? models,
     String? storageKey,
+    NotificationPolicy? notificationPolicy,
   }) {
     // Связи переносятся копией из родительского Model.copyWithLinks: без них
     // копия писалась в remote без parents -> правило models/$mid требовало
@@ -73,6 +80,7 @@ class Domain extends Model {
       observersIds: observersIds ?? this.observersIds,
       models: models ?? this.models,
       storageKey: storageKey ?? this.storageKey,
+      notificationPolicy: notificationPolicy ?? this.notificationPolicy,
     ));
   }
 
@@ -85,6 +93,7 @@ class Domain extends Model {
     "observersIds": observersIds,
     "models": models,
     "storageKey": storageKey,
+    "notificationPolicy": notificationPolicy?.toJson(),
   });
 
   // @override
@@ -102,5 +111,5 @@ class Domain extends Model {
   // }
 
   @override
-  List<Object> get props => super.props + [isPersonal, originatorId, registryId, participantsIds, observersIds, models, storageKey];
+  List<Object> get props => super.props + [isPersonal, originatorId, registryId, participantsIds, observersIds, models, storageKey, notificationPolicy ?? const {}];
 }

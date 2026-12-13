@@ -10,6 +10,7 @@ class TaskListBloc extends Bloc<TaskEvent, TaskListState> {
     on<TaskDeleteRequested>(_onDelete);
     on<TaskCompletionRequested>(_onComplete);
     on<TaskSubmitionRequested>(_onSubmit);
+    on<TaskDetailsSaved>(_onDetailsSaved);
     on<TaskListViewModeChanged>(_onModeChanged);
     on<TaskListTitleChanged>(_onTitleChanged);
     _subscriberId = repository.addSyncListener(_onRemoteChange, (_, __) {});
@@ -108,6 +109,25 @@ class TaskListBloc extends Bloc<TaskEvent, TaskListState> {
     emit(state.copyWith(list: list, tasks: updated));
   }
 
+  // Детали задачи (исполнитель/дедлайн/время): редактируются из шторки
+  // деталей. Local-first: состояние обновляется сразу, сеть не ждёт.
+  Future<void> _onDetailsSaved(
+      TaskDetailsSaved event, Emitter<TaskListState> emit) async {
+    final task = event.task.copyWith(
+      executorId: event.executorId,
+      dueAt: event.dueAt,
+      timeRange: event.timeRange,
+      participantIds: event.participantIds,
+    );
+    try {
+      await repository.saveModel(task, _subscriberId);
+    } catch (e) {
+      print('TaskListBloc._onDetailsSaved: save failed: $e');
+    }
+    final updated = Map<String, Task>.from(state.tasks)..[task.id] = task;
+    emit(state.copyWith(tasks: updated));
+  }
+
   Future<void> _onModeChanged(
       TaskListViewModeChanged event, Emitter<TaskListState> emit) async {
     final list = state.list;
@@ -176,6 +196,23 @@ class TaskSubmitionRequested extends TaskEvent {
       {required this.task, required this.submittedText});
   final Task task;
   final String submittedText;
+}
+
+/// Сохранение деталей задачи из шторки редактора (исполнитель, дедлайн,
+/// время). Поля nullable: null = «не менялось» (copyWith оставляет старое).
+class TaskDetailsSaved extends TaskEvent {
+  const TaskDetailsSaved({
+    required this.task,
+    this.executorId,
+    this.dueAt,
+    this.timeRange,
+    this.participantIds,
+  });
+  final Task task;
+  final String? executorId;
+  final DateTime? dueAt;
+  final TimeRange? timeRange;
+  final List<String>? participantIds;
 }
 
 class TaskListViewModeChanged extends TaskEvent {

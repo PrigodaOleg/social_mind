@@ -13,6 +13,8 @@ export 'pages/unknown_page.dart';
 export 'pages/user_profile.dart';
 export 'pages/contact_list.dart';
 export 'widgets/contact_picker_dialog.dart';
+export 'widgets/task_details_sheet.dart';
 export 'pages/invitation.dart';
 export 'pages/notifications.dart';
 export 'pages/qr_scanner.dart';
+export 'timeline/life_timeline_screen.dart';
