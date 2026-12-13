@@ -1516,22 +1516,33 @@ class Repository {
           }
         } on InvalidCredentialException {
           //user might not exist yet
-          try {
-            print('creatim new user supaif user dosen exist ${storage.key}');
-            authSuccess = await storage.value.createUserAndAuth(
-              userId,
-              password,
-            );
-            if (authSuccess) {
-              print('success');
-              derivedLoginPasswords[storage.key] = password;
+          //Авто-создание учетки допустимо только для пользователя, уже
+          //известного этому устройству (созданного здесь офлайн). Полностью
+          //неизвестный ID должен отклоняться: иначе логин любым id+secret
+          //создавал бы аккаунт в удаленном хранилище (ломает e2e-сценарии
+          //'negative: unknown user id is rejected' / 'correct secret for
+          //wrong user is rejected' и позволяет занять чужой аккаунт).
+          final userKnownLocally = _localStorage.getItem(id: userId) != null;
+          if (!userKnownLocally) {
+            authSuccess = false;
+          } else {
+            try {
+              print('creatim new user supaif user dosen exist ${storage.key}');
+              authSuccess = await storage.value.createUserAndAuth(
+                userId,
+                password,
+              );
+              if (authSuccess) {
+                print('success');
+                derivedLoginPasswords[storage.key] = password;
+              }
+            } on UserAlreadyExistException {
+              //password might be wrong
+              print('password might be wrong');
+              authSuccess = false;
+            } catch (_) {
+              authSuccess = false;
             }
-          } on UserAlreadyExistException {
-            //password might be wrong
-            print('password might be wrong');
-            authSuccess = false;
-          } catch (_) {
-            authSuccess = false;
           }
         } catch (e) {
           print('we are skiped our exeptions');
