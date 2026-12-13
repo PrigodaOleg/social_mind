@@ -4,6 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:kinnee/state/state.dart';
 import 'package:kinnee/state/user_profile/user_profile.dart';
 import '../widgets/profile_item_tile.dart';
+import '../theme/app_theme.dart';
 import '../widgets.dart';
 import '../l10n/app_localizations.dart';
 import 'package:kinnee/repository/repository.dart';
@@ -36,6 +37,7 @@ class UserProfileView extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final t = Theme.of(context);
+    final palette = TimelinePalette.of(t.brightness);
     return BlocBuilder<ProfilePageBloc, ProfilePageState>(
       builder: (context, state) {
         return LayoutBuilder(builder: (context, constraints) {
@@ -50,7 +52,6 @@ class UserProfileView extends StatelessWidget {
           final qrImage = QrImage(qrCode);
           return Scaffold(
             appBar: AppBar(
-              backgroundColor: t.colorScheme.inversePrimary,
               title: Text(l.userProfilePageName),
             ),
             body: Column(
@@ -73,7 +74,7 @@ class UserProfileView extends StatelessWidget {
                           right: 5,
                           child: _buildCircularButton(
                             icon: Icons.camera_alt,
-                            backgroundColor: Colors.blue,
+                            backgroundColor: TimelinePalette.accent,
                             iconColor: Colors.white,
                             onPressed: () async {
                               XFile? image = await ImagePicker()
@@ -100,8 +101,8 @@ class UserProfileView extends StatelessWidget {
                             left: 5,
                             child: _buildCircularButton(
                               icon: Icons.delete_outline,
-                              backgroundColor: Colors.white,
-                              iconColor: Colors.red,
+                              backgroundColor: palette.card,
+                              iconColor: TimelinePalette.error,
                               onPressed: () {
                                 context.read<ProfilePageBloc>().add(
                                       ProfileAvatarDeleteRequested(
@@ -117,8 +118,8 @@ class UserProfileView extends StatelessWidget {
                           right: 5,
                           child: _buildCircularButton(
                             icon: Icons.qr_code_2,
-                            backgroundColor: Colors.white,
-                            iconColor: Colors.black87,
+                            backgroundColor: palette.card,
+                            iconColor: palette.textPrimary,
                             onPressed: () async {
                               await showModalBottomSheet(
                                 context: context,
@@ -127,7 +128,6 @@ class UserProfileView extends StatelessWidget {
                                 },
                               );
                             }, // todo need a bloc event here
-                            hasShadow: true,
                           ),
                         ),
                       ],
@@ -145,17 +145,13 @@ class UserProfileView extends StatelessWidget {
                         itemBuilder: (context, index) {
                           final visibleListElements = state.userProfileRecords;
                           final record = visibleListElements[index];
-                          return ProfileItemTile(
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: ProfileItemTile(
                             title: record['value'],
                             labelText: record['propId'],
                             isEditable: record['isEditable'],
-                            backgroundColor: index.isEven
-                                ? t.colorScheme.surface
-                                : Color.lerp(
-                                    t.colorScheme.surface,
-                                    t.colorScheme.primary,
-                                    0.07,
-                                  ),
+                            backgroundColor: palette.card,
                             onTitleSubmitted: (submittedText) {
                               context.read<ProfilePageBloc>().add(
                                     ProfileRecordSubmitRequested(
@@ -171,6 +167,7 @@ class UserProfileView extends StatelessWidget {
                                     ),
                                   );
                             },
+                          ),
                           );
                         }),
                   ),
@@ -184,9 +181,15 @@ class UserProfileView extends StatelessWidget {
   }
 
   Widget qrview({required QrImage qrImage}) {
-    return PrettyQrView(
-      qrImage: qrImage,
-      decoration: const PrettyQrDecoration(),
+    // QR всегда на белой «тихой зоне»: в тёмной теме модули QR остаются
+    // тёмными и на тёмной карточке не видны.
+    return Container(
+      color: Colors.white,
+      padding: const EdgeInsets.all(24),
+      child: PrettyQrView(
+        qrImage: qrImage,
+        decoration: const PrettyQrDecoration(),
+      ),
     );
   }
 
@@ -195,31 +198,16 @@ class UserProfileView extends StatelessWidget {
     required Color backgroundColor,
     required Color iconColor,
     required VoidCallback onPressed,
-    bool hasShadow = false,
   }) {
-    return Container(
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        boxShadow: hasShadow
-            ? [
-                BoxShadow(
-                  color: Colors.black.withAlpha(40),
-                  blurRadius: 4,
-                  offset: const Offset(0, 2),
-                ),
-              ]
-            : null,
-      ),
-      child: Material(
-        color: backgroundColor,
-        shape: const CircleBorder(),
-        clipBehavior: Clip.antiAlias,
-        child: IconButton(
-          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-          padding: EdgeInsets.zero,
-          icon: Icon(icon, size: 20, color: iconColor),
-          onPressed: onPressed,
-        ),
+    return Material(
+      color: backgroundColor,
+      shape: const CircleBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: IconButton(
+        constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+        padding: EdgeInsets.zero,
+        icon: Icon(icon, size: 20, color: iconColor),
+        onPressed: onPressed,
       ),
     );
   }

@@ -32,36 +32,106 @@ class TaskListsView extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final n = Navigator.of(context);
-    final t = Theme.of(context);
+    final palette = TimelinePalette.of(Theme.of(context).brightness);
     return BlocProvider<TaskListsBloc>.value(
       value: context.read<TaskListsBloc>(),
       child: BlocBuilder<TaskListsBloc, TaskListsState>(
         builder: (context, state) {
+          final lists = state.lists.values.toList();
           return Scaffold(
             appBar: AppBar(
-              backgroundColor: t.colorScheme.inversePrimary,
               title: Text(l.taskListsPageName),
             ),
-            body: ListView(
-              children: [
-                for (final (index, list) in state.lists.values.indexed)
-                  ListTile(
-                    title: Text(list.title),
-                    onTap: () => n.pushNamed('${TaskListPage.routeName}/${list.id}'),
-                  ),
-                IconButton(
-                  onPressed: () {
-                    context.read<TaskListsBloc>().add(
-                      TaskListCreationRequested(l.taskListDefaultName)
-                    );
-                  },
-                  icon: const Icon(Icons.add)
-                ),
-              ]
+            floatingActionButton: FloatingActionButton(
+              onPressed: () {
+                context.read<TaskListsBloc>().add(
+                  TaskListCreationRequested(l.taskListDefaultName)
+                );
+              },
+              child: const Icon(Icons.add),
             ),
+            body: lists.isEmpty
+                ? Center(
+                    child: Text(
+                      l.taskListsEmpty,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: palette.textSecondary,
+                        fontSize: 14,
+                      ),
+                    ),
+                  )
+                : ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
+                    itemCount: lists.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                    itemBuilder: (context, index) {
+                      final list = lists[index];
+                      return _TaskListCard(
+                        palette: palette,
+                        title: list.title,
+                        onTap: () =>
+                            n.pushNamed('${TaskListPage.routeName}/${list.id}'),
+                      );
+                    },
+                  ),
           );
         }
       )
+    );
+  }
+}
+
+/// Карточка списка задач в стиле таймлайна: тонкая рамка, иконка, шеврон.
+class _TaskListCard extends StatelessWidget {
+  const _TaskListCard({
+    required this.palette,
+    required this.title,
+    required this.onTap,
+  });
+
+  final TimelinePalette palette;
+  final String title;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: palette.card,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: palette.border),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            children: [
+              Icon(Icons.task_alt, size: 20, color: palette.textSecondary),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: palette.textPrimary,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              Icon(
+                Icons.chevron_right,
+                size: 20,
+                color: palette.textSecondary,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

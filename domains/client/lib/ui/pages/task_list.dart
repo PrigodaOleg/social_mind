@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:kinnee/state/task_list/task_list.dart';
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/ui/widgets/task_details_sheet.dart';
 import 'package:kinnee/ui/widgets/task_list_tile.dart';
+import 'package:kinnee/ui/theme/app_theme.dart';
 import '../l10n/app_localizations.dart';
 
 class TaskListPage extends StatelessWidget {
@@ -28,7 +30,7 @@ class TaskListView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    final t = Theme.of(context);
+    final palette = TimelinePalette.of(Theme.of(context).brightness);
     final bloc = context.read<TaskListBloc>();
     return BlocBuilder<TaskListBloc, TaskListState>(
       builder: (context, state) {
@@ -36,7 +38,6 @@ class TaskListView extends StatelessWidget {
         final tasks = state.orderedTasks;
         return Scaffold(
           appBar: AppBar(
-            backgroundColor: t.colorScheme.inversePrimary,
             title: Text(list != null && list.title.isNotEmpty
                 ? list.title
                 : l.taskListPageName),
@@ -69,25 +70,49 @@ class TaskListView extends StatelessWidget {
             ],
           ),
           body: ListView.builder(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
             itemCount: tasks.length,
             itemBuilder: (_, index) {
               final task = tasks[index];
-              return Dismissible(
-                key: ValueKey(task.id),
-                onDismissed: (_) => bloc.add(TaskDeleteRequested(task)),
-                background: Container(color: t.colorScheme.error),
-                child: TaskListTile(
-                  title: task.title,
-                  value: task.isCompleted,
-                  backgroundColor: index.isEven
-                      ? t.colorScheme.surface
-                      : Color.lerp(
-                          t.colorScheme.surface, t.colorScheme.primary, 0.07),
-                  onValueChanged: (value) =>
-                      bloc.add(TaskCompletionRequested(
-                          task: task, isComplited: value)),
-                  onTitleSubmitted: (value) => bloc.add(
-                      TaskSubmitionRequested(task: task, submittedText: value)),
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Dismissible(
+                  key: ValueKey(task.id),
+                  onDismissed: (_) => bloc.add(TaskDeleteRequested(task)),
+                  background: Container(
+                    decoration: BoxDecoration(
+                      color: TimelinePalette.error,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    alignment: Alignment.centerLeft,
+                    padding: const EdgeInsets.only(left: 16),
+                    child:
+                        const Icon(Icons.delete_outline, color: Colors.white),
+                  ),
+                  child: Material(
+                    color: palette.card,
+                    // Клип обязателен: внутренний Container/colorField тайла
+                    // квадратный и без клипа вылезает за скруглённые углы
+                    // (белые уголки на скруглениях).
+                    clipBehavior: Clip.antiAlias,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: BorderSide(color: palette.border),
+                    ),
+                    child: TaskListTile(
+                      title: task.title,
+                      value: task.isCompleted,
+                      executorName: bloc.userName(task.executorId),
+                      backgroundColor: palette.card,
+                      onValueChanged: (value) =>
+                          bloc.add(TaskCompletionRequested(
+                              task: task, isComplited: value)),
+                      onTitleSubmitted: (value) => bloc.add(
+                          TaskSubmitionRequested(task: task, submittedText: value)),
+                      onDetails: () => _openTaskDetails(context, bloc, task),
+                      detailsTooltip: l.taskListOpenDetails,
+                    ),
+                  ),
                 ),
               );
             },
@@ -99,6 +124,51 @@ class TaskListView extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+
+  /// Шторка деталей задачи: исполнитель (участники домена списка), дедлайн,
+  /// время. Сохранение — TaskDetailsSaved в bloc (local-first).
+  void _openTaskDetails(
+      BuildContext context, TaskListBloc bloc, Task task) {
+    final repo = bloc.repository;
+    final me = repo.me;
+    final list = bloc.state.list;
+    // Домен списка: родители списка -> первый Domain (личный список лежит
+    // под пользователем - домена нет, кандидат в исполнители один).
+    Domain? domain;
+    if (list != null) {
+      for (final id in list.parents.keys) {
+        final d = repo.getModel<Domain>(id);
+        if (d != null) {
+          domain = d;
+          break;
+        }
+      }
+    }
+    final candidates = <User>[
+      me,
+      if (domain != null)
+        for (final pid in domain.participantsIds)
+          if (pid != me.id)
+            if (repo.getModel<User>(pid) case final User u) u,
+    ];
+    showTaskDetailsSheet(
+      context: context,
+      task: task,
+      meId: me.id,
+      candidates: candidates,
+      onSave: (result) => bloc.add(TaskDetailsSaved(
+        task: task,
+        executorId: result.executorId,
+        dueAt: result.dueAt,
+        timeRange: result.timeRange,
+        // Исполнитель всегда попадает в участников: групповый вид рисует
+        // карточку задачи на нити каждого участника (в т.ч. исполнителя).
+        participantIds: result.executorId.isEmpty
+            ? null
+            : <String>{...task.participantIds, result.executorId}.toList(),
+      )),
     );
   }
 

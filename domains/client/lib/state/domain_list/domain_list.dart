@@ -5,7 +5,7 @@ import 'package:kinnee/repository/repository.dart';
 import 'package:equatable/equatable.dart';
 
 
-class DomainListBloc extends Bloc<DomainEvent, DomainListState> {
+class DomainListBloc extends Bloc<DomainListEvent, DomainListState> {
   // Domain can be:
   // created
   // deleted
@@ -125,39 +125,39 @@ class DomainListState {
   }
 }
 
-sealed class DomainEvent extends Equatable{
-  const DomainEvent();
+sealed class DomainListEvent extends Equatable{
+  const DomainListEvent();
 
   @override
   List<Object> get props => [];
 }
 
-final class DomainListStateInitRequested extends DomainEvent {
+final class DomainListStateInitRequested extends DomainListEvent {
   const DomainListStateInitRequested();
 }
 
-final class DomainCreationRequested extends DomainEvent {
+final class DomainCreationRequested extends DomainListEvent {
   const DomainCreationRequested(
     this.title
   );
   final String title;
 }
 
-final class DomainChangingRequested extends DomainEvent {
+final class DomainChangingRequested extends DomainListEvent {
   const DomainChangingRequested({
     required this.domain
   });
   final Domain domain;
 }
 
-final class DomainDeletionRequested extends DomainEvent {
+final class DomainDeletionRequested extends DomainListEvent {
   const DomainDeletionRequested({
     required this.domain
   });
   final Domain domain;
 }
 
-final class DomainSyncRequested extends DomainEvent {
+final class DomainSyncRequested extends DomainListEvent {
   const DomainSyncRequested({
     required this.domains
   });

@@ -35,13 +35,12 @@ class ContactListView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context);
+    final palette = TimelinePalette.of(Theme.of(context).brightness);
     final l = AppLocalizations.of(context);
     final b = BlocProvider.of<ContactListBloc>(context);
 
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: t.colorScheme.inversePrimary,
         title: Text(title ?? l.contactListPageName),
       ),
       body: BlocBuilder<ContactListBloc, ContactListState>(
@@ -53,29 +52,94 @@ class ContactListView extends StatelessWidget {
             ..sort((a, b) => a.name.compareTo(b.name));
           if (contacts.isEmpty) {
             return Center(
-              child: Text(l.contactListEmpty),
+              child: Text(
+                l.contactListEmpty,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: palette.textSecondary, fontSize: 14),
+              ),
             );
           }
-          return ListView(
-            children: [
-              for (final contact in contacts)
-                ListTile(
-                  leading: const Icon(Icons.person),
-                  title: Text(contact.name),
-                  subtitle: Text(contact.userId),
-                  trailing: IconButton(
-                    icon: const Icon(Icons.delete_outline),
-                    tooltip: l.contactListDelete,
-                    onPressed: () async {
-                      final confirmed = await _confirmDelete(context, contact);
-                      if (confirmed) {
-                        b.add(ContactListContactDeleted(contactId: contact.id));
-                      }
-                    },
-                  ),
-                  onTap: () => _showEditDialog(context, contact),
+          return ListView.separated(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
+            itemCount: contacts.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 8),
+            itemBuilder: (context, index) {
+              final contact = contacts[index];
+              return Material(
+                color: palette.card,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: BorderSide(color: palette.border),
                 ),
-            ],
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () => _showEditDialog(context, contact),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: palette.chipBg,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: palette.border),
+                          ),
+                          child: Icon(
+                            Icons.person,
+                            size: 20,
+                            color: palette.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                contact.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: palette.textPrimary,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              if (contact.userId.isNotEmpty)
+                                Text(
+                                  contact.userId,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: palette.textSecondary,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.delete_outline),
+                          tooltip: l.contactListDelete,
+                          color: palette.textSecondary,
+                          onPressed: () async {
+                            final confirmed =
+                                await _confirmDelete(context, contact);
+                            if (confirmed) {
+                              b.add(ContactListContactDeleted(
+                                  contactId: contact.id));
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
           );
         },
       ),

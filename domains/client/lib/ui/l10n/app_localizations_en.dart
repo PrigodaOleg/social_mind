@@ -31,6 +31,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get domainListPageName => 'Closee groups';
 
   @override
+  String get boardExit => 'Sign out';
+
+  @override
+  String get domainListEmpty => 'Nobody here yet. Tap + to add a closee group';
+
+  @override
+  String get taskListsEmpty => 'No task lists yet. Tap + to create one';
+
+  @override
   String get addTaskHint => 'Add new task';
 
   @override
@@ -56,6 +65,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get loginBlankUserButtonText => 'Blank user';
+
+  @override
+  String get loginSaveCredentialsTitle => 'Save user id?';
 
   @override
   String get unknownPageText => 'The requested page does not exist';
@@ -120,6 +132,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get newTaskList => 'New task list';
 
   @override
+  String get taskListNameRequired => 'Enter a name';
+
+  @override
   String get taskListName => 'Name';
 
   @override
@@ -136,6 +151,42 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get tasksListsTitle => 'Task lists';
+
+  @override
+  String get taskListOpenDetails => 'Task details';
+
+  @override
+  String get taskDetailsExecutor => 'Assignee';
+
+  @override
+  String get taskDetailsMe => 'Me';
+
+  @override
+  String get taskDetailsAssign => 'Assign';
+
+  @override
+  String get taskDetailsDeadline => 'Deadline';
+
+  @override
+  String get taskDetailsSetDeadline => 'Set deadline';
+
+  @override
+  String get taskDetailsTime => 'Time';
+
+  @override
+  String get taskDetailsSetTime => 'Schedule time';
+
+  @override
+  String get taskDetailsChangeTime => 'Change';
+
+  @override
+  String get taskDetailsDuration30m => '30 min';
+
+  @override
+  String get taskDetailsDuration1h => '1 h';
+
+  @override
+  String get taskDetailsDuration2h => '2 h';
 
   @override
   String get userProjectionDescription =>
@@ -271,4 +322,28 @@ class AppLocalizationsEn extends AppLocalizations {
   String notificationsFrom(String actor) {
     return 'from $actor';
   }
+
+  @override
+  String get lifeTimelineTitle => 'Life & Energy';
+
+  @override
+  String get lifeTimelineModePersonal => 'Personal';
+
+  @override
+  String get lifeTimelineModeGroup => 'Group';
+
+  @override
+  String get lifeTimelineHints => 'Context hints';
+
+  @override
+  String get lifeTimelineParticipants => 'Participants';
+
+  @override
+  String get lifeTimelineNoHints => 'No hints from the engine';
+
+  @override
+  String get lifeTimelineEnergy => 'Energy';
+
+  @override
+  String get lifeTimelineMood => 'Mood';
 }

@@ -5,6 +5,7 @@ import 'ui/ui.dart';
 import 'ui/navigation.dart';
 import 'repository/repository.dart';
 import 'notifications/push_notification_service.dart';
+import 'notifications/push_intent_publisher.dart';
 
 class App extends StatefulWidget {
   const App({super.key});
@@ -67,6 +68,11 @@ class _AppState extends State<App> {
       ),
     );
 
+    // Публикатор push-интертов: мои модели уехали в облако -> интент для
+    // релея (см. lib/notifications/push_intent_publisher.dart). Самозакрепляется
+    // подпиской в репозитории; пуш-фича не критична, ошибки пишутся в логи.
+    PushIntentPublisher(repository);
+
     // Trying to get user and set it as actual local user
     // User account can be stored locally or remotely
     // (we can take it if we have an actual authorization from remote storage)
@@ -98,7 +104,8 @@ class _AppState extends State<App> {
         ContactListPage.routeName: ContactListPage.new,
         UserProfilePage.routeName: UserProfilePage.new,
         InvitationPage.routeName: InvitationPage.new,
-        NotificationsPage.routeName: NotificationsPage.new
+        NotificationsPage.routeName: NotificationsPage.new,
+        LifeTimelinePage.routeName: LifeTimelinePage.new
       });
   }
 
@@ -108,13 +115,11 @@ class _AppState extends State<App> {
     return MaterialApp.router(
       onGenerateTitle: (context) =>
           AppLocalizations.of(context).applicationTitle,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: Colors.deepPurple,
-          // brightness: Brightness.dark,
-        ),
-        useMaterial3: true,
-      ),
+      theme: AppTheme.light(),
+      darkTheme: AppTheme.dark(),
+      // Тёмная тема таймлайна давно написана — включаем её по системной
+      // настройке для всего приложения (решение по рестайлу).
+      themeMode: ThemeMode.system,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       // Браузеры могут отдавать локали без языка (und/ничего) или локали,
