@@ -1224,6 +1224,13 @@ class Repository {
         print('Unknown remote storage ${storage.key} is skipped');
         continue;
       }
+      // Отключенное пользователем хранилище (enabled == false) не
+      // подключается вообще: приложение работает с ним только локально,
+      // креды записи не затрагиваются.
+      if (!isRemoteStorageEnabled(me.settings, storage.key as String)) {
+        print('Remote storage ${storage.key} is disabled - skipped');
+        continue;
+      }
       _remoteStorages[storage.key] = storageFactory();
     }
     for (var storage in _remoteStorages.entries) {
@@ -1351,6 +1358,24 @@ class Repository {
   // Доступные для подключения типы удаленных хранилищ (для UI).
   List<String> get knownRemoteStorageTypes => knownRemoteStorages.keys.toList();
 
+  // Хранилище считается используемым, если в его настройках нет явного
+  // enabled == false (обратная совместимость: у настроек, записанных до
+  // появления флага, поля нет - такие хранилища продолжают работать).
+  static const remoteStorageEnabledField = 'enabled';
+
+  /// Подключено ли хранилище [storageKey] в настройках [settings]
+  /// (значение `remote_storages.<key>.enabled` не равно false).
+  ///
+  /// ВАЖНО: [settings] - ПОЛНАЯ карта настроек пользователя (User.settings /
+  /// loginSettings), а НЕ вложенная карта remote_storages: путь поиска уже
+  /// включает префикс remote_storages.
+  static bool isRemoteStorageEnabled(
+    Map<String, dynamic> settings,
+    String storageKey,
+  ) {
+    return settings.getDeep('remote_storages.$storageKey.enabled') != false;
+  }
+
   // Настройки/секреты, подготовленные на экране логина для userId.
   Map<String, dynamic>? get loginSettings => _loginSettings;
   Map<String, dynamic>? get loginSecrets => _loginSecrets;
@@ -1418,6 +1443,10 @@ class Repository {
           : null,
       if (instance != null) 'instance': instance,
       if (anonKey != null) 'anon_key': anonKey,
+      // Новое хранилище подключено сразу; повторное добавление существующего
+      // не сбрасывает выбор пользователя (enabled не перезаписывается).
+      if (_loginSettings!.getDeep('remote_storages.$storageType') is! Map)
+        remoteStorageEnabledField: true,
     });
     // Хранилище сразу доступно в текущей сессии логина (init - в tryLogin).
     if (!_remoteStorages.containsKey(storageType)) {
@@ -1438,6 +1467,46 @@ class Repository {
     final storages = _loginSettings!.getDeep('remote_storages');
     if (storages is Map && storages.containsKey(storageType)) {
       storages.remove(storageType);
+    }
+    return true;
+  }
+
+  /// Включить/отключить использование удаленного хранилища [storageType]
+  /// (чекбокс на экране логина). Креды записи сохраняются, но при отключении
+  /// хранилище не подключается: синхронизация через него не выполняется,
+  /// аутентификация и создание учетных записей пропускаются. Отключение
+  /// немедленно убирает хранилище из текущей сессии логина (обратно - возвращает).
+  Future<bool> setLoginRemoteStorageEnabled(
+    String userId,
+    String storageType, {
+    required bool enabled,
+  }) async {
+    final factory = knownRemoteStorages[storageType];
+    if (factory == null) {
+      print('Unknown remote storage $storageType is rejected');
+      return false;
+    }
+    if (userId != _loginSettingsUserId || _loginSettings == null) {
+      loadUserSettings(userId);
+    }
+    final storageSettings =
+        _loginSettings!.getDeep('remote_storages.$storageType');
+    if (storageSettings is! Map) {
+      print('Remote storage $storageType is not configured - nothing to toggle');
+      return false;
+    }
+    _loginSettings!.setDeep(
+      'remote_storages.$storageType.$remoteStorageEnabledField',
+      enabled,
+    );
+    // Хранилище сразу доступно/недоступно в текущей сессии логина
+    // (init и auth - в tryLogin).
+    if (enabled) {
+      if (!_remoteStorages.containsKey(storageType)) {
+        _remoteStorages[storageType] = factory();
+      }
+    } else {
+      _remoteStorages.remove(storageType);
     }
     return true;
   }
@@ -1466,6 +1535,13 @@ class Repository {
         if (storageFactory == null) {
           print('Unknown remote storage $storageKey is skipped');
           success = false;
+          continue;
+        }
+        // Отключенное хранилище не подключается и не аутентифицируется:
+        // логин выполняется полностью локально (учетные записи удаленных
+        // хранилищ не создаются).
+        if (!isRemoteStorageEnabled(loginSettings, storageKey)) {
+          print('Remote storage $storageKey is disabled - skipped');
           continue;
         }
         _remoteStorages[storageKey] = storageFactory();

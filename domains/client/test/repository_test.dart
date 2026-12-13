@@ -275,6 +275,20 @@ void main() {
       await r.initRemoteStorages();
       expect(tracking.initInstance, null);
     });
+
+    test('skips storage disabled via enabled=false', () async {
+      final user = User(id: 'me', name: 'me');
+      user.settings = {'remote_storages': {'FirebaseRealtimeDatabase': {'instance': 'closers-cd24f', 'enabled': false}}};
+      final localStorage = ConfigurableLocalStorage()..meUser = user;
+      final tracking = TrackingRemoteStorage();
+      final r = TestRepository(localStorage: localStorage, testStorage: tracking);
+
+      await r.initRemoteStorages();
+
+      // Не подключено и не инициализировано - приложение работает локально.
+      expect(r.connectedStorages, isEmpty);
+      expect(tracking.initInstance, null);
+    });
   });
 
   group('Repository authRemoteStorages', () {
@@ -393,6 +407,32 @@ void main() {
       expect(success, false);
     });
 
+    test('login succeeds fully locally when storage is disabled', () async {
+      // Отключенное пользователем хранилище (enabled=false) не подключается:
+      // логин проходит локально, init/auth не вызываются, учетка в удаленном
+      // хранилище не создается.
+      final localStorage = ConfigurableLocalStorage();
+      final tracking = TrackingRemoteStorage();
+      final r = TestRepository(localStorage: localStorage, testStorage: tracking);
+      r.loadUserSettings('user123');
+      expect(
+        await r.setLoginRemoteStorageEnabled(
+          'user123',
+          'FirebaseRealtimeDatabase',
+          enabled: false,
+        ),
+        isTrue,
+      );
+
+      final success = await r.tryLogin('user123', 'mysecret');
+
+      expect(success, true);
+      expect(r.connectedStorages, isEmpty);
+      expect(tracking.initInstance, null);
+      expect(tracking.authLogin, null);
+      expect(tracking.createLogin, null);
+    });
+
     test('existing-user login initializes storages and returns the user', () async {
       // Свежее устройство: локального пользователя нет, remoteStorages пусты;
       // данные пользователя есть в удаленном хранилище.
@@ -414,6 +454,63 @@ void main() {
 
 
 
+  });
+
+  group('Repository setLoginRemoteStorageEnabled', () {
+    test('disabling keeps credentials but removes storage from the session', () async {
+      final localStorage = ConfigurableLocalStorage();
+      final tracking = TrackingRemoteStorage();
+      final r = TestRepository(localStorage: localStorage, testStorage: tracking);
+
+      expect(await r.setLoginRemoteStorageEnabled(
+        'user123',
+        'FirebaseRealtimeDatabase',
+        enabled: false,
+      ), isTrue);
+
+      // Креды в настройках сохранены, флаг записан, сессия хранилище забыла.
+      expect(
+        r.loginSettings!.getDeep('remote_storages.FirebaseRealtimeDatabase.instance'),
+        'closers-cd24f',
+      );
+      expect(
+        Repository.isRemoteStorageEnabled(r.loginSettings!, 'FirebaseRealtimeDatabase'),
+        isFalse,
+      );
+      expect(r.connectedStorages, isEmpty);
+    });
+
+    test('re-enabling restores storage into the session and keeps credentials', () async {
+      final localStorage = ConfigurableLocalStorage();
+      final tracking = TrackingRemoteStorage();
+      final r = TestRepository(localStorage: localStorage, testStorage: tracking);
+      await r.setLoginRemoteStorageEnabled('user123', 'FirebaseRealtimeDatabase', enabled: false);
+
+      expect(await r.setLoginRemoteStorageEnabled(
+        'user123',
+        'FirebaseRealtimeDatabase',
+        enabled: true,
+      ), isTrue);
+
+      expect(
+        Repository.isRemoteStorageEnabled(r.loginSettings!, 'FirebaseRealtimeDatabase'),
+        isTrue,
+      );
+      expect(r.connectedStorages.keys, contains('FirebaseRealtimeDatabase'));
+      // tryLogin инициализирует заново включенное хранилище.
+      expect(await r.tryLogin('user123', 'mysecret'), isTrue);
+      expect(tracking.initInstance, 'closers-cd24f');
+    });
+
+    test('rejects unknown storage type', () async {
+      final r = TestRepository(localStorage: ConfigurableLocalStorage(), testStorage: TrackingRemoteStorage());
+
+      expect(await r.setLoginRemoteStorageEnabled(
+        'user123',
+        'NoSuchStorage',
+        enabled: false,
+      ), isFalse);
+    });
   });
 
   group('Repository asyncSetMe after login', () {

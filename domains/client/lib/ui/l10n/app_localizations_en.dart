@@ -49,6 +49,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get loginAddStorageHintText => 'Add remote storage';
 
   @override
+  String get loginStorageDisabled => 'disabled';
+
+  @override
   String get loginExistingUserActionLabel => 'Please input your ID';
 
   @override

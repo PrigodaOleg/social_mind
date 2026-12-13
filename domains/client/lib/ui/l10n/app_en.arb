@@ -12,6 +12,7 @@
     "loginPutIdHintText": "Put user ID to authenticate",
     "loginExistingUserButtonText": "Existing user",
     "loginAddStorageHintText": "Add remote storage",
+    "loginStorageDisabled": "disabled",
     "loginExistingUserActionLabel": "Please input your ID",
     "loginNewUserButtonText": "New user",
     "loginBlankUserButtonText": "Blank user",

@@ -173,6 +173,12 @@ abstract class AppLocalizations {
   /// **'Добавить удаленное хранилище'**
   String get loginAddStorageHintText;
 
+  /// No description provided for @loginStorageDisabled.
+  ///
+  /// In ru, this message translates to:
+  /// **'отключено'**
+  String get loginStorageDisabled;
+
   /// No description provided for @loginExistingUserActionLabel.
   ///
   /// In ru, this message translates to:
