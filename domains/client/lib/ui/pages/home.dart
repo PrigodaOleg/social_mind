@@ -44,7 +44,8 @@ class HomeView extends StatelessWidget {
         title: Text(title ?? l.homePageName),
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        padding: EdgeInsets.fromLTRB(
+            16, 8, 16, 24 + MediaQuery.of(context).padding.bottom),
         children: [
           // id текущего пользователя — смирная подпись над карточками
           // (smoke-тесты навигации находят его точным текстом).

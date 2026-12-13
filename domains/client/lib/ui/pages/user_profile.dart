@@ -140,7 +140,11 @@ class UserProfileView extends StatelessWidget {
                   child: ConstrainedBox(
                     constraints: BoxConstraints(maxWidth: wideScreenMinWidth),
                     child: ListView.builder(
-                        padding: EdgeInsets.only(top: 10, left: 10, right: 10),
+                        padding: EdgeInsets.only(
+                            top: 10,
+                            left: 10,
+                            right: 10,
+                            bottom: MediaQuery.of(context).padding.bottom),
                         itemCount: state.userProfileRecords.length,
                         itemBuilder: (context, index) {
                           final visibleListElements = state.userProfileRecords;

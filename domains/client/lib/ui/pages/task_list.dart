@@ -70,7 +70,8 @@ class TaskListView extends StatelessWidget {
             ],
           ),
           body: ListView.builder(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
+            padding: EdgeInsets.fromLTRB(
+                16, 12, 16, 88 + MediaQuery.of(context).padding.bottom),
             itemCount: tasks.length,
             itemBuilder: (_, index) {
               final task = tasks[index];
