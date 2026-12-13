@@ -112,3 +112,32 @@
 
 - `make test-emulator` — стартует эмуляторы в фоне (если не запущены) и запускает `flutter test --platform chrome test/integration --dart-define=RUN_EMULATOR_TESTS=true`.
 - Обычные юнит-тесты (`flutter test`) интеграционные тесты на эмуляторах не запускают.
+
+## CI/мерж и пуш-инфраструктура: детали
+
+### Gradle-джобы и Maven-троттлинг
+- Maven Central троттлит GitHub Actions-раннеры (HTTP 429 на kotlin-*.pom). Тяжёлые Gradle-джобы (e2e-android и т.п.) требуют прогрева кеша Gradle (`flutter build apk --debug` с ретраями) и кеширования `~/.gradle` между запусками — шаги «Warm up Gradle dependencies» и «Cache Gradle» в `.github/workflows/dart.yml`.
+- Параллельные Gradle-сборки локально запрещены — дерутся за `build/`, собирать последовательно.
+
+### Мерж и ветки
+- CI зелёный ≠ «мержится»: branch protection может требовать approving review (автор сам себе апрув оставить не может). Мерж с `--admin` или ожидание ревью — согласуется с пользователем.
+- Ветка для PR отходит от свежего `origin/main` (сначала `git fetch` + проверка `merge-base`): воркфлоу по заданию пользователя может стоять в корне монорепо, а локальный HEAD содержать чужую незакоммиченную в main работу — иначе в PR уедут чужие коммиты (кейс PR #85, починено ребейзом).
+
+### Cloudflare Pages и зона kinnee.app
+- `wrangler pages deploy`: проект НЕ создаётся автоматически — первый деплой падает с `Project not found [8000007]`. Перед деплоем нужен идемпотентный шаг `pages project create <имя> --production-branch=main` с `continue-on-error: true` (`.github/workflows/deploy-landing.yml`). Секреты: `CLOUDFLARE_API_TOKEN` (Pages: Edit) + `CLOUDFLARE_ACCOUNT_ID`.
+- HTTP/3 (QUIC) зоны kinnee.app выключен СПЕЦИАЛЬНО: часть сетей РФ блокирует UDP 443, браузерный кэш alt-svc (до суток) продолжает вести клиентов по h3-маршруту, и сайт «висит» даже после выключения. Не включать без проверки из РФ-сетей; ECH тоже выключен (диагностика 05.12, web.kinnee.app).
+- Деплой web.kinnee.app — `deploy-pages.yml`, самодостаточный: сборка web-бандла при push в main и деплой в одном ране (custom domain GitHub Pages; сети РФ рвут крупные ответы Cloudflare, поэтому Pages/Fastly, лендинг kinnee.app — на Cloudflare). НЕ возвращаться к cross-run схеме «артефакт из PR + re-upload»: race «CI завершился до Merge» (деплой навсегда скипался, кейс 05.12) и дубликаты артефакта при rerun («Multiple artifacts named github-pages», кейс 06.12). В текущей схеме перезапуск безопасен (`overwrite: true`), транзиентные фейлы ретраятся в том же ране (3 попытки).
+
+### iOS TestFlight
+- Публикуется ОСОЗНАННО, не на каждый мерж в main (решение 11.12): `ios-testflight.yml` срабатывает только на push в `release/testflight` или ручной dispatch (ветка в UI — должна содержать файл воркфлоу, т.е. браться от свежего main). Публикация готовой фичи: мерж `main -> release/testflight` или dispatch.
+- Секреты: `APPSTORE_ISSUER_ID` / `APPSTORE_KEY_ID` / `APPSTORE_P8_BASE64` + `CLOSERS_IOS_*`; подпись облачная (API key, роль «Администратор» — «Менеджер приложения» не может создать distribution-сертификат), `-allowProvisioningUpdates`; заливка — fastlane pilot (`ios/fastlane/Fastfile`, каталог именно fastlane).
+- Краш iOS-приложения на устройстве: смотри `build_version` в `.ips` — локальный билд получает номер из pubspec (1.0.0+1 → «1»), CI-билд — run_number воркфлоу. Так различают, ЧЕЙ билд упал.
+- Debug-сборка Xcode 16+ НЕ запускается с иконки (без отладчика): Swift-код вынесен в `Runner.debug.dylib`, краш `swift_getObjectType` в `GeneratedPluginRegistrant` (кейс 12.12). На устройство «для пользования» — только Release (`flutter build ios --release` + ios-deploy) или TestFlight; debug — только под flutter run/attach.
+
+### Пуши (foreground-семантика по платформам)
+- iOS: foreground-показ делает сам firebase_messaging — `setForegroundNotificationPresentationOptions(alert/badge/sound: true)` (по умолчанию все false — пуши при открытом приложении молча не показываются). Локальный show из `onMessage` НЕ помогает (firebase_messaging перехватывает delegate UNUserNotificationCenter); локальный показ оставлен только для data-only сообщений.
+- Android: наоборот, firebase_messaging в форграунде НЕ показывает notification-пуши — показ локально через `flutter_local_notifications` в `onMessage`, иначе пуш теряется (кейс 12.12, POCO HyperOS / P20 EMUI).
+- RuStore Push Kit (устройства без GMS): провайдеры — реестр `PushProvider` в `lib/notifications/` (gms = FCM, rustore = RuStore; токены в RTDB `push_tokens/<uid>/<deviceId>` с полем `provider`, отправитель выбирает канал по нему; записи без поля = gms). rustore включается только `--dart-define=RUSTORE_PROJECT_ID` (без него пустой project_id в манифесте безопасен). S2S-отправка — GH-секрет `RUSTORE_SERVICE_TOKEN`, POST `https://vkpns.rustore.ru/v1/projects/<ID>/messages:send`. Грабли сборки: pushclient 7.6.0 тянет androidx.work 2.7.1 → краш «Failed to create an instance of androidx.work.impl.WorkDatabase»; лечится work-runtime-ktx 2.11.2 в `android/app/build.gradle` + keep-правило `-keep class androidx.work.impl.WorkDatabase_Impl { <init>(); }` в `proguard-rules.pro` (R8 full mode срезает no-arg конструктор). Foreground-семантика RuStore — как iOS: notification-пуш SDK показывает САМ, локальный show даст дубль; развалка — `PushMessage.displayedByProvider`. Условия канала: RuStore установлен/поддерживает пуши/авторизован + фон разрешен; подпись APK должна совпадать с SHA-256 в консоли RuStore. Плагин flutter_rustore_push — из nexus `nexus-external.vkteam.ru`; JVM-конфликт (1.8 vs 21) решен хуком KotlinCompile в корневом `android/build.gradle`.
+
+### Офлайн-первый логин
+- Hashed_password (выведен из секрета) персистится ДО `createUserAndAuth` (сеть могла упасть), а `authRemoteStorages` при `user-not-found` создает учетку тем же паролем — иначе пользователь, созданный офлайн, навсегда остается без аутентификации RTDB: строгие правила БД режут и синк, и запись push_tokens (кейс 12.12, P20: логин при выключенном Wi-Fi).
