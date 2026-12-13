@@ -33,71 +33,119 @@ class DomainListView extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final n = Navigator.of(context);
-    final t = Theme.of(context);
     final b = BlocProvider.of<DomainListBloc>(context);
-    // final repo = context.read(Repository);
     return BlocProvider<DomainListBloc>.value(
       value: context.read<DomainListBloc>(),
       child: BlocBuilder<DomainListBloc, DomainListState>(
         builder: (context, state) {
+          final domains = state.domains.values.toList();
           return Scaffold(
             appBar: AppBar(
-              backgroundColor: t.colorScheme.inversePrimary,
               title: Text(l.domainListPageName),
             ),
-            body: ListView(
-              children: [
-                // ignore: unused_local_variable
-                for (final (index, domain) in state.domains.values.indexed)
-                  ListTile(
-                    title: Text(domain.title),
-                    onTap: () => n.pushNamed('${DomainContentPage.routeName}/${domain.id}', arguments: {'id': domain.id}),
-                  ),
-                  // Row(
-                  //   children: [
-                  //     Text(domain.title),
-                  //     IconButton(
-                  //       onPressed: () {
-                  //         b.add(
-                  //           DomainChangingRequested(domain: domain)
-                  //         );
-                  //       },
-                  //       icon: const Icon(Icons.create)
-                  //     ),
-                  //     IconButton(
-                  //       onPressed: () {
-                  //         b.add(
-                  //           DomainDeletionRequested(domain: domain)
-                  //         );
-                  //       },
-                  //       icon: const Icon(Icons.delete)
-                  //     ),
-                  //     domain.sync == SyncStatus.no ?
-                  //       const Icon(Icons.sd_storage) :
-                  //       const Icon(Icons.cloud_done_outlined)
-                  //   ],
-                  // ),
-                IconButton(
-                  onPressed: () {
-                    b.add(
-                      const DomainCreationRequested('New domain')
-                    );
-                  },
-                  icon: const Icon(Icons.add_circle)
-                ),
-              ]
+            floatingActionButton: FloatingActionButton(
+              onPressed: () {
+                b.add(
+                  const DomainCreationRequested('New domain')
+                );
+              },
+              child: const Icon(Icons.add),
             ),
-            // floatingActionButton: FloatingActionButton(
-            //   onPressed: () {
-            //     BlocProvider.of<TaskListBloc>(context).add(
-            //       const TaskAddRequested()
-            //     );
-            //   },
-            //   tooltip: l.addTaskHint,
-            //   child: const Icon(Icons.add_task),
-            // ), // This trailing comma makes auto-formatting nicer for build methods.
+            body: domains.isEmpty
+                ? Center(
+                    child: Text(
+                      l.domainListEmpty,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: TimelinePalette.of(Theme.of(context).brightness)
+                            .textSecondary,
+                        fontSize: 14,
+                      ),
+                    ),
+                  )
+                : ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
+                    itemCount: domains.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                    itemBuilder: (context, index) {
+                      final domain = domains[index];
+                      return _DomainCard(
+                        title: domain.title,
+                        onTap: () => n.pushNamed(
+                          '${DomainContentPage.routeName}/${domain.id}',
+                          arguments: {'id': domain.id},
+                        ),
+                      );
+                    },
+                  ),
           );
-      })
+        })
+    );
+  }
+}
+
+/// Карточка домена в стиле таймлайна: тонкая рамка, иконка в чипе, шеврон.
+class _DomainCard extends StatelessWidget {
+  const _DomainCard({
+    required this.title,
+    required this.onTap,
+  });
+
+  final String title;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = TimelinePalette.of(Theme.of(context).brightness);
+    return Material(
+      color: palette.card,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: palette.border),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: palette.chipBg,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: palette.border),
+                ),
+                child: Icon(
+                  Icons.group_work,
+                  size: 20,
+                  color: palette.textPrimary,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: palette.textPrimary,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              Icon(
+                Icons.chevron_right,
+                size: 20,
+                color: palette.textSecondary,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

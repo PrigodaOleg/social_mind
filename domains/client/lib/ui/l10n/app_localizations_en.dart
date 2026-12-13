@@ -31,6 +31,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get domainListPageName => 'Closee groups';
 
   @override
+  String get boardExit => 'Sign out';
+
+  @override
+  String get domainListEmpty => 'Nobody here yet. Tap + to add a closee group';
+
+  @override
+  String get taskListsEmpty => 'No task lists yet. Tap + to create one';
+
+  @override
   String get addTaskHint => 'Add new task';
 
   @override
@@ -56,6 +65,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get loginBlankUserButtonText => 'Blank user';
+
+  @override
+  String get loginSaveCredentialsTitle => 'Save user id?';
 
   @override
   String get unknownPageText => 'The requested page does not exist';

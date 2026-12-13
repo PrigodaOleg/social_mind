@@ -31,6 +31,17 @@ class AppLocalizationsRu extends AppLocalizations {
   String get domainListPageName => 'Близкие';
 
   @override
+  String get boardExit => 'Выйти';
+
+  @override
+  String get domainListEmpty =>
+      'Пока никого. Нажмите +, чтобы добавить близких';
+
+  @override
+  String get taskListsEmpty =>
+      'Списков задач пока нет. Нажмите +, чтобы создать';
+
+  @override
   String get addTaskHint => 'Добавить задачу';
 
   @override
@@ -56,6 +67,9 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get loginBlankUserButtonText => 'Пустой пользователь';
+
+  @override
+  String get loginSaveCredentialsTitle => 'Сохранить ID пользователя?';
 
   @override
   String get unknownPageText => 'Запрошенная страница не существует';

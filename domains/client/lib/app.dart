@@ -115,13 +115,11 @@ class _AppState extends State<App> {
     return MaterialApp.router(
       onGenerateTitle: (context) =>
           AppLocalizations.of(context).applicationTitle,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: Colors.deepPurple,
-          // brightness: Brightness.dark,
-        ),
-        useMaterial3: true,
-      ),
+      theme: AppTheme.light(),
+      darkTheme: AppTheme.dark(),
+      // Тёмная тема таймлайна давно написана — включаем её по системной
+      // настройке для всего приложения (решение по рестайлу).
+      themeMode: ThemeMode.system,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       // Браузеры могут отдавать локали без языка (und/ничего) или локали,

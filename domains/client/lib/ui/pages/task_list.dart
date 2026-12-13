@@ -4,6 +4,7 @@ import 'package:kinnee/state/task_list/task_list.dart';
 import 'package:kinnee/repository/repository.dart';
 import 'package:kinnee/ui/widgets/task_details_sheet.dart';
 import 'package:kinnee/ui/widgets/task_list_tile.dart';
+import 'package:kinnee/ui/theme/app_theme.dart';
 import '../l10n/app_localizations.dart';
 
 class TaskListPage extends StatelessWidget {
@@ -29,7 +30,7 @@ class TaskListView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    final t = Theme.of(context);
+    final palette = TimelinePalette.of(Theme.of(context).brightness);
     final bloc = context.read<TaskListBloc>();
     return BlocBuilder<TaskListBloc, TaskListState>(
       builder: (context, state) {
@@ -37,7 +38,6 @@ class TaskListView extends StatelessWidget {
         final tasks = state.orderedTasks;
         return Scaffold(
           appBar: AppBar(
-            backgroundColor: t.colorScheme.inversePrimary,
             title: Text(list != null && list.title.isNotEmpty
                 ? list.title
                 : l.taskListPageName),
@@ -70,27 +70,48 @@ class TaskListView extends StatelessWidget {
             ],
           ),
           body: ListView.builder(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
             itemCount: tasks.length,
             itemBuilder: (_, index) {
               final task = tasks[index];
-              return Dismissible(
-                key: ValueKey(task.id),
-                onDismissed: (_) => bloc.add(TaskDeleteRequested(task)),
-                background: Container(color: t.colorScheme.error),
-                child: TaskListTile(
-                  title: task.title,
-                  value: task.isCompleted,
-                  backgroundColor: index.isEven
-                      ? t.colorScheme.surface
-                      : Color.lerp(
-                          t.colorScheme.surface, t.colorScheme.primary, 0.07),
-                  onValueChanged: (value) =>
-                      bloc.add(TaskCompletionRequested(
-                          task: task, isComplited: value)),
-                  onTitleSubmitted: (value) => bloc.add(
-                      TaskSubmitionRequested(task: task, submittedText: value)),
-                  onDetails: () => _openTaskDetails(context, bloc, task),
-                  detailsTooltip: l.taskListOpenDetails,
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Dismissible(
+                  key: ValueKey(task.id),
+                  onDismissed: (_) => bloc.add(TaskDeleteRequested(task)),
+                  background: Container(
+                    decoration: BoxDecoration(
+                      color: TimelinePalette.error,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    alignment: Alignment.centerLeft,
+                    padding: const EdgeInsets.only(left: 16),
+                    child:
+                        const Icon(Icons.delete_outline, color: Colors.white),
+                  ),
+                  child: Material(
+                    color: palette.card,
+                    // Клип обязателен: внутренний Container/colorField тайла
+                    // квадратный и без клипа вылезает за скруглённые углы
+                    // (белые уголки на скруглениях).
+                    clipBehavior: Clip.antiAlias,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: BorderSide(color: palette.border),
+                    ),
+                    child: TaskListTile(
+                      title: task.title,
+                      value: task.isCompleted,
+                      backgroundColor: palette.card,
+                      onValueChanged: (value) =>
+                          bloc.add(TaskCompletionRequested(
+                              task: task, isComplited: value)),
+                      onTitleSubmitted: (value) => bloc.add(
+                          TaskSubmitionRequested(task: task, submittedText: value)),
+                      onDetails: () => _openTaskDetails(context, bloc, task),
+                      detailsTooltip: l.taskListOpenDetails,
+                    ),
+                  ),
                 ),
               );
             },

@@ -62,31 +62,108 @@ class DomainContentPage extends StatelessWidget {
         title: Text(domain.title),
       ),
       body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
         children: [
-          Text(domain.id),
-          ListTile(
-            title: Text(l.tasksListsTitle),
-            leading: const Icon(Icons.playlist_play),
+          Text(
+            l.tasksListsTitle,
+            style: TextStyle(
+              color: TimelinePalette.of(Theme.of(context).brightness)
+                  .textSecondary,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
           ),
+          const SizedBox(height: 8),
           for (final MapEntry<String, String> child in domain.children.entries)
             if (child.value == 'TaskList')
-              ListTile(
-                title: Text(repository.getModel<TaskList>(child.key)?.title ??
-                    child.key),
-                leading: const Icon(Icons.task_alt),
+              _ContentTile(
+                icon: Icons.task_alt,
+                title: repository.getModel<TaskList>(child.key)?.title ??
+                    child.key,
                 onTap: () =>
                     n.pushNamed('${TaskListPage.routeName}/${child.key}'),
               ),
-          Row(
-            children: [
-              IconButton(
-                tooltip: l.addTaskList,
-                onPressed: () => _createTaskList(context, domain),
-                icon: const Icon(Icons.playlist_add),
-              )
-            ],
-          )
+          const SizedBox(height: 8),
+          _ContentTile(
+            icon: Icons.playlist_add,
+            title: l.addTaskList,
+            highlighted: true,
+            onTap: () => _createTaskList(context, domain),
+          ),
         ],
+      ),
+    );
+  }
+}
+
+/// Строка содержимого домена в стиле таймлайна: карточка с тонкой рамкой,
+/// иконка в чипе, шеврон. [highlighted] — строка действия («добавить»).
+class _ContentTile extends StatelessWidget {
+  const _ContentTile({
+    required this.icon,
+    required this.title,
+    required this.onTap,
+    this.highlighted = false,
+  });
+
+  final IconData icon;
+  final String title;
+  final VoidCallback onTap;
+  final bool highlighted;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = TimelinePalette.of(Theme.of(context).brightness);
+    final tone =
+        highlighted ? TimelinePalette.accent : palette.textPrimary;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: palette.card,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: palette.border),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: palette.chipBg,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: palette.border),
+                  ),
+                  child: Icon(icon, size: 20, color: tone),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: tone,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                if (!highlighted)
+                  Icon(
+                    Icons.chevron_right,
+                    size: 20,
+                    color: palette.textSecondary,
+                  ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

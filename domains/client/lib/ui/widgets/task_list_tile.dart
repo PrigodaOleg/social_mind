@@ -36,14 +36,14 @@ class TaskListTile extends StatelessWidget {
       color: backgroundColor,
       child: Row(
         children: <Widget>[
-          SizedBox(
-            height: Theme.of(context).textTheme.bodyMedium!.height! * Theme.of(context).textTheme.bodyMedium!.fontSize!,
-            child: Checkbox(
-              value: value,
-              onChanged: (bool? newValue) {
-                onValueChanged?.call(newValue!);
-              },
-            ),
+          Checkbox(
+            value: value,
+            // Компактный чекбокс: стандартный тап-таргет 40px разувеличивает тайл.
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: VisualDensity.compact,
+            onChanged: (bool? newValue) {
+              onValueChanged?.call(newValue!);
+            },
           ),
           Expanded(
             child: TextFormField(
@@ -53,6 +53,11 @@ class TaskListTile extends StatelessWidget {
               keyboardType: TextInputType.text,
               decoration: InputDecoration(
                 border: InputBorder.none,
+                // Явно гасим рамки во всех состояниях: иначе при фокусе
+                // побеждает focusedBorder из темы (акцентный ободок вокруг
+                // содержимого задачи).
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
                 isDense: true,
                 contentPadding: const EdgeInsets.all(0.0),
                 filled: true,
@@ -69,7 +74,11 @@ class TaskListTile extends StatelessWidget {
           if (onDetails != null)
             IconButton(
               tooltip: detailsTooltip,
-              icon: const Icon(Icons.tune_outlined),
+              icon: const Icon(Icons.tune_outlined, size: 20),
+              // Компактная кнопка: min 40x40 у IconButton держит высоту тайла.
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              padding: EdgeInsets.zero,
+              visualDensity: VisualDensity.compact,
               onPressed: onDetails,
             ),
         ],

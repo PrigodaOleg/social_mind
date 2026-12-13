@@ -137,6 +137,24 @@ abstract class AppLocalizations {
   /// **'Близкие'**
   String get domainListPageName;
 
+  /// No description provided for @boardExit.
+  ///
+  /// In ru, this message translates to:
+  /// **'Выйти'**
+  String get boardExit;
+
+  /// No description provided for @domainListEmpty.
+  ///
+  /// In ru, this message translates to:
+  /// **'Пока никого. Нажмите +, чтобы добавить близких'**
+  String get domainListEmpty;
+
+  /// No description provided for @taskListsEmpty.
+  ///
+  /// In ru, this message translates to:
+  /// **'Списков задач пока нет. Нажмите +, чтобы создать'**
+  String get taskListsEmpty;
+
   /// No description provided for @addTaskHint.
   ///
   /// In ru, this message translates to:
@@ -190,6 +208,12 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'Пустой пользователь'**
   String get loginBlankUserButtonText;
+
+  /// No description provided for @loginSaveCredentialsTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Сохранить ID пользователя?'**
+  String get loginSaveCredentialsTitle;
 
   /// No description provided for @unknownPageText.
   ///
