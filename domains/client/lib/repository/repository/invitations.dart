@@ -195,20 +195,26 @@ class InvitationService {
     for (final invitation in incoming) {
       if (invitation.status != InvitationStatus.pending) continue;
       // Идемпотентность: если приглашение уже было обработано локально
-      // (запись статуса не дошла до remote), не создаем дубликат домена.
+      // (запись статуса не дошла до remote), не создаем дубликат домена -
+      // только дозаписываем статус в копию инбокса. Проверяем ЛЮБОЙ
+      // не-pending статус, а не только accepted: после кворума
+      // voteForInvitation ставит approved, и приглашение с локальной
+      // копией approved обрабатывалось заново на каждом опросе.
       final localCopy = _repo.getModel<Invitation>(invitation.id);
-      if (localCopy != null && localCopy.status == InvitationStatus.accepted) continue;
+      if (localCopy != null && localCopy.status != InvitationStatus.pending) {
+        await _syncInboxStatus(localCopy);
+        continue;
+      }
       if (invitation.invitationType == InvitationType.acquaintance) {
         // Создаем домен на двоих
         final domain = await createMutualDomain(otherUserId: invitation.originatorId, otherUserName: invitation.title);
         // Отмечаем приглашение принятым
         invitation.status = InvitationStatus.accepted;
         await _repo.saveModel(invitation);
-        await _putInvitationAtPath('by-user/${me.id}/${invitation.id}', invitation);
         // Статус дочерним путем: правила by-user могут отклонить whole-object
         // запись (см. [_putInvitationChild]) - статус критичен для
         // идемпотентности (повторный accept не создает дубликат домена).
-        await _putInvitationStatus('by-user/${me.id}/${invitation.id}', invitation);
+        await _syncInboxStatus(invitation);
         accepted.add(domain);
         // Отправляем новому знакомому приглашение в домен (по пути by-user):
         // он примет его через [acceptDomainInvitation] и подключится к
@@ -230,9 +236,25 @@ class InvitationService {
           await voteForInvitation(invitation, domain);
           accepted.add(domain);
         }
+        // Копию в инбоксе обновляем и здесь: acceptDomainInvitation и
+        // voteForInvitation пишут статус только в каноническую копию
+        // invitations/<id>, а входящие читаются из by-user/<uid>/<id> -
+        // копия оставалась pending, и каждый опрос обрабатывал
+        // приглашение заново (prod: POCO, 6 domainJoin от P20).
+        await _syncInboxStatus(invitation);
       }
     }
     return accepted;
+  }
+
+  /// Дозаписать статус приглашения в его копию в инбоксе
+  /// (by-user/<uid>/<id>) - именно её читает [acceptAcquaintanceInvitations].
+  /// Whole-object запись может не пройти правила, поэтому статус дублируем
+  /// дочерним путем (см. [_putInvitationChild]).
+  Future<void> _syncInboxStatus(Invitation invitation) async {
+    final path = 'by-user/${_repo.me.id}/${invitation.id}';
+    await _putInvitationAtPath(path, invitation);
+    await _putInvitationStatus(path, invitation);
   }
 
   /// Ключ основного удаленного хранилища для доменов и чтения чужих моделей.

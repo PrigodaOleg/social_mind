@@ -72,6 +72,25 @@
   без padding; json `{type:'acquaintance', userId, name, storageKey, storageInstance}`
   (instance для прода closers-cd24f). Payload можно вводить руками в TextField
   «Данные QR-кода» — парсер принимает и https-URL, и `kinnee://join?d=`.
+- domainJoin-приглашение живёт в ДВУХ копиях: каноническая `invitations/<id>` (туда пишут
+  статус/голоса `acceptDomainInvitation` и `voteForInvitation`) и копия в инбоксе
+  `invitations/by-user/<uid>/<id>` (её читает «Принять входящие знакомства»). Статус
+  обязан дублироваться в инбокс (`_syncInboxStatus`), иначе копия остаётся pending и
+  каждый тап обрабатывает приглашение заново (prod: POCO, 6 domainJoin). Guard
+  идемпотентности — ЛЮБОЙ не-pending статус: после кворума статус `approved`, не `accepted`.
+- Легаси-приглашения старого клиента лежат без поля `id`: `readRawPrefix` подставляет
+  id из ключа узла (`withRemoteChildId`), иначе accept писал статус в пустой путь
+  (`Rejected unsafe invitation path`) и слал дубли domainJoin.
+- Дедуп в `createMutualDomain` должен проходить через `_addContact`: ранний `return
+  existing` ДО контакта оставлял экран «Контакты» пустым при повторном принятии.
+- Списки RTDB с «дырками» приходят словарём `{id: ''}`: `fromJson` каждого list-поля
+  обязан принимать и Map (в firebase-хранитше `_normalizeRemoteLists` покрывает не
+  всё — например `participantIds` у `Schedulable`). Симптом — `type '_Map<Object?,
+  Object?>' is not a subtype of type 'Iterable<dynamic>'` из `getItem`, модель молча
+  не читается.
+- `No domain found for Invitation <id>` в логах — нормальный шум: модель Invitation
+  без родителя-домена не маршрутизируется в remote как модель (статусы идут через
+  `invitations/*`). Проверять инбокс — по `by-user/<uid>/<id>/status` в RTDB.
 
 ### Web-e2e флоу руками (playwright-core)
 

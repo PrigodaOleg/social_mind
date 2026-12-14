@@ -127,11 +127,37 @@ class FakeRemoteStorage extends RemoteStorage {
   }
 
   @override
+  Future<bool> saveRawChild(String path, Object? value) async {
+    // Дочерняя запись (…/<id>/status): как в RTDB, применяем к объекту
+    // по родительскому пути - иначе статус, писанный дочерним путем
+    // (голос/кворум), в фейке терялся.
+    final segments = path.split('/');
+    final target = rawStorage[segments.sublist(0, segments.length - 1).join('/')];
+    if (target == null) return false;
+    target[segments.last] = value;
+    return true;
+  }
+
+  @override
   Future<Map<String, dynamic>?> readRaw(String path) async => rawStorage[path];
 
   @override
   Future<List<Map<String, dynamic>>> readRawPrefix(String pathPrefix) async {
     return rawStorage.entries.where((e) => e.key.startsWith(pathPrefix)).map((e) => e.value).toList();
+  }
+}
+
+/// InvitationService со счётчиком голосов: показывает, была ли повторная
+/// обработка приглашения (идемпотентность «Принять входящие знакомства»).
+class VoteCountingInvitationService extends InvitationService {
+  VoteCountingInvitationService(super.repo);
+
+  int votes = 0;
+
+  @override
+  Future<void> voteForInvitation(Invitation invitation, Domain domain, {bool approved = true, String? voterId}) {
+    votes++;
+    return super.voteForInvitation(invitation, domain, approved: approved, voterId: voterId);
   }
 }
 
@@ -604,6 +630,60 @@ void main() {
       expect(domains.length, 1);
       expect(domains.first.id, domain.id);
       expect(me.domainsIds.contains(domain.id), true);
+    });
+
+    test('acceptAcquaintanceInvitations syncs domainJoin status to inbox copy (no re-processing)', () async {
+      // prod (POCO, 6 domainJoin от P20): acceptDomainInvitation и
+      // voteForInvitation пишут статус только в каноническую копию
+      // invitations/<id>, а входящие читаются из by-user/<uid>/<id>. Копия
+      // в инбоксе оставалась pending, и каждое нажатие «Принять входящие
+      // знакомства» обрабатывало приглашение заново (после кворума локальный
+      // статус approved, а guard идемпотентности проверял только accepted).
+      final localStorage = FakeLocalStorage();
+      final remoteStorage = FakeRemoteStorage();
+      final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
+      Repository.instance = r;
+      final me = User(id: 'me', name: 'me');
+      localStorage.lastModels['me'] = me;
+      final service = VoteCountingInvitationService(r);
+
+      final domain = Domain(originatorId: 'user2', title: 'Знакомство с me');
+      domain.participantsIds.addAll(['me', 'user2']);
+      remoteStorage.lastModels[domain.id] = domain;
+      final invitation = Invitation(
+        originatorId: 'user2',
+        inviteeId: 'me',
+        invitationType: InvitationType.domainJoin,
+        status: InvitationStatus.pending,
+        domainId: domain.id,
+        storageKey: '',
+      );
+      invitation.approve('user2'); // голос создателя учтен при создании
+      final inboxPath = 'invitations/by-user/me/${invitation.id}';
+      await remoteStorage.saveRaw(inboxPath, invitation.toJson());
+
+      final first = await service.acceptAcquaintanceInvitations();
+      expect(first.length, 1);
+      expect(service.votes, 1);
+      // Кворум (создатель + me): approved в канонической копии И в инбоксе
+      expect(remoteStorage.rawStorage['invitations/${invitation.id}']!['status'], 'approved');
+      expect(remoteStorage.rawStorage[inboxPath]!['status'], 'approved');
+
+      // Повторный опрос: в инбоксе уже не pending - приглашение не обрабатывается
+      final second = await service.acceptAcquaintanceInvitations();
+      expect(second, isEmpty);
+      expect(service.votes, 1);
+
+      // Запись статуса в инбокс не дошла до remote (например, отвергнута
+      // правилами): локальная копия approved - повторной обработки нет,
+      // статус только дозаписывается в инбокс.
+      final stale = Invitation.fromJson(invitation.toJson());
+      stale.status = InvitationStatus.pending;
+      await remoteStorage.saveRaw(inboxPath, stale.toJson());
+      final healed = await service.acceptAcquaintanceInvitations();
+      expect(healed, isEmpty);
+      expect(service.votes, 1);
+      expect(remoteStorage.rawStorage[inboxPath]!['status'], 'approved');
     });
   });
 
