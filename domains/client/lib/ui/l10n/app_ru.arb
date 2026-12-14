@@ -68,6 +68,7 @@
     "invitationsSendAcquaintance": "Отправить знакомство",
     "invitationsIncomingTitle": "Входящие знакомства",
     "invitationsAcceptIncoming": "Принять входящие знакомства",
+    "invitationsNoIncoming": "Нет входящих приглашений",
     "invitationsDomainCreated": "Домен создан: {count} участников",
     "@invitationsDomainCreated": {
         "placeholders": {

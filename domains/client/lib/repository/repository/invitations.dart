@@ -168,7 +168,7 @@ class InvitationService {
       originatorId: me.id,
       inviteeId: initiatorId,
       invitationType: InvitationType.acquaintance,
-      title: 'Знакомство с ${me.name}',
+      title: 'Знакомство с ${me.name.trim()}',
       storageKey: storageKey,
       storageInstance: storageInstance,
     );
@@ -235,13 +235,43 @@ class InvitationService {
     return accepted;
   }
 
+  /// Ключ основного удаленного хранилища для доменов и чтения чужих моделей.
+  /// [User.storageKey] при обычном логине не заполняется (присваивается
+  /// только при подключении доп. хранилища через приглашение, см.
+  /// [_connectAndRegisterStorage]): домены создавались с пустым storageKey,
+  /// и acceptDomainInvitation на другой стороне не находил хранилище -
+  /// connectedStorages[''] -> null, тихий return null, домен не появлялся,
+  /// приглашение навсегда pending (prod: Galaxy Fold 7 <-> iPhone 14).
+  String _primaryStorageKey() {
+    final me = _repo.me;
+    if (me.storageKey.isNotEmpty && _repo.connectedStorages.containsKey(me.storageKey)) {
+      return me.storageKey;
+    }
+    // Единственное подключенное хранилище - очевидный выбор; из нескольких
+    // берем первое (набор хранилищ детерминирован настройками пользователя).
+    return _repo.connectedStorages.keys.firstOrNull ?? '';
+  }
+
   /// Создание общего домена на двоих (при знакомстве).
   Future<Domain> createMutualDomain({required String otherUserId, required String otherUserName}) async {
     final me = _repo.me;
+    // Идемпотентность встречных знакомств: обе стороны сканируют QR друг
+    // друга, каждая обрабатывает входящее знакомство и создает СВОЙ домен -
+    // на пару получается два дубля. Если домен с этими же участниками уже
+    // есть, возвращаем его (приглашение все равно будет помечено принятым).
+    for (final domainId in me.domainsIds) {
+      final existing = _repo.getModel<Domain>(domainId);
+      if (existing == null || existing.isPersonal) continue;
+      if (existing.participantsIds.length == 2 &&
+          existing.participantsIds.contains(me.id) &&
+          existing.participantsIds.contains(otherUserId)) {
+        return existing;
+      }
+    }
     final domain = Domain(
-      title: otherUserName.isNotEmpty ? otherUserName : 'Знакомство',
+      title: otherUserName.trim().isNotEmpty ? otherUserName.trim() : 'Знакомство',
       originatorId: me.id,
-      storageKey: me.storageKey,
+      storageKey: _primaryStorageKey(),
     );
     domain.participantsIds.addAll([me.id, otherUserId]);
     me.domainsIds.add(domain.id);
@@ -340,6 +370,18 @@ class InvitationService {
   Future<Invitation?> acceptDomainInvitation(Invitation invitation, {Future<bool> Function(String storageKey, String instance)? onStorageConfirm}) async {
     if (invitation.inviteeId != _repo.myId) return null;
     final me = _repo.me;
+    // Легаси-приглашения (до фикса createMutualDomain) несут пустой
+    // storageKey: резолвим на основное подключенное хранилище, иначе
+    // connectedStorages[''] -> null, getItem не вызывается, тихий
+    // return null ниже - и цикл вызывающего молча continue.
+    if (invitation.storageKey.isEmpty) {
+      final primary = _primaryStorageKey();
+      if (primary.isEmpty) {
+        print('acceptDomainInvitation: no connected remote storage to resolve empty storageKey');
+        return null;
+      }
+      invitation.storageKey = primary;
+    }
     // 1. Подключаем хранилище домена, если оно еще не подключено
     final storage = _repo.connectedStorages[invitation.storageKey];
     if (storage == null && invitation.storageInstance.isNotEmpty) {
@@ -570,5 +612,17 @@ class InvitationService {
       contactList.contactList.add(contactId);
     }
     await _repo.saveModels([me, contactList]);
+    // User-модель контакта подтягиваем в локальный кеш: чужая User-модель
+    // без подписки на синк никогда не скачивается - участники общего
+    // домена оставались невидимыми в UI (домен виден, партнер нет).
+    try {
+      final storage = _repo.connectedStorages[_primaryStorageKey()];
+      final contact = await storage?.getItem(id: contactId) as User?;
+      if (contact != null) {
+        await _repo.localStorage.storeItems({contact.id: contact});
+      }
+    } catch (e) {
+      print('Failed to fetch contact user $contactId: $e');
+    }
   }
 }

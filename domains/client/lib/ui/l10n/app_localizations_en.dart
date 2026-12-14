@@ -222,6 +222,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get invitationsAcceptIncoming => 'Accept incoming acquaintances';
 
   @override
+  String get invitationsNoIncoming => 'No incoming invitations';
+
+  @override
   String invitationsDomainCreated(int count) {
     return 'Domain created: $count participants';
   }

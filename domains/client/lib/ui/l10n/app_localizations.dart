@@ -509,6 +509,12 @@ abstract class AppLocalizations {
   /// **'Принять входящие знакомства'**
   String get invitationsAcceptIncoming;
 
+  /// No description provided for @invitationsNoIncoming.
+  ///
+  /// In ru, this message translates to:
+  /// **'Нет входящих приглашений'**
+  String get invitationsNoIncoming;
+
   /// No description provided for @invitationsDomainCreated.
   ///
   /// In ru, this message translates to:

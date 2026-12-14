@@ -75,6 +75,7 @@
     "invitationsSendAcquaintance": "Send acquaintance",
     "invitationsIncomingTitle": "Incoming acquaintances",
     "invitationsAcceptIncoming": "Accept incoming acquaintances",
+    "invitationsNoIncoming": "No incoming invitations",
     "invitationsDomainCreated": "Domain created: {count} participants",
     "invitationsDomainJoinTitle": "Domain invitation",
     "invitationsDomainJoinHint": "Pass this QR code to the invitee in person.",

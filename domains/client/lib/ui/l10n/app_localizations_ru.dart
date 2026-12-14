@@ -223,6 +223,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get invitationsAcceptIncoming => 'Принять входящие знакомства';
 
   @override
+  String get invitationsNoIncoming => 'Нет входящих приглашений';
+
+  @override
   String invitationsDomainCreated(int count) {
     return 'Домен создан: $count участников';
   }
