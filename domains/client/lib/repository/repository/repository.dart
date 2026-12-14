@@ -237,7 +237,17 @@ class Repository {
 
   void _defaultSyncListener(String id, dynamic syncedItem) async {
     await _localStorage.storeItem(syncedItem);
-    _adoptMeIfMine(syncedItem);
+    // Read-back - эхо более раннего состояния: если локально уже ждет
+    // отправки более свежий экземпляр пользователя, кеш не откатываем.
+    if (!_hasPendingMeWrite()) _adoptMeIfMine(syncedItem);
+  }
+
+  /// В очереди на отправку есть запись модели текущего пользователя.
+  bool _hasPendingMeWrite() {
+    for (final item in outgoingChanges) {
+      if (item is User && item.id == myId) return true;
+    }
+    return false;
   }
 
   /// Сохраненная модель текущего пользователя становится кешем [me].
@@ -247,14 +257,15 @@ class Repository {
   /// прежним, и следующая запись me (например, me.linkTo при отправке
   /// знакомства) перезаписывала модель старым состоянием - правка имени
   /// откатывалась и локально, и в remote (prod: AYYA, 15.12.2026).
-  /// Настройки/секреты не сериализуются с моделью - переносим их из прежнего
-  /// кеша.
+  /// Настройки, секреты и введенный секрет не сериализуются с моделью -
+  /// переносим их из прежнего кеша.
   void _adoptMeIfMine(dynamic model) {
     if (model is! User || myId == null || model.id != myId) return;
     final previous = _cachedMe;
-    if (previous == null || identical(previous, model)) return;
+    if (previous == null || previous.id != myId || identical(previous, model)) return;
     model.settings = previous.settings;
     model.secrets = previous.secrets;
+    model.secret = previous.secret;
     _cachedMe = model;
   }
 
@@ -843,6 +854,13 @@ class Repository {
         if (localUpdates.isNotEmpty) {
           _localStorage.storeItems({...localUpdates, ...localRegistries});
           for (final model in localUpdates.values) {
+            final sent = localItems[model.id];
+            // В кеш берем только ПЕРЕБАЗИРОВАННЫЕ экземпляры (слияние с remote).
+            // Отправленный экземпляр и так в кеше (правки на месте), а если за
+            // время записи сохранили более свежего пользователя (правка
+            // профиля), кеш не откатываем - он уйдет следующим синком.
+            if (sent == null || identical(model, sent)) continue;
+            if (!identical(_cachedMe, sent)) continue;
             _adoptMeIfMine(model);
           }
         }
@@ -1206,10 +1224,14 @@ class Repository {
                 // хотя до сервера не дошла. Пересохраняем пользователя - новая
                 // транзакция уйдет обычным синком (prod: A15, 15.12.2026 -
                 // аккаунт и push-токен в remote были, модели пользователя нет).
-                await saveModel(me);
+                try {
+                  await saveModel(me);
+                } catch (saveError) {
+                  print('Remote storage ${storage.key}: account created late, but re-queueing the user model failed: $saveError');
+                }
               }
             } catch (createError) {
-              print('Remote storage ${storage.key} auth failed: $e');
+              print('Remote storage ${storage.key} create user failed: $createError');
             }
           } else {
             print('Remote storage ${storage.key} auth failed: $e');
@@ -1237,7 +1259,8 @@ class Repository {
         // Персистим выведенный пароль ДО создания учетки: если сеть недоступна
         // и createUserAndAuth упадет (офлайн-первый логин), пароль не потеряется -
         // на следующем старте authRemoteStorages аутентифицируется, а при
-        // user-not-found создаст учетку тем же паролем (self-heal).
+        // user-not-found / invalid-credential (несуществующий аккаунт) создаст
+        // учетку тем же паролем (self-heal) и перешлет модель пользователя.
         me.secrets.setDeep(passwordFieldName, password);
         final localSecrets = _localStorage.getUserSecrets(me.id) ?? me.secrets;
         localSecrets.setDeep(passwordFieldName, password);

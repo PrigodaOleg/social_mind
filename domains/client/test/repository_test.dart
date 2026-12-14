@@ -403,6 +403,32 @@ void main() {
       expect(r.me.settings['marker'], 'kept');
     });
 
+    test('adopt carries secrets and the typed-in secret', () async {
+      // Из User.secret выводится пароль при подключении хранилища по
+      // приглашению (invitations.dart: scrypt(me.secret)) - потерять его
+      // значит вывести пароль из пустой строки.
+      final localStorage = ConfigurableLocalStorage()..meUser = User(id: 'me', name: 'Old');
+      final r = withMe(localStorage, localStorage.meUser!);
+      r.me.secrets['remote_storages.rs.hashed_password'] = 'pw';
+      r.me.secret = 'typed-secret';
+      await r.saveModel(r.me.copyWith(name: 'New'));
+      expect(r.me.name, 'New');
+      expect(r.me.secrets['remote_storages.rs.hashed_password'], 'pw');
+      expect(r.me.secret, 'typed-secret');
+    });
+
+    test('read-back does not roll the cache back while a newer me write is pending', () async {
+      // Эхо с remote более раннего состояния не должно затирать сохраненную
+      // правку, которая еще ждет отправки (иначе me.linkTo в этом окне
+      // откатил бы правку - тот же симптом, что чинит adopt).
+      final localStorage = ConfigurableLocalStorage()..meUser = User(id: 'me', name: 'Old');
+      final r = withMe(localStorage, localStorage.meUser!);
+      await r.saveModel(r.me.copyWith(name: 'New'));
+      r.syncListeners[r.defaultSyncSubscriber]!('me', User(id: 'me', name: 'Old'));
+      await Future<void>.delayed(Duration.zero);
+      expect(r.me.name, 'New');
+    });
+
     test('other users saved or synced do not touch me', () async {
       final localStorage = ConfigurableLocalStorage()..meUser = User(id: 'me', name: 'Old');
       final r = withMe(localStorage, localStorage.meUser!);
