@@ -237,6 +237,25 @@ class Repository {
 
   void _defaultSyncListener(String id, dynamic syncedItem) async {
     await _localStorage.storeItem(syncedItem);
+    _adoptMeIfMine(syncedItem);
+  }
+
+  /// Сохраненная модель текущего пользователя становится кешем [me].
+  ///
+  /// Правка профиля сохраняет КОПИЮ (copyWithList), входящие с remote модели и
+  /// перебазированные синком - новые экземпляры; кеш при этом оставался
+  /// прежним, и следующая запись me (например, me.linkTo при отправке
+  /// знакомства) перезаписывала модель старым состоянием - правка имени
+  /// откатывалась и локально, и в remote (prod: AYYA, 15.12.2026).
+  /// Настройки/секреты не сериализуются с моделью - переносим их из прежнего
+  /// кеша.
+  void _adoptMeIfMine(dynamic model) {
+    if (model is! User || myId == null || model.id != myId) return;
+    final previous = _cachedMe;
+    if (previous == null || identical(previous, model)) return;
+    model.settings = previous.settings;
+    model.secrets = previous.secrets;
+    _cachedMe = model;
   }
 
   void _defaultMergeConflictListener(Map<String, Model> localItems, Map<String, Model> remoteItems) {
@@ -821,7 +840,12 @@ class Repository {
         if (remoteUpdates.isNotEmpty) await _saveToAllRemoteStorages(remoteUpdates, remoteRegistries.map((k, v) => MapEntry(k, v.onlyLastTransaction())), deletions: _buildMapDeletions(oldItems.cast<String, Model>(), remoteUpdates));
         // Залилось
         localRegistries = remoteRegistries;
-        if (localUpdates.isNotEmpty) _localStorage.storeItems({...localUpdates, ...localRegistries});
+        if (localUpdates.isNotEmpty) {
+          _localStorage.storeItems({...localUpdates, ...localRegistries});
+          for (final model in localUpdates.values) {
+            _adoptMeIfMine(model);
+          }
+        }
         _localStorage.clearHistoryQueueHead();
       } on RemoteStorageWriteCollision catch (e) {
         // Не залилось
@@ -1404,6 +1428,7 @@ class Repository {
     bool immediate = false] // немедленная отправка (без дебаунса) - для важных изменений
   ) async  {
     await _localStorage.storeItem(model);
+    _adoptMeIfMine(model);
     subscribeToSync(model.id, subscriberId);
     outgoingChanges.addLast(model);
     if (immediate) {
@@ -1456,6 +1481,9 @@ class Repository {
   ) async {
     var modelsMap = { for (var model in models) model.id : model };
     await _localStorage.storeItems(modelsMap);
+    for (final model in models) {
+      _adoptMeIfMine(model);
+    }
     subscribeToSyncAll(modelsMap.keys.toList(), subscriberId);
     outgoingChanges.addAll(models);
     if (immediate) {
