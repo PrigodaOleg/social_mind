@@ -61,6 +61,11 @@ class PushNotificationService {
     if (!kIsWeb && Platform.isAndroid) {
       final androidPlugin = _localNotifications.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
       await androidPlugin?.requestNotificationsPermission();
+      // Каналы Android неизменяемы: переименовав канал (closers_events ->
+      // kinnee_events, 13.12), удаляем легаси-канал - иначе у уже
+      // установленных приложений он навсегда остаётся в системных
+      // настройках со старым именем и важностью.
+      await androidPlugin?.deleteNotificationChannel(channelId: 'closers_events');
     }
   }
 
@@ -114,10 +119,10 @@ class PushNotificationService {
       //     новой записи не создает);
       //   - Android + rustore: SDK показывает сам (см. displayedByProvider) -
       //     локальный show дал бы дубль (диагностика 12.12, AYYA: две записи -
-      //     каналы ru.mail.vkpns.* и closers_events).
+      //     каналы ru.mail.vkpns.* и kinnee_events).
       if (!kIsWeb && Platform.isAndroid && !message.displayedByProvider) {
         _showLocalNotification(
-          title: message.title ?? message.data['title'] ?? 'Closers',
+          title: message.title ?? message.data['title'] ?? 'Близкие',
           body: message.body ?? message.data['body'] ?? '',
         );
       }
@@ -130,7 +135,7 @@ class PushNotificationService {
     // Pro), уведомление остаётся в Центре; в фоне локальный show доходит
     // до показа (см. gmsMessagingBackgroundHandler).
     _showLocalNotification(
-      title: message.data['title'] ?? 'Closers',
+      title: message.data['title'] ?? 'Близкие',
       body: message.data['body'] ?? '',
     );
   }
@@ -199,7 +204,7 @@ class PushNotificationService {
   }
 
   static const _notificationDetails = NotificationDetails(
-    android: AndroidNotificationDetails('closers_events', 'События Closers',
+    android: AndroidNotificationDetails('kinnee_events', 'События Близкие',
         importance: Importance.defaultImportance, priority: Priority.defaultPriority),
     // Без явных present-флагов плагин вернёт пустые presentation options -
     // iOS при открытом приложении молча не покажет уведомление ни баннером,
