@@ -84,7 +84,7 @@
 - Дедуп в `createMutualDomain` должен проходить через `_addContact`: ранний `return
   existing` ДО контакта оставлял экран «Контакты» пустым при повторном принятии.
 - Списки RTDB с «дырками» приходят словарём `{id: ''}`: `fromJson` каждого list-поля
-  обязан принимать и Map (в firebase-хранитше `_normalizeRemoteLists` покрывает не
+  обязан принимать и Map (в firebase-хранилище `_normalizeRemoteLists` покрывает не
   всё — например `participantIds` у `Schedulable`). Симптом — `type '_Map<Object?,
   Object?>' is not a subtype of type 'Iterable<dynamic>'` из `getItem`, модель молча
   не читается.
