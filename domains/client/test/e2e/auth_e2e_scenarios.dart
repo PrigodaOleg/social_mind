@@ -279,27 +279,22 @@ void runAuthE2eScenarios({
 
       expect(result, isFalse);
 
-      // await expectLater(
-      //   repository.tryLogin(user.id, 'wrong-secret'),
-      //   throwsA(isA<Exception>()),
-      // );
       expect(ctx().auth().currentUser, isNull);
     });
 
-    // registerTest('negative: empty secret is rejected', () async {
-    //   final repository = TestRepository(localStorage: MemoryLocalStorage());
-    //   final user = User(name: 'empty_secret_e2e');
-    //   user.secret = 'non-empty';
-    //
-    //   await createUserFlow(repository, user);
-    //   await logout(repository);
-    //
-    //   await expectLater(
-    //     repository.tryLogin(user.id, ''),
-    //     throwsA(isA<Exception>()),
-    //   );
-    //   expect(ctx().auth().currentUser, isNull);
-    // });
+    registerTest('negative: empty secret is rejected', () async {
+      final repository = TestRepository(localStorage: MemoryLocalStorage());
+      final user = User(name: 'empty_secret_e2e');
+      user.secret = 'non-empty';
+
+      await createUserFlow(repository, user);
+      await logout(repository);
+
+      final result = await repository.tryLogin(user.id, '');
+
+      expect(result, isFalse);
+      expect(ctx().auth().currentUser, isNull);
+    });
 
     registerTest('negative: unknown user id is rejected', () async {
       final repository = TestRepository(localStorage: MemoryLocalStorage());
@@ -417,13 +412,6 @@ void runAuthE2eScenarios({
           'other-user-${DateTime.now().millisecondsSinceEpoch}',
           user.secret!,
         );
-        //       user.secret!);
-        // await expectLater(
-        //   repository.tryLogin(
-        //       'other-user-${DateTime.now().millisecondsSinceEpoch}',
-        //       user.secret!),
-        //   throwsA(isA<Exception>()),
-        // );
         expect(result, isFalse);
         expect(ctx().auth().currentUser, isNull);
       },

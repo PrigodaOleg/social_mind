@@ -1585,7 +1585,6 @@ class Repository {
       if (instance != null) {
         // todo: show error message to user
         try {
-          //TODO if .init throws exeption then 'if' will not work
           if (!await storage.value.init(
             instance,
             anonKey: loginSettings.getDeep(
@@ -1614,10 +1613,8 @@ class Repository {
         try {
           //trying signing in existing user
           //we need somehow remove failed storage from login settings
-          print('trying auth even new ${storage.key}');
           authSuccess = await storage.value.auth(userId, password);
           if (authSuccess) {
-            print('success');
             derivedLoginPasswords[storage.key] = password;
           }
         } on InvalidCredentialException {
@@ -1633,35 +1630,25 @@ class Repository {
             authSuccess = false;
           } else {
             try {
-              print('creatim new user supaif user dosen exist ${storage.key}');
               authSuccess = await storage.value.createUserAndAuth(
                 userId,
                 password,
               );
               if (authSuccess) {
-                print('success');
                 derivedLoginPasswords[storage.key] = password;
               }
             } on UserAlreadyExistException {
               //password might be wrong
-              print('password might be wrong');
               authSuccess = false;
             } catch (_) {
               authSuccess = false;
             }
           }
         } catch (e) {
-          print('we are skiped our exeptions');
-          print(e.toString());
           authSuccess = false;
           //network error
         }
         if (!authSuccess) success = false;
-        // if (await storage.value.auth(userId, password)) {
-        //   derivedLoginPasswords[storage.key] = password;
-        // } else {
-        //   success = false;
-        // }
       } else {
         success = false;
         print(

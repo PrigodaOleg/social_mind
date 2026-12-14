@@ -104,8 +104,8 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
   }
 
   Future<void> _tryLogin() async {
-    if (userId?.isEmpty ?? false) return;
-    if (secret?.isEmpty ?? false) return;
+    if (userId?.isEmpty ?? true) return;
+    if (secret?.isEmpty ?? true) return;
     if (await widget.repository.tryLogin(userId!, secret!)) {
       User? tryingUser = await widget.repository.getModelNow<User>(userId!);
       if (tryingUser != null && mounted) {

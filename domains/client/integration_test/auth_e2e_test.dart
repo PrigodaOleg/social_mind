@@ -388,39 +388,27 @@ void main() {
       final result = await repository.tryLogin(user.id, 'wrong-secret');
 
       expect(result, isFalse);
-
-      // await expectLater(
-      //   repository.tryLogin(user.id, 'wrong-secret'),
-      //   throwsA(isA<Exception>()),
-      // );
       expect(auth.currentUser, isNull);
     });
 
-    // testWidgets('negative: empty secret is rejected', (WidgetTester tester) async {
-    //   final repository = TestRepository(localStorage: MemoryLocalStorage());
-    //   final user = User(name: 'empty_secret_e2e');
-    //   user.secret = 'non-empty';
-    //
-    //   await createUserFlow(repository, user);
-    //   await logout(repository);
-    //
-    //   await expectLater(
-    //     repository.tryLogin(user.id, ''),
-    //     throwsA(isA<Exception>()),
-    //   );
-    //   expect(auth.currentUser, isNull);
-    // });
+    testWidgets('negative: empty secret is rejected', (WidgetTester tester) async {
+      final repository = TestRepository(localStorage: MemoryLocalStorage());
+      final user = User(name: 'empty_secret_e2e');
+      user.secret = 'non-empty';
+
+      await createUserFlow(repository, user);
+      await logout(repository);
+
+      final result = await repository.tryLogin(user.id, '');
+
+      expect(result, isFalse);
+      expect(auth.currentUser, isNull);
+    });
 
     testWidgets('negative: unknown user id is rejected', (WidgetTester tester) async {
       final repository = TestRepository(localStorage: MemoryLocalStorage());
       await repository.init();
 
-      // await expectLater(
-      //   repository.tryLogin(
-      //       'no-such-user-${DateTime.now().millisecondsSinceEpoch}',
-      //       'whatever'),
-      //   throwsA(isA<Exception>()),
-      // );
       final result = await repository.tryLogin(
         'no-such-user-${DateTime.now().millisecondsSinceEpoch}',
         'whatever',
@@ -442,12 +430,6 @@ void main() {
         'other-user-${DateTime.now().millisecondsSinceEpoch}',
         user.secret!,
       );
-      // await expectLater(
-      //   repository.tryLogin(
-      //       'other-user-${DateTime.now().millisecondsSinceEpoch}',
-      //       user.secret!),
-      //   throwsA(isA<Exception>()),
-      // );
       expect(result, isFalse);
       expect(auth.currentUser, isNull);
     });
