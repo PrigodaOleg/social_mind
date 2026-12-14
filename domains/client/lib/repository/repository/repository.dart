@@ -1162,10 +1162,17 @@ class Repository {
         try {
           await storage.value.auth(me.id, password);
         } catch (e) {
-          if (e.toString().contains('user-not-found')) {
-            // Учетка не создалась при офлайн-первом логине (см.
-            // createUserRemoteStorages: пароль персистится до создания) -
-            // создаем ее сейчас тем же паролем.
+          final message = e.toString();
+          // Учетка не создалась при офлайн-первом логине (см.
+          // createUserRemoteStorages: пароль персистится до создания) -
+          // создаем ее сейчас тем же паролем. При включенной защите от
+          // перечисления email (дефолт новых проектов) Firebase отвечает на
+          // несуществующий аккаунт invalid-credential, а не user-not-found -
+          // по одной только user-not-found ветка не срабатывала никогда, и
+          // пользователь, созданный без сети, оставался навсегда локальным
+          // (prod: A15). Для существующей учетки с другим паролем создание
+          // падает с email-already-in-use - как и раньше, просто auth failed.
+          if (message.contains('user-not-found') || message.contains('invalid-credential')) {
             try {
               await storage.value.createUserAndAuth(me.id, password);
             } catch (createError) {

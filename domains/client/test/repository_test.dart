@@ -139,6 +139,9 @@ class TrackingRemoteStorage extends RemoteStorage {
   String? authLogin;
   String? authPassword;
   bool authResult = true;
+  // Если задано - auth() бросает исключение с этим текстом (код ошибки
+  // Firebase в квадратных скобках, как в FirebaseAuthException.toString()).
+  String? authError;
 
   String? createLogin;
   String? createPassword;
@@ -167,6 +170,7 @@ class TrackingRemoteStorage extends RemoteStorage {
   Future<bool> auth(String login, String password) async {
     authLogin = login;
     authPassword = password;
+    if (authError != null) throw Exception(authError);
     return authResult;
   }
 
@@ -297,6 +301,46 @@ void main() {
       final r = Repository(localStorage: localStorage, remoteStorages: {'MockStorage': tracking});
       await r.authRemoteStorages();
       expect(tracking.authLogin, null);
+    });
+
+    // Офлайн-первый логин: регистрация в Firebase Auth не прошла (нет сети),
+    // пароль уже персистится. После появления сети auth() для несуществующего
+    // аккаунта должен привести к createUserAndAuth тем же паролем.
+    Repository offlineFirstLogin(TrackingRemoteStorage tracking) {
+      final user = User(id: 'me', name: 'me');
+      user.secrets = {
+        'remote_storages': {'MockStorage': {'hashed_password': 'pw1'}}
+      };
+      final localStorage = ConfigurableLocalStorage()..meUser = user;
+      return Repository(localStorage: localStorage, remoteStorages: {'MockStorage': tracking});
+    }
+
+    test('creates the account when auth fails with invalid-credential (email enumeration protection)', () async {
+      // prod (A15, 15.12): Firebase отвечает invalid-credential, а не
+      // user-not-found - ветка самовосстановления не срабатывала.
+      final tracking = TrackingRemoteStorage()
+        ..authError = '[firebase_auth/invalid-credential] The supplied auth credential is incorrect, malformed or has expired.';
+      final r = offlineFirstLogin(tracking);
+      await r.authRemoteStorages();
+      expect(tracking.createLogin, 'me');
+      expect(tracking.createPassword, 'pw1');
+    });
+
+    test('creates the account when auth fails with user-not-found', () async {
+      final tracking = TrackingRemoteStorage()
+        ..authError = '[firebase_auth/user-not-found] There is no user record corresponding to this identifier.';
+      final r = offlineFirstLogin(tracking);
+      await r.authRemoteStorages();
+      expect(tracking.createLogin, 'me');
+      expect(tracking.createPassword, 'pw1');
+    });
+
+    test('does not create the account on other auth errors', () async {
+      final tracking = TrackingRemoteStorage()
+        ..authError = '[firebase_auth/network-request-failed] A network error has occurred.';
+      final r = offlineFirstLogin(tracking);
+      await r.authRemoteStorages();
+      expect(tracking.createLogin, null);
     });
   });
 
