@@ -176,8 +176,8 @@ class InvitationService {
     await _repo.saveModel(invitation);
     // Кладем в путь инициатора в удаленном хранилище
     await _putInvitationAtPath('by-user/$initiatorId/${invitation.id}', invitation);
-    // Записываем контакт
-    await _addContact(me.id, initiatorId);
+    // Записываем контакт (имя - из QR инициатора)
+    await _addContact(me.id, initiatorId, contactName: initiatorName);
     return invitation;
   }
 
@@ -286,7 +286,12 @@ class InvitationService {
     // запись домена дойдет до remote (тогда acceptDomainInvitation не найдет
     // домен и вернется за ним на следующем опросе).
     await _repo.saveModels([domain, me], null, true);
-    await _addContact(me.id, otherUserId);
+    // Имя контакта - имя партнера без префикса-заглушки из title
+    // приглашения («Знакомство с Ольга» -> «Ольга»).
+    final contactName = otherUserName.startsWith('Знакомство с ')
+        ? otherUserName.substring('Знакомство с '.length).trim()
+        : otherUserName.trim();
+    await _addContact(me.id, otherUserId, contactName: contactName);
     _repo.updateRegistryWatches();
     return domain;
   }
@@ -595,7 +600,12 @@ class InvitationService {
   }
 
   /// Добавить пользователя в список контактов текущего пользователя.
-  Future<void> _addContact(String myId, String contactId) async {
+  /// [contactId] - ID User-модели, [contactName] - отображаемое имя из
+  /// приглашения. В [ContactList.contactList] хранятся ID Contact-моделей
+  /// (см. ContactList.link), а не ID пользователей: запись туда сырого
+  /// User ID оставляла экран «Контакты» пустым - партнер знакомства был
+  /// невидим и там (prod: Galaxy Fold 7 <-> iPhone 14).
+  Future<void> _addContact(String myId, String contactId, {String contactName = ''}) async {
     final me = _repo.me;
     // Ищем существующий ContactList пользователя среди детей
     final contactListIds = me.children.entries.where((e) => e.value == 'ContactList').map((e) => e.key);
@@ -607,11 +617,31 @@ class InvitationService {
         break;
       }
     }
-    contactList ??= ContactList(originatorId: myId, title: 'Контакты');
-    if (!contactList.contactList.contains(contactId)) {
-      contactList.contactList.add(contactId);
+    if (contactList == null) {
+      contactList = ContactList(originatorId: myId, title: 'Контакты');
+      // Новый список линкуем к пользователю: ContactListBloc ищет его среди
+      // детей me - несвязанный список он не увидит и создаст свой пустой.
+      await me.linkTo(contactList);
     }
-    await _repo.saveModels([me, contactList]);
+    // Contact на этого пользователя уже есть (повторное знакомство/встречный
+    // домен) - не дублируем, при необходимости дозаполняем имя.
+    Contact? existing;
+    for (final id in contactList.contactList) {
+      final model = _repo.getModel<Contact>(id);
+      if (model != null && model.userId == contactId) {
+        existing = model;
+        break;
+      }
+    }
+    final name = contactName.trim();
+    if (existing == null) {
+      final contact = Contact(userId: contactId, name: name);
+      // linkTo пишет contact.id в [ContactList.contactList] и сохраняет
+      // обе модели локально и в remote.
+      await contactList.linkTo(contact);
+    } else if (name.isNotEmpty && existing.name != name) {
+      await _repo.saveModel(existing.copyWith(name: name));
+    }
     // User-модель контакта подтягиваем в локальный кеш: чужая User-модель
     // без подписки на синк никогда не скачивается - участники общего
     // домена оставались невидимыми в UI (домен виден, партнер нет).
