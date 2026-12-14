@@ -78,7 +78,11 @@ npm --prefix functions run test:emulator   # 9 кейсов: отправка, o
 
 Требует Java 21+ (database-эмулятор) и firebase-tools (npx). Транспорт в
 dry-run логирует вместо отправки (`PUSH_RELAY_TRANSPORT=log`), регион функции
-на эмуляторе — us-central1 (`.env.local`, gitignored).
+на эмуляторе — us-central1 (`.env.local`, gitignored). Секрет из манифеста
+(`secrets: [...]`) эмулятор берёт из `functions/.secret.local` (gitignored);
+харнесс создаёт его с фиктивным токеном сам, а для `npm run serve` руками
+положите туда `RUSTORE_SERVICE_TOKEN=<любое значение>` — иначе CLI спросит
+секрет интерактивно.
 
 Уровень 2 — полный цикл «действие в приложении → интент → релей» (вручную):
 

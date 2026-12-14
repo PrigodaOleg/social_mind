@@ -202,7 +202,9 @@ class InvitationService {
       // копией approved обрабатывалось заново на каждом опросе.
       final localCopy = _repo.getModel<Invitation>(invitation.id);
       if (localCopy != null && localCopy.status != InvitationStatus.pending) {
-        await _syncInboxStatus(localCopy);
+        // Только статус дочерним путем: whole-object запись локальным
+        // снапшотом перезаписывала бы копию инбокса целиком.
+        await _putInvitationStatus('by-user/${me.id}/${invitation.id}', localCopy);
         continue;
       }
       if (invitation.invitationType == InvitationType.acquaintance) {
@@ -291,7 +293,6 @@ class InvitationService {
         // _addContact, и повторное принятие (дедуп домена) оставляло экран
         // «Контакты» пустым (prod: P20, домен есть - контакта нет).
         await _addContact(me.id, otherUserId, contactName: _contactName(otherUserName));
-        _repo.updateRegistryWatches();
         return existing;
       }
     }
@@ -601,7 +602,11 @@ class InvitationService {
     for (var storageEntry in _repo.connectedStorages.entries) {
       try {
         final json = await storageEntry.value.readRaw('invitations/$path');
-        if (json != null) return Invitation.fromJson(json);
+        if (json != null) {
+          // Легаси-запись без поля id (см. withRemoteChildId): id - последний
+          // сегмент пути.
+          return Invitation.fromJson(withRemoteChildId(json, path.split('/').last));
+        }
       } catch (e) {
         print('Failed to read invitation from ${storageEntry.key}: $e');
       }

@@ -440,6 +440,32 @@ void main() {
       expect(withRemoteChildId({'id': ''}, null)['id'], '');
       expect(withRemoteChildId({'id': ''}, '')['id'], '');
     });
+
+    test('readDomainInvitation backfills id from path for legacy invitation without id', () async {
+      // Симметрично readRawPrefix: каноническая копия invitations/<id> старого
+      // клиента без поля id не должна терять id при чтении по QR.
+      final localStorage = FakeLocalStorage();
+      final remoteStorage = FakeRemoteStorage();
+      final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
+      Repository.instance = r;
+      localStorage.lastModels['me'] = User(id: 'me', name: 'me');
+      final service = InvitationService(r);
+      const invitationId = '3effa257-e373-4717-a010-9478ee81046d';
+      await remoteStorage.saveRaw('invitations/$invitationId', {
+        'originatorId': 'user2',
+        'inviteeId': 'me',
+        'invitationType': 'domainJoin',
+        'status': 'pending',
+        'domainId': 'domain-1',
+      });
+
+      final invitation = await service.readDomainInvitation(invitationId);
+
+      expect(invitation, isNotNull);
+      expect(invitation!.id, invitationId);
+      // Приглашение сохранено локально под своим id
+      expect(localStorage.lastModels[invitationId], isA<Invitation>());
+    });
   });
 
   group('InvitationService domain join consensus', () {
