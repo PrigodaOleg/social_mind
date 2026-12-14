@@ -53,6 +53,12 @@ exports.pushRelay = onValueCreated(
     // пуш-доставка не требует параллелизма, интенты в очереди ждут - функция
     // догонит. Денег не добавляет: это предел, а не резерв (minInstances не ставим).
     maxInstances: 5,
+    // Секрет - явно в dependency-массиве функции: одного defineSecret мало.
+    // Без этого секрет не привязывается к функции (prod 14.12.2026: первый
+    // деплой ушел с пустым secretEnvironmentVariables), runtimeValue() вернул
+    // бы '' и RuStore-отправка падала бы по auth. На эмуляторе не ловилось:
+    // dry-run transport токен не читает.
+    secrets: [rustoreServiceToken],
   },
   async (event) => {
     const intentId = event.params.intentId;

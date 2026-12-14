@@ -67,7 +67,7 @@ src/relay.js   ядро: правила получателя -> каналы -> 
 
 ## Проверка
 
-Уровень 1 — юнит: `npm test` (node:test, ядро с фейками, 23 теста).
+Уровень 1 — юнит: `npm test` (node:test, ядро с фейками + манифест адаптера, 26 тестов).
 
 Уровень 1.5 — эмуляторы (functions + database, dry-run транспорт):
 
@@ -95,13 +95,54 @@ INCLUDE_PUSH_RELAY=1 tool/run_auth_e2e_tests.sh --platform android --interactive
 
 Проект `closers-cd24f`, база europe-west1 (регион задан в index.js;
 `PUSH_RELAY_REGION` переопределяется только на эмуляторе). Параметры:
-`RUSTORE_PROJECT_ID` (defineString, default ''), секрет `RUSTORE_SERVICE_TOKEN`:
+`RUSTORE_PROJECT_ID` (defineString, default ''), секрет `RUSTORE_SERVICE_TOKEN`.
+
+Задеплоено 14.12.2026 (первый прод-деплой): `pushRelay@europe-west1`, 2nd Gen,
+Node 24, `maxInstanceCount: 5`, `minInstances` 0, 256Mi, retry off, секрет
+привязан (version 1), cleanup policy для `gcf-artifacts` (образы старше 1 дня).
+
+### Рецепт деплоя и грабли
 
 ```bash
 cd domains/push-relay
-firebase functions:secrets:set RUSTORE_SERVICE_TOKEN
-npm --prefix functions run deploy
+# 0. functions/.env.local (флаги эмулятора: dry-run, us-central1) на время
+#    деплоя должен быть переименован - иначе сухой режим уедет в прод.
+firebase functions:secrets:set RUSTORE_SERVICE_TOKEN --data-file <файл-без-перевода-строки>
+firebase deploy --only functions --project closers-cd24f --non-interactive
+firebase functions:artifacts:setpolicy --location europe-west1 --force
 ```
+
+- **Авторизация**: только `firebase login` под аккаунтом-владельцем проекта.
+  SA-ключ (`firebase-adminsdk`) для функций не годится — узкие роли: не может
+  ни включить API, ни читать статус сервисов.
+- **`defineSecret` мало** — секрет обязан быть в опции `secrets: [...]` функции
+  («dependency-массив» SDK 6.x). Иначе деплой проходит, но уходит с пустым
+  `secretEnvironmentVariables`, и `.value()` возвращает ''. На эмуляторе не
+  ловится (dry-run транспорт токен не читает) — поэтому манифест проверяется
+  юнит-тестом (`test/index.test.js`).
+- **Не запускать `firebase functions:secrets:access`**: эта команда печатает
+  значение секрета в терминал. Для метаданных — `functions:secrets:describe`.
+- **Секрет пиннится на версию**: после ротации токена RuStore —
+  `secrets:set` (новая версия) и повторный деплой.
+- **Рантайм**: Node 20 выведен из эксплуатации 30.10.2026 — деплой падает на
+  старте. Поддерживаемые: 22, 24 (в `engines` и в `package-lock.json`).
+- **Первый деплой в проекте**: CLI включает нужные API, но сервис-агент
+  Eventarc получает права не сразу — «Permission denied while using the
+  Eventarc Service Agent … Retry the deployment in a few minutes»: подождать
+  ~3 минуты и повторить.
+- **Cleanup policy** — образы в Artifact Registry не нужны работающей функции
+  (Cloud Functions хранит свою копию), политика только экономит хранилище.
+
+### Проверка в проде
+
+- Конфиг: `GET cloudfunctions.googleapis.com/v2/projects/closers-cd24f/locations/europe-west1/functions/pushRelay`
+  (OAuth-токен владельца): `serviceConfig.maxInstanceCount == 5`,
+  `secretEnvironmentVariables` содержит `RUSTORE_SERVICE_TOKEN`.
+- Логи: `firebase functions:log --only pushRelay -n 20`.
+- E2e: положить интент в `push_intents/<id>` (REST, токен со scope
+  `firebase.database`); функция удаляет его как ack за ~5 с. Получатель без
+  токенов — проверка триггера без пушей; реальный push — только на тестовое
+  устройство.
 
 ## Известные ограничения (гэп-лист этапа F)
 
