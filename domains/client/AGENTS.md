@@ -54,6 +54,25 @@
 - Стиль: `flutter_test`, `group('...', () { test('...', () async {...}); });`.
 - Новый тест — файл `test/<name>_test.dart`, импорт кода через `package:kinnee/...`.
 
+### Знакомства и контакты (грабли прод-RTDB)
+
+- `ContactList.contactList` хранит ID **Contact-моделей** (Contact = {userId, name};
+  backlink — в `ContactList.link`), а не сырые User ID: UI контактов читает
+  `getModels<Contact>`. `_addContact` (invitations.dart) создает Contact через
+  `linkTo` и линкует новый список к пользователю — иначе ContactListBloc его не находит.
+- RTDB-правила (`database/database.rules.json`) в таблице пар (тип родителя -> тип
+  ребенка) ДОЛЖНЫ содержать пару `ContactList -> Contact`: без нее весь батч синка
+  падает permission-denied (деплой пары 14.12.2026, коммит 0ad9a17).
+- Отказ записи у УХ = откат ЛОКАЛЬНЫХ правок: sync делает
+  `_rollbackLastTransaction` + `clearHistoryQueueHead`, а `getItems` читает только
+  `historyIdx == 0` (подтвержденное синком состояние) — несинхронизированная модель
+  невидима даже локально. Симптом «сохранилось, но не видно» — первым делом
+  `logcat | grep -i flutter` на permission-denied.
+- QR-payload знакомства: `https://prigodaoleg.github.io/social_mind/join.html?d=<base64url(json)>`
+  без padding; json `{type:'acquaintance', userId, name, storageKey, storageInstance}`
+  (instance для прода closers-cd24f). Payload можно вводить руками в TextField
+  «Данные QR-кода» — парсер принимает и https-URL, и `kinnee://join?d=`.
+
 ### Web-e2e флоу руками (playwright-core)
 
 Сборка: `flutter build web --release --base-href /social_mind/ --dart-define ...` (флаги —
