@@ -1174,7 +1174,16 @@ class Repository {
           // падает с email-already-in-use - как и раньше, просто auth failed.
           if (message.contains('user-not-found') || message.contains('invalid-credential')) {
             try {
-              await storage.value.createUserAndAuth(me.id, password);
+              final created = await storage.value.createUserAndAuth(me.id, password);
+              if (created) {
+                // Учетка создана с опозданием (первый логин был офлайн). Модель
+                // пользователя к этому моменту уже «подтверждена» локально:
+                // офлайн-запись ушла в кэш Firebase SDK и больше не повторится,
+                // хотя до сервера не дошла. Пересохраняем пользователя - новая
+                // транзакция уйдет обычным синком (prod: A15, 15.12.2026 -
+                // аккаунт и push-токен в remote были, модели пользователя нет).
+                await saveModel(me);
+              }
             } catch (createError) {
               print('Remote storage ${storage.key} auth failed: $e');
             }

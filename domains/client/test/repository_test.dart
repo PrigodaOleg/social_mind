@@ -342,6 +342,25 @@ void main() {
       await r.authRemoteStorages();
       expect(tracking.createLogin, null);
     });
+
+    test('late account creation re-queues the user model for sync', () async {
+      // Офлайн-запись модели пользователя «подтвердилась» из кэша SDK и до
+      // сервера не дошла; после поздней регистрации модель нужно отправить
+      // заново - иначе аккаунт есть, а модели пользователя в remote нет.
+      final tracking = TrackingRemoteStorage()
+        ..authError = '[firebase_auth/invalid-credential] The supplied auth credential is incorrect, malformed or has expired.';
+      final r = offlineFirstLogin(tracking);
+      await r.authRemoteStorages();
+      expect(r.outgoingChanges.where((m) => m is User && m.id == 'me').length, 1);
+    });
+
+    test('no re-queue when auth succeeds normally', () async {
+      final tracking = TrackingRemoteStorage();
+      final r = offlineFirstLogin(tracking);
+      await r.authRemoteStorages();
+      expect(tracking.createLogin, null);
+      expect(r.outgoingChanges.where((m) => m is User), isEmpty);
+    });
   });
 
   group('Repository createUserRemoteStorages', () {
