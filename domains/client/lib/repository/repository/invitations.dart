@@ -265,6 +265,11 @@ class InvitationService {
       if (existing.participantsIds.length == 2 &&
           existing.participantsIds.contains(me.id) &&
           existing.participantsIds.contains(otherUserId)) {
+        // Контакт дозаполняем и на этом пути: раньше ранний return шел ДО
+        // _addContact, и повторное принятие (дедуп домена) оставляло экран
+        // «Контакты» пустым (prod: P20, домен есть - контакта нет).
+        await _addContact(me.id, otherUserId, contactName: _contactName(otherUserName));
+        _repo.updateRegistryWatches();
         return existing;
       }
     }
@@ -288,13 +293,17 @@ class InvitationService {
     await _repo.saveModels([domain, me], null, true);
     // Имя контакта - имя партнера без префикса-заглушки из title
     // приглашения («Знакомство с Ольга» -> «Ольга»).
-    final contactName = otherUserName.startsWith('Знакомство с ')
-        ? otherUserName.substring('Знакомство с '.length).trim()
-        : otherUserName.trim();
-    await _addContact(me.id, otherUserId, contactName: contactName);
+    await _addContact(me.id, otherUserId, contactName: _contactName(otherUserName));
     _repo.updateRegistryWatches();
     return domain;
   }
+
+  /// Имя контакта из title приглашения: срезаем префикс-заглушку
+  /// («Знакомство с Ольга» -> «Ольга»).
+  String _contactName(String otherUserName) =>
+      otherUserName.startsWith('Знакомство с ')
+          ? otherUserName.substring('Знакомство с '.length).trim()
+          : otherUserName.trim();
 
   // # Приглашение в домен
 

@@ -6,6 +6,17 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart'; // https://firebase.google.com/docs/database/flutter/start
 
+/// Легаси-записи (старый клиент) пришли без поля `id`: accept писал статус
+/// в `by-user/<uid>/` -> «Rejected unsafe invitation path», приглашение
+/// навсегда pending, повторные тапы шли дублями domainJoin. Ключ ребёнка
+/// в RTDB - и есть id записи; подставляем его, если id отсутствует.
+Map<String, dynamic> withRemoteChildId(Map<String, dynamic> json, String? childKey) {
+  final id = json['id'];
+  if ((id is! String || id.isEmpty) && childKey != null && childKey.isNotEmpty) {
+    json['id'] = childKey;
+  }
+  return json;
+}
 
 class FirebaseStorage extends RemoteStorage {
   FirebaseStorage();
@@ -125,7 +136,7 @@ class FirebaseStorage extends RemoteStorage {
   /// десериализации - модели остаются агностичными к транспорту.
   Map<String, dynamic> _normalizeRemoteLists(Map<String, dynamic> json) {
     final normalized = Map<String, dynamic>.from(json);
-    for (final key in ['participantsIds', 'observersIds', 'domainsIds']) {
+    for (final key in ['participantsIds', 'observersIds', 'domainsIds', 'participantIds']) {
       final value = normalized[key];
       if (value is List) continue;
       if (value is Map) {
@@ -443,7 +454,7 @@ class FirebaseStorage extends RemoteStorage {
       if (snapshot.exists) {
         for (final child in snapshot.children) {
           if (child.value is Map) {
-            result.add(Map<String, dynamic>.from(child.value as Map));
+            result.add(withRemoteChildId(Map<String, dynamic>.from(child.value as Map), child.key));
           }
         }
       }

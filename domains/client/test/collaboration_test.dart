@@ -367,6 +367,53 @@ void main() {
       // User-модель контакта подтянута в локальный кеш
       expect(localStorage.lastModels['user2'], isA<User>());
     });
+
+    test('createMutualDomain dedup path still adds contact (prod: P20 - домен есть, контактов нет)', () async {
+      final localStorage = FakeLocalStorage();
+      final remoteStorage = FakeRemoteStorage();
+      final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
+      Repository.instance = r;
+      final me = User(id: 'me', name: 'me', storageKey: 'rs');
+      localStorage.lastModels['me'] = me;
+      remoteStorage.lastModels['user2'] = User(id: 'user2', name: 'User Два');
+      // Общий домен уже создан первым принятием (дедуп его и вернет)
+      final existing = Domain(originatorId: 'me', title: 'Знакомство с User Два');
+      existing.participantsIds.addAll(['me', 'user2']);
+      existing.link(from: me);
+      me.link(to: existing);
+      me.domainsIds.add(existing.id);
+      localStorage.lastModels[existing.id] = existing;
+      final service = InvitationService(r);
+
+      final domain = await service.createMutualDomain(otherUserId: 'user2', otherUserName: 'Знакомство с User Два');
+
+      // Дедуп: новый домен не создан
+      expect(domain.id, existing.id);
+      expect(localStorage.lastModels.values.whereType<Domain>().length, 1);
+      // ...но контакт создан: раньше ранний return шел ДО _addContact
+      final contacts = localStorage.lastModels.values.whereType<Contact>().toList();
+      expect(contacts.length, 1);
+      expect(contacts.first.userId, 'user2');
+      expect(contacts.first.name, 'User Два');
+      // Список контактов слинкован к пользователю
+      expect(me.children.containsValue('ContactList'), true);
+    });
+
+    test('withRemoteChildId backfills id from RTDB child key (legacy invitation без id)', () {
+      // Приглашение старого клиента без поля id: accept писал статус в
+      // by-user/<uid>/ -> «Rejected unsafe invitation path», приглашение
+      // навсегда pending, повторные тапы шли дублями domainJoin (prod: P20).
+      final legacy = withRemoteChildId(
+        {'title': 'Знакомство с Ольга', 'status': 'pending'},
+        '15f6604d-7dd9-4779-adf2-96f995a57c4e',
+      );
+      expect(legacy['id'], '15f6604d-7dd9-4779-adf2-96f995a57c4e');
+      // id уже есть - ключ не перетирает его
+      expect(withRemoteChildId({'id': 'abc'}, 'other-key')['id'], 'abc');
+      // Пустой id и отсутствующий ключ - без изменений
+      expect(withRemoteChildId({'id': ''}, null)['id'], '');
+      expect(withRemoteChildId({'id': ''}, '')['id'], '');
+    });
   });
 
   group('InvitationService domain join consensus', () {

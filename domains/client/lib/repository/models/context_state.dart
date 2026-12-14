@@ -337,8 +337,14 @@ mixin Schedulable on Model {
     prepBuffer = TimeBuffer.fromJson(json['prepBuffer']);
     recoveryDuration =
         Duration(minutes: ((json['recoveryMinutes'] ?? 0) as num?)?.toInt() ?? 0);
-    participantIds =
-        List<String>.from(json['participantIds'] ?? const <String>[]);
+    // RTDB хранит списки с дырками словарём {id: ''} - принимаем и его
+    // (иначе List.from(map) бросает «_Map is not a subtype of Iterable»
+    // и падает чтение модели).
+    participantIds = json['participantIds'] is List
+        ? List<String>.from(json['participantIds'])
+        : json['participantIds'] is Map
+            ? (json['participantIds'] as Map).keys.map((k) => k.toString()).toList()
+            : <String>[];
     categoryLabel = json['categoryLabel']?.toString() ?? '';
     notificationPolicy = NotificationPolicy.fromJson(json['notificationPolicy']);
   }
