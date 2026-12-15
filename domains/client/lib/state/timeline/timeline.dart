@@ -143,10 +143,19 @@ class TimelineBloc extends Bloc<TimelineCommand, TimelineState> {
         if (domain == null) continue;
         _collect(domain, models, 0);
         for (final participantId in domain.participantsIds) {
-          final user =
-              repository.getModel<User>(participantId, _subscriberId);
-          if (user != null) _collect(user, models, 0);
+          if (participantId == repository.myId) continue;
+          // Чужая User-модель приватна (экспонирование): в граф кладём
+          // карточку из профиля участника (id + имя), он лежит в домене.
+          final card = Exposition.profileCard(
+              repository, domainId, participantId, _subscriberId);
+          if (card != null) models[participantId] = card;
         }
+      }
+      if (domainIds.isNotEmpty) {
+        // Сверка оригиналов и копий экспонирования (отсутствующие копии,
+        // отозванные расшаривания, удалённые оригиналы) - идемпотентна,
+        // один раз на вход, а не по числу доменов.
+        repository.reconcileExposition();
       }
     } catch (e) {
       // Нет залогиненного пользователя (свежая установка до входа) —

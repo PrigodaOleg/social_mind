@@ -338,5 +338,95 @@ void main() {
       expect(remoteTitle, 'renamed-by-test',
           reason: 'B must see the domain rename');
     });
+    test('exposition: A keeps originals, B receives only masked copies',
+        () async {
+      final (repoA, userA) = await createUserAndRepo(
+          'xa${DateTime.now().millisecondsSinceEpoch}');
+      final (repoB, userB) = await createUserAndRepo(
+          'xb${DateTime.now().millisecondsSinceEpoch}');
+
+      // A creates a shared domain with participants [A, B] and joins it
+      // (domainsIds is what the exposition reads).
+      final domain = Domain(
+        originatorId: userA.id,
+        title: 'expo',
+        storageKey: 'FirebaseRealtimeDatabase',
+      );
+      domain.participantsIds.addAll([userA.id, userB.id]);
+      final meA = repoA.me;
+      // Как в приложении (createMutualDomain): ссылка domainsIds у
+      // пользователя требует у домена parents/<user> - иначе правила
+      // отвергают весь батч.
+      domain.link(from: meA);
+      meA.link(to: domain);
+      await repoA.saveModels([domain, meA], null, true);
+
+      // A's personal task: a list under the user, the task in the list.
+      final list = TaskList(title: 'personal');
+      list.link(from: meA);
+      meA.link(to: list);
+      // Даты - по часам: горизонт «Занят» считается от DateTime.now().
+      final today = DateTime.now();
+      final start =
+          DateTime(today.year, today.month, today.day + 3, 10);
+      final task = Task(
+        title: 'secret personal task',
+        originatorId: userA.id,
+        timeRange: TimeRange(start: start, end: start.add(const Duration(hours: 1))),
+      )..categoryLabel = 'Work';
+      list.addTask(task);
+      task.link(from: list);
+      list.link(to: task);
+      await repoA.saveModels([list, task, meA], null, true);
+
+      // A's state, shared with the domain.
+      final sleep = SleepState(
+        title: 'secret state title',
+        description: 'secret state details',
+        ownerId: userA.id,
+      )..sharedDomainIds.add(domain.id);
+      sleep.link(from: meA);
+      meA.link(to: sleep);
+      await repoA.saveModels([sleep, meA], null, true);
+
+      // The exposition hooks run in microtasks after each save: let them
+      // write the copies, then flush everything A has queued. A rejected
+      // batch (permission-denied) would leave nothing for B to read.
+      await Future<void>.delayed(Duration.zero);
+      await repoA.runSyncForTest();
+
+      final profileId = Exposition.profileId(userA.id, domain.id);
+      final busyId = Exposition.busyCopyId(task.id, domain.id);
+      final stateCopyId = Exposition.stateCopyId(sleep.id, domain.id);
+
+      // B reads A's domain cluster: separate masked models, not originals.
+      final profile = await repoB.getModelNow<MemberProfile>(profileId);
+      expect(profile, isNotNull, reason: 'B must receive the member profile');
+      expect(profile!.userId, userA.id);
+      expect(profile.parents.keys.toList(), [domain.id]);
+
+      final busy = await repoB.getModelNow<Task>(busyId);
+      expect(busy, isNotNull, reason: 'B must receive the busy copy');
+      expect(busy!.isExpositionCopy, isTrue);
+      expect(busy.sourceId, task.id);
+      expect(busy.title, isEmpty); // masked: no title
+      expect(busy.participantIds, [userA.id]);
+      expect(busy.timeRange?.start, start);
+      expect(busy.categoryLabel, 'Work');
+
+      final stateCopy = await repoB.getModelNow<SleepState>(stateCopyId);
+      expect(stateCopy, isNotNull, reason: 'B must receive the state copy');
+      expect(stateCopy!.isExpositionCopy, isTrue);
+      expect(stateCopy.title, isEmpty);
+      expect(stateCopy.description, isEmpty);
+      expect(stateCopy.ownerId, userA.id);
+
+      final seenDomain = await repoB.getModelNow<Domain>(domain.id);
+      expect(seenDomain?.children.keys,
+          containsAll([profileId, busyId, stateCopyId]));
+      // That B cannot read A's originals is enforced by the RTDB access
+      // rules, not by the client; the emulator runs the sanitized production
+      // rules, whose root is still open.
+    });
   });
 }

@@ -118,8 +118,10 @@
             // Статусы пользователя (FatigueState, MoodState, SleepState,
             // HungerState, LifePhaseState): оригиналы - под пользователем, в
             // домен попадают маскированные копии (экспонирование). События
-            // таймлайна (TimelineEvent) создаются прямо в домене. До 15.12.2026
-            // этих пар не было: запись отвергалась и роняла весь батч синка.
+            // таймлайна (TimelineEvent) создаются прямо в домене;
+            // MemberProfile - профиль участника (маскированная копия
+            // User-модели, экспонирование). До 15.12.2026 этих пар не было:
+            // запись отвергалась и роняла весь батч синка.
             // !newData.exists(): null-запись (удаление ключа связи) обязана
             // проходить - unlink удаляет ОБЕ стороны ссылки в одной пачке, и
             // проверка бэклинка/таблицы типов на null всегда ложна (ребёнок
@@ -158,7 +160,8 @@
                        || newData.parent().parent().child('type').val() == 'MoodState'
                        || newData.parent().parent().child('type').val() == 'SleepState'
                        || newData.parent().parent().child('type').val() == 'HungerState'
-                       || newData.parent().parent().child('type').val() == 'LifePhaseState'))
+                       || newData.parent().parent().child('type').val() == 'LifePhaseState'
+                       || newData.parent().parent().child('type').val() == 'MemberProfile'))
                   || (newData.val() == 'Project'
                    && newData.parent().parent().child('type').val() == 'TaskList')
                   || (newData.val() == 'TaskList'

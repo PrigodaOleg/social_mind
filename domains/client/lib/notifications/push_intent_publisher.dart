@@ -124,6 +124,9 @@ class PushIntentPublisher {
   // # Задачи
 
   void _interpretTask(Task model) {
+    // Маскированная копия «Занят» (экспонирование личной задачи в общий
+    // домен) событием не является: интенты по ней не публикуются.
+    if (model.isExpositionCopy) return;
     final myId = _myId;
     final actorName = _actorName;
     final prev = _taskStates[model.id];

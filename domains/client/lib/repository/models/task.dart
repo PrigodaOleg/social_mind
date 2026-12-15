@@ -94,7 +94,9 @@ class Task extends Model with Schedulable, GeoTagged {
       completedAt: completedAt ?? this.completedAt,
       timeRange: timeRange ?? this.timeRange,
       participantIds: participantIds ?? this.participantIds,
-    ));
+    ))
+      ..sourceId = sourceId
+      ..copyExpiresAt = copyExpiresAt;
   }
 
   @override

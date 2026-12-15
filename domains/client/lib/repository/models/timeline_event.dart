@@ -63,7 +63,9 @@ class TimelineEvent extends Model with Schedulable, GeoTagged {
     copy
       ..sync = sync
       ..children = Map<String, String>.from(children)
-      ..parents = Map<String, String>.from(parents);
+      ..parents = Map<String, String>.from(parents)
+      ..sourceId = sourceId
+      ..copyExpiresAt = copyExpiresAt;
     return copy;
   }
 

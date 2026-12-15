@@ -376,6 +376,7 @@ class IsarStorage extends LocalStorage {
    @override
   Future<void> storeItem(dynamic item) async {
     if (!_ready) return;
+    countWrites(1);
     if (item is Model) {
       String? serializedItem = jsonEncode(item);
       isar.write((isar) {
@@ -454,6 +455,7 @@ class IsarStorage extends LocalStorage {
   @override
   Future<int> storeItems(Map<String, dynamic> items) async {
     if (!_ready) return 0;
+    countWrites(items.length);
     final rawModels = items
       .entries
       .where((entry) => entry.value is Model)

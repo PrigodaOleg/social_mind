@@ -23,6 +23,7 @@ const rtdbListFields = [
   'domainsIds', // User
   'participantIds', // Schedulable: Task, TimelineEvent
   'contactList', // ContactList
+  'sharedDomainIds', // ContextStateNode: домены, куда статус расшарен
 ];
 
 /// Вложенные объекты моделей, чьи list-поля нормализуются рекурсивно

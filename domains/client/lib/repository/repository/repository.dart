@@ -10,6 +10,7 @@ import 'package:flutter/widgets.dart';
 import 'package:hashlib/hashlib.dart';
 
 import '../models/models.dart';
+import 'exposition.dart';
 import '../navigation/navigation_stack.dart';
 
 typedef SyncListener = void Function(String id, dynamic syncedItem);
@@ -1074,6 +1075,19 @@ class Repository {
         remoteUpdates,
         originatorId,
       );
+      // Id реестра - на ОТПРАВЛЯЕМЫЙ экземпляр контейнера. Экземпляр в
+      // очереди может быть не тем, для которого синк нашёл или создал
+      // реестр (копия через copyWith, другое устройство, ребёнок в очереди
+      // раньше родителя): с пустым registryId правила RTDB отвергают батч,
+      // и синк уходит в бесконечный retry. Берём реестры уже ПОСЛЕ
+      // построения транзакций - какие именно едут в батче, тот id и ставим.
+      for (final entry in remoteRegistries.entries) {
+        final containerId = entry.value.parentId;
+        if (containerId == null || containerId.isEmpty) continue;
+        final container = remoteUpdates[containerId];
+        if (container is Domain) container.registryId = entry.key;
+        if (container is User) container.registryId = entry.key;
+      }
       try {
         // Tombstones (удалённые ключи map-полей) считаются здесь, в
         // repository, по базе ребейза - транспорт получает готовые удаления
@@ -1123,6 +1137,8 @@ class Repository {
   Map<String, Registry> _getRegistries(List<Model> items) {
     var registries = <String, Registry>{};
     for (final item in items) {
+      // Контейнер уже знает свой реестр (приехал с удалённого хранилища),
+      // но строк реестра локально ещё нет: берём его id - новым реестром
       final registry =
           // Реестр уже существует, сценарий 3
           _localStorage.getRegistry(parentId: item.id, count: 1)
@@ -1132,8 +1148,7 @@ class Repository {
           // И тогда они не будут пустыми. Можно поверх них писать транзакции.
           // Тогда ситуация отсутствия реестра будет только в том случае, если пользователь или домен только что создан.
           // Создаем новый реестр с нулевой транзакцией.
-          ??
-          Registry(parentId: item.id);
+          ?? (_knownRegistryOf(item) ?? Registry(parentId: item.id));
       // Линкуем реестр к контейнеру и сохраняем в локальное хранилище.
       // Реестры существуют ТОЛЬКО у контейнеров (User/Domain) — бизнес-правило
       // проекта; дочерние модели фиксируются в реестре своего родителя.
@@ -1142,6 +1157,27 @@ class Repository {
       registries[registry.id!] = registry;
     }
     return registries;
+  }
+
+  /// Реестр с id, который контейнер уже знает (приехал с удалённого), если
+  /// строк этого реестра локально ещё нет: новым реестром создали бы вторую
+  /// цепочку для того же контейнера. null - id пуст, либо реестр с таким id
+  /// принадлежит другому контейнеру (тогда новый): id в JSON кладёт только
+  /// сам синк, но защита снимает класс будущих «тихих развилок».
+  Registry? _knownRegistryOf(Model container) {
+    final String known;
+    if (container is Domain) {
+      known = container.registryId;
+    } else if (container is User) {
+      known = container.registryId;
+    } else {
+      return null;
+    }
+    if (known.isEmpty) return null;
+    if (_registriesMissingOnServer.contains(known)) return null;
+    final stored = _localStorage.getRegistry(id: known, count: 1);
+    if (stored != null && stored.parentId != container.id) return null;
+    return Registry(id: known, parentId: container.id);
   }
 
   bool _isIndexesEqual(Map<String, Registry> a, Map<String, Registry> b) {
@@ -1276,7 +1312,11 @@ class Repository {
         recentRegistry = oldRegistry.copyWith();
       } else {
         // создаем новый реестр
-        recentRegistry = Registry(parentId: pItem.id);
+        // Строк реестра локально нет. Контейнер уже знает свой реестр
+        // (приехал с удалённого) - берём его id: новым реестром молча
+        // создали бы вторую цепочку, и другие устройства перестали бы
+        // видеть транзакции этого. Новому контейнеру - новый реестр.
+        recentRegistry = _knownRegistryOf(pItem) ?? Registry(parentId: pItem.id);
         if (pItem is User) pItem.registryId = recentRegistry.id!;
         if (pItem is Domain) pItem.registryId = recentRegistry.id!;
       }
@@ -1723,6 +1763,13 @@ class Repository {
 
   bool get _storagesReady => _remoteStorages.isNotEmpty && _remoteStorages.values.every((storage) => storage.isReady);
 
+  /// Реестры, которые последняя сверка (`_reconcileRegistries`) признала
+  /// отсутствующими на сервере: их id не переиспользуется до следующей
+  /// сверки - контейнер получает новый реестр, как и до защиты от развилок.
+  /// Локально два состояния неотличимы (строк реестра нет): реестр ещё не
+  /// приехал с сервера - или сверка его только что сбросила.
+  final Set<String> _registriesMissingOnServer = <String>{};
+
   /// Сверка реестров своего пользователя и его доменов. Работает только с
   /// хранилищами, различающими «реестра нет» и «чтение не удалось»
   /// ([RemoteStorage.canReadRegistries]): реагировать на ошибку чтения как
@@ -1737,6 +1784,8 @@ class Repository {
   /// permission-denied. Поэтому PUT в очередь требуется и контейнерам,
   /// которые ни разу не были подтверждены синком.
   Future<void> _reconcileRegistries() async {
+    // Отметки действуют одну сверку: каждая начинается с чистого листа.
+    _registriesMissingOnServer.clear();
     final containers = <Model>[me];
     for (final domainId in me.domainsIds) {
       final domain = _localStorage.getItem(id: domainId);
@@ -1775,6 +1824,7 @@ class Repository {
           // Реестра на сервере нет: локальная голова (если есть)
           // «подтверждена» без ответа сервера. Сброс и новая genesis.
           print('Registry of ${container.id} is missing on the server (local ${localIndex ?? -1}): resetting and re-queueing the cluster');
+          _registriesMissingOnServer.add(registryId);
           await _localStorage.replaceRegistry(parentId: container.id, registry: null);
           await _requeueCluster(container.id);
           continue;
@@ -2198,6 +2248,7 @@ class Repository {
     _adoptMeIfMine(model);
     subscribeToSync(model.id, subscriberId);
     outgoingChanges.addLast(model);
+    _notifyExposition([model]);
     if (immediate) {
       // Немедленная отправка не должна блокировать UI (local-first): будим
       // таймер сейчас, синхронизация выполнится асинхронно.
@@ -2251,6 +2302,7 @@ class Repository {
     }
     subscribeToSyncAll(modelsMap.keys.toList(), subscriberId);
     outgoingChanges.addAll(models);
+    _notifyExposition(models);
     if (immediate) {
       // Немедленная отправка не должна блокировать UI (local-first): будим
       // таймер сейчас, синхронизация выполнится асинхронно.
@@ -2273,7 +2325,53 @@ class Repository {
     // удаления: синк удалил бы модель и тут же перезаписал её.
     outgoingChanges.removeWhere((item) => item is Model && item.id == model.id);
     outgoingDeletes.addLast(model);
+    _notifyExpositionDeleted(model);
     postponeSync();
+  }
+
+  /// Экспонирование - маскированные копии моих моделей в общие домены
+  /// (профиль участника, расшаренные статусы, копии «Занят» личных задач и
+  /// событий). Производное от сохранённых оригиналов: запускается после
+  /// сохранения, живёт своей жизнью.
+  late final Exposition _exposition = Exposition(this);
+  Exposition get exposition => _exposition;
+
+  void _notifyExposition(List<Model> models) {
+    if (!models.any((m) => m is User || m is ContextStateNode || m is Schedulable)) return;
+    // Микрозадача: не перестраивать очередь исходящих внутри saveModel.
+    // Копия - производное: ошибка экспонирования не роняет сохранение
+    // оригинала (локально он уже сохранён и стоит в очереди на синк).
+    unawaited(Future<void>.microtask(() async {
+      try {
+        await _exposition.onModelsSaved(models);
+      } catch (e) {
+        print('Exposition: onModelsSaved failed: $e');
+      }
+    }));
+  }
+
+  /// Сверка экспонирования (идемпотентна): восстанавливает отсутствующие
+  /// копии существующих оригиналов (профиль, «Занят», расшаренные статусы)
+  /// и убирает висящие копии. Запуск «на старте»: не ждём, ошибка в лог.
+  void reconcileExposition() {
+    unawaited(Future<void>.microtask(() async {
+      try {
+        await _exposition.reconcile();
+      } catch (e) {
+        print('Exposition: reconcile failed: $e');
+      }
+    }));
+  }
+
+  void _notifyExpositionDeleted(Model model) {
+    if (model is! ContextStateNode && model is! Schedulable) return;
+    unawaited(Future<void>.microtask(() async {
+      try {
+        await _exposition.onModelDeleted(model);
+      } catch (e) {
+        print('Exposition: onModelDeleted failed: $e');
+      }
+    }));
   }
 
   Future<void> saveImage(String name, Uint8List imageBytes) async {

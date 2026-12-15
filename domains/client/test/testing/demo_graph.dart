@@ -3,6 +3,7 @@
 // чтобы реальный граф UserRepository не смешивался с тестовым сеянием.
 
 import 'package:kinnee/repository/models/models.dart';
+import 'package:kinnee/repository/repository.dart';
 
 /// Реалистичные демо-данные: пользователь в двух доменах («Семья»,
 /// «Музыкальная группа»), 3 участника со статусами, спортзал с дорогой,
@@ -64,6 +65,47 @@ List<Model> buildDemoGraph(String myId) {
     owner.children[node.id] = node.type;
   }
 
+  /// Экспонирование статуса в домен (как делает Repository.exposition):
+  /// оригинал остаётся у владельца, в домен кладётся маскированная копия.
+  void shareState(ContextStateNode state, Domain domain) {
+    if (!state.sharedDomainIds.contains(domain.id)) {
+      state.sharedDomainIds.add(domain.id);
+    }
+    final copy = state.maskedCopy(
+      copyId: Exposition.stateCopyId(state.id, domain.id),
+      domainId: domain.id,
+    );
+    domain.children[copy.id] = copy.type;
+    models.add(copy);
+  }
+
+  /// Маскированная копия «Занят» личного события в общий домен (как делает
+  /// Repository.exposition): соучастники видят занятость без деталей.
+  void busyCopy(Model event, Domain domain, User owner) {
+    final copy = Exposition.maskedBusyCopy(
+      event,
+      copyId: Exposition.busyCopyId(event.id, domain.id),
+      domainId: domain.id,
+      ownerId: owner.id,
+    );
+    domain.children[copy.id] = copy.type;
+    models.add(copy);
+  }
+
+  /// Профиль участника домена: чужая User-модель приватна, в графе экрана
+  /// лежит карточка (id + имя) из этой маскированной копии.
+  void exposeProfiles(Domain domain, Iterable<User> participants) {
+    for (final participant in participants) {
+      final profile = MemberProfile(
+        id: Exposition.profileId(participant.id, domain.id),
+        userId: participant.id,
+        name: participant.name,
+      )..parents[domain.id] = 'Domain';
+      domain.children[profile.id] = profile.type;
+      models.add(profile);
+    }
+  }
+
   // --- События недели ---
   for (var d = 0; d < 7; d++) {
     final day = monday.add(Duration(days: d));
@@ -86,16 +128,11 @@ List<Model> buildDemoGraph(String myId) {
       models.add(sleep);
     }
     // Сон «меня» и Ани виден в семье, участников группы - в группе.
-    family.children[sleepMe.id] = sleepMe.type;
-    sleepMe.parents[family.id] = 'Domain';
-    family.children[sleepWife.id] = sleepWife.type;
-    sleepWife.parents[family.id] = 'Domain';
-    band.children[sleepMe.id] = sleepMe.type;
-    sleepMe.parents[band.id] = 'Domain';
-    band.children[sleepDrummer.id] = sleepDrummer.type;
-    sleepDrummer.parents[band.id] = 'Domain';
-    band.children[sleepGuitarist.id] = sleepGuitarist.type;
-    sleepGuitarist.parents[band.id] = 'Domain';
+    shareState(sleepMe, family);
+    shareState(sleepWife, family);
+    shareState(sleepMe, band);
+    shareState(sleepDrummer, band);
+    shareState(sleepGuitarist, band);
 
     // Спортзал: Пн/Ср/Пт (или сегодня - базовые ноды).
     if (isToday || d == 0 || d == 2 || d == 4) {
@@ -244,8 +281,7 @@ List<Model> buildDemoGraph(String myId) {
       registerUserNode(me, moodMe);
       registerUserNode(me, hungerMe);
       registerUserNode(wife, moodWife);
-      family.children[moodWife.id] = moodWife.type;
-      moodWife.parents[family.id] = 'Domain';
+      shareState(moodWife, family);
       models.addAll([moodMe, hungerMe, moodWife]);
 
       // Йога Ани сегодня 6:30-7:30.
@@ -256,6 +292,7 @@ List<Model> buildDemoGraph(String myId) {
         timeRange: TimeRange(start: at(day, 6, 30), end: at(day, 7, 30)),
       );
       registerUserNode(wife, yoga);
+      busyCopy(yoga, family, wife); // личное событие: «Занят» для семьи
       models.add(yoga);
 
       // Сведение трека Оли сегодня 15:00-16:30 (чужой домен, метка).
@@ -266,6 +303,7 @@ List<Model> buildDemoGraph(String myId) {
         timeRange: TimeRange(start: at(day, 15), end: at(day, 16, 30)),
       )..categoryLabel = 'На репетиции';
       registerUserNode(drummer, mastering);
+      busyCopy(mastering, band, drummer); // чужой домен: «Занят • На репетиции»
       models.add(mastering);
 
       // Разбор записи Оли сегодня 18:00-19:30: пересекается с ОБЩЕЙ
@@ -279,6 +317,7 @@ List<Model> buildDemoGraph(String myId) {
         timeRange: TimeRange(start: at(day, 18), end: at(day, 19, 30)),
       );
       registerUserNode(drummer, breakdown);
+      busyCopy(breakdown, band, drummer);
       models.add(breakdown);
     }
 
@@ -291,6 +330,7 @@ List<Model> buildDemoGraph(String myId) {
         timeRange: TimeRange(start: at(day, 6, 30), end: at(day, 7, 30)),
       );
       registerUserNode(wife, yoga);
+      busyCopy(yoga, family, wife); // личное событие: «Занят» для семьи
       models.add(yoga);
     }
   }
@@ -343,6 +383,9 @@ List<Model> buildDemoGraph(String myId) {
     t.parents[groceries.id] = groceries.type;
   }
   models.addAll([groceries, bread, milk, cheese, callGrandma]);
+
+  exposeProfiles(family, [me, wife]);
+  exposeProfiles(band, [me, drummer, guitarist]);
 
   return models;
 }

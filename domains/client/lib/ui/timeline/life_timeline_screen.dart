@@ -884,10 +884,23 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
 
   /// Количество страниц PageView: «Лично» + домены.
   ///
-  /// Домены отранжированы по числу событий (активности).
+  /// Домены отранжированы по числу событий (активности); при равной
+  /// активности первой идёт более многочисленная группа. Без тай-брейка
+  /// порядок при ничьей зависел бы от порядка вставки в me.domainsIds и
+  /// me.children и мог отличаться между устройствами.
   List<Domain?> _domainsByActivity(ResolvedContext resolved) {
+    // Известная неточность: профили участников и копии «Занят» считаются
+    // активностью наравне с событиями. Порядок полностью детерминирован:
+    // активность, затем число участников, затем id.
     final domains = resolved.domainsById.values.toList()
-      ..sort((a, b) => b.children.length.compareTo(a.children.length));
+      ..sort((a, b) {
+        final byActivity = b.children.length.compareTo(a.children.length);
+        if (byActivity != 0) return byActivity;
+        final bySize =
+            b.participantsIds.length.compareTo(a.participantsIds.length);
+        return bySize != 0 ? bySize : a.id.compareTo(b.id);
+      });
+
     return [null, ...domains];
   }
 
@@ -1191,9 +1204,22 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         'Вс',
       ][day.weekday - 1];
 
-  /// Участники активного домена (режим «Группа»): я первым, затем участники.
+  /// Домен контекста страницы (режим «Группа»): в `resolved` групповой
+  /// страницы ровно один домен - тот, чья это страница. Общий
+  /// `_activeDomainId` не годится: прежняя страница остаётся смонтированной
+  /// при переходе и перестраивается уже с новым активным доменом - по нему
+  /// она не находила себя в своём `resolved` и схлопывалась до одной нити
+  /// ещё на экране, а её события на глазах маскировались.
+  Domain? _pageDomainOf(ResolvedContext resolved) {
+    final domainIds = resolved.domainIds;
+    return domainIds.length == 1
+        ? resolved.domainsById[domainIds.first]
+        : resolved.domainsById[_activeDomainId];
+  }
+
+  /// Участники домена страницы: я первым, затем участники.
   List<User> _participantsOf(ResolvedContext resolved) {
-    final domain = resolved.domainsById[_activeDomainId];
+    final domain = _pageDomainOf(resolved);
     return [
       if (resolved.usersById[widget.repository.me.id] != null)
         resolved.usersById[widget.repository.me.id]!,
@@ -4210,7 +4236,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       final y =
           (spanIdx >= 0 ? pillSpans[spanIdx].top : mapper.yFor(tr.start)) +
               TimelineGeometry.pillMinHeight;
-      final masked = slotVisibilityFor(ref, domainId: _activeDomainId ?? '') !=
+      final masked = slotVisibilityFor(ref, domainId: _pageDomainOf(resolved)?.id ?? '') !=
           SlotVisibility.full;
       final color = masked
           ? palette.textSecondary
@@ -4346,7 +4372,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                       if (_nodeOnThread(ref, participants[i].id))
                         if (_refOnDay(ref, dayStart, dayEnd))
                           slotVisibilityFor(ref,
-                                      domainId: _activeDomainId ?? '') ==
+                                      domainId: _pageDomainOf(resolved)?.id ?? '') ==
                                   SlotVisibility.full
                               ? badgeIconFor(ref.model)
                               : Icons.visibility_off_outlined,
@@ -4623,7 +4649,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// занятость выбранного задаёт его free-куски, окна «все свободны» режут
   /// их (единый пайплайн с личным режимом).
   _GroupThreadsData _collectGroupThreads(ResolvedContext resolved) {
-    final domain = resolved.domainsById[_activeDomainId];
+    final domain = _pageDomainOf(resolved);
     final participants = <User>[
       if (resolved.usersById[widget.repository.me.id] != null)
         resolved.usersById[widget.repository.me.id]!,
@@ -4657,7 +4683,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         );
         final masked = slotVisibilityFor(
               ref,
-              domainId: _activeDomainId ?? '',
+              domainId: _pageDomainOf(resolved)?.id ?? '',
             ) !=
             SlotVisibility.full;
         // Ключ капсулы — range-ключ события (keyForRange): события могут
@@ -4801,7 +4827,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       if (tr.end.isBefore(dayStart) || tr.start.isAfter(dayEnd)) continue;
       final visibility = slotVisibilityFor(
         ref,
-        domainId: _activeDomainId ?? '',
+        domainId: _pageDomainOf(resolved)?.id ?? '',
       );
       final layout = mapper.layoutForRange(tr);
       final top = layout.top;
@@ -4932,11 +4958,11 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       if (tr.contains(now)) {
         return effectivePolicy(
           ref.asSchedulable.notificationPolicy,
-          resolved.domainsById[_activeDomainId]?.notificationPolicy,
+          _pageDomainOf(resolved)?.notificationPolicy,
         );
       }
     }
-    return resolved.domainsById[_activeDomainId]?.notificationPolicy;
+    return _pageDomainOf(resolved)?.notificationPolicy;
   }
 
   /// Задачи-кандидаты для умного окна: незанятые из бэклога (все подряд —
@@ -5394,8 +5420,14 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           continue;
         }
         final owner = resolved.usersById[ref.ownerUserId]?.name;
+        // Маскированное событие (чужое или копия «Занят») и в шторке
+        // показываем маской: на канве оно скрыто, раскрывать заголовок
+        // здесь нельзя (в копии экспонирования его и нет).
+        final masked = slotVisibilityFor(ref,
+                domainId: _pageDomainOf(resolved)?.id ?? '') !=
+            SlotVisibility.full;
         titles.add(
-          '${ref.model.title}'
+          '${masked ? busyMaskLabel(ref) : ref.model.title}'
           '${owner == null || owner.isEmpty ? '' : ' · $owner'}',
         );
         break;
@@ -6098,9 +6130,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// Правки статусов НЕ идут командами TimelineBloc (ввод статусов —
   /// отдельная нить): сохраняем напрямую через Repository (local-first)
   /// и просим bloc пересобрать граф.
-  void _persistStateMutation(Model model) {
+  void _persistStateMutation(Model model, [List<Model> alsoSave = const []]) {
     setState(() {});
-    async.unawaited(widget.repository.saveModels([model]).then((_) {
+    async.unawaited(widget.repository.saveModels([model, ...alsoSave]).then((_) {
       if (!mounted) return;
       _bloc.add(const TimelineInit());
     }).catchError((Object e) {
@@ -6117,44 +6149,22 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       _persistStateMutation(state);
       return;
     }
-    // Final-поля: замена ноды с тем же id и связями.
-    ContextStateNode replacement;
+    // Final-поля: замена ноды с тем же id и связями. Собираем из JSON
+    // оригинала - так переносятся и связи, и экспонирование (sourceId,
+    // sharedDomainIds), какое бы поле ни добавили потом.
+    final json = Map<String, dynamic>.from(state.toJson())
+      ..['intensity'] = intensity;
+    final ContextStateNode replacement;
     if (state is SleepState) {
-      final sleep = state;
-      replacement = SleepState(
-        id: sleep.id,
-        title: sleep.title,
-        description: sleep.description,
-        ownerId: sleep.ownerId,
-        validRange: sleep.validRange,
-        intensity: intensity,
-        visualHint: sleep.visualHint,
-        isPredicted: sleep.isPredicted,
-        minutesAsleep: _presetSleepMinutes(intensity),
-        quality: _presetSleepQuality(intensity),
-      );
+      json['minutesAsleep'] = _presetSleepMinutes(intensity);
+      json['quality'] = _presetSleepQuality(intensity);
+      replacement = SleepState.fromJson(json);
     } else if (state is HungerState) {
-      final hunger = state;
-      replacement = HungerState(
-        id: hunger.id,
-        title: hunger.title,
-        description: hunger.description,
-        ownerId: hunger.ownerId,
-        validRange: hunger.validRange,
-        intensity: intensity,
-        visualHint: hunger.visualHint,
-        isPredicted: hunger.isPredicted,
-        lastMealAt: DateTime.now(),
-      );
+      json['lastMealAt'] = DateTime.now().toIso8601String();
+      replacement = HungerState.fromJson(json);
     } else {
       return;
     }
-    replacement.children
-      ..clear()
-      ..addAll(state.children);
-    replacement.parents
-      ..clear()
-      ..addAll(state.parents);
     _mockStore[state.id] = replacement;
     _persistStateMutation(replacement);
   }
@@ -6172,22 +6182,22 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         _ => 0.3,
       };
 
-  /// Мгновенный toggle шаринга состояния на домен: штатный механизм связи
-  /// (parents[domain.id]='Domain' + domain.children[state.id]) и обратное
-  /// удаление. Мутация _mockStore без открытия редактора.
+  /// Мгновенный toggle шаринга состояния на домен (экспонирование):
+  /// оригинал остаётся в приватном кластере владельца, в домен кладётся
+  /// маскированная копия - её создаёт и удаляет Repository.exposition после
+  /// сохранения оригинала. Мутация _mockStore без открытия редактора.
   void _toggleStateSharing(
     ContextStateNode state,
     String domainId,
     bool share,
   ) {
-    final domain = _mockStore[domainId] as Domain?;
-    if (domain == null) return;
+    if (_mockStore[domainId] is! Domain) return;
     if (share) {
-      state.parents[domainId] = 'Domain';
-      domain.children[state.id] = state.type;
+      if (!state.sharedDomainIds.contains(domainId)) {
+        state.sharedDomainIds.add(domainId);
+      }
     } else {
-      state.parents.remove(domainId);
-      domain.children.remove(state.id);
+      state.sharedDomainIds.remove(domainId);
     }
     _persistStateMutation(state);
   }
@@ -6230,9 +6240,13 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                   end: DateTime(now.year, now.month, now.day)
                       .add(const Duration(days: 30)),
                 );
+              // Оригинал живёт в приватном кластере владельца: связь с
+              // пользователем в обе стороны (правила RTDB требуют parents у
+              // дочерней модели и бэклинк у родителя в той же пачке).
+              state.parents[widget.repository.me.id] = 'User';
               _mockStore[state.id] = state;
               me?.children[state.id] = state.type;
-              _persistStateMutation(state);
+              _persistStateMutation(state, [if (me != null) me]);
               Navigator.of(dialogContext).pop();
             },
             child: const Text('Добавить'),

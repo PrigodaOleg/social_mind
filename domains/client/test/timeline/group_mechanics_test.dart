@@ -49,6 +49,41 @@ void main() {
       );
       expect(busyMaskLabel(ref), 'Занят • Личное время');
     });
+
+    test('копия экспонирования прилинкована к домену, но всегда маскируется',
+        () {
+      // «Занят»-копия личного дела лежит в Domain.children (родитель -
+      // сам домен), однако событием домена не является: только маска.
+      final range = TimeRange(
+        start: DateTime(2026, 6, 1, 18),
+        end: DateTime(2026, 6, 1, 19),
+      );
+      final labeled = TimelineEvent(
+        id: 'c1',
+        title: '',
+        originatorId: 'u2',
+        timeRange: range,
+      )
+        ..categoryLabel = 'На репетиции'
+        ..sourceId = 'orig-1';
+      labeled.parents['d1'] = 'Domain';
+      final ref = SchedulableRef(labeled, ownerUserId: 'u2');
+      expect(slotVisibilityFor(ref, domainId: 'd1'), SlotVisibility.categoryOnly);
+      expect(busyMaskLabel(ref), 'Занят • На репетиции');
+
+      final unlabeled = TimelineEvent(
+        id: 'c2',
+        title: '',
+        originatorId: 'u2',
+        timeRange: range,
+      )..sourceId = 'orig-2';
+      unlabeled.parents['d1'] = 'Domain';
+      expect(
+        slotVisibilityFor(SchedulableRef(unlabeled, ownerUserId: 'u2'),
+            domainId: 'd1'),
+        SlotVisibility.busyOnly,
+      );
+    });
   });
 
   group('routeNotification', () {
@@ -159,6 +194,60 @@ void main() {
       final empty = NotificationPolicy.fromJson(<String, dynamic>{})!;
       expect(empty.mode, NotificationMode.allowAll);
       expect(empty.allowUrgentBreakthrough, isTrue);
+    });
+  });
+
+
+  group('GraphResolver: копии «Занят»', () {
+    test('просроченную копию участника резолвер не собирает', () {
+      final me = User(id: 'u1', name: 'Я');
+      final domain = Domain(
+        id: 'd1',
+        title: 'Дом',
+        originatorId: 'u1',
+        participantsIds: const ['u1', 'u2'],
+      );
+      final profile = MemberProfile(id: 'profile', userId: 'u2', name: 'Оля')
+        ..parents['d1'] = 'Domain';
+      final now = DateTime.now();
+      TimelineEvent busy(String id, DateTime start, DateTime expires) =>
+          TimelineEvent(
+            id: id,
+            title: '',
+            originatorId: 'u2',
+            timeRange: TimeRange(
+              start: start,
+              end: start.add(const Duration(hours: 1)),
+            ),
+            participantIds: const ['u2'],
+          )
+            ..parents['d1'] = 'Domain'
+            ..sourceId = 'original-$id'
+            ..copyExpiresAt = expires;
+      final expired = busy('busy-old', now, now.subtract(const Duration(days: 1)));
+      final live = busy(
+          'busy-live', now.add(const Duration(hours: 2)), now.add(const Duration(days: 5)));
+      domain.children['profile'] = 'MemberProfile';
+      domain.children[expired.id] = expired.type;
+      domain.children[live.id] = live.type;
+      final graph = <String, Model>{
+        'u1': me,
+        'd1': domain,
+        'profile': profile,
+        expired.id: expired,
+        live.id: live,
+      };
+      T? get<T extends Model>(String id) => graph[id] is T ? graph[id] as T : null;
+
+      final resolved = GraphResolver(get).resolve(
+        mode: TimelineMode.domainOverview,
+        focusUserId: 'u1',
+        domainId: 'd1',
+      );
+
+      // Срок действия копии ставит автор: просроченную никто не показывает,
+      // даже пока её не убрал ни автор, ни сборщик администратора.
+      expect(resolved.schedulables.map((r) => r.model.id), [live.id]);
     });
   });
 }

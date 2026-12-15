@@ -1820,17 +1820,26 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     }
 
-    /// Свайпы влево до страницы «Музыкальная группа» (узнаём её по связкам
-    /// общих задач: репетиция на 3 нитях — 2 линии, у семьи только 1).
+    /// Свайпы влево до страницы «Музыкальная группа» (узнаём её по трём
+    /// нитям и связкам общих задач: репетиция на 3 нитях — 2 линии).
     Future<void> openBandPage(WidgetTester tester) async {
-      CustomPaint? bandLinksPainter() => tester
-          .widgetList<CustomPaint>(find.byWidgetPredicate(
-              (w) => w is CustomPaint && w.painter is ThreadLinksPainter))
-          .cast<CustomPaint?>()
-          .firstWhere(
-            (p) => (p!.painter as ThreadLinksPainter).links.length >= 2,
-            orElse: () => null,
-          );
+      final threads = find.byWidgetPredicate((w) =>
+          w is CustomPaint && w.painter is ParticipantThreadPainter);
+      CustomPaint? bandLinksPainter() {
+        // Страницу группы узнаём по ТРЁМ нитям (в семье их две): признака
+        // «>= 2 связки» мало - у семьи тоже две («Обед с Аней», «Семейный
+        // ужин»), а порядок страниц доменов зависит от их активности
+        // (числа children): при ничьей первой может встать семья.
+        if (tester.widgetList<CustomPaint>(threads).length < 3) return null;
+        return tester
+            .widgetList<CustomPaint>(find.byWidgetPredicate(
+                (w) => w is CustomPaint && w.painter is ThreadLinksPainter))
+            .cast<CustomPaint?>()
+            .firstWhere(
+              (p) => (p!.painter as ThreadLinksPainter).links.length >= 2,
+              orElse: () => null,
+            );
+      }
       for (var swipe = 0; swipe < 3; swipe++) {
         final found = bandLinksPainter();
         if (found != null) return;
@@ -1920,10 +1929,15 @@ void main() {
         await tester.tap(targets.at(i), warnIfMissed: false);
         await tester.pump(const Duration(milliseconds: 300));
         await tester.pump(const Duration(milliseconds: 300));
-        // Ищем ИМЕННО зону Оли (Разбор записи ∩ Репетиция): зоны Димы
+        // Ищем ИМЕННО зону Оли (её личное дело ∩ Репетиция): зоны Димы
         // тоже могут содержать репетицию (его Закупка пересекает её), но
-        // не содержат «Разбор записи».
-        if (find.textContaining('Разбор записи').evaluate().isNotEmpty) {
+        // не содержат дела Оли. Личное дело Оли лежит в домене
+        // маскированной копией «Занят» (экспонирование): и на канве, и в
+        // шторке - только маска; строка шторки = маска + владелец.
+        if (find
+            .textContaining('Занят • Личное время · Оля')
+            .evaluate()
+            .isNotEmpty) {
           openedRehearsalSheet = true;
         } else {
           // Не та зона: закрываем шторку Navigator.pop — тап по барьеру
@@ -1942,14 +1956,15 @@ void main() {
         }
       }
       expect(openedRehearsalSheet, isTrue,
-          reason: 'шторка зоны «Разбор записи ∩ Репетиция группы» открылась');
+          reason: 'шторка зоны «личное дело Оли ∩ Репетиция группы» открылась');
 
       expect(find.text('Разрешить коллизию'), findsOneWidget);
       expect(find.textContaining('согласовать со всеми'), findsOneWidget,
           reason: 'в группе разведение нужно согласовать со всеми '
               'участниками');
-      expect(find.textContaining('Разбор записи'), findsWidgets,
-          reason: 'шторка показывает, ЧТО пересекается');
+      expect(find.textContaining('Занят • Личное время · Оля'), findsOneWidget,
+          reason: 'шторка показывает, ЧТО пересекается - маской: личное дело '
+              'Оли лежит в домене копией «Занят», названия в ней нет');
       // findsWidgets: «Репетиция группы» есть и в шторке, и на карточке
       // канвы (репетиция — событие Димы, выбранного участника).
       expect(find.textContaining('Репетиция группы'), findsWidgets,
@@ -2055,11 +2070,21 @@ void main() {
     /// Свайпы влево до страницы «Музыкальная группа» (3 нити + связки
     /// общих задач, см. соседнюю группу).
     Future<void> openBandPage(WidgetTester tester) async {
-      bool onBand() => tester
-          .widgetList<CustomPaint>(find.byWidgetPredicate(
-              (w) => w is CustomPaint && w.painter is ThreadLinksPainter))
-          .where((p) => (p.painter as ThreadLinksPainter).links.length >= 2)
-          .isNotEmpty;
+      // Страницу группы узнаём по ТРЁМ нитям (в семье их две) - почему
+      // признака «>= 2 связки» мало, см. соседнюю группу.
+      bool onBand() =>
+          tester
+                  .widgetList<CustomPaint>(find.byWidgetPredicate((w) =>
+                      w is CustomPaint &&
+                      w.painter is ParticipantThreadPainter))
+                  .length >=
+              3 &&
+          tester
+              .widgetList<CustomPaint>(find.byWidgetPredicate(
+                  (w) => w is CustomPaint && w.painter is ThreadLinksPainter))
+              .where(
+                  (p) => (p.painter as ThreadLinksPainter).links.length >= 2)
+              .isNotEmpty;
       for (var swipe = 0; swipe < 3; swipe++) {
         if (onBand()) return;
         final gesture = await tester.startGesture(const Offset(180, 300));
@@ -2368,17 +2393,26 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     }
 
-    /// Свайпы влево до страницы «Музыкальная группа» (по связкам общих
-    /// задач — см. соседнюю группу).
+    /// Свайпы влево до страницы «Музыкальная группа» (по трём нитям и
+    /// связкам общих задач — см. соседнюю группу).
     Future<void> openBandPage(WidgetTester tester) async {
-      CustomPaint? bandLinksPainter() => tester
-          .widgetList<CustomPaint>(find.byWidgetPredicate(
-              (w) => w is CustomPaint && w.painter is ThreadLinksPainter))
-          .cast<CustomPaint?>()
-          .firstWhere(
-            (p) => (p!.painter as ThreadLinksPainter).links.length >= 2,
-            orElse: () => null,
-          );
+      final threads = find.byWidgetPredicate((w) =>
+          w is CustomPaint && w.painter is ParticipantThreadPainter);
+      CustomPaint? bandLinksPainter() {
+        // Страницу группы узнаём по ТРЁМ нитям (в семье их две): признака
+        // «>= 2 связки» мало - у семьи тоже две («Обед с Аней», «Семейный
+        // ужин»), а порядок страниц доменов зависит от их активности
+        // (числа children): при ничьей первой может встать семья.
+        if (tester.widgetList<CustomPaint>(threads).length < 3) return null;
+        return tester
+            .widgetList<CustomPaint>(find.byWidgetPredicate(
+                (w) => w is CustomPaint && w.painter is ThreadLinksPainter))
+            .cast<CustomPaint?>()
+            .firstWhere(
+              (p) => (p!.painter as ThreadLinksPainter).links.length >= 2,
+              orElse: () => null,
+            );
+      }
       for (var swipe = 0; swipe < 3; swipe++) {
         final found = bandLinksPainter();
         if (found != null) return;
@@ -3461,7 +3495,6 @@ group('Полировка 13: групповой Сжатый = личные п�
     // тап открывает шторку «Вставить в окно».
     List<Model> buildBacklogGraph(String meId) {
       final me = User(id: meId, name: 'Дима');
-      final olya = User(id: 'u2', name: 'Оля');
       final domain = Domain(
         id: 'domain-1',
         title: 'Дом',
@@ -3470,6 +3503,15 @@ group('Полировка 13: групповой Сжатый = личные п�
       );
       domain.parents[meId] = 'User';
       me.children['domain-1'] = 'Domain';
+      // Чужая User-модель приватна (экспонирование): в домене лежит её
+      // маскированная копия - профиль участника (id + имя), карточка для
+      // пикера исполнителя и нити группы.
+      final olyaProfile = MemberProfile(
+        id: Exposition.profileId('u2', domain.id),
+        userId: 'u2',
+        name: 'Оля',
+      )..parents[domain.id] = 'Domain';
+      domain.children[olyaProfile.id] = 'MemberProfile';
       final list = TaskList(id: 'list-1', title: 'Дела');
       list.parents['domain-1'] = 'Domain';
       domain.children['list-1'] = 'TaskList';
@@ -3482,7 +3524,7 @@ group('Полировка 13: групповой Сжатый = личные п�
       list
         ..addTask(bread)
         ..addTask(grandma);
-      return [me, olya, domain, list, bread, grandma];
+      return [me, domain, list, bread, grandma, olyaProfile];
     }
 
     Future<FakeRepository> pumpBacklogView(WidgetTester tester) async {
