@@ -79,21 +79,5 @@ void main() {
       final task = Task(originatorId: 'u1');
       expect(task.executorId, '');
     });
-    test('fromJson accepts RTDB sparse participantIds (map form)', () {
-      // RTDB хранит списки с дырками словарём {id: ''}: раньше
-      // List.from(map) бросал «_Map is not a subtype of Iterable» и
-      // чтение модели падало (prod: задача 1e8272ad).
-      final json = Task(
-        title: 'T',
-        originatorId: 'u1',
-        participantIds: ['u1', 'u2'],
-      ).toJson();
-      json['participantIds'] = {'u1': '', 'u2': ''};
-      final restored = Task.fromJson(json);
-      expect(restored.participantIds, ['u1', 'u2']);
-      // Совсем отсутствующее поле - пустой список
-      json.remove('participantIds');
-      expect(Task.fromJson(json).participantIds, isEmpty);
-    });
   });
 }

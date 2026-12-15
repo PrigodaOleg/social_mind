@@ -293,7 +293,9 @@ mixin Schedulable on Model {
   /// Время восстановления после события.
   Duration recoveryDuration = Duration.zero;
 
-  /// Участники (ids моделей User/projections).
+  /// Участники КОНКРЕТНОЙ задачи/события (ids моделей User/projections) -
+  /// кто задействован в этом слоте. Не путать с `Domain.participantsIds`:
+  /// те - участники домена целиком.
   List<String> participantIds = <String>[];
 
   /// Метка категории для приватности: событие из другого домена в групповом
@@ -337,14 +339,8 @@ mixin Schedulable on Model {
     prepBuffer = TimeBuffer.fromJson(json['prepBuffer']);
     recoveryDuration =
         Duration(minutes: ((json['recoveryMinutes'] ?? 0) as num?)?.toInt() ?? 0);
-    // RTDB хранит списки с дырками словарём {id: ''} - принимаем и его
-    // (иначе List.from(map) бросает «_Map is not a subtype of Iterable»
-    // и падает чтение модели).
-    participantIds = json['participantIds'] is List
-        ? List<String>.from(json['participantIds'])
-        : json['participantIds'] is Map
-            ? (json['participantIds'] as Map).keys.map((k) => k.toString()).toList()
-            : <String>[];
+    participantIds =
+        List<String>.from(json['participantIds'] ?? const <String>[]);
     categoryLabel = json['categoryLabel']?.toString() ?? '';
     notificationPolicy = NotificationPolicy.fromJson(json['notificationPolicy']);
   }
