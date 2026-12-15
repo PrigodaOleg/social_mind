@@ -168,7 +168,7 @@ class InvitationService {
       originatorId: me.id,
       inviteeId: initiatorId,
       invitationType: InvitationType.acquaintance,
-      title: 'Знакомство с ${me.name}',
+      title: 'Знакомство с ${me.name.trim()}',
       storageKey: storageKey,
       storageInstance: storageInstance,
     );
@@ -176,8 +176,8 @@ class InvitationService {
     await _repo.saveModel(invitation);
     // Кладем в путь инициатора в удаленном хранилище
     await _putInvitationAtPath('by-user/$initiatorId/${invitation.id}', invitation);
-    // Записываем контакт
-    await _addContact(me.id, initiatorId);
+    // Записываем контакт (имя - из QR инициатора)
+    await _addContact(me.id, initiatorId, contactName: initiatorName);
     return invitation;
   }
 
@@ -195,20 +195,28 @@ class InvitationService {
     for (final invitation in incoming) {
       if (invitation.status != InvitationStatus.pending) continue;
       // Идемпотентность: если приглашение уже было обработано локально
-      // (запись статуса не дошла до remote), не создаем дубликат домена.
+      // (запись статуса не дошла до remote), не создаем дубликат домена -
+      // только дозаписываем статус в копию инбокса. Проверяем ЛЮБОЙ
+      // не-pending статус, а не только accepted: после кворума
+      // voteForInvitation ставит approved, и приглашение с локальной
+      // копией approved обрабатывалось заново на каждом опросе.
       final localCopy = _repo.getModel<Invitation>(invitation.id);
-      if (localCopy != null && localCopy.status == InvitationStatus.accepted) continue;
+      if (localCopy != null && localCopy.status != InvitationStatus.pending) {
+        // Только статус дочерним путем: whole-object запись локальным
+        // снапшотом перезаписывала бы копию инбокса целиком.
+        await _putInvitationStatus('by-user/${me.id}/${invitation.id}', localCopy);
+        continue;
+      }
       if (invitation.invitationType == InvitationType.acquaintance) {
         // Создаем домен на двоих
         final domain = await createMutualDomain(otherUserId: invitation.originatorId, otherUserName: invitation.title);
         // Отмечаем приглашение принятым
         invitation.status = InvitationStatus.accepted;
         await _repo.saveModel(invitation);
-        await _putInvitationAtPath('by-user/${me.id}/${invitation.id}', invitation);
         // Статус дочерним путем: правила by-user могут отклонить whole-object
         // запись (см. [_putInvitationChild]) - статус критичен для
         // идемпотентности (повторный accept не создает дубликат домена).
-        await _putInvitationStatus('by-user/${me.id}/${invitation.id}', invitation);
+        await _syncInboxStatus(invitation);
         accepted.add(domain);
         // Отправляем новому знакомому приглашение в домен (по пути by-user):
         // он примет его через [acceptDomainInvitation] и подключится к
@@ -230,18 +238,77 @@ class InvitationService {
           await voteForInvitation(invitation, domain);
           accepted.add(domain);
         }
+        // Копию в инбоксе обновляем и здесь: acceptDomainInvitation и
+        // voteForInvitation пишут статус только в каноническую копию
+        // invitations/<id>, а входящие читаются из by-user/<uid>/<id> -
+        // копия оставалась pending, и каждый опрос обрабатывал
+        // приглашение заново (prod: POCO, 6 domainJoin от P20).
+        await _syncInboxStatus(invitation);
       }
     }
     return accepted;
   }
 
+  /// Дозаписать статус приглашения в его копию в инбоксе
+  /// (by-user/<uid>/<id>) - именно её читает [acceptAcquaintanceInvitations].
+  /// Whole-object запись может не пройти правила, поэтому статус дублируем
+  /// дочерним путем (см. [_putInvitationChild]).
+  Future<void> _syncInboxStatus(Invitation invitation) async {
+    final path = 'by-user/${_repo.me.id}/${invitation.id}';
+    await _putInvitationAtPath(path, invitation);
+    await _putInvitationStatus(path, invitation);
+  }
+
+  /// Ключ удаленного хранилища домена для домена, создаваемого сейчас.
+  ///
+  /// Инвариант: приглашение ОБЯЗАНО нести хранилище (storageKey и
+  /// storageInstance) - получатель может не знать, где лежит домен, в
+  /// который его приглашают. Поэтому домен создается с непустым storageKey,
+  /// а createDomainInvitation копирует его и instance в приглашение.
+  ///
+  /// [User.storageKey] при обычном логине не заполняется (присваивается
+  /// только при подключении доп. хранилища через приглашение, см.
+  /// [_connectAndRegisterStorage]): домены создавались с пустым storageKey,
+  /// и acceptDomainInvitation на другой стороне не находил хранилище -
+  /// connectedStorages[''] -> null, тихий return null, домен не появлялся,
+  /// приглашение навсегда pending (prod: Galaxy Fold 7 <-> iPhone 14).
+  /// Тот же метод - фолбэк ТОЛЬКО для таких легаси-приглашений с пустым
+  /// storageKey (acceptDomainInvitation); новые приглашения приходят с
+  /// хранилищем и фолбэк не используют.
+  String _primaryStorageKey() {
+    final me = _repo.me;
+    if (me.storageKey.isNotEmpty && _repo.connectedStorages.containsKey(me.storageKey)) {
+      return me.storageKey;
+    }
+    // Единственное подключенное хранилище - очевидный выбор; из нескольких
+    // берем первое (набор хранилищ детерминирован настройками пользователя).
+    return _repo.connectedStorages.keys.firstOrNull ?? '';
+  }
+
   /// Создание общего домена на двоих (при знакомстве).
   Future<Domain> createMutualDomain({required String otherUserId, required String otherUserName}) async {
     final me = _repo.me;
+    // Идемпотентность встречных знакомств: обе стороны сканируют QR друг
+    // друга, каждая обрабатывает входящее знакомство и создает СВОЙ домен -
+    // на пару получается два дубля. Если домен с этими же участниками уже
+    // есть, возвращаем его (приглашение все равно будет помечено принятым).
+    for (final domainId in me.domainsIds) {
+      final existing = _repo.getModel<Domain>(domainId);
+      if (existing == null || existing.isPersonal) continue;
+      if (existing.participantsIds.length == 2 &&
+          existing.participantsIds.contains(me.id) &&
+          existing.participantsIds.contains(otherUserId)) {
+        // Контакт дозаполняем и на этом пути: раньше ранний return шел ДО
+        // _addContact, и повторное принятие (дедуп домена) оставляло экран
+        // «Контакты» пустым (prod: P20, домен есть - контакта нет).
+        await _addContact(me.id, otherUserId, contactName: _contactName(otherUserName));
+        return existing;
+      }
+    }
     final domain = Domain(
-      title: otherUserName.isNotEmpty ? otherUserName : 'Знакомство',
+      title: otherUserName.trim().isNotEmpty ? otherUserName.trim() : 'Знакомство',
       originatorId: me.id,
-      storageKey: me.storageKey,
+      storageKey: _primaryStorageKey(),
     );
     domain.participantsIds.addAll([me.id, otherUserId]);
     me.domainsIds.add(domain.id);
@@ -256,10 +323,19 @@ class InvitationService {
     // запись домена дойдет до remote (тогда acceptDomainInvitation не найдет
     // домен и вернется за ним на следующем опросе).
     await _repo.saveModels([domain, me], null, true);
-    await _addContact(me.id, otherUserId);
+    // Имя контакта - имя партнера без префикса-заглушки из title
+    // приглашения («Знакомство с Ольга» -> «Ольга»).
+    await _addContact(me.id, otherUserId, contactName: _contactName(otherUserName));
     _repo.updateRegistryWatches();
     return domain;
   }
+
+  /// Имя контакта из title приглашения: срезаем префикс-заглушку
+  /// («Знакомство с Ольга» -> «Ольга»).
+  String _contactName(String otherUserName) =>
+      otherUserName.startsWith('Знакомство с ')
+          ? otherUserName.substring('Знакомство с '.length).trim()
+          : otherUserName.trim();
 
   // # Приглашение в домен
 
@@ -340,6 +416,18 @@ class InvitationService {
   Future<Invitation?> acceptDomainInvitation(Invitation invitation, {Future<bool> Function(String storageKey, String instance)? onStorageConfirm}) async {
     if (invitation.inviteeId != _repo.myId) return null;
     final me = _repo.me;
+    // Легаси-приглашения (до фикса createMutualDomain) несут пустой
+    // storageKey: резолвим на основное подключенное хранилище, иначе
+    // connectedStorages[''] -> null, getItem не вызывается, тихий
+    // return null ниже - и цикл вызывающего молча continue.
+    if (invitation.storageKey.isEmpty) {
+      final primary = _primaryStorageKey();
+      if (primary.isEmpty) {
+        print('acceptDomainInvitation: no connected remote storage to resolve empty storageKey');
+        return null;
+      }
+      invitation.storageKey = primary;
+    }
     // 1. Подключаем хранилище домена, если оно еще не подключено
     final storage = _repo.connectedStorages[invitation.storageKey];
     if (storage == null && invitation.storageInstance.isNotEmpty) {
@@ -523,7 +611,11 @@ class InvitationService {
     for (var storageEntry in _repo.connectedStorages.entries) {
       try {
         final json = await storageEntry.value.readRaw('invitations/$path');
-        if (json != null) return Invitation.fromJson(json);
+        if (json != null) {
+          // Легаси-запись без поля id (см. withRemoteChildId): id - последний
+          // сегмент пути.
+          return Invitation.fromJson(withRemoteChildId(json, path.split('/').last));
+        }
       } catch (e) {
         print('Failed to read invitation from ${storageEntry.key}: $e');
       }
@@ -553,7 +645,12 @@ class InvitationService {
   }
 
   /// Добавить пользователя в список контактов текущего пользователя.
-  Future<void> _addContact(String myId, String contactId) async {
+  /// [contactId] - ID User-модели, [contactName] - отображаемое имя из
+  /// приглашения. В [ContactList.contactList] хранятся ID Contact-моделей
+  /// (см. ContactList.link), а не ID пользователей: запись туда сырого
+  /// User ID оставляла экран «Контакты» пустым - партнер знакомства был
+  /// невидим и там (prod: Galaxy Fold 7 <-> iPhone 14).
+  Future<void> _addContact(String myId, String contactId, {String contactName = ''}) async {
     final me = _repo.me;
     // Ищем существующий ContactList пользователя среди детей
     final contactListIds = me.children.entries.where((e) => e.value == 'ContactList').map((e) => e.key);
@@ -565,10 +662,42 @@ class InvitationService {
         break;
       }
     }
-    contactList ??= ContactList(originatorId: myId, title: 'Контакты');
-    if (!contactList.contactList.contains(contactId)) {
-      contactList.contactList.add(contactId);
+    if (contactList == null) {
+      contactList = ContactList(originatorId: myId, title: 'Контакты');
+      // Новый список линкуем к пользователю: ContactListBloc ищет его среди
+      // детей me - несвязанный список он не увидит и создаст свой пустой.
+      await me.linkTo(contactList);
     }
-    await _repo.saveModels([me, contactList]);
+    // Contact на этого пользователя уже есть (повторное знакомство/встречный
+    // домен) - не дублируем, при необходимости дозаполняем имя.
+    Contact? existing;
+    for (final id in contactList.contactList) {
+      final model = _repo.getModel<Contact>(id);
+      if (model != null && model.userId == contactId) {
+        existing = model;
+        break;
+      }
+    }
+    final name = contactName.trim();
+    if (existing == null) {
+      final contact = Contact(userId: contactId, name: name);
+      // linkTo пишет contact.id в [ContactList.contactList] и сохраняет
+      // обе модели локально и в remote.
+      await contactList.linkTo(contact);
+    } else if (name.isNotEmpty && existing.name != name) {
+      await _repo.saveModel(existing.copyWith(name: name));
+    }
+    // User-модель контакта подтягиваем в локальный кеш: чужая User-модель
+    // без подписки на синк никогда не скачивается - участники общего
+    // домена оставались невидимыми в UI (домен виден, партнер нет).
+    try {
+      final storage = _repo.connectedStorages[_primaryStorageKey()];
+      final contact = await storage?.getItem(id: contactId) as User?;
+      if (contact != null) {
+        await _repo.localStorage.storeItems({contact.id: contact});
+      }
+    } catch (e) {
+      print('Failed to fetch contact user $contactId: $e');
+    }
   }
 }

@@ -147,6 +147,8 @@
                    && newData.parent().parent().child('type').val() == 'TaskList')
                   || (newData.val() == 'TaskList'
                    && newData.parent().parent().child('type').val() == 'Task')
+                  || (newData.val() == 'ContactList'
+                   && newData.parent().parent().child('type').val() == 'Contact')
                 )
               )
             "

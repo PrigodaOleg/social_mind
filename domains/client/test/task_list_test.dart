@@ -110,6 +110,33 @@ void main() {
     });
   });
 
+  group('TaskListBloc: кандидаты в исполнители', () {
+    test('init подписывает User-модели участников домена на синк', () async {
+      final repo = FakeRepository.withModels(buildGraph('me'), 'me');
+      final bloc = TaskListBloc(repository: repo, parentId: 'list-1')
+        ..add(const TaskListStateInitRequested());
+      await bloc.stream.firstWhere((s) => s.list != null);
+
+      // Пикер исполнителя строится из локального кэша. Без подписки
+      // (subscribeToSync при subscriberId == null молча не подписывается)
+      // чужая User-модель никогда не скачивается - пикер показывает только «Я».
+      expect(repo.incomingSyncIds['u2'], isNotNull);
+      await bloc.close();
+    });
+
+    test('subscribeUser возвращает модель и держит подписку', () async {
+      final repo = FakeRepository.withModels(buildGraph('me'), 'me');
+      final bloc = TaskListBloc(repository: repo, parentId: 'list-1')
+        ..add(const TaskListStateInitRequested());
+      await bloc.stream.firstWhere((s) => s.list != null);
+
+      final olya = bloc.subscribeUser('u2');
+      expect(olya?.name, 'Оля');
+      expect(repo.incomingSyncIds['u2'], isNotNull);
+      await bloc.close();
+    });
+  });
+
   group('шторка деталей задачи из списка задач', () {
     testWidgets('выбор исполнителя сохраняет задачу', (tester) async {
       final repo = FakeRepository.withModels(buildGraph('me'), 'me');

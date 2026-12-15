@@ -517,5 +517,86 @@ void main() {
       expect(registry.transactions[0], isA<models.Transaction>());
     });
   });
+
+  // Ревью PR #109: специфика RTDB (списки-словари) живет в транспорте, а не в
+  // fromJson моделей. prod 14.12: задача с participantIds-словарем роняла
+  // чтение модели («_Map is not a subtype of Iterable<dynamic>»).
+  group('normalizeRemoteLists', () {
+    test('sparse list maps become key lists for every declared list field', () {
+      final json = <String, dynamic>{
+        for (final field in rs.rtdbListFields) field: {'a': '', 'b': true},
+      };
+      final normalized = rs.normalizeRemoteLists(json);
+      for (final field in rs.rtdbListFields) {
+        expect(normalized[field], ['a', 'b'], reason: field);
+      }
+    });
+
+    test('nested notificationPolicy lists are normalized too', () {
+      final normalized = rs.normalizeRemoteLists({
+        'notificationPolicy': {'allowedDomainIds': {'d1': ''}, 'allowedUserIds': {'u1': ''}, 'mute': true},
+      });
+      final policy = normalized['notificationPolicy'] as Map<String, dynamic>;
+      expect(policy['allowedDomainIds'], ['d1']);
+      expect(policy['allowedUserIds'], ['u1']);
+      expect(policy['mute'], isTrue);
+    });
+
+    test('holed array form (numeric keys, real values) keeps its values in order', () {
+      // Вложенные list-поля транспорт пишет массивами; после удалений RTDB
+      // читает их словарём с числовыми ключами. Фильтр «только маркеры»
+      // опустошил бы такой список.
+      final normalized = rs.normalizeRemoteLists({
+        'notificationPolicy': {
+          'allowedDomainIds': {'0': 'd1', '2': 'd3'},
+        },
+        'participantIds': {'0': 'u1', '1': 'u2'},
+      });
+      final policy = normalized['notificationPolicy'] as Map<String, dynamic>;
+      expect(policy['allowedDomainIds'], ['d1', 'd3']);
+      expect(normalized['participantIds'], ['u1', 'u2']);
+    });
+
+    test('a map with mixed numeric and non-numeric keys is a real dictionary, not a list', () {
+      final source = <String, dynamic>{'participantIds': {'0': 'u1', 'x': 'u2'}};
+      final normalized = rs.normalizeRemoteLists(source);
+      expect(normalized['participantIds'], {'0': 'u1', 'x': 'u2'});
+    });
+
+    test('arrays and non-list maps are untouched', () {
+      final normalized = rs.normalizeRemoteLists({
+        'participantsIds': ['x'],
+        'children': {'id1': 'TaskList'},
+        'parents': {'id2': 'User'},
+        'approvals': {'voter': true},
+        'models': {'id3': 'Task'},
+      });
+      expect(normalized['participantsIds'], ['x']);
+      expect(normalized['children'], {'id1': 'TaskList'});
+      expect(normalized['parents'], {'id2': 'User'});
+      expect(normalized['approvals'], {'voter': true});
+      expect(normalized['models'], {'id3': 'Task'});
+    });
+
+    test('models deserialize from an RTDB-shaped json (the prod failure)', () {
+      final taskJson = models.Task(title: 'T', originatorId: 'u1', participantIds: ['u1', 'u2']).toJson()
+        ..['participantIds'] = {'u1': '', 'u2': ''};
+      final task = models.Task.fromJson(rs.normalizeRemoteLists(taskJson));
+      expect(task.participantIds, ['u1', 'u2']);
+
+      final domainJson = models.Domain(originatorId: 'u1').toJson()
+        ..['participantsIds'] = {'u1': '', 'u2': ''}
+        ..['observersIds'] = {'u3': ''};
+      final domain = models.Domain.fromJson(rs.normalizeRemoteLists(domainJson));
+      expect(domain.participantsIds, ['u1', 'u2']);
+      expect(domain.observersIds, ['u3']);
+    });
+
+    test('input json is not mutated', () {
+      final source = <String, dynamic>{'participantIds': {'u1': ''}};
+      rs.normalizeRemoteLists(source);
+      expect(source['participantIds'], {'u1': ''});
+    });
+  });
 }
 

@@ -54,6 +54,65 @@
 - Стиль: `flutter_test`, `group('...', () { test('...', () async {...}); });`.
 - Новый тест — файл `test/<name>_test.dart`, импорт кода через `package:kinnee/...`.
 
+### Знакомства и контакты (грабли прод-RTDB)
+
+- `ContactList.contactList` хранит ID **Contact-моделей** (Contact = {userId, name};
+  backlink — в `ContactList.link`), а не сырые User ID: UI контактов читает
+  `getModels<Contact>`. `_addContact` (invitations.dart) создает Contact через
+  `linkTo` и линкует новый список к пользователю — иначе ContactListBloc его не находит.
+- RTDB-правила (`database/database.rules.json`) в таблице пар (тип родителя -> тип
+  ребенка) ДОЛЖНЫ содержать пару `ContactList -> Contact`: без нее весь батч синка
+  падает permission-denied (деплой пары 14.12.2026, коммит 0ad9a17).
+- Отказ записи у УХ = откат ЛОКАЛЬНЫХ правок: sync делает
+  `_rollbackLastTransaction` + `clearHistoryQueueHead`, а `getItems` читает только
+  `historyIdx == 0` (подтвержденное синком состояние) — несинхронизированная модель
+  невидима даже локально. Симптом «сохранилось, но не видно» — первым делом
+  `logcat | grep -i flutter` на permission-denied.
+- QR-payload знакомства: `https://prigodaoleg.github.io/social_mind/join.html?d=<base64url(json)>`
+  без padding; json `{type:'acquaintance', userId, name, storageKey, storageInstance}`
+  (instance для прода closers-cd24f). Payload можно вводить руками в TextField
+  «Данные QR-кода» — парсер принимает и https-URL, и `kinnee://join?d=`.
+- domainJoin-приглашение живёт в ДВУХ копиях: каноническая `invitations/<id>` (туда пишут
+  статус/голоса `acceptDomainInvitation` и `voteForInvitation`) и копия в инбоксе
+  `invitations/by-user/<uid>/<id>` (её читает «Принять входящие знакомства»). Статус
+  обязан дублироваться в инбокс (`_syncInboxStatus`), иначе копия остаётся pending и
+  каждый тап обрабатывает приглашение заново (prod: POCO, 6 domainJoin). Guard
+  идемпотентности — ЛЮБОЙ не-pending статус: после кворума статус `approved`, не `accepted`.
+- Легаси-приглашения старого клиента лежат без поля `id`: `readRawPrefix` подставляет
+  id из ключа узла (`withRemoteChildId`), иначе accept писал статус в пустой путь
+  (`Rejected unsafe invitation path`) и слал дубли domainJoin.
+- Дедуп в `createMutualDomain` должен проходить через `_addContact`: ранний `return
+  existing` ДО контакта оставлял экран «Контакты» пустым при повторном принятии.
+- Списки RTDB с «дырками» приходят словарём `{id: ''}`: `fromJson` каждого list-поля
+  обязан принимать и Map (в firebase-хранилище `_normalizeRemoteLists` покрывает не
+  всё — например `participantIds` у `Schedulable`). Симптом — `type '_Map<Object?,
+  Object?>' is not a subtype of type 'Iterable<dynamic>'` из `getItem`, модель молча
+  не читается.
+- `No domain found for Invitation <id>` в логах — нормальный шум: модель Invitation
+  без родителя-домена не маршрутизируется в remote как модель (статусы идут через
+  `invitations/*`). Проверять инбокс — по `by-user/<uid>/<id>/status` в RTDB.
+- Пуш-интенты публикует `PushIntentPublisher`, и только для задач
+  (`task_assigned`/`task_completed`): приглашения, контакты и домены пуши не
+  порождают — пустой `push_intents` в сценарии знакомства это норма.
+
+### Синк и профиль (грабли прод-аудита 15.12)
+
+- `Repository.me` кеширует экземпляр (`_cachedMe`). Любая сохраненная модель
+  текущего пользователя — копия из профиля (`copyWithList`), входящая с remote,
+  перебазированная синком — становится кешем через `_adoptMeIfMine`; настройки,
+  `secrets` и `User.secret` (не сериализуются) переносятся из прежнего кеша.
+  До фикса следующая запись `me` (например, `me.linkTo`) перезаписывала модель
+  старым экземпляром — правка имени откатывалась. Ссылку на `me` не держать
+  долго: брать `_repo.me` в момент использования.
+- Офлайн-первый логин: регистрация в Firebase Auth проходит поздно
+  (`authRemoteStorages`: при защите от перечисления email несуществующий
+  аккаунт — это `invalid-credential`, а не `user-not-found`), после поздней
+  регистрации модель пользователя пересохраняется. Корень не закрыт: офлайн-
+  записи подтверждаются из локального кэша Firebase SDK и повторно не
+  отправляются (см. todo проекта).
+- Имя контакта и заголовок приглашения берутся из `me.name` отправителя:
+  пустое имя → «Знакомство с » и контакт с пустым именем.
+
 ### Web-e2e флоу руками (playwright-core)
 
 Сборка: `flutter build web --release --base-href /social_mind/ --dart-define ...` (флаги —
@@ -87,6 +146,24 @@ Isar НЕ мигрирует старые БД: `Isar.open` падает (`no su
 - Экраны → `lib/ui/pages/`, общие виджеты → `lib/ui/widgets/`, экспорт — в `lib/ui/ui.dart`.
 - Роутинг/маршруты → добавлять страницу в таблицу `routes` в `lib/app.dart`.
 - Локализация → строки в `lib/ui/l10n/app_en.arb` и `app_ru.arb`.
+- **Никаких хардкодов видимых пользователю строк поверх локали** (fallback-заголовки
+  уведомлений, имена Android-каналов, действия): только ARB + `flutter gen-l10n`.
+  Вне виджетов (сервисы, фоновая изоляция) локаль выбирается по
+  `PlatformDispatcher.instance.locale` с тем же фолбэком на en, что в
+  `MaterialApp.localeResolutionCallback` (см. `PushNotificationService.stringsFor`).
+- **Легаси-названия не упоминать даже в комментариях** (старое имя приложения,
+  старые id каналов/пакетов/deeplink). В коде старый идентификатор допустим только
+  там, где без него не работает очистка legacy (например, удаление старого канала
+  уведомлений), без пояснений со старым именем.
+- **Специфика хранилища не просачивается в модели**: `fromJson` моделей agnostic
+  к транспорту. Всё, что специфично для RTDB (списки-словари `{id: ''}`, подстановка
+  `id` из ключа узла), живет в `lib/remote_storage/firebase_realtime_database.dart`
+  (`normalizeRemoteLists`, `withRemoteChildId`). Новое list-поле модели добавить
+  и в `rtdbListFields` (вложенные — в `rtdbNestedListFields`).
+- **Общая логика не зашивает типы моделей и цепочки родителей**: поиск предка -
+  `Repository.ancestorIdOf<T>` / `findAncestor<T>` (любая глубина вложенности);
+  семантика событий по типу модели - через реестр интерпретаторов
+  (`PushIntentPublisher.registerInterpreter`), а не `is`-проверки в общем цикле.
 - В проекте применяется принцип local-first: локальное хранилище — источник истины, все записи моделей сначала локально, обмен с удалёнными хранилищами — только в фоне (таймер + подписки на реестры); UI и bloc'и не должны ожидать сетевых операций. Подробно — `docs/ai/01-architecture.md` (раздел «Принцип local-first»).
 
 ## 5. Запреты (не редактировать)

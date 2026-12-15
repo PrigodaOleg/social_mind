@@ -229,6 +229,16 @@ class _InvitationViewState extends State<InvitationView> {
                         onPressed: () => b.add(const IncomingAcquaintancesAccepted()),
                         child: Text(l.invitationsAcceptIncoming),
                       ),
+                      if (state.lastAction?.startsWith('acquaintances_accepted') == true &&
+                          state.createdDomains.isEmpty &&
+                          state.error == null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text(
+                            l.invitationsNoIncoming,
+                            style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
+                          ),
+                        ),
                       for (final domain in state.createdDomains)
                         ListTile(
                           leading: const Icon(Icons.domain),

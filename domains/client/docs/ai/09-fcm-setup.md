@@ -76,7 +76,7 @@ FCM не поддерживается — приложение показыва�
    curl -X POST "https://fcm.googleapis.com/v1/projects/<project-id>/messages:send" \
      -H "Authorization: Bearer $access_token" \
      -H "Content-Type: application/json" \
-     -d '{"message": {"token": "<FCM-токен из RTDB>", "notification": {"title": "Closers", "body": "Тестовый пуш"}}}'
+     -d '{"message": {"token": "<FCM-токен из RTDB>", "notification": {"title": "Kinnee", "body": "Тестовый пуш"}}}'
    ```
 
 `<project-id>` — `CLOSERS_PROJECT_ID` (см. Firebase Console выше).

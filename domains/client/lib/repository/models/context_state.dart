@@ -293,7 +293,9 @@ mixin Schedulable on Model {
   /// Время восстановления после события.
   Duration recoveryDuration = Duration.zero;
 
-  /// Участники (ids моделей User/projections).
+  /// Участники КОНКРЕТНОЙ задачи/события (ids моделей User/projections) -
+  /// кто задействован в этом слоте. Не путать с `Domain.participantsIds`:
+  /// те - участники домена целиком.
   List<String> participantIds = <String>[];
 
   /// Метка категории для приватности: событие из другого домена в групповом
