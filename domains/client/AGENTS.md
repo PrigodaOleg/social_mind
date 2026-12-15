@@ -63,6 +63,13 @@
 - RTDB-правила (`database/database.rules.json`) в таблице пар (тип родителя -> тип
   ребенка) ДОЛЖНЫ содержать пару `ContactList -> Contact`: без нее весь батч синка
   падает permission-denied (деплой пары 14.12.2026, коммит 0ad9a17).
+- **Новый тип модели в иерархии = пара в таблице правил + сценарий в
+  `tool/check_rules_backward_compatibility.py`.** Типа нет в таблице - запись
+  отвергается и роняет весь батч синка (`permission-denied`), на устройстве это
+  выглядит как «не сохраняется». Так с самого начала терялись события таймлайна
+  и статусы: пар не было, в проде не было ни одной такой модели (фикс 15.12.2026).
+  Проверка перед деплоем: `python3 tool/check_rules_backward_compatibility.py
+  --base origin/main` (нужны firebase-tools и `JAVA_HOME` на homebrew-openjdk).
 - Отказ записи у УХ = откат ЛОКАЛЬНЫХ правок: sync делает
   `_rollbackLastTransaction` + `clearHistoryQueueHead`, а `getItems` читает только
   `historyIdx == 0` (подтвержденное синком состояние) — несинхронизированная модель
