@@ -115,6 +115,11 @@
             // правилом не ограничена: цепочка Domain -> Project -> TaskList ->
             // Task проверяется этим же правилом на каждом уровне; новые уровни
             // добавляются строками в таблицу.
+            // Статусы пользователя (FatigueState, MoodState, SleepState,
+            // HungerState, LifePhaseState): оригиналы - под пользователем, в
+            // домен попадают маскированные копии (экспонирование). События
+            // таймлайна (TimelineEvent) создаются прямо в домене. До 15.12.2026
+            // этих пар не было: запись отвергалась и роняла весь батч синка.
             // !newData.exists(): null-запись (удаление ключа связи) обязана
             // проходить - unlink удаляет ОБЕ стороны ссылки в одной пачке, и
             // проверка бэклинка/таблицы типов на null всегда ложна (ребёнок
@@ -138,11 +143,22 @@
                   (newData.val() == 'User'
                    && (newData.parent().parent().child('type').val() == 'Domain'
                        || newData.parent().parent().child('type').val() == 'TaskList'
-                       || newData.parent().parent().child('type').val() == 'ContactList'))
+                       || newData.parent().parent().child('type').val() == 'ContactList'
+                       || newData.parent().parent().child('type').val() == 'FatigueState'
+                       || newData.parent().parent().child('type').val() == 'MoodState'
+                       || newData.parent().parent().child('type').val() == 'SleepState'
+                       || newData.parent().parent().child('type').val() == 'HungerState'
+                       || newData.parent().parent().child('type').val() == 'LifePhaseState'))
                   || (newData.val() == 'Domain'
                    && (newData.parent().parent().child('type').val() == 'TaskList'
                        || newData.parent().parent().child('type').val() == 'Task'
-                       || newData.parent().parent().child('type').val() == 'Project'))
+                       || newData.parent().parent().child('type').val() == 'Project'
+                       || newData.parent().parent().child('type').val() == 'TimelineEvent'
+                       || newData.parent().parent().child('type').val() == 'FatigueState'
+                       || newData.parent().parent().child('type').val() == 'MoodState'
+                       || newData.parent().parent().child('type').val() == 'SleepState'
+                       || newData.parent().parent().child('type').val() == 'HungerState'
+                       || newData.parent().parent().child('type').val() == 'LifePhaseState'))
                   || (newData.val() == 'Project'
                    && newData.parent().parent().child('type').val() == 'TaskList')
                   || (newData.val() == 'TaskList'
