@@ -112,5 +112,7 @@
     "lifeTimelineParticipants": "Participants",
     "lifeTimelineNoHints": "No hints from the engine",
     "lifeTimelineEnergy": "Energy",
-    "lifeTimelineMood": "Mood"
+    "lifeTimelineMood": "Mood",
+    "notificationsChannelName": "Events",
+    "notificationsOpenAction": "Open"
 }

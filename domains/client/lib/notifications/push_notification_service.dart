@@ -1,4 +1,5 @@
 import 'dart:io' show Platform;
+import 'dart:ui' show Locale, PlatformDispatcher;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -7,6 +8,7 @@ import 'package:kinnee/repository/repository.dart';
 import 'package:kinnee/notifications/push_provider.dart';
 import 'package:kinnee/notifications/providers/gms_push_provider.dart';
 import 'package:kinnee/notifications/providers/rustore_push_provider.dart';
+import 'package:kinnee/ui/l10n/app_localizations.dart';
 
 /// Сервис пуш-уведомлений.
 ///
@@ -41,12 +43,14 @@ class PushNotificationService {
     if (_initialized) return;
     _initialized = true;
 
-    // Локальные уведомления - на всех платформах (форграунд и desktop)
-    const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
-    const iosSettings = DarwinInitializationSettings();
-    const macosSettings = DarwinInitializationSettings();
-    const linuxSettings = LinuxInitializationSettings(defaultActionName: 'Открыть');
-    const initSettings = InitializationSettings(
+    final strings = _strings;
+    // Локальные уведомления - на всех платформах (форграунд и desktop).
+    // Все видимые пользователю строки - из ARB на языке устройства.
+    final androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
+    final iosSettings = DarwinInitializationSettings();
+    final macosSettings = DarwinInitializationSettings();
+    final linuxSettings = LinuxInitializationSettings(defaultActionName: strings.notificationsOpenAction);
+    final initSettings = InitializationSettings(
       android: androidSettings,
       iOS: iosSettings,
       macOS: macosSettings,
@@ -61,13 +65,47 @@ class PushNotificationService {
     if (!kIsWeb && Platform.isAndroid) {
       final androidPlugin = _localNotifications.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
       await androidPlugin?.requestNotificationsPermission();
-      // Каналы Android неизменяемы: переименовав канал (closers_events ->
-      // kinnee_events, 13.12), удаляем легаси-канал - иначе у уже
-      // установленных приложений он навсегда остаётся в системных
-      // настройках со старым именем и важностью.
+      // Имя канала показывается в системных настройках: после смены языка
+      // устройства оно должно обновиться. Важность и звук канала неизменяемы,
+      // а имя система обновляет при повторном createNotificationChannel -
+      // поэтому канал пересоздаём на каждом старте с именем на текущем языке.
+      await androidPlugin?.createNotificationChannel(_androidNotificationChannel);
+      // Канал прежней версии приложения удаляем: иначе у уже установленных
+      // приложений он навсегда остаётся в системных настройках со старым
+      // именем и важностью.
       await androidPlugin?.deleteNotificationChannel(channelId: 'closers_events');
     }
   }
+
+  /// Строки для [locale] (по умолчанию - язык устройства): сервис не имеет
+  /// BuildContext, поэтому выбирает локализацию так же, как
+  /// MaterialApp.localeResolutionCallback - незнакомая локаль дает
+  /// английский. Работает и в фоновой изоляции пуши.
+  static AppLocalizations stringsFor(Locale? locale) {
+    final wanted = locale ?? const Locale('en');
+    for (final supported in AppLocalizations.supportedLocales) {
+      if (supported.languageCode == wanted.languageCode) return lookupAppLocalizations(supported);
+    }
+    return lookupAppLocalizations(const Locale('en'));
+  }
+
+  static AppLocalizations get _strings => stringsFor(PlatformDispatcher.instance.locale);
+
+  /// id канала событий Android (имя канала - локализованное, см. [_androidChannel]).
+  static const channelId = 'kinnee_events';
+
+  static AndroidNotificationChannel get _androidNotificationChannel => AndroidNotificationChannel(
+        channelId,
+        _strings.notificationsChannelName,
+        importance: Importance.defaultImportance,
+      );
+
+  static AndroidNotificationDetails get _androidChannel => AndroidNotificationDetails(
+        channelId,
+        _strings.notificationsChannelName,
+        importance: Importance.defaultImportance,
+        priority: Priority.defaultPriority,
+      );
 
   /// Инициализация провайдеров пушей после логина (когда репозиторий знает myId).
   /// Вызывается из App.locateUser после repository.init (fire-and-forget -
@@ -122,7 +160,7 @@ class PushNotificationService {
       //     каналы ru.mail.vkpns.* и kinnee_events).
       if (!kIsWeb && Platform.isAndroid && !message.displayedByProvider) {
         _showLocalNotification(
-          title: message.title ?? message.data['title'] ?? 'Близкие',
+          title: message.title ?? message.data['title'] ?? _strings.applicationTitle,
           body: message.body ?? message.data['body'] ?? '',
         );
       }
@@ -135,7 +173,7 @@ class PushNotificationService {
     // Pro), уведомление остаётся в Центре; в фоне локальный show доходит
     // до показа (см. gmsMessagingBackgroundHandler).
     _showLocalNotification(
-      title: message.data['title'] ?? 'Близкие',
+      title: message.data['title'] ?? _strings.applicationTitle,
       body: message.data['body'] ?? '',
     );
   }
@@ -168,12 +206,11 @@ class PushNotificationService {
   }
 
   Future<void> _showLocalNotification({required String title, required String body}) async {
-    const details = _notificationDetails;
     await _localNotifications.show(
       id: DateTime.now().millisecondsSinceEpoch.remainder(100000),
       title: title,
       body: body,
-      notificationDetails: details,
+      notificationDetails: _notificationDetails,
     );
   }
 
@@ -203,9 +240,11 @@ class PushNotificationService {
     );
   }
 
-  static const _notificationDetails = NotificationDetails(
-    android: AndroidNotificationDetails('kinnee_events', 'События Близкие',
-        importance: Importance.defaultImportance, priority: Priority.defaultPriority),
+  /// Детали уведомления. Имя Android-канала - на языке устройства; для уже
+  /// созданного канала система обновляет имя при повторном
+  /// createNotificationChannel (см. initLocalNotifications).
+  static NotificationDetails get _notificationDetails => NotificationDetails(
+    android: _androidChannel,
     // Без явных present-флагов плагин вернёт пустые presentation options -
     // iOS при открытом приложении молча не покажет уведомление ни баннером,
     // ни в центре (проверено на iOS 16: request добавлен, но suppressed).

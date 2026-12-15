@@ -349,4 +349,10 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get lifeTimelineMood => 'Настроение';
+
+  @override
+  String get notificationsChannelName => 'События';
+
+  @override
+  String get notificationsOpenAction => 'Открыть';
 }

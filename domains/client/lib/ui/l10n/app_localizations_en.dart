@@ -349,4 +349,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get lifeTimelineMood => 'Mood';
+
+  @override
+  String get notificationsChannelName => 'Events';
+
+  @override
+  String get notificationsOpenAction => 'Open';
 }

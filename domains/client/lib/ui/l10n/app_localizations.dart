@@ -736,6 +736,18 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'Настроение'**
   String get lifeTimelineMood;
+
+  /// No description provided for @notificationsChannelName.
+  ///
+  /// In ru, this message translates to:
+  /// **'События'**
+  String get notificationsChannelName;
+
+  /// No description provided for @notificationsOpenAction.
+  ///
+  /// In ru, this message translates to:
+  /// **'Открыть'**
+  String get notificationsOpenAction;
 }
 
 class _AppLocalizationsDelegate

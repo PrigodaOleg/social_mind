@@ -140,5 +140,7 @@
     "lifeTimelineParticipants": "Участники",
     "lifeTimelineNoHints": "Движок не нашёл подсказок",
     "lifeTimelineEnergy": "Энергия",
-    "lifeTimelineMood": "Настроение"
+    "lifeTimelineMood": "Настроение",
+    "notificationsChannelName": "События",
+    "notificationsOpenAction": "Открыть"
 }
