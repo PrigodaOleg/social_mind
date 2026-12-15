@@ -6,12 +6,15 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart'; // https://firebase.google.com/docs/database/flutter/start
 
-/// List-поля моделей в JSON. RTDB не хранит пустые списки, а непустые
-/// транспорт пишет (и после удалений читает) словарём `{значение: ''}`; перед
-/// десериализацией такие словари превращаются обратно в списки. Перечень
-/// ведется здесь, в слое транспорта: модели остаются агностичными к
-/// хранилищу (в `fromJson` никаких «словарь вместо списка»). Новое list-поле
-/// модели добавляется и сюда (иначе чтение модели с непустым полем упадет).
+/// List-поля моделей в JSON. Транспорт пишет непустые списки словарём
+/// `{значение: ''}` (RTDB не хранит пустые списки), а вложенные - массивами,
+/// которые после удалений читаются словарём с числовыми ключами
+/// `{"0": "a", "2": "c"}`. Перед десериализацией обе формы превращаются
+/// обратно в списки. Перечень ведется здесь, в слое транспорта: модели остаются
+/// агностичными к хранилищу (в `fromJson` никаких «словарь вместо списка»).
+/// Пропущенное в перечне list-поле = модель молча не читается (getItem
+/// проглатывает исключение fromJson), поэтому новое list-поле модели
+/// добавляется и сюда (вложенные - в [rtdbNestedListFields]).
 const rtdbListFields = [
   'participantsIds', // Domain
   'observersIds', // Domain
@@ -26,22 +29,33 @@ const rtdbNestedListFields = {
   'notificationPolicy': ['allowedDomainIds', 'allowedUserIds'],
 };
 
-/// Нормализация list-полей ответа RTDB (см. [rtdbListFields]): значение-Map
-/// вида `{id: ''}` / `{id: true}` становится списком ключей. Массивы и
-/// прочие map-поля (children, parents, approvals - значения там не маркеры
-/// списка) не трогаются.
+/// Нормализация list-полей ответа RTDB (см. [rtdbListFields]): словарь-форма
+/// списка становится списком - `{id: ''}` / `{id: true}` -> ключи,
+/// `{"0": "a", "2": "c"}` -> значения по порядку ключей. Массивы и прочие
+/// map-поля (children, parents, approvals - значения там не маркеры списка,
+/// ключи не индексы) не трогаются. Входной JSON не мутируется.
 Map<String, dynamic> normalizeRemoteLists(Map<String, dynamic> json) {
+  List<String>? asList(dynamic value) {
+    if (value is! Map) return null;
+    final entries = value.entries.toList();
+    if (entries.isEmpty) return const [];
+    final allMarkers = entries.every((e) => e.value == true || e.value == '' || e.value == null);
+    if (allMarkers) return entries.map((e) => e.key.toString()).toList();
+    final indexed = <(int, String)>[];
+    for (final e in entries) {
+      final index = int.tryParse(e.key.toString());
+      if (index == null) return null; // настоящий словарь, не список
+      indexed.add((index, e.value.toString()));
+    }
+    indexed.sort((a, b) => a.$1.compareTo(b.$1));
+    return indexed.map((x) => x.$2).toList();
+  }
+
   Map<String, dynamic> normalize(Map<String, dynamic> source, List<String> keys) {
     final normalized = Map<String, dynamic>.from(source);
     for (final key in keys) {
-      final value = normalized[key];
-      if (value is List) continue;
-      if (value is Map) {
-        normalized[key] = value.entries
-            .where((e) => e.value == true || e.value == '' || e.value == null)
-            .map((e) => e.key.toString())
-            .toList();
-      }
+      final list = asList(normalized[key]);
+      if (list != null) normalized[key] = list;
     }
     return normalized;
   }

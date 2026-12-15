@@ -542,6 +542,21 @@ void main() {
       expect(policy['mute'], isTrue);
     });
 
+    test('holed array form (numeric keys, real values) keeps its values in order', () {
+      // Вложенные list-поля транспорт пишет массивами; после удалений RTDB
+      // читает их словарём с числовыми ключами. Фильтр «только маркеры»
+      // опустошил бы такой список.
+      final normalized = rs.normalizeRemoteLists({
+        'notificationPolicy': {
+          'allowedDomainIds': {'0': 'd1', '2': 'd3'},
+        },
+        'participantIds': {'0': 'u1', '1': 'u2'},
+      });
+      final policy = normalized['notificationPolicy'] as Map<String, dynamic>;
+      expect(policy['allowedDomainIds'], ['d1', 'd3']);
+      expect(normalized['participantIds'], ['u1', 'u2']);
+    });
+
     test('arrays and non-list maps are untouched', () {
       final normalized = rs.normalizeRemoteLists({
         'participantsIds': ['x'],

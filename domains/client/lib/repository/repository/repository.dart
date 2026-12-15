@@ -113,8 +113,8 @@ class Timer {
 // Operates (soon) with 3 types of storages (databases):
 //    - Local storage - stores data on this device (exclude web).
 //    - Remote storage - stores data remotely in back-end database (now it is 3d party).
-//    - Peer to peer storage - stores data locally on this device, but periodically updates it from closers devices.
-//          Uses remote beacons to get link to closers devices.
+//    - Peer to peer storage - stores data locally on this device, but periodically updates it from other user devices.
+//          Uses remote beacons to get link to user devices.
 //          All data transmitted directly between user devices in encrypted form.
 //          Merge conflicts solves according user chosen merge politic.
 class Repository {
@@ -1839,8 +1839,11 @@ Future<void> deleteImage(String name) async {
       final next = <Model>[];
       for (final current in frontier) {
         for (final entry in current.parents.entries) {
-          if (!visited.add(entry.key)) continue;
+          // Тип проверяем до visited: один id может быть объявлен разными
+          // типами в разных связях (устаревшая ссылка) - нужная связь не
+          // должна теряться из-за ранее пройденной чужой.
           if (entry.value == wanted) return entry.key;
+          if (!visited.add(entry.key)) continue;
           final Model? parent = _localStorage.getItem(id: entry.key);
           if (parent != null) next.add(parent);
         }
