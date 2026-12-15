@@ -345,8 +345,24 @@ void main() {
     storage.storedModels['tl2'] = b;
     final task = Task(id: 't1', title: 'T', originatorId: 'me')..parents['tl1'] = 'TaskList';
 
-    final publisher = PushIntentPublisher(repo);
+    final publisher = PushIntentPublisher(repo, strings: PushNotificationService.stringsFor(const Locale('en')));
     expect(publisher.domainIdOf(task), '');
     expect(publisher.domainOf(task), isNull);
+  });
+
+  test('same ancestor id declared with another type first: the matching link still wins', () async {
+    // Устаревшая ссылка объявляет d1 списком (проходится раньше), актуальная -
+    // доменом. Проверка типа должна идти до visited, иначе нужная связь
+    // теряется.
+    final storage = MockLocalStorage();
+    final repo = _repoWith(storage, {'remote1': MockRemoteStorage()});
+    storage.storedModels['tl1'] = TaskList(id: 'tl1', title: 'A')..parents['d1'] = 'TaskList';
+    storage.storedModels['tl2'] = TaskList(id: 'tl2', title: 'B')..parents['d1'] = 'Domain';
+    final task = Task(id: 't1', title: 'T', originatorId: 'me')
+      ..parents['tl1'] = 'TaskList'
+      ..parents['tl2'] = 'TaskList';
+
+    final publisher = PushIntentPublisher(repo, strings: PushNotificationService.stringsFor(const Locale('en')));
+    expect(publisher.domainIdOf(task), 'd1');
   });
 }

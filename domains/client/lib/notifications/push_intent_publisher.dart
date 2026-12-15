@@ -21,7 +21,7 @@ import 'package:kinnee/ui/l10n/app_localizations.dart';
 // цепочка типов (Task -> TaskList -> Domain и т.п.) здесь не зашита. Функцию
 // релея передеплоивать не нужно.
 //
-// Тексты интентов - из ARB на языке устройства отправителя (релье передает их
+// Тексты интентов - из ARB на языке устройства отправителя (реле передает их
 // как есть). Локализация по `kind` на стороне получателя - будущий шаг (см.
 // гэп-лист domains/push-relay/README.md).
 //
@@ -128,7 +128,8 @@ class PushIntentPublisher {
     final actorName = _actorName;
     final prev = _taskStates[model.id];
     final wasCompleted = prev?.isCompleted ?? false;
-    final domainId = domainIdOf(model);
+    // Лениво: поиск предка нужен, только когда публикуем интент.
+    late final domainId = domainIdOf(model);
 
     // Назначение: пустой executorId - снятие, уведомлений не порождает.
     // Себе - не шлем (и не запоминаем как "уведомленных" - смена на себя

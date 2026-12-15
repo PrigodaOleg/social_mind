@@ -13,7 +13,7 @@ import 'package:kinnee/notifications/push_notification_service.dart';
 @pragma('vm:entry-point')
 Future<void> gmsMessagingBackgroundHandler(RemoteMessage message) async {
   await PushNotificationService.showPushFromBackground(
-    title: message.data['title'] ?? message.notification?.title,
+    title: message.data['title'] as String? ?? message.notification?.title,
     body: message.data['body'] ?? message.notification?.body ?? '',
   );
 }

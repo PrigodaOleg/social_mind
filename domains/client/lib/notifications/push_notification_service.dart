@@ -90,7 +90,24 @@ class PushNotificationService {
 
   /// Строки на языке устройства (для сервиса без BuildContext и фоновой
   /// изоляции).
-  static AppLocalizations get strings => stringsFor(PlatformDispatcher.instance.locale);
+  /// Локаль устройства. Во фоновой изоляции пуши PlatformDispatcher может не
+  /// знать локаль (пустой язык) - тогда берем имя локали платформы.
+  static Locale? get _deviceLocale {
+    final locale = PlatformDispatcher.instance.locale;
+    if (locale.languageCode.isNotEmpty) return locale;
+    if (kIsWeb) return null;
+    final parts = Platform.localeName.replaceAll('_', '-').split('-');
+    if (parts.isEmpty || parts.first.isEmpty) return null;
+    return Locale(parts.first, parts.length > 1 ? parts[1] : null);
+  }
+
+  static AppLocalizations get strings => stringsFor(_deviceLocale);
+
+  /// Заголовок уведомления: [title], а если он отсутствует или пуст - имя
+  /// приложения на языке устройства (такой пуш не должен показываться с
+  /// пустым заголовком).
+  static String titleOrApp(String? title) =>
+      (title == null || title.isEmpty) ? strings.applicationTitle : title;
 
   /// id канала событий Android (имя канала - локализованное, см. [_androidChannel]).
   static const channelId = 'kinnee_events';
@@ -161,7 +178,7 @@ class PushNotificationService {
       //     каналы ru.mail.vkpns.* и kinnee_events).
       if (!kIsWeb && Platform.isAndroid && !message.displayedByProvider) {
         _showLocalNotification(
-          title: message.title ?? message.data['title'] ?? strings.applicationTitle,
+          title: titleOrApp(message.title ?? message.data['title']),
           body: message.body ?? message.data['body'] ?? '',
         );
       }
@@ -174,7 +191,7 @@ class PushNotificationService {
     // Pro), уведомление остаётся в Центре; в фоне локальный show доходит
     // до показа (см. gmsMessagingBackgroundHandler).
     _showLocalNotification(
-      title: message.data['title'] ?? strings.applicationTitle,
+      title: titleOrApp(message.data['title']),
       body: message.data['body'] ?? '',
     );
   }
@@ -237,7 +254,7 @@ class PushNotificationService {
       id: DateTime.now().millisecondsSinceEpoch.remainder(100000),
       // Заголовок отсутствует (пуш без title) - имя приложения на языке
       // устройства; фоновая изоляция знает только PlatformDispatcher.
-      title: title ?? strings.applicationTitle,
+      title: titleOrApp(title),
       body: body,
       notificationDetails: _notificationDetails,
     );

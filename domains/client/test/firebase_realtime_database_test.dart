@@ -557,6 +557,12 @@ void main() {
       expect(normalized['participantIds'], ['u1', 'u2']);
     });
 
+    test('a map with mixed numeric and non-numeric keys is a real dictionary, not a list', () {
+      final source = <String, dynamic>{'participantIds': {'0': 'u1', 'x': 'u2'}};
+      final normalized = rs.normalizeRemoteLists(source);
+      expect(normalized['participantIds'], {'0': 'u1', 'x': 'u2'});
+    });
+
     test('arrays and non-list maps are untouched', () {
       final normalized = rs.normalizeRemoteLists({
         'participantsIds': ['x'],

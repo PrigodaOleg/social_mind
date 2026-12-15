@@ -31,7 +31,7 @@
   ```
   выполняется с `working-directory: ./domains/client` — `.github/workflows/dart.yml:62-72`.
 - Перед сборкой APK CI генерирует `android/app/google-services.json` из секретов через `echo '{"project_info":...}' >> android/app/google-services.json` — `.github/workflows/dart.yml:58-60`.
-- Артефакт публикуется шагом `actions/upload-artifact@v4` с `name: 'Kinnee'`, `path: './domains/client/build/app/outputs/flutter-apk/'` — `.github/workflows/dart.yml:85-89`.
+- Артефакт публикуется шагом `actions/upload-artifact@v4` с `name: 'Kinnee'`, `path: './domains/client/build/app/outputs/flutter-apk/'` — `.github/workflows/dart.yml:199-203`.
 
 ## Сборка Web (CI)
 
