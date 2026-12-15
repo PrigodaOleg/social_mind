@@ -159,7 +159,7 @@ Isar НЕ мигрирует старые БД: `Isar.open` падает (`no su
   к транспорту. Всё, что специфично для RTDB (списки-словари `{id: ''}`, подстановка
   `id` из ключа узла), живет в `lib/remote_storage/firebase_realtime_database.dart`
   (`normalizeRemoteLists`, `withRemoteChildId`). Новое list-поле модели добавить
-  и в `rtdbListFields`.
+  и в `rtdbListFields` (вложенные — в `rtdbNestedListFields`).
 - **Общая логика не зашивает типы моделей и цепочки родителей**: поиск предка -
   `Repository.ancestorIdOf<T>` / `findAncestor<T>` (любая глубина вложенности);
   семантика событий по типу модели - через реестр интерпретаторов
