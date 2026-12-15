@@ -259,13 +259,22 @@ class InvitationService {
     await _putInvitationStatus(path, invitation);
   }
 
-  /// Ключ основного удаленного хранилища для доменов и чтения чужих моделей.
+  /// Ключ удаленного хранилища домена для домена, создаваемого сейчас.
+  ///
+  /// Инвариант: приглашение ОБЯЗАНО нести хранилище (storageKey и
+  /// storageInstance) - получатель может не знать, где лежит домен, в
+  /// который его приглашают. Поэтому домен создается с непустым storageKey,
+  /// а createDomainInvitation копирует его и instance в приглашение.
+  ///
   /// [User.storageKey] при обычном логине не заполняется (присваивается
   /// только при подключении доп. хранилища через приглашение, см.
   /// [_connectAndRegisterStorage]): домены создавались с пустым storageKey,
   /// и acceptDomainInvitation на другой стороне не находил хранилище -
   /// connectedStorages[''] -> null, тихий return null, домен не появлялся,
   /// приглашение навсегда pending (prod: Galaxy Fold 7 <-> iPhone 14).
+  /// Тот же метод - фолбэк ТОЛЬКО для таких легаси-приглашений с пустым
+  /// storageKey (acceptDomainInvitation); новые приглашения приходят с
+  /// хранилищем и фолбэк не используют.
   String _primaryStorageKey() {
     final me = _repo.me;
     if (me.storageKey.isNotEmpty && _repo.connectedStorages.containsKey(me.storageKey)) {

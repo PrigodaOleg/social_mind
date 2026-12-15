@@ -35,7 +35,14 @@ class Domain extends Model {
   final String type = "Domain";
   final bool isPersonal;
   final String originatorId;
+  /// Участники ДОМЕНА - id User-моделей людей, входящих в домен (вместе с
+  /// [observersIds] - аудитория событий домена). Не путать с
+  /// `participantIds` у Task/TimelineEvent (Schedulable): те - участники
+  /// одной задачи/события внутри домена. Разница в одном символе - «s» после
+  /// participant - историческая; поля хранятся в JSON под этими именами,
+  /// переименование требует миграции данных.
   List<String> participantsIds = <String>[];
+  /// Наблюдатели домена - id User-моделей, получающих события без права записи.
   List<String> observersIds;
 
   String registryId;
