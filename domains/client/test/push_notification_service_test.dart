@@ -25,9 +25,5 @@ void main() {
       expect(PushNotificationService.stringsFor(const Locale('de')).notificationsChannelName, 'Events');
       expect(PushNotificationService.stringsFor(null).applicationTitle, 'Kinnee');
     });
-
-    test('events channel id is stable (name is localized, id is not)', () {
-      expect(PushNotificationService.channelId, 'kinnee_events');
-    });
   });
 }

@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:uuid/uuid.dart';
 
+import 'package:kinnee/notifications/push_notification_service.dart' show PushNotificationService;
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/ui/l10n/app_localizations.dart';
 
 // # Публикатор push-интентов: моя модель уехала в облако -> интент получателю.
 //
@@ -14,10 +16,14 @@ import 'package:kinnee/repository/repository.dart';
 //
 // Расширение по типам моделей: интерпретатор регистрируется по типу
 // ([registerInterpreter]) - новых типов (цели, списки покупок, чаты) не касается
-// ни общий цикл, ни поиск домена. Домен-предец находится по цепочке `parents`
+// ни общий цикл, ни поиск домена. Домен-предок находится по цепочке `parents`
 // любой глубины (Repository.ancestorIdOf / findAncestor): никакая конкретная
 // цепочка типов (Task -> TaskList -> Domain и т.п.) здесь не зашита. Функцию
 // релея передеплоивать не нужно.
+//
+// Тексты интентов - из ARB на языке устройства отправителя (релье передает их
+// как есть). Локализация по `kind` на стороне получателя - будущий шаг (см.
+// гэп-лист domains/push-relay/README.md).
 //
 // Источник событий - исходящие модели, успешно синхронизированные с удаленным
 // хранилищем (Repository.addOutgoingSyncListener): интент публикуется тогда же,
@@ -30,7 +36,8 @@ import 'package:kinnee/repository/repository.dart';
 // false->true -> task_completed участникам и наблюдателям домена. Актор себе
 // ничего не отправляет.
 class PushIntentPublisher {
-  PushIntentPublisher(this._repo) {
+  PushIntentPublisher(this._repo, {AppLocalizations? strings})
+      : _strings = strings ?? PushNotificationService.strings {
     _subscriberId = _repo.addOutgoingSyncListener(_onOutgoingSynced);
     registerInterpreter<Task>(_interpretTask);
   }
@@ -39,6 +46,9 @@ class PushIntentPublisher {
   late final int _subscriberId;
   final Uuid _uuid = const Uuid();
 
+  /// Локализация отправителя: тексты интентов составляются на ней.
+  final AppLocalizations _strings;
+
   /// Интерпретаторы исходящих изменений по типу модели.
   final Map<Type, void Function(Model model)> _interpreters = {};
 
@@ -46,14 +56,18 @@ class PushIntentPublisher {
   /// isCompleted}) - база дифа, устойчивая к частым правкам одной модели.
   final Map<String, _SyncedTaskState> _taskStates = {};
 
-  /// Контекст текущей пачки исходящих моделей (для интерпретаторов).
+  /// Контекст текущей пачки исходящих моделей: действителен ТОЛЬКО внутри
+  /// вызова интерпретатора (синхронного), между пачками значения устаревают.
   String _myId = '';
   String? _actorName;
 
   /// Зарегистрировать интерпретатор исходящих моделей типа [T]: он вызывается
-  /// для каждой синкнутой модели этого типа. Текущий актор - [currentMyId] и
-  /// [currentActorName], отправка - [publishIntent], домен-предок -
-  /// [domainOf] / [domainIdOf].
+  /// для каждой синкнутой модели этого типа. Диспетчер - по точному
+  /// `runtimeType` (подклассы отдельно не ловятся); повторная регистрация
+  /// того же типа заменяет прежний интерпретатор, в том числе встроенный
+  /// для [Task]. Внутри вызова доступны [currentMyId], [currentActorName],
+  /// [publishIntent], [domainOf], [domainIdOf], [domainAudience].
+  /// Исключение в интерпретаторе логируется и не рвет конвейер синка.
   void registerInterpreter<T extends Model>(void Function(T model) interpreter) {
     _interpreters[T] = (model) => interpreter(model as T);
   }
@@ -70,14 +84,23 @@ class PushIntentPublisher {
 
     for (final model in models) {
       final interpret = _interpreters[model.runtimeType];
-      if (interpret != null) interpret(model);
+      if (interpret == null) continue;
+      try {
+        interpret(model);
+      } catch (e) {
+        // Слушатели исходящего синка вызываются в общем цикле репозитория:
+        // исключение здесь оборвало бы очистку очереди и входящий синк. Пуш -
+        // UX, не путь данных: логируем и идем дальше.
+        print('PushIntentPublisher: interpreter for ${model.runtimeType} failed: $e');
+      }
     }
   }
 
-  /// id текущего актора (для интерпретаторов).
+  /// id актора текущей пачки (действителен внутри вызова интерпретатора).
   String get currentMyId => _myId;
 
-  /// Отображаемое имя текущего актора (для интерпретаторов), null - неизвестно.
+  /// Отображаемое имя актора текущей пачки (действительно внутри вызова
+  /// интерпретатора), null - неизвестно.
   String? get currentActorName => _actorName;
 
   /// Участники и наблюдатели домена-предка модели, кроме [except]. Актор
@@ -105,6 +128,7 @@ class PushIntentPublisher {
     final actorName = _actorName;
     final prev = _taskStates[model.id];
     final wasCompleted = prev?.isCompleted ?? false;
+    final domainId = domainIdOf(model);
 
     // Назначение: пустой executorId - снятие, уведомлений не порождает.
     // Себе - не шлем (и не запоминаем как "уведомленных" - смена на себя
@@ -117,10 +141,12 @@ class PushIntentPublisher {
         targetUid: executorId,
         kind: 'task_assigned',
         title: model.title,
-        body: actorName != null ? '$actorName: назначена задача' : 'Вам назначена задача',
+        body: actorName != null
+            ? _strings.pushTaskAssignedBody(actorName)
+            : _strings.pushTaskAssignedNoActor,
         data: {
           'modelId': model.id,
-          'domainId': domainIdOf(model),
+          'domainId': domainId,
           'actorId': myId,
         },
       );
@@ -129,15 +155,18 @@ class PushIntentPublisher {
     // Выполнение: false->true; созданная сразу выполненной - уведомляем
     // (зеркалит прежнюю семантику релея и локальный интерпретатор).
     if (!wasCompleted && model.isCompleted) {
+      final body = actorName != null
+          ? _strings.pushTaskCompletedBody(actorName)
+          : _strings.pushTaskCompletedNoActor;
       for (final uid in domainAudience(model, except: myId)) {
         publishIntent(
           targetUid: uid,
           kind: 'task_completed',
           title: model.title,
-          body: actorName != null ? '$actorName: задача выполнена' : 'Задача выполнена',
+          body: body,
           data: {
             'modelId': model.id,
-            'domainId': domainIdOf(model),
+            'domainId': domainId,
             'actorId': myId,
           },
         );

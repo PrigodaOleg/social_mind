@@ -355,4 +355,20 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get notificationsOpenAction => 'Open';
+
+  @override
+  String pushTaskAssignedBody(String actor) {
+    return '$actor: assigned a task';
+  }
+
+  @override
+  String get pushTaskAssignedNoActor => 'You have been assigned a task';
+
+  @override
+  String pushTaskCompletedBody(String actor) {
+    return '$actor: completed a task';
+  }
+
+  @override
+  String get pushTaskCompletedNoActor => 'Task completed';
 }

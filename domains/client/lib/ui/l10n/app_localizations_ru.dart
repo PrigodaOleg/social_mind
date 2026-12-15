@@ -355,4 +355,20 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get notificationsOpenAction => 'Открыть';
+
+  @override
+  String pushTaskAssignedBody(String actor) {
+    return '$actor: назначена задача';
+  }
+
+  @override
+  String get pushTaskAssignedNoActor => 'Вам назначена задача';
+
+  @override
+  String pushTaskCompletedBody(String actor) {
+    return '$actor: задача выполнена';
+  }
+
+  @override
+  String get pushTaskCompletedNoActor => 'Задача выполнена';
 }

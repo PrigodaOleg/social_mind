@@ -1,6 +1,9 @@
+import 'dart:ui' show Locale;
+
 import 'package:flutter/services.dart' show Uint8List;
 import 'package:kinnee/local_storage/local_storage.dart';
 import 'package:kinnee/notifications/push_intent_publisher.dart';
+import 'package:kinnee/notifications/push_notification_service.dart' show PushNotificationService;
 import 'package:kinnee/remote_storage/remote_storage.dart';
 import 'package:kinnee/repository/models/models.dart';
 import 'package:kinnee/repository/repository.dart';
@@ -222,11 +225,61 @@ void main() {
     storage.storedModels['me'] = User(id: 'me', name: 'Иван');
     final task = Task(id: 't1', title: 'Хлеб', executorId: 'wife', originatorId: 'me');
 
-    final publisher = PushIntentPublisher(repo);
+    // Тексты - из ARB на языке устройства отправителя; здесь задаем русский.
+    final publisher = PushIntentPublisher(repo, strings: PushNotificationService.stringsFor(const Locale('ru')));
     repo.outgoingSyncListeners.values.first.call([task]);
     await Future<void>.delayed(Duration.zero);
 
     expect(remote.saved.values.single['body'], 'Иван: назначена задача');
+  });
+
+  test('intent bodies follow the sender locale and fall back without actor name', () async {
+    final storage = MockLocalStorage();
+    final remote = MockRemoteStorage();
+    final repo = _repoWith(storage, {'remote1': remote});
+    storage.storedModels['d1'] = Domain(id: 'd1', originatorId: 'me', participantsIds: ['wife'], observersIds: []);
+    storage.storedModels['me'] = User(id: 'me', name: 'Иван');
+    final publisher = PushIntentPublisher(repo, strings: PushNotificationService.stringsFor(const Locale('en')));
+
+    // Назначение с именем актора: текст на языке отправителя (английский).
+    repo.outgoingSyncListeners.values.first.call([
+      Task(id: 't1', title: 'T', executorId: 'wife', originatorId: 'me'),
+    ]);
+    // Выполненная задача, когда User-модель актора не подгружена: текст без имени.
+    storage.storedModels.remove('me');
+    repo.outgoingSyncListeners.values.first.call([
+      Task(id: 't2', title: 'T', isCompleted: true, originatorId: 'me')..parents['d1'] = 'Domain',
+    ]);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(remote.saved.values.map((j) => j['body']).toSet(), {'Иван: assigned a task', 'Task completed'});
+  });
+
+  test('a throwing interpreter does not break the rest of the batch', () async {
+    final storage = MockLocalStorage();
+    final remote = MockRemoteStorage();
+    final repo = _repoWith(storage, {'remote1': remote});
+    final publisher = PushIntentPublisher(repo, strings: PushNotificationService.stringsFor(const Locale('en')));
+    publisher.registerInterpreter<User>((_) => throw StateError('boom'));
+    final task = Task(id: 't1', title: 'T', executorId: 'wife', originatorId: 'me');
+
+    // Битый интерпретатор стоит раньше задачи - задача должна обработаться.
+    repo.outgoingSyncListeners.values.first.call([User(id: 'u1', name: 'x'), task]);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(remote.saved.values.map((j) => j['kind']).toList(), ['task_assigned']);
+  });
+
+  test('missing intermediate ancestor: no domain and no throw', () async {
+    final storage = MockLocalStorage();
+    final repo = _repoWith(storage, {'remote1': MockRemoteStorage()});
+    final task = Task(id: 't1', title: 'T', originatorId: 'me')..parents['tl1'] = 'TaskList';
+    // tl1 не подгружен локально - выше по цепочке идти некуда.
+    final publisher = PushIntentPublisher(repo, strings: PushNotificationService.stringsFor(const Locale('en')));
+
+    expect(publisher.domainIdOf(task), '');
+    expect(publisher.domainOf(task), isNull);
+    expect(publisher.domainAudience(task, except: 'me'), isEmpty);
   });
 
   // Ревью PR #109: никакого хардкода цепочек типов - домен-предок ищется по

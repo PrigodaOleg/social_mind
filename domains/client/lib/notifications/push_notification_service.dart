@@ -43,7 +43,6 @@ class PushNotificationService {
     if (_initialized) return;
     _initialized = true;
 
-    final strings = _strings;
     // Локальные уведомления - на всех платформах (форграунд и desktop).
     // Все видимые пользователю строки - из ARB на языке устройства.
     final androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
@@ -89,20 +88,22 @@ class PushNotificationService {
     return lookupAppLocalizations(const Locale('en'));
   }
 
-  static AppLocalizations get _strings => stringsFor(PlatformDispatcher.instance.locale);
+  /// Строки на языке устройства (для сервиса без BuildContext и фоновой
+  /// изоляции).
+  static AppLocalizations get strings => stringsFor(PlatformDispatcher.instance.locale);
 
   /// id канала событий Android (имя канала - локализованное, см. [_androidChannel]).
   static const channelId = 'kinnee_events';
 
   static AndroidNotificationChannel get _androidNotificationChannel => AndroidNotificationChannel(
         channelId,
-        _strings.notificationsChannelName,
+        strings.notificationsChannelName,
         importance: Importance.defaultImportance,
       );
 
   static AndroidNotificationDetails get _androidChannel => AndroidNotificationDetails(
         channelId,
-        _strings.notificationsChannelName,
+        strings.notificationsChannelName,
         importance: Importance.defaultImportance,
         priority: Priority.defaultPriority,
       );
@@ -160,7 +161,7 @@ class PushNotificationService {
       //     каналы ru.mail.vkpns.* и kinnee_events).
       if (!kIsWeb && Platform.isAndroid && !message.displayedByProvider) {
         _showLocalNotification(
-          title: message.title ?? message.data['title'] ?? _strings.applicationTitle,
+          title: message.title ?? message.data['title'] ?? strings.applicationTitle,
           body: message.body ?? message.data['body'] ?? '',
         );
       }
@@ -173,7 +174,7 @@ class PushNotificationService {
     // Pro), уведомление остаётся в Центре; в фоне локальный show доходит
     // до показа (см. gmsMessagingBackgroundHandler).
     _showLocalNotification(
-      title: message.data['title'] ?? _strings.applicationTitle,
+      title: message.data['title'] ?? strings.applicationTitle,
       body: message.data['body'] ?? '',
     );
   }
@@ -221,7 +222,7 @@ class PushNotificationService {
   /// data-only пуш при свернутом приложении молча теряется (диагностика
   /// 13.12: POCO, приложение в фоне - в шторке пусто, FCM доставлен).
   @pragma('vm:entry-point')
-  static Future<void> showPushFromBackground({required String title, required String body}) async {
+  static Future<void> showPushFromBackground({String? title, String? body}) async {
     final plugin = FlutterLocalNotificationsPlugin();
     const initSettings = InitializationSettings(
       android: AndroidInitializationSettings('@mipmap/ic_launcher'),
@@ -234,7 +235,9 @@ class PushNotificationService {
     );
     await plugin.show(
       id: DateTime.now().millisecondsSinceEpoch.remainder(100000),
-      title: title,
+      // Заголовок отсутствует (пуш без title) - имя приложения на языке
+      // устройства; фоновая изоляция знает только PlatformDispatcher.
+      title: title ?? strings.applicationTitle,
       body: body,
       notificationDetails: _notificationDetails,
     );

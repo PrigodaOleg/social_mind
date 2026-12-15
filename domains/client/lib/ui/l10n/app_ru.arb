@@ -142,5 +142,23 @@
     "lifeTimelineEnergy": "Энергия",
     "lifeTimelineMood": "Настроение",
     "notificationsChannelName": "События",
-    "notificationsOpenAction": "Открыть"
+    "notificationsOpenAction": "Открыть",
+    "pushTaskAssignedBody": "{actor}: назначена задача",
+    "@pushTaskAssignedBody": {
+        "placeholders": {
+            "actor": {
+                "type": "String"
+            }
+        }
+    },
+    "pushTaskAssignedNoActor": "Вам назначена задача",
+    "pushTaskCompletedBody": "{actor}: задача выполнена",
+    "@pushTaskCompletedBody": {
+        "placeholders": {
+            "actor": {
+                "type": "String"
+            }
+        }
+    },
+    "pushTaskCompletedNoActor": "Задача выполнена"
 }
