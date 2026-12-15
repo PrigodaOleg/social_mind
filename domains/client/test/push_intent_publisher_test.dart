@@ -228,4 +228,72 @@ void main() {
 
     expect(remote.saved.values.single['body'], 'Иван: назначена задача');
   });
+
+  // Ревью PR #109: никакого хардкода цепочек типов - домен-предок ищется по
+  // parents любой глубины, новые типы регистрируются интерпретатором.
+  test('domain is found through any nesting depth (Task -> TaskList -> TaskList -> Domain)', () async {
+    final storage = MockLocalStorage();
+    final remote = MockRemoteStorage();
+    final repo = _repoWith(storage, {'remote1': remote});
+    final domain = Domain(id: 'd1', originatorId: 'me', participantsIds: ['me', 'wife'], observersIds: []);
+    final outer = TaskList(id: 'tl2', title: 'Раздел')..parents['d1'] = 'Domain';
+    final inner = TaskList(id: 'tl1', title: 'Список')..parents['tl2'] = 'TaskList';
+    storage.storedModels['d1'] = domain;
+    storage.storedModels['tl1'] = inner;
+    storage.storedModels['tl2'] = outer;
+    final task = Task(id: 't1', title: 'T', isCompleted: true, originatorId: 'me')
+      ..parents['tl1'] = 'TaskList';
+
+    final publisher = PushIntentPublisher(repo);
+    expect(publisher.domainIdOf(task), 'd1');
+    expect(publisher.domainOf(task)?.id, 'd1');
+    repo.outgoingSyncListeners.values.first.call([task]);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(remote.saved.values.map((j) => j['targetUid']).toSet(), {'wife'});
+    expect(remote.saved.values.single['data']['domainId'], 'd1');
+  });
+
+  test('interpreter registry: a new model type publishes without Task-specific logic', () async {
+    final storage = MockLocalStorage();
+    final remote = MockRemoteStorage();
+    final repo = _repoWith(storage, {'remote1': remote});
+    storage.storedModels['d1'] = Domain(id: 'd1', originatorId: 'me', participantsIds: ['me', 'wife'], observersIds: []);
+    storage.storedModels['tl2'] = TaskList(id: 'tl2', title: 'Раздел')..parents['d1'] = 'Domain';
+    final list = TaskList(id: 'tl1', title: 'Покупки')..parents['tl2'] = 'TaskList';
+
+    final publisher = PushIntentPublisher(repo);
+    // Единственное место, где новый тип получает свою семантику.
+    publisher.registerInterpreter<TaskList>((model) {
+      for (final uid in publisher.domainAudience(model, except: publisher.currentMyId)) {
+        publisher.publishIntent(
+          targetUid: uid,
+          kind: 'list_shared',
+          title: model.title,
+          body: '${publisher.currentActorName ?? ''}: список',
+          data: {'modelId': model.id, 'domainId': publisher.domainIdOf(model)},
+        );
+      }
+    });
+    repo.outgoingSyncListeners.values.first.call([list]);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(remote.saved.values.map((j) => j['targetUid']).toSet(), {'wife'});
+    expect(remote.saved.values.single['kind'], 'list_shared');
+    expect(remote.saved.values.single['data']['domainId'], 'd1');
+  });
+
+  test('ancestor search is cycle-safe', () async {
+    final storage = MockLocalStorage();
+    final repo = _repoWith(storage, {'remote1': MockRemoteStorage()});
+    final a = TaskList(id: 'tl1', title: 'A')..parents['tl2'] = 'TaskList';
+    final b = TaskList(id: 'tl2', title: 'B')..parents['tl1'] = 'TaskList';
+    storage.storedModels['tl1'] = a;
+    storage.storedModels['tl2'] = b;
+    final task = Task(id: 't1', title: 'T', originatorId: 'me')..parents['tl1'] = 'TaskList';
+
+    final publisher = PushIntentPublisher(repo);
+    expect(publisher.domainIdOf(task), '');
+    expect(publisher.domainOf(task), isNull);
+  });
 }

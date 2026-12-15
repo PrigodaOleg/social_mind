@@ -4,14 +4,20 @@ import 'package:uuid/uuid.dart';
 
 import 'package:kinnee/repository/repository.dart';
 
-// # Публикатор push-интертов: моя модель уехала в облако -> интент получателю.
+// # Публикатор push-интентов: моя модель уехала в облако -> интент получателю.
 //
 // Архитектурное решение (13.12, взамен серверного диффа моделей): интерпретация
 // бизнес-событий и получатели решаются НА КЛИЕНТЕ (тот же принцип, что в
 // event_interpreter.dart), релей (domains/push-relay) - модельно-независимый
 // насос: интент {targetUid, kind, title, body, data} -> правила получателя ->
-// токены -> FCM/RuStore. Новые типы моделей (цели, списки покупок, чаты)
-// расширяются ТОЛЬКО здесь, функцию передеплоивать не нужно.
+// токены -> FCM/RuStore.
+//
+// Расширение по типам моделей: интерпретатор регистрируется по типу
+// ([registerInterpreter]) - новых типов (цели, списки покупок, чаты) не касается
+// ни общий цикл, ни поиск домена. Домен-предец находится по цепочке `parents`
+// любой глубины (Repository.ancestorIdOf / findAncestor): никакая конкретная
+// цепочка типов (Task -> TaskList -> Domain и т.п.) здесь не зашита. Функцию
+// релея передеплоивать не нужно.
 //
 // Источник событий - исходящие модели, успешно синхронизированные с удаленным
 // хранилищем (Repository.addOutgoingSyncListener): интент публикуется тогда же,
@@ -26,15 +32,31 @@ import 'package:kinnee/repository/repository.dart';
 class PushIntentPublisher {
   PushIntentPublisher(this._repo) {
     _subscriberId = _repo.addOutgoingSyncListener(_onOutgoingSynced);
+    registerInterpreter<Task>(_interpretTask);
   }
 
   final Repository _repo;
   late final int _subscriberId;
   final Uuid _uuid = const Uuid();
 
+  /// Интерпретаторы исходящих изменений по типу модели.
+  final Map<Type, void Function(Model model)> _interpreters = {};
+
   /// Последнее отправленное состояние задач (taskId -> {executorId,
   /// isCompleted}) - база дифа, устойчивая к частым правкам одной модели.
   final Map<String, _SyncedTaskState> _taskStates = {};
+
+  /// Контекст текущей пачки исходящих моделей (для интерпретаторов).
+  String _myId = '';
+  String? _actorName;
+
+  /// Зарегистрировать интерпретатор исходящих моделей типа [T]: он вызывается
+  /// для каждой синкнутой модели этого типа. Текущий актор - [currentMyId] и
+  /// [currentActorName], отправка - [publishIntent], домен-предок -
+  /// [domainOf] / [domainIdOf].
+  void registerInterpreter<T extends Model>(void Function(T model) interpreter) {
+    _interpreters[T] = (model) => interpreter(model as T);
+  }
 
   void dispose() {
     _repo.removeOutgoingSyncListener(_subscriberId);
@@ -43,87 +65,89 @@ class PushIntentPublisher {
   void _onOutgoingSynced(List<Model> models) {
     final myId = _repo.myId;
     if (myId == null || myId.isEmpty) return;
-    final actorName = _userName(myId);
+    _myId = myId;
+    _actorName = _userName(myId);
 
     for (final model in models) {
-      if (model is! Task) continue;
-      final prev = _taskStates[model.id];
-      final wasCompleted = prev?.isCompleted ?? false;
-
-      // Назначение: пустой executorId - снятие, уведомлений не порождает.
-      // Себе - не шлем (и не запоминаем как "уведомленных" - смена на себя
-      // и обратно к другому должна сработать).
-      final executorId = model.executorId;
-      if (executorId.isNotEmpty &&
-          executorId != myId &&
-          executorId != (prev?.executorId ?? '')) {
-        _publish(
-          targetUid: executorId,
-          kind: 'task_assigned',
-          title: model.title,
-          body: actorName != null ? '$actorName: назначена задача' : 'Вам назначена задача',
-          data: {
-            'modelId': model.id,
-            'domainId': _domainIdOf(model),
-            'actorId': myId,
-          },
-        );
-      }
-
-      // Выполнение: false->true; созданная сразу выполненной - уведомляем
-      // (зеркалит прежнюю семантику релея и локальный интерпретатор).
-      if (!wasCompleted && model.isCompleted) {
-        for (final uid in _domainAudience(model, except: myId)) {
-          _publish(
-            targetUid: uid,
-            kind: 'task_completed',
-            title: model.title,
-            body: actorName != null ? '$actorName: задача выполнена' : 'Задача выполнена',
-            data: {
-              'modelId': model.id,
-              'domainId': _domainIdOf(model),
-              'actorId': myId,
-            },
-          );
-        }
-      }
-
-      _taskStates[model.id] = _SyncedTaskState(
-        executorId: executorId,
-        isCompleted: model.isCompleted,
-      );
+      final interpret = _interpreters[model.runtimeType];
+      if (interpret != null) interpret(model);
     }
   }
 
-  /// Участники и наблюдатели домена задачи, кроме [except]. Домен - по parents
-  /// задачи (связь TaskList -> Domain); актор включается всегда в кандидаты,
-  /// поэтому в личном домене выполненная задача уведомляет участников.
-  List<String> _domainAudience(Task task, {required String except}) {
-    final domainId = _domainIdOf(task);
-    if (domainId.isEmpty) return const [];
-    final domain = _repo.getModel<Domain>(domainId, null);
+  /// id текущего актора (для интерпретаторов).
+  String get currentMyId => _myId;
+
+  /// Отображаемое имя текущего актора (для интерпретаторов), null - неизвестно.
+  String? get currentActorName => _actorName;
+
+  /// Участники и наблюдатели домена-предка модели, кроме [except]. Актор
+  /// включается всегда в кандидаты, поэтому в личном домене выполненная задача
+  /// уведомляет участников.
+  List<String> domainAudience(Model model, {required String except}) {
+    final domain = domainOf(model);
     if (domain == null) return const [];
     return {...domain.participantsIds, ...domain.observersIds}
         .where((id) => id.isNotEmpty && id != except)
         .toList();
   }
 
-  String _domainIdOf(Task task) {
-    for (final entry in task.parents.entries) {
-      if (entry.value == 'Domain') return entry.key;
+  /// Домен-предок модели (по цепочке parents любой глубины), если подгружен.
+  Domain? domainOf(Model model) => _repo.findAncestor<Domain>(model);
+
+  /// id домена-предка модели; '' - если домена нет. Сам домен может быть и не
+  /// подгружен локально - id берется из объявленного типа связи.
+  String domainIdOf(Model model) => _repo.ancestorIdOf<Domain>(model) ?? '';
+
+  // # Задачи
+
+  void _interpretTask(Task model) {
+    final myId = _myId;
+    final actorName = _actorName;
+    final prev = _taskStates[model.id];
+    final wasCompleted = prev?.isCompleted ?? false;
+
+    // Назначение: пустой executorId - снятие, уведомлений не порождает.
+    // Себе - не шлем (и не запоминаем как "уведомленных" - смена на себя
+    // и обратно к другому должна сработать).
+    final executorId = model.executorId;
+    if (executorId.isNotEmpty &&
+        executorId != myId &&
+        executorId != (prev?.executorId ?? '')) {
+      publishIntent(
+        targetUid: executorId,
+        kind: 'task_assigned',
+        title: model.title,
+        body: actorName != null ? '$actorName: назначена задача' : 'Вам назначена задача',
+        data: {
+          'modelId': model.id,
+          'domainId': domainIdOf(model),
+          'actorId': myId,
+        },
+      );
     }
-    // Косвенная связь: задача в списке внутри домена (Task -> TaskList ->
-    // Domain). Без подъёма по родителям _domainAudience пуста, и интент
-    // task_completed не публикуется ни для кого (диагностика 13.12).
-    for (final entry in task.parents.entries) {
-      if (entry.value != 'TaskList') continue;
-      final list = _repo.getModel<TaskList>(entry.key);
-      if (list == null) continue;
-      for (final p in list.parents.entries) {
-        if (p.value == 'Domain') return p.key;
+
+    // Выполнение: false->true; созданная сразу выполненной - уведомляем
+    // (зеркалит прежнюю семантику релея и локальный интерпретатор).
+    if (!wasCompleted && model.isCompleted) {
+      for (final uid in domainAudience(model, except: myId)) {
+        publishIntent(
+          targetUid: uid,
+          kind: 'task_completed',
+          title: model.title,
+          body: actorName != null ? '$actorName: задача выполнена' : 'Задача выполнена',
+          data: {
+            'modelId': model.id,
+            'domainId': domainIdOf(model),
+            'actorId': myId,
+          },
+        );
       }
     }
-    return '';
+
+    _taskStates[model.id] = _SyncedTaskState(
+      executorId: executorId,
+      isCompleted: model.isCompleted,
+    );
   }
 
   String? _userName(String userId) {
@@ -135,9 +159,11 @@ class PushIntentPublisher {
     return user.name;
   }
 
-  /// Fire-and-forget во все подключенные хранилища (релей читает свою базу -
-  /// интент должен быть в каждой, как coarseRules в publishCoarseRules).
-  void _publish({
+  /// Опубликовать интент (fire-and-forget) во все подключенные хранилища -
+  /// релей читает свою базу, интент должен быть в каждой, как coarseRules в
+  /// publishCoarseRules. Не ждем: пуш - не путь данных (local-first); сбой
+  /// одного хранилища не должен ломать остальные.
+  void publishIntent({
     required String targetUid,
     required String kind,
     required String title,
@@ -152,8 +178,6 @@ class PushIntentPublisher {
       'data': data,
     };
     for (final entry in _repo.connectedStorages.entries) {
-      // Не ждем: пуш - не путь данных (local-first); сбой одного хранилища
-      // не должен ломать остальные.
       unawaited(
         entry.value.saveRaw('push_intents/${_uuid.v4()}', json).catchError((_) => false),
       );

@@ -1823,6 +1823,42 @@ Future<void> deleteImage(String name) async {
     return null;
   }
 
+  /// id ближайшего предка типа [T] по цепочке `parents` - ЛЮБОЙ глубины
+  /// (Task -> TaskList -> Domain, Task -> Section -> TaskList -> Domain...).
+  /// Тип связи объявлен в самой ссылке (`parents[id] = type`, см. Model.link),
+  /// поэтому подгружать модели промежуточных предков нужно только чтобы идти
+  /// дальше; сам предок может и не быть подгружен локально. Поиск в ширину:
+  /// сначала прямые родители, затем их родители. Отсутствующие модели и циклы
+  /// пропускаются. Хардкод цепочек типов не нужен - новые типы и вложенность
+  /// работают сами.
+  String? ancestorIdOf<T extends Model>(Model model, {int maxDepth = 16}) {
+    final wanted = T.toString();
+    final visited = <String>{model.id};
+    var frontier = <Model>[model];
+    for (var depth = 0; depth < maxDepth && frontier.isNotEmpty; depth++) {
+      final next = <Model>[];
+      for (final current in frontier) {
+        for (final entry in current.parents.entries) {
+          if (!visited.add(entry.key)) continue;
+          if (entry.value == wanted) return entry.key;
+          final Model? parent = _localStorage.getItem(id: entry.key);
+          if (parent != null) next.add(parent);
+        }
+      }
+      frontier = next;
+    }
+    return null;
+  }
+
+  /// Ближайший предок типа [T] (см. [ancestorIdOf]); null, если предок не
+  /// найден либо его модель не подгружена локально.
+  T? findAncestor<T extends Model>(Model model) {
+    final id = ancestorIdOf<T>(model);
+    if (id == null) return null;
+    final found = _localStorage.getItem(id: id);
+    return found is T ? found : null;
+  }
+
   // Кластеризуем модели по родителю (домену/пользователю): модельная иерархия
   // нужна и транспорту (маршрутизация записи/удаления), и слою реестров
   // (ассоциация изменений с реестрами - внедряется туда колбэком).
