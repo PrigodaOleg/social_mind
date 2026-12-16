@@ -53,7 +53,8 @@ class RebaseCollision implements Exception {
   String toString() => 'RebaseCollision ($statusCode): $message';
 }
 
-//remote authorization exeption
+// Remote authorization exceptions, бросаются транспортами (Supabase,
+// Firebase Realtime Database) и интерпретируются в tryLogin/authRemoteStorages.
 class InvalidCredentialException implements Exception {}
 
 class UserAlreadyExistException implements Exception {}
@@ -271,7 +272,8 @@ class Repository {
   void _adoptMeIfMine(dynamic model) {
     if (model is! User || myId == null || model.id != myId) return;
     final previous = _cachedMe;
-    if (previous == null || previous.id != myId || identical(previous, model)) return;
+    if (previous == null || previous.id != myId || identical(previous, model))
+      return;
     model.settings = previous.settings;
     model.secrets = previous.secrets;
     model.secret = previous.secret;
@@ -930,7 +932,7 @@ class Repository {
           }
         }
         _localStorage.clearHistoryQueueHead();
-      } on RemoteStorageWriteCollision catch (e) {
+      } on RemoteStorageWriteCollision {
         // Не залилось
         isRemoteRegistriesActual = false;
         remoteRegistries.forEach(
@@ -1342,9 +1344,13 @@ class Repository {
           // пользователь, созданный без сети, оставался навсегда локальным
           // (prod: A15). Для существующей учетки с другим паролем создание
           // падает с email-already-in-use - как и раньше, просто auth failed.
-          if (message.contains('user-not-found') || message.contains('invalid-credential')) {
+          if (message.contains('user-not-found') ||
+              message.contains('invalid-credential')) {
             try {
-              final created = await storage.value.createUserAndAuth(me.id, password);
+              final created = await storage.value.createUserAndAuth(
+                me.id,
+                password,
+              );
               if (created) {
                 // Учетка создана с опозданием (первый логин был офлайн). Модель
                 // пользователя к этому моменту уже «подтверждена» локально:
@@ -1355,11 +1361,15 @@ class Repository {
                 try {
                   await saveModel(me);
                 } catch (saveError) {
-                  print('Remote storage ${storage.key}: account created late, but re-queueing the user model failed: $saveError');
+                  print(
+                    'Remote storage ${storage.key}: account created late, but re-queueing the user model failed: $saveError',
+                  );
                 }
               }
             } catch (createError) {
-              print('Remote storage ${storage.key} create user failed: $createError');
+              print(
+                'Remote storage ${storage.key} create user failed: $createError',
+              );
             }
           } else {
             print('Remote storage ${storage.key} auth failed: $e');
@@ -1406,13 +1416,14 @@ class Repository {
         await _localStorage.setUserSecrets(me.id, localSecrets);
         try {
           await storage.value.createUserAndAuth(me.id, password);
-        } on UserAlreadyExistException catch (e) {
+        } on UserAlreadyExistException {
           success = false;
-          print('failed to made new user accaunt in ${storage.key}');
+          // Учетка уже есть с другим паролем (секрет не подошел) - пароль
+          // молча не подменяем, предлагаем пользователю проверить секрет.
+          print('Account already exists in remote storage ${storage.key}');
         } catch (e) {
           success = false;
-          print(e.toString());
-
+          print('Failed to create account in ${storage.key}: $e');
         }
       } else {
         try {
@@ -1495,13 +1506,6 @@ class Repository {
     if (secrets != null) await _localStorage.setUserSecrets(userId, secrets);
   }
 
-  Future<void> saveNewUserLoginSettings() async {
-    final settings = me.settings;
-    final secrets = me.secrets;
-    await _localStorage.setUserSettings(me.id, settings);
-    await _localStorage.setUserSecrets(me.id, secrets);
-  }
-
   /// Сбросить несохраненные настройки экрана логина (например, при отмене).
   void discardLoginSettings() {
     _loginSettings = null;
@@ -1581,10 +1585,13 @@ class Repository {
     if (userId != _loginSettingsUserId || _loginSettings == null) {
       loadUserSettings(userId);
     }
-    final storageSettings =
-        _loginSettings!.getDeep('remote_storages.$storageType');
+    final storageSettings = _loginSettings!.getDeep(
+      'remote_storages.$storageType',
+    );
     if (storageSettings is! Map) {
-      print('Remote storage $storageType is not configured - nothing to toggle');
+      print(
+        'Remote storage $storageType is not configured - nothing to toggle',
+      );
       return false;
     }
     _loginSettings!.setDeep(

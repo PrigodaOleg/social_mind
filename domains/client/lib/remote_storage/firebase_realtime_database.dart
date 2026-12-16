@@ -40,7 +40,9 @@ Map<String, dynamic> normalizeRemoteLists(Map<String, dynamic> json) {
     if (value is! Map) return null;
     final entries = value.entries.toList();
     if (entries.isEmpty) return const [];
-    final allMarkers = entries.every((e) => e.value == true || e.value == '' || e.value == null);
+    final allMarkers = entries.every(
+      (e) => e.value == true || e.value == '' || e.value == null,
+    );
     if (allMarkers) return entries.map((e) => e.key.toString()).toList();
     final indexed = <(int, String)>[];
     for (final e in entries) {
@@ -52,7 +54,10 @@ Map<String, dynamic> normalizeRemoteLists(Map<String, dynamic> json) {
     return indexed.map((x) => x.$2).toList();
   }
 
-  Map<String, dynamic> normalize(Map<String, dynamic> source, List<String> keys) {
+  Map<String, dynamic> normalize(
+    Map<String, dynamic> source,
+    List<String> keys,
+  ) {
     final normalized = Map<String, dynamic>.from(source);
     for (final key in keys) {
       final list = asList(normalized[key]);
@@ -65,7 +70,10 @@ Map<String, dynamic> normalizeRemoteLists(Map<String, dynamic> json) {
   for (final entry in rtdbNestedListFields.entries) {
     final nested = normalized[entry.key];
     if (nested is Map) {
-      normalized[entry.key] = normalize(Map<String, dynamic>.from(nested), entry.value);
+      normalized[entry.key] = normalize(
+        Map<String, dynamic>.from(nested),
+        entry.value,
+      );
     }
   }
   return normalized;
@@ -75,9 +83,14 @@ Map<String, dynamic> normalizeRemoteLists(Map<String, dynamic> json) {
 /// в `by-user/<uid>/` -> «Rejected unsafe invitation path», приглашение
 /// навсегда pending, повторные тапы шли дублями domainJoin. Ключ ребёнка
 /// в RTDB - и есть id записи; подставляем его, если id отсутствует.
-Map<String, dynamic> withRemoteChildId(Map<String, dynamic> json, String? childKey) {
+Map<String, dynamic> withRemoteChildId(
+  Map<String, dynamic> json,
+  String? childKey,
+) {
   final id = json['id'];
-  if ((id is! String || id.isEmpty) && childKey != null && childKey.isNotEmpty) {
+  if ((id is! String || id.isEmpty) &&
+      childKey != null &&
+      childKey.isNotEmpty) {
     json['id'] = childKey;
   }
   return json;
@@ -99,7 +112,9 @@ class FirebaseStorage extends RemoteStorage {
   Future<bool> init(String instance, {String? anonKey}) async {
     // Валидация instance: идентификатор Firebase-проекта (allowlist).
     // Защита от подключения к враждебному инстансу по данным из QR.
-    if (instance.isEmpty || instance.length > 64 || !_projectIdRegExp.hasMatch(instance)) {
+    if (instance.isEmpty ||
+        instance.length > 64 ||
+        !_projectIdRegExp.hasMatch(instance)) {
       print('FirebaseStorage: invalid instance (project id): $instance');
       return false;
     }
@@ -135,24 +150,30 @@ class FirebaseStorage extends RemoteStorage {
   static final RegExp _projectIdRegExp = RegExp(r'^[A-Za-z0-9_-]+$');
 
   @override
-  Future<bool> createUserAndAuth(String login, String password, {String? claim}) async {
+  Future<bool> createUserAndAuth(
+    String login,
+    String password, {
+    String? claim,
+  }) async {
     if (!_ready) {
       print('FirebaseStorage: not initialized, createUserAndAuth skipped');
       return false;
     }
     final auth = FirebaseAuth.instanceFor(app: app);
     try {
-      UserCredential userCredential = await auth.createUserWithEmailAndPassword(email: '$login$emailSuffix', password: password);
+      UserCredential userCredential = await auth.createUserWithEmailAndPassword(
+        email: '$login$emailSuffix',
+        password: password,
+      );
       if (claim != null) {
         await auth.currentUser?.updateDisplayName(claim);
         await auth.currentUser?.getIdToken(true);
       }
       return userCredential.user != null;
-
     } on FirebaseAuthException catch (e) {
-       if(e.code == 'email-already-in-use'){
+      if (e.code == 'email-already-in-use') {
         throw UserAlreadyExistException();
-       }
+      }
       throw AuthNetworkException(e.message ?? e.code);
     } catch (e) {
       throw AuthNetworkException(e.toString());
@@ -167,15 +188,17 @@ class FirebaseStorage extends RemoteStorage {
     }
     final auth = FirebaseAuth.instanceFor(app: app);
     try {
-      UserCredential userCredential = await auth.signInWithEmailAndPassword(email: '$login$emailSuffix', password: password);
+      UserCredential userCredential = await auth.signInWithEmailAndPassword(
+        email: '$login$emailSuffix',
+        password: password,
+      );
       return userCredential.user != null;
-
     } on FirebaseAuthException catch (e) {
-        if(e.code == 'invalid-credential' ||
-           e.code == 'wrong-password' ||
-           e.code == 'user-not-found'){
-          throw InvalidCredentialException();
-        }
+      if (e.code == 'invalid-credential' ||
+          e.code == 'wrong-password' ||
+          e.code == 'user-not-found') {
+        throw InvalidCredentialException();
+      }
       throw AuthNetworkException(e.message ?? e.code);
     } catch (e) {
       throw AuthNetworkException(e.toString());
@@ -183,14 +206,21 @@ class FirebaseStorage extends RemoteStorage {
   }
 
   @override
-  Future<bool> updateUserPassword(String login, String oldPassword, String newPassword) async {
+  Future<bool> updateUserPassword(
+    String login,
+    String oldPassword,
+    String newPassword,
+  ) async {
     if (!_ready) {
       print('FirebaseStorage: not initialized, updateUserPassword skipped');
       return false;
     }
     final auth = FirebaseAuth.instanceFor(app: app);
     // Переавторизуемся со старым паролем и меняем его на новый
-    final credential = EmailAuthProvider.credential(email: '$login$emailSuffix', password: oldPassword);
+    final credential = EmailAuthProvider.credential(
+      email: '$login$emailSuffix',
+      password: oldPassword,
+    );
     final user = auth.currentUser;
     if (user == null) return false;
     await user.reauthenticateWithCredential(credential);
@@ -223,13 +253,17 @@ class FirebaseStorage extends RemoteStorage {
     // Get items by list of IDs
     Map<String, Model> items = {};
     if (!_ready) {
-      print('FirebaseStorage: not initialized, getItems(${ids.length}) skipped');
+      print(
+        'FirebaseStorage: not initialized, getItems(${ids.length}) skipped',
+      );
       return items;
     }
     if (ids.isNotEmpty) {
       database.child('models/${ids[0]}').onChildChanged.listen((event) {
         if (event.snapshot.key!.isNotEmpty) {
-          print('${event.snapshot.ref.key!} - ${event.snapshot.key} - ${event.snapshot.value}');
+          print(
+            '${event.snapshot.ref.key!} - ${event.snapshot.key} - ${event.snapshot.value}',
+          );
           // var json = Map<String, dynamic>.from(event.snapshot.value as Map);
           // if (!json.containsKey('type')) return;
           // var model = models[json['type']]?.call(json);
@@ -245,9 +279,12 @@ class FirebaseStorage extends RemoteStorage {
     }
     return items;
   }
-  
+
   @override
-  Future<int> saveItems(Map<String, dynamic> items, {Map<String, Map<String, Set<String>>> deletions = const {}}) async {
+  Future<int> saveItems(
+    Map<String, dynamic> items, {
+    Map<String, Map<String, Set<String>>> deletions = const {},
+  }) async {
     // https://firebase.google.com/docs/database/flutter/read-and-write
     // 15.12.2024
     // Тут надо не забыть обрабатывать ошибки связи с базой, ошибки прав доступа или правил работы с объектами.
@@ -298,8 +335,7 @@ class FirebaseStorage extends RemoteStorage {
               for (String value in field.value) {
                 updates['models/${item.id}/${field.key}/$value'] = '';
               }
-            }
-            else {
+            } else {
               updates['models/${item.id}/${field.key}'] = field.value;
             }
           }
@@ -315,14 +351,16 @@ class FirebaseStorage extends RemoteStorage {
           updates['registries/${item.id}/metadata'] = item.metadata.toJson();
           int lastTransactionIndex = item.transactions.keys.last;
           updates['registries/${item.id}/lastIdx'] = lastTransactionIndex;
-          for (MapEntry<String, dynamic> field in item.transactions[lastTransactionIndex]!.toJson().entries) {
+          for (MapEntry<String, dynamic> field
+              in item.transactions[lastTransactionIndex]!.toJson().entries) {
             if (field.value is List) {
               for (String value in field.value) {
-                updates['registries/${item.id}/transactions/$lastTransactionIndex/${field.key}/$value'] = '';
+                updates['registries/${item.id}/transactions/$lastTransactionIndex/${field.key}/$value'] =
+                    '';
               }
-            }
-            else {
-              updates['registries/${item.id}/transactions/$lastTransactionIndex/${field.key}'] = field.value;
+            } else {
+              updates['registries/${item.id}/transactions/$lastTransactionIndex/${field.key}'] =
+                  field.value;
             }
           }
         }
@@ -336,35 +374,35 @@ class FirebaseStorage extends RemoteStorage {
           // Операция чтения или записи была заблокирована Правилами безопасности (Security Rules) вашей базы данных.
           throw RemoteStorageWriteCollision(e.code, 0);
         case 'unavailable':
-          // Сервис временно недоступен.
-          // Это может указывать на временные неполадки на стороне сервера Firebase.
+        // Сервис временно недоступен.
+        // Это может указывать на временные неполадки на стороне сервера Firebase.
         case 'network-error':
-          // Ошибка сети.
-          // Запрос не удалось отправить или завершить из-за проблем с интернет-соединением на устройстве пользователя.
+        // Ошибка сети.
+        // Запрос не удалось отправить или завершить из-за проблем с интернет-соединением на устройстве пользователя.
         case 'disconnected':
-          // Соединение разорвано.
-          // Выполнение операции было прервано из-за потери подключения к сети прямо во время транзакции.
+        // Соединение разорвано.
+        // Выполнение операции было прервано из-за потери подключения к сети прямо во время транзакции.
         case 'expired-token':
-          // Токен авторизации устарел.
-          // Обычно Firebase SDK обновляет его автоматически,
-          // но если этого не произошло, потребуется обновить сессию пользователя.
+        // Токен авторизации устарел.
+        // Обычно Firebase SDK обновляет его автоматически,
+        // но если этого не произошло, потребуется обновить сессию пользователя.
         case 'invalid-token':
-          // Недопустимый токен.
-          // Токен авторизации поврежден, неверно сформирован или был отозван.
+        // Недопустимый токен.
+        // Токен авторизации поврежден, неверно сформирован или был отозван.
         case 'max-retries':
-          // Превышено число попыток.
-          // Данная ошибка возникает при использовании транзакций (runTransaction),
-          // если слишком много клиентов одновременно пытаются изменить один и те же данные.
+        // Превышено число попыток.
+        // Данная ошибка возникает при использовании транзакций (runTransaction),
+        // если слишком много клиентов одновременно пытаются изменить один и те же данные.
         case 'overridden-by-set':
-          // Переопределено записью.
-          // Транзакция была отменена, так как другой метод записи
-          // (например, set()) обновил данные по этому же пути раньше, чем завершилась транзакция.
+        // Переопределено записью.
+        // Транзакция была отменена, так как другой метод записи
+        // (например, set()) обновил данные по этому же пути раньше, чем завершилась транзакция.
         case 'write-cancelled':
-          // Запись отменена.
-          // Запись данных была прервана на локальном уровне до отправки на сервер.
+        // Запись отменена.
+        // Запись данных была прервана на локальном уровне до отправки на сервер.
         case 'unknown':
-          // Неизвестная ошибка.
-          // Системное исключение, происхождение которого не удалось классифицировать.
+        // Неизвестная ошибка.
+        // Системное исключение, происхождение которого не удалось классифицировать.
         default:
           print("Firebase Error: ${e.code} — ${e.message}");
       }
@@ -400,7 +438,10 @@ class FirebaseStorage extends RemoteStorage {
     final ref = database.child('registries/$id/transactions');
     final takeQuery = ref.limitToLast(count);
     final metaRef = database.child('registries/$id/metadata');
-    final List<DataSnapshot> snapshots = await Future.wait([takeQuery.get(), metaRef.get()]);
+    final List<DataSnapshot> snapshots = await Future.wait([
+      takeQuery.get(),
+      metaRef.get(),
+    ]);
     Map<String, dynamic> registry = {};
     registry['transactions'] = {};
     final metaValue = snapshots[1].value;
@@ -445,13 +486,16 @@ class FirebaseStorage extends RemoteStorage {
     for (final id in ids) {
       // Подписываемся на метаданные реестра и на lastIdx - минимальный набор путей,
       // чтобы не спамить подписками на все транзакции
-      final lastIdxSub = database.child('registries/$id/lastIdx').onValue.listen((event) {
-        final value = event.snapshot.value;
-        int? lastIndex;
-        if (value is int) lastIndex = value;
-        if (value is String) lastIndex = int.tryParse(value);
-        controller.add(RegistryChangeEvent(id, lastIndex));
-      });
+      final lastIdxSub = database
+          .child('registries/$id/lastIdx')
+          .onValue
+          .listen((event) {
+            final value = event.snapshot.value;
+            int? lastIndex;
+            if (value is int) lastIndex = value;
+            if (value is String) lastIndex = int.tryParse(value);
+            controller.add(RegistryChangeEvent(id, lastIndex));
+          });
       subscriptions.add(lastIdxSub);
     }
     controller.onCancel = () {
@@ -514,7 +558,9 @@ class FirebaseStorage extends RemoteStorage {
   @override
   Future<List<Map<String, dynamic>>> readRawPrefix(String pathPrefix) async {
     if (!_ready) {
-      print('FirebaseStorage: not initialized, readRawPrefix($pathPrefix) skipped');
+      print(
+        'FirebaseStorage: not initialized, readRawPrefix($pathPrefix) skipped',
+      );
       return const [];
     }
     final result = <Map<String, dynamic>>[];
@@ -523,7 +569,12 @@ class FirebaseStorage extends RemoteStorage {
       if (snapshot.exists) {
         for (final child in snapshot.children) {
           if (child.value is Map) {
-            result.add(withRemoteChildId(Map<String, dynamic>.from(child.value as Map), child.key));
+            result.add(
+              withRemoteChildId(
+                Map<String, dynamic>.from(child.value as Map),
+                child.key,
+              ),
+            );
           }
         }
       }
