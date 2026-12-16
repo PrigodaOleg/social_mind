@@ -456,6 +456,13 @@ void main() {
   });
 
   group('FirebaseStorage getItems', () {
+    // init() подписывается на .info/connected - это не подписка на модели.
+    Iterable<Map<String, dynamic>> modelObservers() => mockDb.log.where(
+          (e) =>
+              e['method'] == 'queryObserve' &&
+              (e['path'] as String? ?? '').startsWith('models/'),
+        );
+
     test('collects existing items and skips missing', () async {
       mockDb.getModelValue['models/t-1'] = {
         'type': 'Task',
@@ -467,16 +474,27 @@ void main() {
       final items = await storage.getItems(['t-1', 't-2']);
       expect(items.keys, ['t-1']);
       expect(items['t-1'], isA<models.Task>());
+      // Чтение не оставляет подписок на модели: отладочная onChildChanged
+      // слушала models/<первый id> вечно и на каждый вызов.
+      expect(modelObservers(), isEmpty);
     });
 
     test('empty ids list does not observe', () async {
       final items = await storage.getItems(<String>[]);
       expect(items, isEmpty);
-      // init() подписывается на .info/connected - это не подписка на модели.
+      expect(modelObservers(), isEmpty);
+    });
+
+    test('repeated reads do not accumulate observers', () async {
+      for (var i = 0; i < 3; i++) {
+        await storage.getItems(['t-1', 't-2']);
+      }
+      // В логе только get() по каждому id - ни одного queryObserve.
       expect(
-        mockDb.log.where((e) => e['method'] == 'queryObserve' && (e['path'] as String? ?? '').startsWith('models/')),
-        isEmpty,
+        mockDb.log.where((e) => e['method'] == 'queryGet').length,
+        6,
       );
+      expect(modelObservers(), isEmpty);
     });
   });
 
