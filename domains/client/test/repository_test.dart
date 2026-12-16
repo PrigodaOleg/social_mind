@@ -273,6 +273,10 @@ class TestRepository extends Repository {
   @override
   late final knownRemoteStorages = <String, Function()>{
     'FirebaseRealtimeDatabase': () => testStorage,
+    // Дефолтные настройки пользователя (User.defaultSettings) включают
+    // Appwrite и Supabase - в тестах они заглушки (никогда не касаются сети).
+    'Appwrite': () => TrackingRemoteStorage(),
+    'Supabase': () => TrackingRemoteStorage(),
   };
 }
 
@@ -792,14 +796,16 @@ void main() {
       final tracking = TrackingRemoteStorage();
       final r = TestRepository(localStorage: localStorage, testStorage: tracking);
       r.loadUserSettings('user123');
-      expect(
-        await r.setLoginRemoteStorageEnabled(
-          'user123',
-          'FirebaseRealtimeDatabase',
-          enabled: false,
-        ),
-        isTrue,
-      );
+      for (final storageType in r.knownRemoteStorageTypes) {
+        expect(
+          await r.setLoginRemoteStorageEnabled(
+            'user123',
+            storageType,
+            enabled: false,
+          ),
+          isTrue,
+        );
+      }
 
       final success = await r.tryLogin('user123', 'mysecret');
 
@@ -860,14 +866,16 @@ void main() {
         testStorage: tracking,
       );
       r.loadUserSettings('user123');
-      expect(
-        await r.setLoginRemoteStorageEnabled(
-          'user123',
-          'FirebaseRealtimeDatabase',
-          enabled: false,
-        ),
-        isTrue,
-      );
+      for (final storageType in r.knownRemoteStorageTypes) {
+        expect(
+          await r.setLoginRemoteStorageEnabled(
+            'user123',
+            storageType,
+            enabled: false,
+          ),
+          isTrue,
+        );
+      }
 
       final success = await r.tryLogin('user123', 'mysecret');
 
