@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:kinnee/notifications/push_notification_service.dart';
 import 'package:kinnee/repository/repository.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
@@ -24,7 +25,12 @@ import 'login_user_save_credentials.dart';
 class LoginPage extends StatelessWidget {
   static const routeName = '/login';
   final Repository repository;
-  const LoginPage(this.repository, {super.key});
+
+  /// Инициализация пушей после входа во всех трёх ветках логина (по
+  /// умолчанию - [PushNotificationService.initOnLogin]; в тестах подменяется
+  /// шпионом, чтобы не поднимать плагины).
+  final Future<void> Function(Repository repository)? onLoggedIn;
+  const LoginPage(this.repository, {super.key, this.onLoggedIn});
 
   @override
   Widget build(BuildContext context) {
@@ -152,5 +158,17 @@ class LoginPage extends StatelessWidget {
     } catch (error) {
       print('Background login setup failed: $error');
     }
+    // Пуши после входа: раньше провайдеры инициализировались только при
+    // старте приложения (App.locateUser), и токен push_tokens/<uid> появлялся
+    // в remote лишь после перезапуска. Идемпотентно по провайдерам; ошибки
+    // входу не мешают.
+    unawaited(
+      (onLoggedIn ?? PushNotificationService.instance.initOnLogin)(repository)
+          .catchError(
+        (Object error) {
+          print('Push notifications init failed: $error');
+        },
+      ),
+    );
   }
 }

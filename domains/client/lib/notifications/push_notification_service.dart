@@ -1,4 +1,6 @@
+import 'dart:async' show unawaited;
 import 'dart:io' show Platform;
+import 'dart:ui' show Locale, PlatformDispatcher;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -7,6 +9,7 @@ import 'package:kinnee/repository/repository.dart';
 import 'package:kinnee/notifications/push_provider.dart';
 import 'package:kinnee/notifications/providers/gms_push_provider.dart';
 import 'package:kinnee/notifications/providers/rustore_push_provider.dart';
+import 'package:kinnee/ui/l10n/app_localizations.dart';
 
 /// Сервис пуш-уведомлений.
 ///
@@ -41,12 +44,13 @@ class PushNotificationService {
     if (_initialized) return;
     _initialized = true;
 
-    // Локальные уведомления - на всех платформах (форграунд и desktop)
-    const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
-    const iosSettings = DarwinInitializationSettings();
-    const macosSettings = DarwinInitializationSettings();
-    const linuxSettings = LinuxInitializationSettings(defaultActionName: 'Открыть');
-    const initSettings = InitializationSettings(
+    // Локальные уведомления - на всех платформах (форграунд и desktop).
+    // Все видимые пользователю строки - из ARB на языке устройства.
+    final androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
+    final iosSettings = DarwinInitializationSettings();
+    final macosSettings = DarwinInitializationSettings();
+    final linuxSettings = LinuxInitializationSettings(defaultActionName: strings.notificationsOpenAction);
+    final initSettings = InitializationSettings(
       android: androidSettings,
       iOS: iosSettings,
       macOS: macosSettings,
@@ -61,13 +65,95 @@ class PushNotificationService {
     if (!kIsWeb && Platform.isAndroid) {
       final androidPlugin = _localNotifications.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
       await androidPlugin?.requestNotificationsPermission();
+      // Имя канала показывается в системных настройках: после смены языка
+      // устройства оно должно обновиться. Важность и звук канала неизменяемы,
+      // а имя система обновляет при повторном createNotificationChannel -
+      // поэтому канал пересоздаём на каждом старте с именем на текущем языке.
+      await androidPlugin?.createNotificationChannel(_androidNotificationChannel);
+      // Канал прежней версии приложения удаляем: иначе у уже установленных
+      // приложений он навсегда остаётся в системных настройках со старым
+      // именем и важностью.
+      await androidPlugin?.deleteNotificationChannel(channelId: 'closers_events');
     }
   }
 
+  /// Строки для [locale] (по умолчанию - язык устройства): сервис не имеет
+  /// BuildContext, поэтому выбирает локализацию так же, как
+  /// MaterialApp.localeResolutionCallback - незнакомая локаль дает
+  /// английский. Работает и в фоновой изоляции пуши.
+  static AppLocalizations stringsFor(Locale? locale) {
+    final wanted = locale ?? const Locale('en');
+    for (final supported in AppLocalizations.supportedLocales) {
+      if (supported.languageCode == wanted.languageCode) return lookupAppLocalizations(supported);
+    }
+    return lookupAppLocalizations(const Locale('en'));
+  }
+
+  /// Строки на языке устройства (для сервиса без BuildContext и фоновой
+  /// изоляции).
+  /// Локаль устройства. Во фоновой изоляции пуши PlatformDispatcher может не
+  /// знать локаль (пустой язык) - тогда берем имя локали платформы.
+  static Locale? get _deviceLocale {
+    final locale = PlatformDispatcher.instance.locale;
+    if (locale.languageCode.isNotEmpty) return locale;
+    if (kIsWeb) return null;
+    final parts = Platform.localeName.replaceAll('_', '-').split('-');
+    if (parts.isEmpty || parts.first.isEmpty) return null;
+    return Locale(parts.first, parts.length > 1 ? parts[1] : null);
+  }
+
+  static AppLocalizations get strings => stringsFor(_deviceLocale);
+
+  /// Заголовок уведомления: [title], а если он отсутствует или пуст - имя
+  /// приложения на языке устройства (такой пуш не должен показываться с
+  /// пустым заголовком).
+  static String titleOrApp(String? title) =>
+      (title == null || title.isEmpty) ? strings.applicationTitle : title;
+
+  /// id канала событий Android (имя канала - локализованное, см. [_androidChannel]).
+  static const channelId = 'kinnee_events';
+
+  static AndroidNotificationChannel get _androidNotificationChannel => AndroidNotificationChannel(
+        channelId,
+        strings.notificationsChannelName,
+        importance: Importance.defaultImportance,
+      );
+
+  static AndroidNotificationDetails get _androidChannel => AndroidNotificationDetails(
+        channelId,
+        strings.notificationsChannelName,
+        importance: Importance.defaultImportance,
+        priority: Priority.defaultPriority,
+      );
+
   /// Инициализация провайдеров пушей после логина (когда репозиторий знает myId).
-  /// Вызывается из App.locateUser после repository.init (fire-and-forget -
-  /// старт приложения не ждёт сеть).
+  /// Вызывается из App.locateUser после repository.init и из экрана логина
+  /// (fire-and-forget - старт приложения и вход не ждут сеть).
   Future<void> initOnLogin(Repository repository) async {
+    // Слушатель возврата сети регистрируется ДО инициализации: офлайн она
+    // занимает до 40 с (таймауты провайдеров), и событие, пришедшее в этом
+    // окне, иначе терялось бы. При офлайн-логине провайдеры остаются без
+    // токена (нет сети): повторяем инициализацию, когда хранилища снова
+    // готовы. Идемпотентно по провайдерам.
+    if (_reconnectWatched.add(repository)) {
+      repository.addOnRemoteReadyListener(() {
+        unawaited(_initProviders(repository).catchError(
+          (Object error) {
+            print('Push notifications init after reconnect failed: $error');
+          },
+        ));
+      });
+    }
+    await _initProviders(repository);
+  }
+
+  final Set<Repository> _reconnectWatched = {};
+
+  /// Провайдеры, у которых уже оформлены подписки (start): повторные
+  /// инициализации догоняют только токен, без дублирования onMessage.
+  final Set<String> _startedProviders = {};
+
+  Future<void> _initProviders(Repository repository) async {
     await initLocalNotifications();
     for (final provider in _providers()) {
       await _initProvider(provider, repository);
@@ -92,14 +178,24 @@ class PushNotificationService {
 
   Future<void> _doInitProvider(PushProvider provider, Repository repository) async {
     if (!await provider.isAvailable()) return;
-    await provider.start(
-      onMessage: _handlePushMessage,
-      onTokenRefresh: (token) => _saveToken(repository, provider.id, token),
-    );
+    // Подписки оформляются один раз: повторная инициализация (токен не
+    // сохранён офлайн) не должна плодить дубли onMessage/onTokenRefresh.
+    if (!_startedProviders.contains(provider.id)) {
+      await provider.start(
+        onMessage: _handlePushMessage,
+        onTokenRefresh: (token) {
+          _saveToken(repository, provider.id, token);
+        },
+      );
+      _startedProviders.add(provider.id);
+    }
     // Сохраняем токен устройства (по нему отправитель находит канал доставки).
     final token = await provider.getToken();
-    if (token != null) {
-      await _saveToken(repository, provider.id, token);
+    if (token != null && !await _saveToken(repository, provider.id, token)) {
+      // Токен получен, но в remote не записан (нет сети или аккаунта -
+      // офлайн-логин: токен приходит раньше регистрации). Инициализация
+      // считается незавершённой и повторится, когда хранилища снова готовы.
+      throw StateError('Push provider ${provider.id}: token was not saved');
     }
   }
 
@@ -114,24 +210,31 @@ class PushNotificationService {
       //     новой записи не создает);
       //   - Android + rustore: SDK показывает сам (см. displayedByProvider) -
       //     локальный show дал бы дубль (диагностика 12.12, AYYA: две записи -
-      //     каналы ru.mail.vkpns.* и closers_events).
+      //     каналы ru.mail.vkpns.* и kinnee_events).
       if (!kIsWeb && Platform.isAndroid && !message.displayedByProvider) {
         _showLocalNotification(
-          title: message.title ?? message.data['title'] ?? 'Closers',
+          title: titleOrApp(message.title ?? message.data['title']),
           body: message.body ?? message.data['body'] ?? '',
         );
       }
       return;
     }
-    // Data-only сообщение: локальный show на всех платформах.
+    // Data-only сообщение: локальный show на всех платформах. На iOS баннер
+    // в форграунде может подавляться (firebase_messaging перехватывает
+    // delegate UNUserNotificationCenter и возвращает пустые presentation
+    // options чужим локальным уведомлениям - диагностика 12.12, iPhone 14
+    // Pro), уведомление остаётся в Центре; в фоне локальный show доходит
+    // до показа (см. gmsMessagingBackgroundHandler).
     _showLocalNotification(
-      title: message.data['title'] ?? 'Closers',
+      title: titleOrApp(message.data['title']),
       body: message.data['body'] ?? '',
     );
   }
 
-  Future<void> _saveToken(Repository repository, String providerId, String? token) async {
-    if (token == null || repository.myId == null) return;
+  /// Записывает токен в хранилища; true - хотя бы в одно записан.
+  Future<bool> _saveToken(Repository repository, String providerId, String? token) async {
+    if (token == null || repository.myId == null) return false;
+    var saved = false;
     try {
       final deviceId = token.hashCode.toString(); // упрощенный deviceId по токену
       // Токены пишем только в хранилища, администрируемые самим пользователем
@@ -143,11 +246,11 @@ class PushNotificationService {
           : repository.connectedStorages;
       for (var storageEntry in targetStorages.entries) {
         try {
-          await storageEntry.value.saveRaw('push_tokens/${repository.myId}/$deviceId', {
+          saved = await storageEntry.value.saveRaw('push_tokens/${repository.myId}/$deviceId', {
             'token': token,
             'platform': defaultTargetPlatform.name,
             'provider': providerId,
-          });
+          }) || saved;
         } catch (e) {
           print('Failed to save push token to ${storageEntry.key}: $e');
         }
@@ -155,36 +258,69 @@ class PushNotificationService {
     } catch (e) {
       print('Failed to save push token: $e');
     }
+    return saved;
   }
 
   Future<void> _showLocalNotification({required String title, required String body}) async {
-    const androidDetails = AndroidNotificationDetails('closers_events', 'События Closers',
-        importance: Importance.defaultImportance, priority: Priority.defaultPriority);
-    // Без явных present-флагов плагин вернёт пустые presentation options -
-    // iOS при открытом приложении молча не покажет уведомление ни баннером,
-    // ни в центре (проверено на iOS 16: request добавлен, но suppressed).
-    const iosDetails = DarwinNotificationDetails(
-      presentBanner: true,
-      presentList: true,
-      presentAlert: true,
-      presentSound: true,
-      presentBadge: true,
-    );
-    const macosDetails = DarwinNotificationDetails(
-      presentBanner: true,
-      presentList: true,
-      presentAlert: true,
-      presentSound: true,
-      presentBadge: true,
-    );
-    const details = NotificationDetails(android: androidDetails, iOS: iosDetails, macOS: macosDetails);
     await _localNotifications.show(
       id: DateTime.now().millisecondsSinceEpoch.remainder(100000),
       title: title,
       body: body,
-      notificationDetails: details,
+      notificationDetails: _notificationDetails,
     );
   }
+
+  /// Показ пуша из фоновой изоляции (firebase_messaging onBackgroundMessage,
+  /// см. gmsMessagingBackgroundHandler). Фоновая изоляция не наследует
+  /// состояние приложения: плагин локальных уведомлений там не
+  /// инициализирован - создаем и инициализируем свой инстанс. Без этого
+  /// data-only пуш при свернутом приложении молча теряется (диагностика
+  /// 13.12: POCO, приложение в фоне - в шторке пусто, FCM доставлен).
+  @pragma('vm:entry-point')
+  static Future<void> showPushFromBackground({String? title, String? body}) async {
+    final plugin = FlutterLocalNotificationsPlugin();
+    const initSettings = InitializationSettings(
+      android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+      iOS: DarwinInitializationSettings(),
+      macOS: DarwinInitializationSettings(),
+    );
+    await plugin.initialize(
+      settings: initSettings,
+      onDidReceiveNotificationResponse: (_) {},
+    );
+    await plugin.show(
+      id: DateTime.now().millisecondsSinceEpoch.remainder(100000),
+      // Заголовок отсутствует (пуш без title) - имя приложения на языке
+      // устройства; фоновая изоляция знает только PlatformDispatcher.
+      title: titleOrApp(title),
+      body: body,
+      notificationDetails: _notificationDetails,
+    );
+  }
+
+  /// Детали уведомления. Имя Android-канала - на языке устройства; для уже
+  /// созданного канала система обновляет имя при повторном
+  /// createNotificationChannel (см. initLocalNotifications).
+  static NotificationDetails get _notificationDetails => NotificationDetails(
+    android: _androidChannel,
+    // Без явных present-флагов плагин вернёт пустые presentation options -
+    // iOS при открытом приложении молча не покажет уведомление ни баннером,
+    // ни в центре (проверено на iOS 16: request добавлен, но suppressed).
+    iOS: DarwinNotificationDetails(
+      presentBanner: true,
+      presentList: true,
+      presentAlert: true,
+      presentSound: true,
+      presentBadge: true,
+    ),
+    macOS: DarwinNotificationDetails(
+      presentBanner: true,
+      presentList: true,
+      presentAlert: true,
+      presentSound: true,
+      presentBadge: true,
+    ),
+  );
 
   /// Показ локального уведомления (для событий, обнаруженных по подписке на реестры).
   Future<void> showEvent({required String title, required String body}) async {

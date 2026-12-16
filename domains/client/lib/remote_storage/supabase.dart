@@ -92,7 +92,6 @@ class SupabaseStorage extends RemoteStorage {
       );
       return response.user != null;
     } on AuthException catch (e) {
-    print('from supa auth ${e.code}');
       if (e.code == 'invalid_credentials') {
         throw InvalidCredentialException();
       }

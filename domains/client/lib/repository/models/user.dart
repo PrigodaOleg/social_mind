@@ -60,7 +60,7 @@ class User extends Model {
   String lastName;
   String description;
 
-  Map<String, dynamic> settings;
+  Map<String, dynamic> settings; 
 
   Map<String, dynamic> secrets;
 

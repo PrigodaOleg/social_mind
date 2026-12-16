@@ -33,6 +33,16 @@
 #     ANDROID_SYSTEM_IMAGE), KVM/HAXM acceleration for reasonable speed.
 #   - The app under test reaches the firebase emulators via 10.0.2.2 (the
 #     emulator's alias of the host loopback).
+#   - Startup watchdog: flutter test sometimes hangs after "Installing ..." -
+#     the app never starts on the CI emulator and the run dies by timeout with
+#     "0 tests passed" and no diagnostics (PR #111). If no test output appears
+#     within E2E_STARTUP_TIMEOUT (240 s), the run is killed after collecting
+#     diagnostics (logcat, window focus, app package, screenshot) and
+#     retried once. After every attempt the same diagnostics are saved to
+#     .dart_tool/android_e2e_attemptN_* (uploaded by the e2e-android CI job).
+#   - Teardown hang (results printed, process did not exit) counts as success
+#     only when no test failed: the verdict is read from the log, not from
+#     the exit code alone.
 #
 # iOS specifics (macOS with Xcode required):
 #   - the simulator is picked with --device <name> or IOS_DEVICE env var,
@@ -445,6 +455,39 @@ shutdown_android_emulator() {
   fi
 }
 
+# Диагностика состояния эмулятора: log устройства, фокус окна, возобновлённая
+# activity, пакет приложения, процессы и скриншот. Без этого зависший запуск
+# приложения в CI неотличим от упавшего теста: flutter test молчит после
+# «Installing ...» до таймаута, а в артефакте был только лог QEMU (PR #111:
+# четыре прогона подряд «0 tests passed» без единой строки диагностики).
+collect_android_e2e_diagnostics() {
+  local tag="$1"
+  local out=".dart_tool/android_e2e_${tag}"
+  local sdk adb
+  sdk="$(find_android_sdk)"
+  adb="${sdk}/platform-tools/adb"
+  [ -x "$adb" ] || adb="$(command -v adb || true)"
+  [ -n "$adb" ] || return 0
+  [ -n "${ANDROID_SERIAL:-}" ] || return 0
+  echo "== Android e2e diagnostics ($tag) =="
+  "$adb" -s "$ANDROID_SERIAL" logcat -d > "${out}_logcat.log" 2>&1 || true
+  {
+    echo "--- window focus ---"
+    "$adb" -s "$ANDROID_SERIAL" shell dumpsys window 2>/dev/null | grep -E "mCurrentFocus|mFocusedApp" || true
+    echo "--- resumed activity ---"
+    "$adb" -s "$ANDROID_SERIAL" shell dumpsys activity activities 2>/dev/null | grep -E "mResumedActivity|topResumedActivity" || true
+    echo "--- app package ---"
+    "$adb" -s "$ANDROID_SERIAL" shell dumpsys package app.kinnee.mobile 2>/dev/null | grep -E "versionCode|codePath|primaryCpuAbi|lastUpdateTime" || true
+    echo "--- app processes ---"
+    "$adb" -s "$ANDROID_SERIAL" shell ps -A 2>/dev/null | grep -i kinnee || true
+    echo "--- device ---"
+    "$adb" -s "$ANDROID_SERIAL" shell getprop ro.build.fingerprint 2>/dev/null || true
+    "$adb" -s "$ANDROID_SERIAL" shell getprop ro.product.cpu.abilist 2>/dev/null || true
+  } > "${out}_device.txt" 2>&1 || true
+  "$adb" -s "$ANDROID_SERIAL" exec-out screencap -p > "${out}_screen.png" 2>/dev/null || true
+  echo "diagnostics saved: ${out}_{logcat.log,device.txt,screen.png}"
+}
+
 run_android_tests() {
   boot_android_emulator
   trap 'shutdown_android_emulator; pkill -f "firebase emulators:start" 2>/dev/null || true; pkill -f "firebase-database-emulator" 2>/dev/null || true' EXIT
@@ -459,25 +502,81 @@ run_android_tests() {
   # for the offline suite. (Same parameters as the e2e-android CI job,
   # which invokes this script.)
   echo "== Running merged device-farm e2e on android emulator ($ANDROID_SERIAL) =="
-  # Watchdog: integration_test периодически НЕ выходит после того, как
-  # результаты напечатаны (кейс CI 12.12: "Passing tests" на 2-й минуте,
-  # дальше 18 минут тишины до килла - финальный teardown харнесса
-  # зависает недетерминированно, у здоровых прогонов выход чистый).
-  # Ловим это: результаты напечатаны, а процесс убит timeout'ом -
-  # считаем успехом. Лог - для диагностики настоящего падения.
   local log=.dart_tool/android_e2e_flutter_test.log
-  local rc=0
-  set +e
-  timeout 900 flutter test integration_test/device_farm_e2e_test.dart \
-    -d "$ANDROID_SERIAL" \
-    --dart-define=RUN_EMULATOR_TESTS=true \
-    --timeout 300s ${extra[@]+"${extra[@]}"} 2>&1 | tee "$log"
-  rc=${PIPESTATUS[0]}
-  set -e
-  if [ "$rc" -ne 0 ] && grep -q "Passing tests\|All tests passed" "$log"; then
-    echo "::warning::e2e passed but flutter test did not exit (integration_test teardown hang); treating as success"
+  # STARTUP_TIMEOUT: за это время здоровый прогон уже печатает строки тестов
+  # («00:00 +0: ...»). Ни одной строки - приложение не стартовало на
+  # эмуляторе (зависание запуска, не тест): не ждём полный таймаут, а собираем
+  # диагностику и убиваем прогон, чтобы попытка 2 началась раньше.
+  local startup_timeout="${E2E_STARTUP_TIMEOUT:-240}"
+  local rc=0 attempt
+  for attempt in 1 2; do
+    local sdk adb
+    sdk="$(find_android_sdk)"
+    adb="${sdk}/platform-tools/adb"
+    [ -x "$adb" ] || adb="$(command -v adb || true)"
+    # Чистый logcat на попытку: диагностика относится только к ней.
+    [ -n "$adb" ] && "$adb" -s "$ANDROID_SERIAL" logcat -c 2>/dev/null || true
+    echo "== flutter test attempt $attempt =="
     rc=0
-  fi
+    set +e
+    # Пайплайн в фоновой подкомандной оболочке: wait вернёт код именно
+    # flutter test (PIPESTATUS[0]; 124 - убит timeout'ом), а не tee.
+    (
+      timeout 900 flutter test integration_test/device_farm_e2e_test.dart \
+        -d "$ANDROID_SERIAL" \
+        --dart-define=RUN_EMULATOR_TESTS=true \
+        --timeout 300s ${extra[@]+"${extra[@]}"} 2>&1 | tee "$log"
+      exit "${PIPESTATUS[0]}"
+    ) &
+    local test_pid=$!
+    # Watchdog старта: по истечении startup_timeout без строк тестов -
+    # диагностика «в моменте» (logcat/фокус/скриншот) и kill. Завершается сам
+    # по флагу (убийство фоновой подкоманды bash печатает «Terminated»).
+    local done_flag="${log}.done"
+    rm -f "$done_flag"
+    (
+      elapsed=0
+      while [ "$elapsed" -lt "$startup_timeout" ]; do
+        sleep 5
+        [ -f "$done_flag" ] && exit 0
+        elapsed=$((elapsed + 5))
+      done
+      if ! grep -qE '^[0-9]{2}:[0-9]{2} \+[0-9]+' "$log" 2>/dev/null; then
+        echo "::warning::no test output ${startup_timeout}s after install (app did not start); collecting diagnostics and killing the run"
+        collect_android_e2e_diagnostics "startup_hang_attempt${attempt}"
+        pkill -f "timeout 900 flutter test integration_test/device_farm_e2e_test" 2>/dev/null || true
+        pkill -f "flutter_tools.snapshot test integration_test/device_farm_e2e_test" 2>/dev/null || true
+        kill "$test_pid" 2>/dev/null || true
+      fi
+    ) &
+    local watchdog_pid=$!
+    wait "$test_pid"
+    rc=$?
+    touch "$done_flag"
+    wait "$watchdog_pid" 2>/dev/null || true
+    set -e
+    collect_android_e2e_diagnostics "attempt${attempt}"
+    cp "$log" ".dart_tool/android_e2e_flutter_test_attempt${attempt}.log" 2>/dev/null || true
+
+    local started=0 failed=0
+    if grep -qE '^[0-9]{2}:[0-9]{2} \+[0-9]+' "$log"; then started=1; fi
+    if grep -qE "Some tests failed|[0-9]+ tests? passed, [0-9]+ failed|^[0-9]{2}:[0-9]{2} \+[0-9]+ -[0-9]+" "$log"; then failed=1; fi
+    # Watchdog teardown (кейс CI 12.12): integration_test периодически НЕ
+    # выходит после того, как результаты напечатаны - timeout убивает процесс
+    # с rc=124. Это успех ТОЛЬКО если провалов нет: раньше условие
+    # «Passing tests» маскировало и реальные падения (create_buttons падал на
+    # main с 6dc2de7 - устаревший Icons.add_circle, - джоба оставалась зелёной).
+    if [ "$rc" -ne 0 ] && [ "$started" -eq 1 ] && [ "$failed" -eq 0 ] && grep -qE "All tests passed|Passing tests" "$log"; then
+      echo "::warning::e2e passed but flutter test did not exit (integration_test teardown hang); treating as success"
+      rc=0
+    fi
+    if [ "$rc" -eq 0 ]; then return 0; fi
+    if [ "$started" -eq 0 ] && [ "$attempt" -lt 2 ]; then
+      echo "::warning::flutter test produced no test output (app did not start on the emulator); retrying once"
+      continue
+    fi
+    return "$rc"
+  done
   return "$rc"
 }
 

@@ -76,6 +76,7 @@
     "invitationsSendAcquaintance": "Send acquaintance",
     "invitationsIncomingTitle": "Incoming acquaintances",
     "invitationsAcceptIncoming": "Accept incoming acquaintances",
+    "invitationsNoIncoming": "No incoming invitations",
     "invitationsDomainCreated": "Domain created: {count} participants",
     "invitationsDomainJoinTitle": "Domain invitation",
     "invitationsDomainJoinHint": "Pass this QR code to the invitee in person.",
@@ -112,5 +113,25 @@
     "lifeTimelineParticipants": "Participants",
     "lifeTimelineNoHints": "No hints from the engine",
     "lifeTimelineEnergy": "Energy",
-    "lifeTimelineMood": "Mood"
+    "lifeTimelineMood": "Mood",
+    "notificationsChannelName": "Events",
+    "notificationsOpenAction": "Open",
+    "pushTaskAssignedBody": "{actor}: assigned a task",
+    "@pushTaskAssignedBody": {
+        "placeholders": {
+            "actor": {
+                "type": "String"
+            }
+        }
+    },
+    "pushTaskAssignedNoActor": "You have been assigned a task",
+    "pushTaskCompletedBody": "{actor}: completed a task",
+    "@pushTaskCompletedBody": {
+        "placeholders": {
+            "actor": {
+                "type": "String"
+            }
+        }
+    },
+    "pushTaskCompletedNoActor": "Task completed"
 }

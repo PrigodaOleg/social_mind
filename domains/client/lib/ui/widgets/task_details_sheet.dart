@@ -125,7 +125,8 @@ class _TaskDetailsSheetState extends State<_TaskDetailsSheet> {
       padding:
           EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
       child: Container(
-        margin: const EdgeInsets.all(12),
+        margin: EdgeInsets.fromLTRB(
+            12, 12, 12, 12 + MediaQuery.of(context).padding.bottom),
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
           color: _colors.surface,

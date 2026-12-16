@@ -28,6 +28,33 @@ class RemoteStorageWriteCollision implements Exception {
   String toString() => 'RemoteStorageWriteCollision ($statusCode): $message';
 }
 
+/// Транспорт НЕ подтвердил запись ответом сервера: нет сети, нет
+/// авторизованного пользователя, хранилище не инициализировано, временная
+/// ошибка сервера. Репозиторий оставляет транзакцию в очереди до следующего
+/// цикла - в отличие от [RemoteStorageWriteCollision] (отказ по правам или
+/// коллизия реестра, где правки откатываются).
+///
+/// Контракт транспорта (реализован в `FirebaseStorage` для RTDB):
+/// `saveItems`/`deleteItems` возвращают количество только когда запись
+/// подтверждена сервером; во всех остальных случаях бросают это исключение
+/// (или коллизию). Вернуть число «как будто залилось» нельзя: репозиторий
+/// почистит очередь и историю, а до сервера запись не дойдёт и повторно не
+/// отправится. Прочие транспорта (`CloudFirestoreStorage`, `SupabaseStorage`)
+/// контракт ещё не выполняют - todo.
+class RemoteStorageUnavailable implements Exception {
+  /// Машиночитаемый код причины: `offline`, `not-authenticated`,
+  /// `not-initialized`, код FirebaseException (`unavailable`,
+  /// `network-error`, `disconnected`, ...) или `unknown`.
+  final String code;
+
+  final String? message;
+
+  const RemoteStorageUnavailable(this.code, [this.message]);
+
+  @override
+  String toString() => 'RemoteStorageUnavailable ($code)${message == null ? '' : ': $message'}';
+}
+
 abstract class RemoteStorage {  // todo: abstract?
   RemoteStorage();
 
@@ -68,6 +95,9 @@ abstract class RemoteStorage {  // todo: abstract?
   // (unlink/removeTask) в виде {modelId: {field: {ключи}}}. Repository
   // вычисляет их по базе ребейза; транспорт только доносит удаления до
   // хранилища и не знает прежнего состояния моделей.
+  /// Запись подтверждена сервером - возвращено количество; иначе бросено
+  /// [RemoteStorageUnavailable] или [RemoteStorageWriteCollision]
+  /// (контракт FirebaseStorage; базовая реализация - заглушка для моков).
   Future<int> saveItems(Map<String, dynamic> items, {Map<String, Map<String, Set<String>>> deletions = const {}}) async {
     return 0;
   }
@@ -76,7 +106,30 @@ abstract class RemoteStorage {  // todo: abstract?
     return 0;
   }
 
-  Future<Registry?> readRegistry(String id, {int count = 1}) async {}
+  /// Есть соединение с сервером хранилища. По умолчанию да (транспортные
+  /// моки в тестах всегда «в сети»).
+  bool get isConnected => true;
+
+  /// Есть авторизованный пользователь хранилища. По умолчанию да.
+  bool get isAuthenticated => true;
+
+  /// Запись может быть подтверждена сервером (транспорт сам не пишет,
+  /// пока это ложно, и бросает [RemoteStorageUnavailable]).
+  bool get isReady => isConnected && isAuthenticated;
+
+  /// Состояние соединения с сервером; `true` - соединено. Репозиторий по
+  /// переходу в `true` повторяет отложенную авторизацию и будит синхронизацию:
+  /// без сети таймер синхронизации одноразовый, и очередь сама себя не
+  /// отправит. По умолчанию поток пуст.
+  Stream<bool> get connection => const Stream<bool>.empty();
+
+  /// [readRegistry] различает «реестра нет» (null) и «чтение не удалось»
+  /// (исключение) - обязательное условие сверки реестров.
+  bool get canReadRegistries => false;
+
+  /// Читает реестр [id] (последние [count] транзакций). null - реестра в
+  /// хранилище нет; ошибка транспорта - исключение.
+  Future<Registry?> readRegistry(String id, {int count = 1}) async => null;
 
   Future<Map<String, Registry>> readRegistries({
     List<String>? ids,
@@ -107,4 +160,7 @@ abstract class RemoteStorage {  // todo: abstract?
 
   /// Прочитать все JSON-объекты по префиксу пути.
   Future<List<Map<String, dynamic>>> readRawPrefix(String pathPrefix) async {return [];}
+
+  /// Освободить подписки хранилища, когда оно больше не подключено.
+  void dispose() {}
 }

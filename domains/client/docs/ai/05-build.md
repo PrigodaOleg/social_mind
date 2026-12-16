@@ -31,7 +31,7 @@
   ```
   выполняется с `working-directory: ./domains/client` — `.github/workflows/dart.yml:62-72`.
 - Перед сборкой APK CI генерирует `android/app/google-services.json` из секретов через `echo '{"project_info":...}' >> android/app/google-services.json` — `.github/workflows/dart.yml:58-60`.
-- Артефакт публикуется шагом `actions/upload-artifact@v4` с `name: 'Closers'`, `path: './domains/client/build/app/outputs/flutter-apk/'` — `.github/workflows/dart.yml:85-89`.
+- Артефакт публикуется шагом `actions/upload-artifact@v4` с `name: 'Kinnee'`, `path: './domains/client/build/app/outputs/flutter-apk/'` — `.github/workflows/dart.yml:199-203`.
 
 ## Сборка Web (CI)
 
@@ -121,7 +121,8 @@
 
 ### Зависший e2e-шаг (watchdog)
 - Зависший e2e-шаг — не таймаутить джобой: e2e-android дважды висел в шаге «Run android emulator e2e tests» по ~50 мин (PR #100/#101, 12.12), джоба убивалась общим `timeout-minutes: 60` с conclusion=cancelled, шаг upload логов (`if: failure()`) не срабатывал — диагностировать нечего, rerun вслепую. Здоровый прогон шага 5–6 мин, поэтому у самого шага свой `timeout-minutes: 20`: висяк превращается в фейл с залитыми артефактами. Общее правило: у тяжёлого шага свой таймаут меньше джобного — upload логов тогда доживает.
-- Корень того висяка (диагноз 12.12 по залитым логам): ТЕСТЫ ПРОХОДЯТ («✅ Passing tests» на 2-й минуте), но `flutter test integration_test` не выходит — teardown харнесса зависает недетерминированно (у #100 та же джоба выходила чисто за 5м16с). Лечится watchdog'ом в `run_auth_e2e_tests.sh` (run_android_tests): `timeout 900` вокруг flutter test, лог в tee; если процесс убит, а в логе есть «Passing tests» / «All tests passed» — считаем успехом. Настоящие падения по-прежнему фейлят.
+- Корень того висяка (диагноз 12.12 по залитым логам): ТЕСТЫ ПРОХОДЯТ («✅ Passing tests» на 2-й минуте), но `flutter test integration_test` не выходит — teardown харнесса зависает недетерминированно (у #100 та же джоба выходила чисто за 5м16с). Лечится watchdog'ом в `run_auth_e2e_tests.sh` (run_android_tests): `timeout 900` вокруг flutter test, лог в tee; если процесс убит, но тесты напечатали результаты — успех только при отсутствии провалов (`Some tests failed`, `+N -M:`, «N tests passed, M failed»). Раньше условие «Passing tests» маскировало и реальные падения: create_buttons падал на main с 6dc2de7 (устаревший `Icons.add_circle`), а джоба оставалась зелёной.
+- Зависание запуска (PR #111, 15.12: четыре прогона подряд «0 tests passed» — APK установился, 14 минут тишины, exit 124; локально тот же скрипт на том же коммите проходит): в артефакте был только лог QEMU. Теперь `run_android_tests` чистит logcat на попытку и держит watchdog старта (`E2E_STARTUP_TIMEOUT`, 240 с): нет строк «NN:NN +K» — собирает диагностику «в моменте» (logcat, фокус окна, пакет приложения, скриншот → `.dart_tool/android_e2e_startup_hang_attemptN_*`), убивает прогон и делает вторую попытку. После каждой попытки те же файлы сохраняются как `.dart_tool/android_e2e_attemptN_*`; шаг «Upload e2e logs» в dart.yml заливает их всегда (`if: always()`) — диагностика нужна и при зелёном ретрае.
 
 ### Мерж и ветки
 - CI зелёный ≠ «мержится»: branch protection может требовать approving review (автор сам себе апрув оставить не может). Мерж с `--admin` или ожидание ревью — согласуется с пользователем.

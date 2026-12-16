@@ -760,10 +760,18 @@ packages:
     source: hosted
     version: "2.4.4"
   hooks:
+(??)    dependency: transitive
+(??)    description:
+(??)      name: hashlib_codecs
+(??)      sha256: b4a8e11faaeb47cc8ec073571b479aed94deb97cc9464c2234b3d211c4ec9d57
+(??)      url: "https://pub.dev"
+(??)    source: hosted
+(??)    version: "3.1.2"
+(??)  hooks:
     dependency: transitive
     description:
-      name: hooks
-      sha256: eaac480a35ec0814146c2c48d96aaa829e0e44a7662c88ae84c9edf4bc35651f
+(??)      name: hooks
+(??)      sha256: a41af4e8fc687cd6d33de9751eb936c8c0204ebe2bcb6c15ecf707504bf47f31
       url: "https://pub.dev"
     source: hosted
     version: "2.2.0"

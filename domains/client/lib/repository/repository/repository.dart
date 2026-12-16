@@ -53,7 +53,8 @@ class RebaseCollision implements Exception {
   String toString() => 'RebaseCollision ($statusCode): $message';
 }
 
-//remote authorization exeption
+// Remote authorization exceptions, бросаются транспортами (Supabase,
+// Firebase Realtime Database) и интерпретируются в tryLogin/authRemoteStorages.
 class InvalidCredentialException implements Exception {}
 
 class UserAlreadyExistException implements Exception {}
@@ -62,6 +63,13 @@ class AuthNetworkException implements Exception {
   final String message;
   AuthNetworkException([this.message = 'Authentication failed']);
 }
+/// Почему сервер отверг запись после коллизии (Repository._classifyCollision):
+/// `rebase` - кто-то записал поверх нашей базы, нужна перебазировка;
+/// `denied` - головы равны, гонки не было - отказ по правам;
+/// `staleLocal` - удалённый реестр позади локальной базы или отсутствует:
+/// локальная голова подтверждена без ответа сервера.
+enum CollisionVerdict { rebase, denied, staleLocal }
+
 
 class Timer {
   Timer([this.done, this.periodic]);
@@ -123,8 +131,8 @@ class Timer {
 // Operates (soon) with 3 types of storages (databases):
 //    - Local storage - stores data on this device (exclude web).
 //    - Remote storage - stores data remotely in back-end database (now it is 3d party).
-//    - Peer to peer storage - stores data locally on this device, but periodically updates it from closers devices.
-//          Uses remote beacons to get link to closers devices.
+//    - Peer to peer storage - stores data locally on this device, but periodically updates it from other user devices.
+//          Uses remote beacons to get link to user devices.
 //          All data transmitted directly between user devices in encrypted form.
 //          Merge conflicts solves according user chosen merge politic.
 class Repository {
@@ -140,10 +148,31 @@ class Repository {
 
   late Timer _sync;
 
-  // Отложить синхронизацию (безопасно до вызова init - например, в тестах)
-  void postponeSync() {
+  // Отложить синхронизацию (безопасно до вызова init - например, в тестах).
+  // [seconds] - отсчёт; по умолчанию обычный дебаунс.
+  void postponeSync([int? seconds]) {
     if (late) return;
-    _sync.postpone();
+    if (seconds == null) {
+      _sync.postpone();
+    } else {
+      _sync.postpone(seconds);
+    }
+  }
+
+  // Коды RemoteStorageUnavailable, после которых очередь будит событие
+  // соединения (нет сети / аккаунта / хранилище не готово); для остальных
+  // репозиторий планирует ретрай сам.
+  static const _wokenByReconnect = {'offline', 'not-authenticated', 'not-initialized'};
+
+  /// Будит следующий цикл после неподтверждённой записи, если это не сделает
+  /// событие соединения: сверка после коллизии - один доп. цикл через 5 с,
+  /// серверные ошибки при живом соединении - ретрай через 30 с.
+  void _rescheduleAfter(String code) {
+    if (code == 'stale-local-registry') {
+      postponeSync();
+    } else if (!_wokenByReconnect.contains(code)) {
+      postponeSync(30);
+    }
   }
 
   // Номер дефолтного sync-слушателя. Дефолтные слушатели регистрируются при
@@ -212,6 +241,9 @@ class Repository {
       } catch (error) {
         print('Remote storages init failed (continue offline): $error');
       }
+      // Локальные реестры могли быть «подтверждены» без ответа сервера
+      // (предыдущая сессия офлайн): первый цикл сверяет их с удаленными.
+      requestRegistryReconcile();
     }
     // Таймер фоновой синхронизации стартует только после того, как попытка
     // инициализации удаленных хранилищ завершена (успешно или нет).
@@ -247,6 +279,37 @@ class Repository {
 
   void _defaultSyncListener(String id, dynamic syncedItem) async {
     await _localStorage.storeItem(syncedItem);
+    // Read-back - эхо более раннего состояния: если локально уже ждет
+    // отправки более свежий экземпляр пользователя, кеш не откатываем.
+    if (!_hasPendingMeWrite()) _adoptMeIfMine(syncedItem);
+  }
+
+  /// В очереди на отправку есть запись модели текущего пользователя.
+  bool _hasPendingMeWrite() {
+    for (final item in outgoingChanges) {
+      if (item is User && item.id == myId) return true;
+    }
+    return false;
+  }
+
+  /// Сохраненная модель текущего пользователя становится кешем [me].
+  ///
+  /// Правка профиля сохраняет КОПИЮ (copyWithList), входящие с remote модели и
+  /// перебазированные синком - новые экземпляры; кеш при этом оставался
+  /// прежним, и следующая запись me (например, me.linkTo при отправке
+  /// знакомства) перезаписывала модель старым состоянием - правка имени
+  /// откатывалась и локально, и в remote (prod: AYYA, 15.12.2026).
+  /// Настройки, секреты и введенный секрет не сериализуются с моделью -
+  /// переносим их из прежнего кеша.
+  void _adoptMeIfMine(dynamic model) {
+    if (model is! User || myId == null || model.id != myId) return;
+    final previous = _cachedMe;
+    if (previous == null || previous.id != myId || identical(previous, model))
+      return;
+    model.settings = previous.settings;
+    model.secrets = previous.secrets;
+    model.secret = previous.secret;
+    _cachedMe = model;
   }
 
   void _defaultMergeConflictListener(
@@ -354,6 +417,22 @@ class Repository {
     if (_remoteStorages.isEmpty) {
       return;
     }
+    _watchConnections();
+    // Сверка реестров - до отправки и под мьютексом синхронизации: сброс
+    // локального реестра и постановка кластера в очередь должны завершиться
+    // до того, как цикл построит транзакции. Только при готовых хранилищах
+    // (соединение + авторизация), иначе неудавшееся чтение не отличить
+    // от «реестра нет».
+    if (_reconcilePending && _storagesReady) {
+      try {
+        await _reconcileRegistries();
+        _reconcilePending = false;
+      } catch (error) {
+        // Пользователь ещё не читается из хранилища (гонка первого старта) -
+        // сверка дождётся следующего цикла.
+        print('Registry reconcile deferred: $error');
+      }
+    }
 
     // Следим за каждый удаленным хранилищем, все они должны быть проинициализированы, во всех должны быть аутентифицированы пользователи.
     // todo: сделать проверку на инициализацию и аутентификацию.
@@ -366,12 +445,29 @@ class Repository {
     // их молча: модель удалялась бы локально, но в remote не уезжала и
     // «воскресала» при следующем чтении.
     final deletesSnapshot = outgoingDeletes.toList();
-    int deleted = await _deleteFromAllRemoteStorages(
-      Map.fromEntries(deletesSnapshot.map((item) => MapEntry(item.id, item))),
-    );
+    final deletesById = Map.fromEntries(deletesSnapshot.map((item) => MapEntry(item.id as String, item)));
+    try {
+      await _deleteFromAllRemoteStorages(deletesById);
+    } on RemoteStorageUnavailable catch (e) {
+      // Транспорт не подтвердил запись сервером (нет сети / аккаунта):
+      // удаление и правки ждут следующего цикла - его будит событие
+      // соединения (см. [_onRemoteConnected]) или новое изменение.
+      print('Sync deferred (${e.code}): ${deletesSnapshot.length} deletions stay queued');
+      _rescheduleAfter(e.code);
+      return;
+    } on RemoteStorageWriteCollision {
+      // Нет прав на удаление в remote: локально модель не трогаем, а
+      // удаление из очереди убираем - иначе оно навсегда блокировало бы
+      // исходящие записи. Подписчики модели получают отказ.
+      for (final item in deletesSnapshot) {
+        outgoingDeletes.remove(item);
+      }
+      _accessDeniedCallback(deletesById);
+    }
     // Если все прошло успешно, то вызываем событие, по которому произойдет удаление такого объекта.
     // Из очереди убираем только отправленные удаления.
     for (final item in deletesSnapshot) {
+      if (!outgoingDeletes.contains(item)) continue; // отвергнутые удаления выше
       _localStorage.deleteItem(item.id);
       outgoingDeletes.remove(item);
     }
@@ -386,13 +482,31 @@ class Repository {
     // терялись, так и не долетев до удаленного хранилища (см. тест
     // 'Full sync scenario' в test/repository_test.dart).
     final outgoingSnapshot = outgoingChanges.toList();
-    int saved = await syncWithRemoteStorage(
-      Map.fromEntries(outgoingSnapshot.map((item) => MapEntry(item.id, item))),
-    );
+    int saved = 0;
+    try {
+      saved = await syncWithRemoteStorage(
+        Map.fromEntries(outgoingSnapshot.map((item) => MapEntry(item.id, item))),
+      );
+    } on RemoteStorageUnavailable catch (e) {
+      // Транспорт не подтвердил запись сервером. Очередь и голова истории
+      // не тронуты: та же пачка уйдет следующим циклом - его будит событие
+      // соединения после повторной авторизации (см. [_onRemoteConnected])
+      // или новое изменение. Раньше транспорт «проглатывал» сетевые ошибки
+      // и возвращал число, пачка считалась залитой и терялась.
+      print('Sync deferred (${e.code}): ${outgoingSnapshot.length} models stay queued');
+      _rescheduleAfter(e.code);
+      return;
+    }
+    // 0 - отказ по правам или неразрешимый конфликт: правки уже откачены
+    // внутри syncWithRemoteStorage, подтверждения сервером не было.
+    final confirmed = outgoingSnapshot.isNotEmpty && saved > 0;
+    if (confirmed) {
+      print('Sync completed: ${outgoingSnapshot.length} models confirmed by the server');
+    }
     // Побочные эффекты успешно отправленных СВОИХ моделей (push-интерты):
     // только после успешного syncWithRemoteStorage - интент публикуется тогда
     // же, когда данные доехали до облака; при неудаче сеть повторит весь цикл.
-    if (outgoingSnapshot.isNotEmpty && outgoingSyncListeners.isNotEmpty) {
+    if (confirmed && outgoingSyncListeners.isNotEmpty) {
       // Дедуп по id (очередь может держать несколько правок одной модели в
       // пачке) - слушателю уходит финальное состояние каждой модели.
       final syncedModels = <String, Model>{
@@ -403,8 +517,10 @@ class Repository {
       }
     }
     // Вызываем для каждого синхронизированного элемента событие для слушателя
-    for (final id in outgoingSnapshot.map((item) => item.id).toSet()) {
-      _findAndCallListeners(id);
+    if (confirmed) {
+      for (final id in outgoingSnapshot.map((item) => item.id).toSet()) {
+        _findAndCallListeners(id);
+      }
     }
     // Из очереди убираем только отправленные модели
     for (final item in outgoingSnapshot) {
@@ -754,9 +870,12 @@ class Repository {
     if (parentId != null && parentId.isNotEmpty) {
       final parentModel = _localStorage.getItem(id: parentId);
       if (parentModel != null) {
-        // Родитель реестра - всегда контейнер (домен или пользователь)
-        if (parentModel is Domain) return _storageByKey(parentModel.storageKey);
-        if (parentModel is User) return _storageByKey(parentModel.storageKey);
+        // Родитель реестра - всегда контейнер (домен или пользователь).
+        // Пустой/чужой storageKey - первое подключенное хранилище (та же
+        // обратная совместимость, что в _storageForModel): иначе реестры
+        // доменов с пустым storageKey вообще не читались.
+        if (parentModel is Domain) return _storageByKey(parentModel.storageKey) ?? _remoteStorages.values.firstOrNull;
+        if (parentModel is User) return _storageByKey(parentModel.storageKey) ?? _remoteStorages.values.firstOrNull;
       }
     }
     return _remoteStorages.values.firstOrNull;
@@ -836,8 +955,19 @@ class Repository {
         latestRemoteRegistries = await _readRegistriesRouted(
           localRegistries.keys.toList(),
         );
-        if (_isIndexesEqual(remoteRegistries, latestRemoteRegistries)) {
-          // Индексы не изменились, значит нет прав на запись
+        final verdict = _classifyCollision(remoteRegistries, latestRemoteRegistries);
+        if (verdict == CollisionVerdict.staleLocal) {
+          // Удалённый реестр позади локальной базы или отсутствует: локальная
+          // голова «подтверждена» без ответа сервера. Это не гонка и не «нет
+          // прав» - откатывать правки нельзя. Пачка остаётся в очереди, сверка
+          // реестров в следующем цикле сбросит локальную копию на голову
+          // сервера, и кластер уедет уже от неё. Если и после сверки запись
+          // отвергнута - головы равны, сработает ветка отказа ниже.
+          requestRegistryReconcile();
+          throw const RemoteStorageUnavailable('stale-local-registry');
+        }
+        if (verdict == CollisionVerdict.denied) {
+          // Головы равны: удалённый не продвинулся - гонки не было, значит нет прав на запись.
           _rollbackLastTransaction(oldItems, localRegistries);
           _localStorage.clearHistoryQueueHead();
           _accessDeniedCallback(localchanges);
@@ -887,10 +1017,21 @@ class Repository {
           );
         // Залилось
         localRegistries = remoteRegistries;
-        if (localUpdates.isNotEmpty)
+        if (localUpdates.isNotEmpty) {
           _localStorage.storeItems({...localUpdates, ...localRegistries});
+          for (final model in localUpdates.values) {
+            final sent = localItems[model.id];
+            // В кеш берем только ПЕРЕБАЗИРОВАННЫЕ экземпляры (слияние с remote).
+            // Отправленный экземпляр и так в кеше (правки на месте), а если за
+            // время записи сохранили более свежего пользователя (правка
+            // профиля), кеш не откатываем - он уйдет следующим синком.
+            if (sent == null || identical(model, sent)) continue;
+            if (!identical(_cachedMe, sent)) continue;
+            _adoptMeIfMine(model);
+          }
+        }
         _localStorage.clearHistoryQueueHead();
-      } on RemoteStorageWriteCollision catch (e) {
+      } on RemoteStorageWriteCollision {
         // Не залилось
         isRemoteRegistriesActual = false;
         remoteRegistries.forEach(
@@ -936,6 +1077,33 @@ class Repository {
         return false;
     }
     return true;
+  }
+
+  /// [base] - реестры, на голове которых строилась отвергнутая транзакция
+  /// (без неё самой); [latest] - только что прочитанные удалённые реестры.
+  /// Кто-то записал поверх базы (удалённый впереди) - нужна перебазировка;
+  /// головы равны - гонки не было, отказ по правам; удалённый позади или
+  /// отсутствует - локальная голова подтверждена без ответа сервера.
+  ///
+  /// Раньше распознавалось только равенство голов. Новый контейнер (первая
+  /// запись отвергнута, удалённого реестра ещё нет) давал неравные длины,
+  /// считался гонкой и переписывался бесконечно: каждый круг - новый
+  /// registryId и снова permission-denied, синк навсегда висел на мьютексе.
+  CollisionVerdict _classifyCollision(Map<String, Registry> base, Map<String, Registry> latest) {
+    if (base.isEmpty) {
+      return _isIndexesEqual(base, latest) ? CollisionVerdict.denied : CollisionVerdict.rebase;
+    }
+    var anyBehind = false;
+    var anyAhead = false;
+    for (final entry in base.entries) {
+      final baseIndex = entry.value.lastTransactionIndex ?? -1;
+      final latestIndex = latest[entry.key]?.lastTransactionIndex ?? -1;
+      if (latestIndex < baseIndex) anyBehind = true;
+      if (latestIndex > baseIndex) anyAhead = true;
+    }
+    if (anyBehind) return CollisionVerdict.staleLocal;
+    if (anyAhead) return CollisionVerdict.rebase;
+    return CollisionVerdict.denied;
   }
 
   // Вычисляем и читаем опережающие цепочки транзакций по всем реестрам
@@ -1282,6 +1450,9 @@ class Repository {
         );
       }
     }
+    // Событие соединения нужно раньше первого цикла синхронизации: запись,
+    // отложенная офлайн, будится именно им.
+    _watchConnections();
   }
 
   Future<void> authRemoteStorages() async {
@@ -1289,27 +1460,289 @@ class Repository {
       var passwordFieldName = 'remote_storages.${storage.key}.hashed_password';
       String? password = me.secrets.getDeep(passwordFieldName);
       if (password != null) {
-        try {
-          await storage.value.auth(me.id, password);
-        } catch (e) {
-          if (e.toString().contains('user-not-found')) {
-            // Учетка не создалась при офлайн-первом логине (см.
-            // createUserRemoteStorages: пароль персистится до создания) -
-            // создаем ее сейчас тем же паролем.
-            try {
-              await storage.value.createUserAndAuth(me.id, password);
-            } catch (createError) {
-              print('Remote storage ${storage.key} auth failed: $e');
-            }
-          } else {
-            print('Remote storage ${storage.key} auth failed: $e');
-          }
-        }
+        await _authenticateStorage(storage.key, storage.value, password);
       } else {
         print(
           'No parameter $passwordFieldName is specified for ${storage.key}',
         );
       }
+    }
+  }
+
+  /// Авторизация в хранилище с самовосстановлением офлайн-первого логина.
+  Future<void> _authenticateStorage(
+    String storageKey,
+    RemoteStorage storage,
+    String password,
+  ) async {
+    try {
+      await storage.auth(me.id, password);
+    } on InvalidCredentialException {
+      // Транспорт ответил типизированно: несуществующий аккаунт или неверный
+      // пароль. Для офлайн-первого логина это «учетки еще нет».
+      await _createAccountLate(storageKey, storage, password);
+    } catch (e) {
+      final message = e.toString();
+      // Учетка не создалась при офлайн-первом логине (см.
+      // createUserRemoteStorages: пароль персистится до создания) -
+      // создаем ее сейчас тем же паролем. При включенной защите от
+      // перечисления email (дефолт новых проектов) Firebase отвечает на
+      // несуществующий аккаунт invalid-credential, а не user-not-found -
+      // по одной только user-not-found ветка не срабатывала никогда, и
+      // пользователь, созданный без сети, оставался навсегда локальным
+      // (prod: A15). Строковая проверка - для транспортов без типизированных
+      // исключений.
+      if (message.contains('user-not-found') ||
+          message.contains('invalid-credential')) {
+        await _createAccountLate(storageKey, storage, password);
+      } else {
+        print('Remote storage $storageKey auth failed: $e');
+      }
+    }
+  }
+
+  /// Поздняя регистрация учетки тем же сохранённым паролем (первый логин
+  /// был офлайн) и повторная постановка модели пользователя в очередь.
+  Future<void> _createAccountLate(
+    String storageKey,
+    RemoteStorage storage,
+    String password,
+  ) async {
+    try {
+      final created = await storage.createUserAndAuth(me.id, password);
+      if (created) {
+        // Учетка создана с опозданием (первый логин был офлайн). Модель
+        // пользователя к этому моменту уже «подтверждена» локально:
+        // офлайн-запись ушла в кэш Firebase SDK и больше не повторится,
+        // хотя до сервера не дошла. Пересохраняем пользователя - новая
+        // транзакция уйдет обычным синком (prod: A15, 15.12.2026 -
+        // аккаунт и push-токен в remote были, модели пользователя нет).
+        try {
+          await saveModel(me);
+        } catch (saveError) {
+          print(
+            'Remote storage $storageKey: account created late, but re-queueing the user model failed: $saveError',
+          );
+        }
+      }
+    } on UserAlreadyExistException {
+      // Существующая учетка с другим паролем: как и раньше, просто auth failed.
+      print('Remote storage $storageKey: account already exists with another password');
+    } catch (createError) {
+      print(
+        'Remote storage $storageKey create user failed: $createError',
+      );
+    }
+  }
+
+  // # Соединение с удаленными хранилищами.
+  //
+  // Таймер синхронизации одноразовый: после неудачного цикла (нет сети,
+  // нет аккаунта) очередь сама себя не отправит. Транспорт сообщает о
+  // состоянии соединения ([RemoteStorage.connection]); по возврату сети
+  // репозиторий повторяет отложенную авторизацию (первый логин офлайн:
+  // createUserAndAuth упал, пароль уже сохранен), обновляет подписки
+  // реестров, запрашивает сверку реестров и будит синхронизацию.
+
+  final _connectionSubscriptions = <RemoteStorage, StreamSubscription<bool>>{};
+
+  /// Подписки на состояние соединения подключенных хранилищ.
+  void _watchConnections() {
+    for (final storage in _remoteStorages.values) {
+      _connectionSubscriptions.putIfAbsent(
+        storage,
+        () => storage.connection.listen(
+          _onRemoteConnected,
+          onError: (Object error) => print('Connection stream of ${storage.runtimeType} failed: $error'),
+        ),
+      );
+    }
+    // Хранилища, убранные из подключенных (tryLogin пересобирает список),
+    // больше не слушаем и освобождаем.
+    _connectionSubscriptions.removeWhere((storage, subscription) {
+      if (_remoteStorages.containsValue(storage)) return false;
+      subscription.cancel();
+      storage.dispose();
+      return true;
+    });
+  }
+
+  bool _reconnectInProgress = false;
+  bool _reconnectRequested = false;
+
+  /// Слушатели «хранилища снова готовы» - вызываются после повторной
+  /// авторизации при возврате сети. Пуш-сервис повторяет инициализацию
+  /// провайдеров: при офлайн-логине токен получить не удалось.
+  final _remoteReadyListeners = <void Function()>[];
+
+  void addOnRemoteReadyListener(void Function() listener) {
+    if (!_remoteReadyListeners.contains(listener)) _remoteReadyListeners.add(listener);
+  }
+
+  void removeOnRemoteReadyListener(void Function() listener) {
+    _remoteReadyListeners.remove(listener);
+  }
+
+  /// Соединение с хранилищем восстановилось: доводим до конца то, что
+  /// требовало сети, и будим синхронизацию (пятисекундный дебаунс таймера
+  /// гасит хлопья соединения; событие, пришедшее во время обработки,
+  /// коалесцируется в ещё один проход).
+  Future<void> _onRemoteConnected(bool connected) async {
+    if (!connected || myId == null) return;
+    if (_reconnectInProgress) {
+      _reconnectRequested = true;
+      return;
+    }
+    _reconnectInProgress = true;
+    try {
+      do {
+        _reconnectRequested = false;
+        await _authenticatePendingStorages();
+        await updateRegistryWatches();
+        requestRegistryReconcile();
+        postponeSync();
+        for (final listener in _remoteReadyListeners.toList()) {
+          listener();
+        }
+      } while (_reconnectRequested);
+    } catch (error) {
+      print('Reconnect handling failed: $error');
+    } finally {
+      _reconnectInProgress = false;
+    }
+  }
+
+  // Повторяем авторизацию только в хранилищах, которые сами сообщили, что
+  // пользователь в них не авторизован (и пароль известен). Транспортные моки
+  // по умолчанию «авторизованы» и сюда не попадают.
+  Future<void> _authenticatePendingStorages() async {
+    for (var storage in _remoteStorages.entries) {
+      if (storage.value.isAuthenticated) continue;
+      String? password = me.secrets.getDeep('remote_storages.${storage.key}.hashed_password');
+      if (password == null) continue;
+      await _authenticateStorage(storage.key, storage.value, password);
+    }
+  }
+
+  // # Сверка локальных и удаленных реестров.
+  //
+  // Локальный реестр «впереди» удаленного или удаленного нет - локальная
+  // копия подтверждена без ответа сервера (офлайн-запись когда-то ушла в кэш
+  // SDK): следующие транзакции строились поверх несуществующей на сервере
+  // головы и отвергались правилами append-only, а модели, не попавшие в
+  // очередь после перезапуска, не отправлялись вообще. Лечится сбросом
+  // локальной копии на голову сервера и повторной постановкой кластера
+  // (контейнер и все его модели) в очередь: обычный синк строит транзакции
+  // уже от реальной головы.
+
+  bool _reconcilePending = false;
+
+  /// Запросить сверку в следующем цикле синхронизации (после логина,
+  /// поздней регистрации аккаунта, возврата сети).
+  void requestRegistryReconcile() {
+    _reconcilePending = true;
+  }
+
+  @visibleForTesting
+  bool get reconcilePendingForTest => _reconcilePending;
+
+  bool get _storagesReady => _remoteStorages.isNotEmpty && _remoteStorages.values.every((storage) => storage.isReady);
+
+  /// Сверка реестров своего пользователя и его доменов. Работает только с
+  /// хранилищами, различающими «реестра нет» и «чтение не удалось»
+  /// ([RemoteStorage.canReadRegistries]): реагировать на ошибку чтения как
+  /// на «удаленного нет» значило бы сбросить исправный локальный реестр.
+  /// Ошибка по одному реестру не мешает остальным; сверка - разовая, следующий
+  /// запрос делает логин/реконнект.
+  ///
+  /// Диагностика прод-сборки (POCO и A15): после офлайн-логина домен живёт
+  /// только в локальном хранилище - не в очереди (память процесса) и без
+  /// реестра на сервере. Любая последующая запись пользователя отвергалась
+  /// правилом domainsIds/$did (домен обязан быть в той же пачке) - вечный
+  /// permission-denied. Поэтому PUT в очередь требуется и контейнерам,
+  /// которые ни разу не были подтверждены синком.
+  Future<void> _reconcileRegistries() async {
+    final containers = <Model>[me];
+    for (final domainId in me.domainsIds) {
+      final domain = _localStorage.getItem(id: domainId);
+      if (domain is Domain) containers.add(domain);
+    }
+    for (final container in containers) {
+      final registryId = container is User
+          ? container.registryId
+          : container is Domain
+              ? container.registryId
+              : '';
+      try {
+        // Строгое разрешение хранилища: пустой ключ - первое подключённое,
+        // непустой неподключённый - пропустить. Чтение «не того» хранилища
+        // вернуло бы «реестра нет», и кластер перезаписался бы в чужое.
+        final storageKey = container is Domain
+            ? container.storageKey
+            : container is User
+                ? container.storageKey
+                : '';
+        final storage = storageKey.isEmpty ? _remoteStorages.values.firstOrNull : _storageByKey(storageKey);
+        if (storage == null || !storage.canReadRegistries) continue;
+        if (registryId.isEmpty) {
+          // Контейнер ни разу не подтверждён синком (создан офлайн, аккаунт
+          // появился позже; либо дожидается первого цикла - дубликаты в
+          // очереди схлопываются в одну пачку по id).
+          await _requeueCluster(container.id);
+          continue;
+        }
+        // Реестры ищутся по родителю: локальный registryId модели мог
+        // остаться от прошлой (несинкнутой) попытки.
+        final local = _localStorage.getRegistry(parentId: container.id, count: 1);
+        final localIndex = local?.lastTransactionIndex;
+        final remote = await storage.readRegistry(registryId);
+        if (remote == null) {
+          // Реестра на сервере нет: локальная голова (если есть)
+          // «подтверждена» без ответа сервера. Сброс и новая genesis.
+          print('Registry of ${container.id} is missing on the server (local ${localIndex ?? -1}): resetting and re-queueing the cluster');
+          await _localStorage.replaceRegistry(parentId: container.id, registry: null);
+          await _requeueCluster(container.id);
+          continue;
+        }
+        if (localIndex == null) {
+          // Реестр известен только на сервере (например, вошли с другого
+          // устройства, локальная копия ещё не приехала): принимаем его,
+          // иначе первая запись создала бы второй реестр контейнера.
+          await _localStorage.replaceRegistry(parentId: container.id, registry: remote);
+          continue;
+        }
+        final remoteIndex = remote.lastTransactionIndex ?? -1;
+        if (remoteIndex >= localIndex) continue;
+        // Локальная копия впереди: новые транзакции строились бы поверх
+        // несуществующей на сервере головы - сброс на голову сервера.
+        print('Registry of ${container.id} is ahead of the server (local $localIndex, remote $remoteIndex): resetting and re-queueing the cluster');
+        await _localStorage.replaceRegistry(parentId: container.id, registry: remote);
+        await _requeueCluster(container.id);
+      } catch (error) {
+        print('Registry reconcile for ${container.id} skipped: $error');
+      }
+    }
+  }
+
+  /// Ставит в очередь контейнер и все его модели, достижимые из него по
+  /// связям `children` (обе стороны связи пишутся вместе - linkTo/linkFrom).
+  /// Полный обход хранилища не нужен: читаются только модели кластера,
+  /// пакетно по индексу modelId. Модели, ожидающие удаления, не воскрешаются.
+  Future<void> _requeueCluster(String containerId) async {
+    final pendingDeletion = outgoingDeletes.whereType<Model>().map((model) => model.id).toSet();
+    final visited = <String>{};
+    var frontier = <String>[containerId];
+    while (frontier.isNotEmpty) {
+      final models = _localStorage.getItems<Model>(frontier);
+      final next = <String>[];
+      for (final model in models.values) {
+        if (!visited.add(model.id)) continue;
+        if (!pendingDeletion.contains(model.id)) await saveModel(model);
+        for (final childId in model.children.keys) {
+          if (!visited.contains(childId)) next.add(childId);
+        }
+      }
+      frontier = next;
     }
   }
 
@@ -1338,32 +1771,50 @@ class Repository {
         // Персистим выведенный пароль ДО создания учетки: если сеть недоступна
         // и createUserAndAuth упадет (офлайн-первый логин), пароль не потеряется -
         // на следующем старте authRemoteStorages аутентифицируется, а при
-        // user-not-found создаст учетку тем же паролем (self-heal).
+        // user-not-found / invalid-credential (несуществующий аккаунт) создаст
+        // учетку тем же паролем (self-heal) и перешлет модель пользователя.
+        // В той же сессии учетку создает повтор авторизации при возврате сети
+        // (см. [_onRemoteConnected]).
         me.secrets.setDeep(passwordFieldName, password);
         final localSecrets = _localStorage.getUserSecrets(me.id) ?? me.secrets;
         localSecrets.setDeep(passwordFieldName, password);
         await _localStorage.setUserSecrets(me.id, localSecrets);
-        try {
-          await storage.value.createUserAndAuth(me.id, password);
-        } on UserAlreadyExistException catch (e) {
-          success = false;
-          print('failed to made new user accaunt in ${storage.key}');
-        } catch (e) {
-          success = false;
-          print(e.toString());
-
-        }
+        // Сетевая ошибка регистрации больше не рвет настройку логина:
+        // исключение глоталось выше, но оставляло пользователя без учетки
+        // до перезапуска и без модели в очереди.
+        success = await _createStorageAccount(storage.key, storage.value, password);
       } else {
-        try {
-          await storage.value.createUserAndAuth(me.id, password);
-        } on Exception catch (e) {
-          print('User creation for storage ${storage.key} error: $e');
-          success = false;
-        }
+        success = await _createStorageAccount(storage.key, storage.value, password) && success;
       }
     }
+    // Модель пользователя - в очередь на синк (как после поздней
+    // регистрации). set me пишет её только локально: до первого изменения
+    // модели (правка профиля, linkTo) пользователь отсутствовал в remote -
+    // контакты и домены не видели нового пользователя.
+    await saveModel(me);
+    requestRegistryReconcile();
     return success;
   }
+
+  Future<bool> _createStorageAccount(
+    String storageKey,
+    RemoteStorage storage,
+    String password,
+  ) async {
+    try {
+      await storage.createUserAndAuth(me.id, password);
+      return true;
+    } on UserAlreadyExistException {
+      // Учетка уже есть с другим паролем (секрет не подошел) - пароль
+      // молча не подменяем, предлагаем пользователю проверить секрет.
+      print('Account already exists in remote storage $storageKey');
+      return false;
+    } on Exception catch (e) {
+      print('User creation for storage $storageKey error: $e');
+      return false;
+    }
+  }
+
 
   // Пароли, выведенные из введенного секрета при последнем tryLogin
   // (remote_storages.<storageKey>.hashed_password). Секрет не хранится в
@@ -1520,10 +1971,13 @@ class Repository {
     if (userId != _loginSettingsUserId || _loginSettings == null) {
       loadUserSettings(userId);
     }
-    final storageSettings =
-        _loginSettings!.getDeep('remote_storages.$storageType');
+    final storageSettings = _loginSettings!.getDeep(
+      'remote_storages.$storageType',
+    );
     if (storageSettings is! Map) {
-      print('Remote storage $storageType is not configured - nothing to toggle');
+      print(
+        'Remote storage $storageType is not configured - nothing to toggle',
+      );
       return false;
     }
     _loginSettings!.setDeep(
@@ -1673,6 +2127,7 @@ class Repository {
         false, // немедленная отправка (без дебаунса) - для важных изменений
   ]) async {
     await _localStorage.storeItem(model);
+    _adoptMeIfMine(model);
     subscribeToSync(model.id, subscriberId);
     outgoingChanges.addLast(model);
     if (immediate) {
@@ -1723,6 +2178,9 @@ class Repository {
   ]) async {
     var modelsMap = {for (var model in models) model.id: model};
     await _localStorage.storeItems(modelsMap);
+    for (final model in models) {
+      _adoptMeIfMine(model);
+    }
     subscribeToSyncAll(modelsMap.keys.toList(), subscriberId);
     outgoingChanges.addAll(models);
     if (immediate) {
@@ -1741,8 +2199,11 @@ class Repository {
 
   void deleteModel(
     Model model, [
-    int? subscriberId, // Item ID - sync callback pair
-  ]) {
+      int? subscriberId, // Item ID - sync callback pair
+    ]) {
+    // Правка той же модели, ожидающая отправки, не должна ехать после
+    // удаления: синк удалил бы модель и тут же перезаписал её.
+    outgoingChanges.removeWhere((item) => item is Model && item.id == model.id);
     outgoingDeletes.addLast(model);
     postponeSync();
   }
@@ -1834,6 +2295,7 @@ class Repository {
     myId = me.id;
     await initRemoteStorages();
     await authRemoteStorages();
+    requestRegistryReconcile();
     return me;
   }
 
@@ -2068,6 +2530,45 @@ class Repository {
       }
     }
     return null;
+  }
+
+  /// id ближайшего предка типа [T] по цепочке `parents` - ЛЮБОЙ глубины
+  /// (Task -> TaskList -> Domain, Task -> Section -> TaskList -> Domain...).
+  /// Тип связи объявлен в самой ссылке (`parents[id] = type`, см. Model.link),
+  /// поэтому подгружать модели промежуточных предков нужно только чтобы идти
+  /// дальше; сам предок может и не быть подгружен локально. Поиск в ширину:
+  /// сначала прямые родители, затем их родители. Отсутствующие модели и циклы
+  /// пропускаются. Хардкод цепочек типов не нужен - новые типы и вложенность
+  /// работают сами.
+  String? ancestorIdOf<T extends Model>(Model model, {int maxDepth = 16}) {
+    final wanted = T.toString();
+    final visited = <String>{model.id};
+    var frontier = <Model>[model];
+    for (var depth = 0; depth < maxDepth && frontier.isNotEmpty; depth++) {
+      final next = <Model>[];
+      for (final current in frontier) {
+        for (final entry in current.parents.entries) {
+          // Тип проверяем до visited: один id может быть объявлен разными
+          // типами в разных связях (устаревшая ссылка) - нужная связь не
+          // должна теряться из-за ранее пройденной чужой.
+          if (entry.value == wanted) return entry.key;
+          if (!visited.add(entry.key)) continue;
+          final Model? parent = _localStorage.getItem(id: entry.key);
+          if (parent != null) next.add(parent);
+        }
+      }
+      frontier = next;
+    }
+    return null;
+  }
+
+  /// Ближайший предок типа [T] (см. [ancestorIdOf]); null, если предок не
+  /// найден либо его модель не подгружена локально.
+  T? findAncestor<T extends Model>(Model model) {
+    final id = ancestorIdOf<T>(model);
+    if (id == null) return null;
+    final found = _localStorage.getItem(id: id);
+    return found is T ? found : null;
   }
 
   // Кластеризуем модели по родителю (домену/пользователю): модельная иерархия

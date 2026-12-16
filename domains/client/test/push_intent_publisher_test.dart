@@ -1,6 +1,9 @@
+import 'dart:ui' show Locale;
+
 import 'package:flutter/services.dart' show Uint8List;
 import 'package:kinnee/local_storage/local_storage.dart';
 import 'package:kinnee/notifications/push_intent_publisher.dart';
+import 'package:kinnee/notifications/push_notification_service.dart' show PushNotificationService;
 import 'package:kinnee/remote_storage/remote_storage.dart';
 import 'package:kinnee/repository/models/models.dart';
 import 'package:kinnee/repository/repository.dart';
@@ -156,6 +159,37 @@ void main() {
     );
   });
 
+  test('task in a domain list: completion intents via indirect Task -> TaskList -> Domain link', () async {
+    final storage = MockLocalStorage();
+    final remote = MockRemoteStorage();
+    final repo = _repoWith(storage, {'remote1': remote});
+    // Задача в списке внутри домена: прямого родителя Domain нет.
+    final domain = Domain(
+      id: 'd1',
+      originatorId: 'me',
+      participantsIds: ['me', 'wife'],
+      observersIds: [],
+    );
+    final list = TaskList(id: 'tl1', title: 'Список')..parents['d1'] = 'Domain';
+    storage.storedModels['d1'] = domain;
+    storage.storedModels['tl1'] = list;
+    final task = Task(id: 't1', title: 'T', isCompleted: true, originatorId: 'me')
+      ..parents['tl1'] = 'TaskList';
+
+    final publisher = PushIntentPublisher(repo);
+    repo.outgoingSyncListeners.values.first.call([task]);
+    await Future<void>.delayed(Duration.zero);
+
+    // Без подъёма по родителям аудитория пуста и интенты не публикуются.
+    final targets = remote.saved.values.map((j) => j['targetUid']).toSet();
+    expect(targets, {'wife'});
+    expect(
+      remote.saved.values.map((j) => j['kind']),
+      everyElement('task_completed'),
+    );
+    expect(remote.saved.values.single['data']['domainId'], 'd1');
+  });
+
   test('non-task models: no intents', () async {
     final storage = MockLocalStorage();
     final remote = MockRemoteStorage();
@@ -191,10 +225,144 @@ void main() {
     storage.storedModels['me'] = User(id: 'me', name: 'Иван');
     final task = Task(id: 't1', title: 'Хлеб', executorId: 'wife', originatorId: 'me');
 
-    final publisher = PushIntentPublisher(repo);
+    // Тексты - из ARB на языке устройства отправителя; здесь задаем русский.
+    final publisher = PushIntentPublisher(repo, strings: PushNotificationService.stringsFor(const Locale('ru')));
     repo.outgoingSyncListeners.values.first.call([task]);
     await Future<void>.delayed(Duration.zero);
 
     expect(remote.saved.values.single['body'], 'Иван: назначена задача');
+  });
+
+  test('intent bodies follow the sender locale and fall back without actor name', () async {
+    final storage = MockLocalStorage();
+    final remote = MockRemoteStorage();
+    final repo = _repoWith(storage, {'remote1': remote});
+    storage.storedModels['d1'] = Domain(id: 'd1', originatorId: 'me', participantsIds: ['wife'], observersIds: []);
+    storage.storedModels['me'] = User(id: 'me', name: 'Иван');
+    final publisher = PushIntentPublisher(repo, strings: PushNotificationService.stringsFor(const Locale('en')));
+
+    // Назначение с именем актора: текст на языке отправителя (английский).
+    repo.outgoingSyncListeners.values.first.call([
+      Task(id: 't1', title: 'T', executorId: 'wife', originatorId: 'me'),
+    ]);
+    // Выполненная задача, когда User-модель актора не подгружена: текст без имени.
+    storage.storedModels.remove('me');
+    repo.outgoingSyncListeners.values.first.call([
+      Task(id: 't2', title: 'T', isCompleted: true, originatorId: 'me')..parents['d1'] = 'Domain',
+    ]);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(remote.saved.values.map((j) => j['body']).toSet(), {'Иван: assigned a task', 'Task completed'});
+  });
+
+  test('a throwing interpreter does not break the rest of the batch', () async {
+    final storage = MockLocalStorage();
+    final remote = MockRemoteStorage();
+    final repo = _repoWith(storage, {'remote1': remote});
+    final publisher = PushIntentPublisher(repo, strings: PushNotificationService.stringsFor(const Locale('en')));
+    publisher.registerInterpreter<User>((_) => throw StateError('boom'));
+    final task = Task(id: 't1', title: 'T', executorId: 'wife', originatorId: 'me');
+
+    // Битый интерпретатор стоит раньше задачи - задача должна обработаться.
+    repo.outgoingSyncListeners.values.first.call([User(id: 'u1', name: 'x'), task]);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(remote.saved.values.map((j) => j['kind']).toList(), ['task_assigned']);
+  });
+
+  test('missing intermediate ancestor: no domain and no throw', () async {
+    final storage = MockLocalStorage();
+    final repo = _repoWith(storage, {'remote1': MockRemoteStorage()});
+    final task = Task(id: 't1', title: 'T', originatorId: 'me')..parents['tl1'] = 'TaskList';
+    // tl1 не подгружен локально - выше по цепочке идти некуда.
+    final publisher = PushIntentPublisher(repo, strings: PushNotificationService.stringsFor(const Locale('en')));
+
+    expect(publisher.domainIdOf(task), '');
+    expect(publisher.domainOf(task), isNull);
+    expect(publisher.domainAudience(task, except: 'me'), isEmpty);
+  });
+
+  // Ревью PR #109: никакого хардкода цепочек типов - домен-предок ищется по
+  // parents любой глубины, новые типы регистрируются интерпретатором.
+  test('domain is found through any nesting depth (Task -> TaskList -> TaskList -> Domain)', () async {
+    final storage = MockLocalStorage();
+    final remote = MockRemoteStorage();
+    final repo = _repoWith(storage, {'remote1': remote});
+    final domain = Domain(id: 'd1', originatorId: 'me', participantsIds: ['me', 'wife'], observersIds: []);
+    final outer = TaskList(id: 'tl2', title: 'Раздел')..parents['d1'] = 'Domain';
+    final inner = TaskList(id: 'tl1', title: 'Список')..parents['tl2'] = 'TaskList';
+    storage.storedModels['d1'] = domain;
+    storage.storedModels['tl1'] = inner;
+    storage.storedModels['tl2'] = outer;
+    final task = Task(id: 't1', title: 'T', isCompleted: true, originatorId: 'me')
+      ..parents['tl1'] = 'TaskList';
+
+    final publisher = PushIntentPublisher(repo);
+    expect(publisher.domainIdOf(task), 'd1');
+    expect(publisher.domainOf(task)?.id, 'd1');
+    repo.outgoingSyncListeners.values.first.call([task]);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(remote.saved.values.map((j) => j['targetUid']).toSet(), {'wife'});
+    expect(remote.saved.values.single['data']['domainId'], 'd1');
+  });
+
+  test('interpreter registry: a new model type publishes without Task-specific logic', () async {
+    final storage = MockLocalStorage();
+    final remote = MockRemoteStorage();
+    final repo = _repoWith(storage, {'remote1': remote});
+    storage.storedModels['d1'] = Domain(id: 'd1', originatorId: 'me', participantsIds: ['me', 'wife'], observersIds: []);
+    storage.storedModels['tl2'] = TaskList(id: 'tl2', title: 'Раздел')..parents['d1'] = 'Domain';
+    final list = TaskList(id: 'tl1', title: 'Покупки')..parents['tl2'] = 'TaskList';
+
+    final publisher = PushIntentPublisher(repo);
+    // Единственное место, где новый тип получает свою семантику.
+    publisher.registerInterpreter<TaskList>((model) {
+      for (final uid in publisher.domainAudience(model, except: publisher.currentMyId)) {
+        publisher.publishIntent(
+          targetUid: uid,
+          kind: 'list_shared',
+          title: model.title,
+          body: '${publisher.currentActorName ?? ''}: список',
+          data: {'modelId': model.id, 'domainId': publisher.domainIdOf(model)},
+        );
+      }
+    });
+    repo.outgoingSyncListeners.values.first.call([list]);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(remote.saved.values.map((j) => j['targetUid']).toSet(), {'wife'});
+    expect(remote.saved.values.single['kind'], 'list_shared');
+    expect(remote.saved.values.single['data']['domainId'], 'd1');
+  });
+
+  test('ancestor search is cycle-safe', () async {
+    final storage = MockLocalStorage();
+    final repo = _repoWith(storage, {'remote1': MockRemoteStorage()});
+    final a = TaskList(id: 'tl1', title: 'A')..parents['tl2'] = 'TaskList';
+    final b = TaskList(id: 'tl2', title: 'B')..parents['tl1'] = 'TaskList';
+    storage.storedModels['tl1'] = a;
+    storage.storedModels['tl2'] = b;
+    final task = Task(id: 't1', title: 'T', originatorId: 'me')..parents['tl1'] = 'TaskList';
+
+    final publisher = PushIntentPublisher(repo, strings: PushNotificationService.stringsFor(const Locale('en')));
+    expect(publisher.domainIdOf(task), '');
+    expect(publisher.domainOf(task), isNull);
+  });
+
+  test('same ancestor id declared with another type first: the matching link still wins', () async {
+    // Устаревшая ссылка объявляет d1 списком (проходится раньше), актуальная -
+    // доменом. Проверка типа должна идти до visited, иначе нужная связь
+    // теряется.
+    final storage = MockLocalStorage();
+    final repo = _repoWith(storage, {'remote1': MockRemoteStorage()});
+    storage.storedModels['tl1'] = TaskList(id: 'tl1', title: 'A')..parents['d1'] = 'TaskList';
+    storage.storedModels['tl2'] = TaskList(id: 'tl2', title: 'B')..parents['d1'] = 'Domain';
+    final task = Task(id: 't1', title: 'T', originatorId: 'me')
+      ..parents['tl1'] = 'TaskList'
+      ..parents['tl2'] = 'TaskList';
+
+    final publisher = PushIntentPublisher(repo, strings: PushNotificationService.stringsFor(const Locale('en')));
+    expect(publisher.domainIdOf(task), 'd1');
   });
 }

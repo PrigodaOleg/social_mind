@@ -17,6 +17,7 @@ import 'package:kinnee/timeline/coordinate_mapper.dart';
 import 'package:kinnee/timeline/week_strip.dart';
 import 'package:kinnee/ui/timeline/life_timeline_screen.dart';
 import 'package:kinnee/ui/timeline/timeline_painters.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderIgnorePointer, RenderObject;
 import 'package:flutter_test/flutter_test.dart';
@@ -3546,6 +3547,78 @@ group('Полировка 13: групповой Сжатый = личные п�
           reason: 'постановка в окно записала timeRange в модель');
       expect(find.text('Купить хлеб'), findsWidgets,
           reason: 'задача встала в окно и нарисована карточкой');
+    });
+  });
+
+  group('Навигация: выход с таймлайна', () {
+    // База + таймлайн поверх: нужен непустой стек маршрутов, иначе
+    // maybePop нечему выталкивать.
+    Future<void> pumpTimelineOverBoard(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.reset);
+      final repo = FakeRepository(User(id: 'me', name: 'Дима'));
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const Scaffold(
+            body: Center(child: Text('доска')),
+          ),
+        ),
+      );
+      Navigator.of(tester.element(find.text('доска'))).push(
+        MaterialPageRoute<void>(
+          builder: (_) => LifeTimelineView(repository: repo),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    testWidgets('iOS: шеврон назад в шапке, тап возвращает на доску',
+        (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      await pumpTimelineOverBoard(tester);
+
+      expect(find.byIcon(Icons.arrow_back_ios_new), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.arrow_back_ios_new));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byIcon(Icons.arrow_back_ios_new), findsNothing);
+      expect(find.text('доска'), findsOneWidget);
+    });
+
+    testWidgets('Android: шеврона нет — системный back есть всегда',
+        (tester) async {
+      await pumpTimelineOverBoard(tester);
+      expect(find.byIcon(Icons.arrow_back_ios_new), findsNothing);
+    });
+
+    testWidgets('упор влево на «Лично»: свайп вправо за порогом — назад',
+        (tester) async {
+      await pumpTimelineOverBoard(tester);
+      // Ширина страницы 360 лог. px: порог = clamp(72, 90, 160) = 90.
+      // Свайп вправо на 200 px (после touchSlop ~150) — за порогом.
+      await tester.dragFrom(const Offset(300, 300), const Offset(200, 0));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byIcon(Icons.calendar_view_week_rounded), findsNothing,
+          reason: 'таймлайн вытолкнут упор-свайпом');
+      expect(find.text('доска'), findsOneWidget);
+    });
+
+    testWidgets('упор влево на «Лично»: малый свайп остаётся на таймлайне',
+        (tester) async {
+      await pumpTimelineOverBoard(tester);
+      // 60 px после touchSlop ~42 — до порога 90.
+      await tester.dragFrom(const Offset(300, 300), const Offset(60, 0));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byIcon(Icons.calendar_view_week_rounded), findsOneWidget);
+      expect(find.text('доска'), findsNothing);
     });
   });
 });
