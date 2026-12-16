@@ -472,7 +472,11 @@ void main() {
     test('empty ids list does not observe', () async {
       final items = await storage.getItems(<String>[]);
       expect(items, isEmpty);
-      expect(mockDb.log.where((e) => e['method'] == 'queryObserve'), isEmpty);
+      // init() подписывается на .info/connected - это не подписка на модели.
+      expect(
+        mockDb.log.where((e) => e['method'] == 'queryObserve' && (e['path'] as String? ?? '').startsWith('models/')),
+        isEmpty,
+      );
     });
   });
 
@@ -522,20 +526,77 @@ void main() {
       );
     });
 
-    test('swallows other FirebaseException codes', () async {
-      mockDb.updateError = PlatformException(
-        code: 'firebase_database',
-        message: 'unavailable',
-        details: {'code': 'unavailable', 'message': 'down'},
-      );
-      final count = await storage.saveItems({'t-err2': task('t-err2')});
-      expect(count, 1);
+    test('throws RemoteStorageUnavailable on network and service errors', () async {
+      // Проглоченная ошибка возвращала items.length: репозиторий считал
+      // транзакцию залитой и чистил очередь, а до сервера запись не доходила
+      // и повторно не отправлялась.
+      for (final code in ['unavailable', 'network-error', 'disconnected']) {
+        mockDb.updateError = PlatformException(
+          code: 'firebase_database',
+          message: code,
+          details: {'code': code, 'message': 'down'},
+        );
+        await expectLater(
+          storage.saveItems({'t-$code': task('t-$code')}),
+          throwsA(isA<rs.RemoteStorageUnavailable>()
+              .having((e) => e.code, 'code', code)),
+        );
+      }
     });
 
-    test('swallows arbitrary errors', () async {
+    test('throws RemoteStorageUnavailable with the code of any other error', () async {
+      // Плагин превращает любую PlatformException в FirebaseException с тем же
+      // кодом - до сервера запись не дошла, что бы ни произошло.
       mockDb.updateError = PlatformException(code: 'weird', message: '?');
-      final count = await storage.saveItems({'t-err3': task('t-err3')});
-      expect(count, 1);
+      await expectLater(
+        storage.saveItems({'t-err3': task('t-err3')}),
+        throwsA(isA<rs.RemoteStorageUnavailable>()
+            .having((e) => e.code, 'code', 'weird')),
+      );
+    });
+
+    test('permission-denied without an authenticated user is not a rights denial', () async {
+      // Первый логин офлайн: аккаунта нет, правила RTDB отвечают отказом.
+      // Для репозитория это «запись не подтверждена» (ждёт регистрации), а не
+      // коллизия с откатом правок.
+      mockAuth.currentUserUid = null;
+      mockDb.updateError = PlatformException(
+        code: 'firebase_database',
+        message: 'denied',
+        details: {'code': 'permission-denied', 'message': 'denied'},
+      );
+      await expectLater(
+        storage.saveItems({'t-err4': task('t-err4')}),
+        throwsA(isA<rs.RemoteStorageUnavailable>()
+            .having((e) => e.code, 'code', 'not-authenticated')),
+      );
+    });
+
+    test('does not write while offline, unauthenticated or uninitialized', () async {
+      final updatesBefore = mockDb.log.where((e) => e['method'] == 'update').length;
+      storage.debugConnected = false;
+      await expectLater(
+        storage.saveItems({'t-off': task('t-off')}),
+        throwsA(isA<rs.RemoteStorageUnavailable>().having((e) => e.code, 'code', 'offline')),
+      );
+      await expectLater(
+        storage.deleteItems({'t-off': task('t-off')}),
+        throwsA(isA<rs.RemoteStorageUnavailable>().having((e) => e.code, 'code', 'offline')),
+      );
+      storage.debugConnected = true;
+      mockAuth.currentUserUid = null;
+      await expectLater(
+        storage.saveItems({'t-noauth': task('t-noauth')}),
+        throwsA(isA<rs.RemoteStorageUnavailable>().having((e) => e.code, 'code', 'not-authenticated')),
+      );
+      // Ни один обречённый запрос не дошёл до канала: в логе нет permission-denied.
+      expect(mockDb.log.where((e) => e['method'] == 'update').length, updatesBefore);
+      mockAuth.currentUserUid = 'user-1';
+      final fresh = rs.FirebaseStorage();
+      await expectLater(
+        fresh.saveItems({'t-ni': task('t-ni')}),
+        throwsA(isA<rs.RemoteStorageUnavailable>().having((e) => e.code, 'code', 'not-initialized')),
+      );
     });
 
     test('writes tombstone deletions as null (unlink reaches RTDB)', () async {
@@ -580,6 +641,67 @@ void main() {
       expect(count, 1);
       final update = mockDb.log.firstWhere((e) => e['method'] == 'update');
       expect((update['value'] as Map)['models/t-del'], isNull);
+    });
+
+    test('awaits the write and reports transport failures like saveItems', () async {
+      // Раньше update() не ожидался: удаление офлайн «проходило» мгновенно.
+      mockDb.updateError = PlatformException(
+        code: 'firebase_database',
+        message: 'unavailable',
+        details: {'code': 'unavailable', 'message': 'down'},
+      );
+      await expectLater(
+        storage.deleteItems({'t-del': task('t-del')}),
+        throwsA(isA<rs.RemoteStorageUnavailable>().having((e) => e.code, 'code', 'unavailable')),
+      );
+      storage.debugConnected = false;
+      await expectLater(
+        storage.deleteItems({'t-del': task('t-del')}),
+        throwsA(isA<rs.RemoteStorageUnavailable>().having((e) => e.code, 'code', 'offline')),
+      );
+    });
+  });
+
+  group('FirebaseStorage readiness', () {
+    test('isReady needs connection and an authenticated user', () {
+      // До первого события .info/connected соединение считается есть
+      // (SDK присылает текущее значение сразу при подписке).
+      expect(storage.isReady, isTrue);
+      expect(storage.connection, isNotNull);
+      storage.debugConnected = false;
+      expect(storage.isConnected, isFalse);
+      expect(storage.isReady, isFalse);
+      storage.debugConnected = true;
+      mockAuth.currentUserUid = null;
+      expect(storage.isAuthenticated, isFalse);
+      expect(storage.isReady, isFalse);
+      mockAuth.currentUserUid = 'user-1';
+      expect(storage.isReady, isTrue);
+      expect(storage.canReadRegistries, isTrue);
+    });
+
+    test('readRegistry of an uninitialized storage is an error, not absence', () async {
+      // Сверка реестров различает «реестра нет» (null) и «чтение не удалось».
+      final fresh = rs.FirebaseStorage();
+      await expectLater(
+        fresh.readRegistry('reg-x'),
+        throwsA(isA<rs.RemoteStorageUnavailable>().having((e) => e.code, 'code', 'not-initialized')),
+      );
+    });
+
+    test('saveRaw and saveRawChild are not written without an authenticated user', () async {
+      // push_tokens/приглашения: без аккаунта запрос обречён, а повтора у
+      // raw-записей нет. Офлайн с аккаунтом - как раньше: запись уходит в
+      // очередь SDK (set() висит до переподключения), true означает лишь
+      // «отправлено».
+      expect(await storage.saveRaw('push_tokens/u1/d1', {'token': 't'}), isTrue);
+      expect(await storage.saveRawChild('invitations/i1/status', 'accepted'), isTrue);
+      storage.debugConnected = false;
+      expect(await storage.saveRaw('push_tokens/u1/d1', {'token': 't'}), isTrue);
+      storage.debugConnected = true;
+      mockAuth.currentUserUid = null;
+      expect(await storage.saveRaw('push_tokens/u1/d1', {'token': 't'}), isFalse);
+      expect(await storage.saveRawChild('invitations/i1/status', 'accepted'), isFalse);
     });
   });
 

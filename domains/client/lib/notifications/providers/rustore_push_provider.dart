@@ -66,11 +66,8 @@ class RuStorePushProvider implements PushProvider {
 
   @override
   Future<String?> getToken() async {
-    try {
-      return await RustorePushClient.getToken();
-    } catch (e) {
-      print('RuStore push getToken() failed: $e');
-      return null;
-    }
+    // Ошибка прокидывается: null означал бы «провайдер готов», и токен
+    // никогда не был бы запрошен повторно (симметрично GMS-провайдеру).
+    return RustorePushClient.getToken();
   }
 }

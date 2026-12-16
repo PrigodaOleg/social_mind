@@ -83,4 +83,9 @@ abstract class LocalStorage {
 
   // Increments history queue head index and deletes these historical data.
   void clearHistoryQueueHead() {}
+
+  /// Заменяет локальную копию реестра контейнера [parentId] на [registry];
+  /// null - удалить (реестра на сервере нет). Сверка реестров сбрасывает
+  /// локальную «подтверждённую» без ответа сервера голову на голову удаленного.
+  Future<void> replaceRegistry({required String parentId, Registry? registry}) async {}
 }

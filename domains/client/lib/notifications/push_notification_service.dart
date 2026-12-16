@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:io' show Platform;
 import 'dart:ui' show Locale, PlatformDispatcher;
 
@@ -126,9 +127,33 @@ class PushNotificationService {
       );
 
   /// Инициализация провайдеров пушей после логина (когда репозиторий знает myId).
-  /// Вызывается из App.locateUser после repository.init (fire-and-forget -
-  /// старт приложения не ждёт сеть).
+  /// Вызывается из App.locateUser после repository.init и из экрана логина
+  /// (fire-and-forget - старт приложения и вход не ждут сеть).
   Future<void> initOnLogin(Repository repository) async {
+    // Слушатель возврата сети регистрируется ДО инициализации: офлайн она
+    // занимает до 40 с (таймауты провайдеров), и событие, пришедшее в этом
+    // окне, иначе терялось бы. При офлайн-логине провайдеры остаются без
+    // токена (нет сети): повторяем инициализацию, когда хранилища снова
+    // готовы. Идемпотентно по провайдерам.
+    if (_reconnectWatched.add(repository)) {
+      repository.addOnRemoteReadyListener(() {
+        unawaited(_initProviders(repository).catchError(
+          (Object error) {
+            print('Push notifications init after reconnect failed: $error');
+          },
+        ));
+      });
+    }
+    await _initProviders(repository);
+  }
+
+  final Set<Repository> _reconnectWatched = {};
+
+  /// Провайдеры, у которых уже оформлены подписки (start): повторные
+  /// инициализации догоняют только токен, без дублирования onMessage.
+  final Set<String> _startedProviders = {};
+
+  Future<void> _initProviders(Repository repository) async {
     await initLocalNotifications();
     for (final provider in _providers()) {
       await _initProvider(provider, repository);
@@ -153,14 +178,24 @@ class PushNotificationService {
 
   Future<void> _doInitProvider(PushProvider provider, Repository repository) async {
     if (!await provider.isAvailable()) return;
-    await provider.start(
-      onMessage: _handlePushMessage,
-      onTokenRefresh: (token) => _saveToken(repository, provider.id, token),
-    );
+    // Подписки оформляются один раз: повторная инициализация (токен не
+    // сохранён офлайн) не должна плодить дубли onMessage/onTokenRefresh.
+    if (!_startedProviders.contains(provider.id)) {
+      await provider.start(
+        onMessage: _handlePushMessage,
+        onTokenRefresh: (token) {
+          _saveToken(repository, provider.id, token);
+        },
+      );
+      _startedProviders.add(provider.id);
+    }
     // Сохраняем токен устройства (по нему отправитель находит канал доставки).
     final token = await provider.getToken();
-    if (token != null) {
-      await _saveToken(repository, provider.id, token);
+    if (token != null && !await _saveToken(repository, provider.id, token)) {
+      // Токен получен, но в remote не записан (нет сети или аккаунта -
+      // офлайн-логин: токен приходит раньше регистрации). Инициализация
+      // считается незавершённой и повторится, когда хранилища снова готовы.
+      throw StateError('Push provider ${provider.id}: token was not saved');
     }
   }
 
@@ -196,8 +231,10 @@ class PushNotificationService {
     );
   }
 
-  Future<void> _saveToken(Repository repository, String providerId, String? token) async {
-    if (token == null || repository.myId == null) return;
+  /// Записывает токен в хранилища; true - хотя бы в одно записан.
+  Future<bool> _saveToken(Repository repository, String providerId, String? token) async {
+    if (token == null || repository.myId == null) return false;
+    var saved = false;
     try {
       final deviceId = token.hashCode.toString(); // упрощенный deviceId по токену
       // Токены пишем только в хранилища, администрируемые самим пользователем
@@ -209,11 +246,11 @@ class PushNotificationService {
           : repository.connectedStorages;
       for (var storageEntry in targetStorages.entries) {
         try {
-          await storageEntry.value.saveRaw('push_tokens/${repository.myId}/$deviceId', {
+          saved = await storageEntry.value.saveRaw('push_tokens/${repository.myId}/$deviceId', {
             'token': token,
             'platform': defaultTargetPlatform.name,
             'provider': providerId,
-          });
+          }) || saved;
         } catch (e) {
           print('Failed to save push token to ${storageEntry.key}: $e');
         }
@@ -221,6 +258,7 @@ class PushNotificationService {
     } catch (e) {
       print('Failed to save push token: $e');
     }
+    return saved;
   }
 
   Future<void> _showLocalNotification({required String title, required String body}) async {

@@ -50,7 +50,13 @@ class MemoryLocalStorage extends LocalStorage {
 
   @override
   Future<void> storeItem(dynamic item) async {
-    await storeItems({if (item is Model) item.id: item});
+    // Зеркало IsarStorage: storeItem принимает и реестры (replaceRegistry
+    // досылает копию удалённого реестра), не только модели.
+    if (item is Model) {
+      await storeItems({item.id: item});
+    } else if (item is Registry) {
+      await storeItems({item.id!: item});
+    }
   }
 
   @override
@@ -81,6 +87,12 @@ class MemoryLocalStorage extends LocalStorage {
   Registry? getRegistry({String? id, String? parentId, int count = 5}) {
     if (id != null) return registriesMap[id];
     if (parentId != null) {
+      // Зеркало IsarStorage: реестры ищутся по родителю (строки registryBox
+      // с этим parentId), а не по registryId модели - он мог остаться от
+      // несинкнутой попытки.
+      for (final registry in registriesMap.values) {
+        if (registry.parentId == parentId) return registry;
+      }
       // The parent's registry id is stored on Domain/User.registryId.
       final parent = modelsMap[parentId];
       final regId = parent is Domain
@@ -110,5 +122,12 @@ class MemoryLocalStorage extends LocalStorage {
       final model = modelsMap[id];
       if (model != null) historyQueue[id] = model;
     }
+  }
+
+  @override
+  Future<void> replaceRegistry({required String parentId, Registry? registry}) async {
+    // Зеркало IsarStorage: реестры контейнера заменяются целиком.
+    registriesMap.removeWhere((_, r) => r.parentId == parentId);
+    if (registry != null) registriesMap[registry.id!] = registry;
   }
 }
