@@ -786,10 +786,15 @@ void main() {
       final success = await r.tryLogin('user123', 'mysecret');
 
       expect(success, true);
+      expect(tracking.authLogin, 'user123'); // auth вызывался до create
       expect(tracking.createLogin, 'user123');
-      expect(tracking.createPassword, isNotNull);
+      // Создание тем же выведенным из секрета паролем.
+      expect(tracking.createPassword, tracking.authPassword);
       // Пароль доезжает до переавторизации хранилищ после логина.
-      expect(r.derivedLoginPasswords['FirebaseRealtimeDatabase'], isNotNull);
+      expect(
+        r.derivedLoginPasswords['FirebaseRealtimeDatabase'],
+        tracking.createPassword,
+      );
     });
 
     test('does not auto-create an account for an unknown user id', () async {
