@@ -105,7 +105,12 @@
 
 ### Правила удаленных хранилищ
 
-- Правила RTDB: `database/database.rules.json` (Firebase-конвенция для RTDB rules).
+- Правила RTDB: `database/database.rules.json` (Firebase-конвенция для RTDB rules). Модель доступа (какой путь кому открыт) — AGENTS.md, раздел «Правила доступа RTDB».
+- Проверка перед мержем/деплоем:
+  - `python3 tool/check_rules_backward_compatibility.py --base origin/main` — матрица доступа на эмуляторе (нужны `firebase-tools` и `JAVA_HOME`): операции с актёрами u1/u2/u4/u3/bad/anon, ожидания `allow`/`deny`, плюс обратная совместимость; джоба CI `firebase-rules-compat`.
+  - `bash tool/run_emulator_tests.sh` — интеграционные сьюты живым SDK (web/chrome): транспорт, два пользователя, `test/integration/rules_access_emulator_test.dart`; базу между сьютами чистит харнесс (REST с токеном владельца).
+  - `flutter test test/firebase_rules_test.dart` — статические инварианты файла правил.
+- Деплой RTDB: автоматически при push в `main` (джоба `deploy-rules` после `firebase-rules-compat`, `tool/deploy_firebase_rules.py` с сервис-аккаунтом из секретов); вручную — тот же скрипт с `CLOSERS_FIREBASE_SERVICE_ACCOUNT_JSON`. Откат — revert мержа в `main`.
 - Правила Cloud Firestore: `firestore/firestore.rules` (пока пермиссивные для аутентифицированных, с TODO на per-user). Деплой: `firebase deploy --only firestore:rules`.
 
 ### Запуск интеграционных тестов
