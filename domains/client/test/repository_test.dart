@@ -1577,6 +1577,148 @@ void main() {
     });
   });
 
+  // Цикл отложен транспортом: нет аккаунта при живом соединении (неверный
+  // секрет, учетка не восстанавливается). Правки остаются на устройстве, а в
+  // логе на каждом цикле только «Sync deferred (not-authenticated)». Слушатель
+  // узнаёт о блокировке один раз и о снятии - после подтверждённого сервером
+  // цикла.
+  group('Sync blocked signal', () {
+    late UnavailableRemoteStorage remote;
+    late Repository r;
+    late List<String?> events;
+
+    setUp(() {
+      remote = UnavailableRemoteStorage()..unavailable = true;
+      r = Repository(
+        localStorage: MockLocalStorage(),
+        remoteStorages: {'rs': remote},
+      );
+      events = <String?>[];
+      r.addSyncBlockedListener(events.add);
+    });
+
+    test('logout clears the blocked code', () async {
+      remote.code = 'not-authenticated';
+      await r.saveModel(User(id: 'me', name: 'me'), null, false);
+      await r.runSyncForTest();
+      expect(events, ['not-authenticated']);
+
+      r.myId = null;
+      expect(r.syncBlockedCode, isNull);
+      expect(events, ['not-authenticated', null]);
+    });
+
+    test('a queue emptied without confirmation clears the blocked code', () async {
+      // Откат по отказу правил снимает пачку из очереди без подтверждения:
+      // блокировки больше нет, и следующая должна сообщиться заново, а не
+      // глушиться дедупом.
+      remote.code = 'not-authenticated';
+      await r.saveModel(User(id: 'me', name: 'me'), null, false);
+      await r.runSyncForTest();
+      expect(events, ['not-authenticated']);
+
+      r.outgoingChanges.clear();
+      await r.runSyncForTest();
+      expect(events, ['not-authenticated', null]);
+      expect(r.syncBlockedCode, isNull);
+
+      await r.saveModel(User(id: 'me', name: 'me'), null, false);
+      await r.runSyncForTest();
+      expect(events, ['not-authenticated', null, 'not-authenticated']);
+    });
+
+    test('a missing account on a live connection is reported once', () async {
+      remote.code = 'not-authenticated';
+      await r.saveModel(User(id: 'me', name: 'me'), null, false);
+      await r.runSyncForTest();
+      expect(r.outgoingChanges, hasLength(1));
+      expect(events, ['not-authenticated']);
+      expect(r.syncBlockedCode, 'not-authenticated');
+
+      // Каждый следующий цикл откладывается с тем же кодом - без спама.
+      await r.runSyncForTest();
+      await r.saveModel(User(id: 'me', name: 'me'), null, false);
+      await r.runSyncForTest();
+      expect(events, ['not-authenticated']);
+
+      // Транспорт подтвердил запись сервером - блокировка снята.
+      remote.unavailable = false;
+      await r.runSyncForTest();
+      expect(r.outgoingChanges, isEmpty);
+      expect(events, ['not-authenticated', null]);
+      expect(r.syncBlockedCode, isNull);
+
+      // Новая блокировка сообщается заново.
+      remote.unavailable = true;
+      await r.saveModel(User(id: 'me', name: 'me'), null, false);
+      await r.runSyncForTest();
+      expect(events, ['not-authenticated', null, 'not-authenticated']);
+    });
+
+    test('the same code without a connection is not an account block', () async {
+      // Транспорт без проверки соединения отвечает not-authenticated и офлайн:
+      // правки уедут сами при возврате сети, предупреждать пользователя
+      // не о чем.
+      remote.code = 'not-authenticated';
+      remote.connected = false;
+      await r.saveModel(User(id: 'me', name: 'me'), null, false);
+      await r.runSyncForTest();
+      expect(r.outgoingChanges, hasLength(1));
+      expect(events, isEmpty);
+      expect(r.syncBlockedCode, isNull);
+
+      // Сеть вернулась, аккаунта нет - теперь это блокировка.
+      remote.connected = true;
+      await r.runSyncForTest();
+      expect(events, ['not-authenticated']);
+    });
+
+    test('offline and transient server codes are not reported', () async {
+      // Пачка остаётся в очереди, а цикл откладывается с каждым кодом.
+      var i = 0;
+      for (final code in ['offline', 'unavailable', 'network-error', 'not-initialized']) {
+        remote.code = code;
+        await r.saveModel(User(id: 'me', name: 'me'), null, false);
+        await r.runSyncForTest();
+        i++;
+        expect(r.outgoingChanges, hasLength(i), reason: code);
+      }
+      expect(events, isEmpty);
+      expect(r.syncBlockedCode, isNull);
+    });
+
+    test('a blocked deletion is cleared by the confirmed one', () async {
+      remote.code = 'not-authenticated';
+      r.deleteModel(User(id: 'me', name: 'me'));
+      await r.runSyncForTest();
+      expect(r.outgoingDeletes, hasLength(1));
+      expect(events, ['not-authenticated']);
+      // Удаления подтверждены сервером - при пустой очереди правок.
+      remote.unavailable = false;
+      await r.runSyncForTest();
+      expect(r.outgoingDeletes, isEmpty);
+      expect(events, ['not-authenticated', null]);
+    });
+
+    test('a failing listener does not break the cycle and other listeners', () async {
+      remote.code = 'not-authenticated';
+      r.addSyncBlockedListener((_) => throw StateError('listener failed'));
+      final other = <String?>[];
+      final id = r.addSyncBlockedListener(other.add);
+      await r.saveModel(User(id: 'me', name: 'me'), null, false);
+      await r.runSyncForTest();
+      expect(events, ['not-authenticated']);
+      expect(other, ['not-authenticated']);
+      expect(r.syncBlockedCode, 'not-authenticated');
+
+      r.removeSyncBlockedListener(id);
+      remote.unavailable = false;
+      await r.runSyncForTest();
+      expect(events, ['not-authenticated', null]);
+      expect(other, ['not-authenticated']);
+    });
+  });
+
   // Первый логин офлайн: createUserAndAuth упал, пароль уже сохранен. Без
   // повтора при возврате сети пользователь оставался без аккаунта до
   // перезапуска, а таймер синхронизации одноразовый - очередь сама не ехала.
@@ -1907,15 +2049,24 @@ Future<void> _waitFor(bool Function() condition, {String because = 'condition'})
 class UnavailableRemoteStorage extends MockRemoteStorage {
   bool unavailable = false;
 
+  /// Код RemoteStorageUnavailable, которым транспорт отвечает на запись.
+  String code = 'offline';
+
+  /// Есть ли соединение с сервером (по умолчанию моки «в сети»).
+  bool connected = true;
+
+  @override
+  bool get isConnected => connected;
+
   @override
   Future<int> saveItems(Map<String, dynamic> items, {Map<String, Map<String, Set<String>>> deletions = const {}}) async {
-    if (unavailable) throw const RemoteStorageUnavailable('offline');
+    if (unavailable) throw RemoteStorageUnavailable(code);
     return super.saveItems(items, deletions: deletions);
   }
 
   @override
   Future<int> deleteItems(Map<String, dynamic> items) async {
-    if (unavailable) throw const RemoteStorageUnavailable('not-authenticated');
+    if (unavailable) throw RemoteStorageUnavailable(code);
     return super.deleteItems(items);
   }
 }

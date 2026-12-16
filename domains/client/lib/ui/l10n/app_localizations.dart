@@ -778,6 +778,24 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'Задача выполнена'**
   String get pushTaskCompletedNoActor;
+
+  /// No description provided for @syncBlockedAuthTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Изменения не синхронизируются'**
+  String get syncBlockedAuthTitle;
+
+  /// No description provided for @syncBlockedAuthBody.
+  ///
+  /// In ru, this message translates to:
+  /// **'Сохранены только на этом устройстве: не удалось войти в удалённое хранилище. Выйдите и войдите снова с верным секретом.'**
+  String get syncBlockedAuthBody;
+
+  /// No description provided for @syncBlockedDismiss.
+  ///
+  /// In ru, this message translates to:
+  /// **'Скрыть'**
+  String get syncBlockedDismiss;
 }
 
 class _AppLocalizationsDelegate

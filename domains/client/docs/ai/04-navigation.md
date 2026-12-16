@@ -17,7 +17,7 @@
 
 - `SplashScreen.routeName = '/splash'` — `lib/ui/pages/splash_screen.dart:9`.
 - `LoginPage.routeName = '/login'` — `lib/ui/pages/login.dart:23`.
-- `HomePage.routeName = '/home'` — `lib/ui/pages/home.dart:11`.
+- `HomePage.routeName = '/home'` — `lib/ui/pages/home.dart:16`.
 - `DomainListPage.routeName = '/domains'` — `lib/ui/pages/domain_list.dart:9`.
 - `DomainContentPage.routeName = '/domain'` — `lib/ui/pages/domain_content.dart:9`.
 - `TaskListPage.routeName = '/tasklist'` — `lib/ui/pages/task_list.dart:13`.
@@ -47,7 +47,7 @@
 - Переход с параметрами инициируется через `Navigator.of(context).pushNamed('${TaskListPage.routeName}/${domain.id}')` — путь с ID домена в конце — `lib/ui/pages/domain_content.dart:43`.
 - `AppRouterDelegate.pushNamed` разбирает такой путь: берёт последний сегмент как `id`, обрезает `routeName` до родительского пути, если он не пуст, кладёт `id` в `symbolArguments['id']`, и добавляет `query`-параметры через `uri.queryParameters` — `lib/ui/navigation.dart:127-151`.
 - Итоговая запись `NavStackEntry(routeName, symbolArguments)` добавляется в `navStack`, а сам `navStack` сохраняется в репозиторий при каждом переходе: `repository.lastNavStack = navStack;` — `lib/ui/navigation.dart:151-155`.
-- `HomePage` инициирует переходы без параметров: `n.pushNamed(TaskListPage.routeName)`, `n.pushNamed(DomainListPage.routeName)`, `n.pushNamed(ContactListPage.routeName)`, `n.pushNamed(LoginPage.routeName)` — `lib/ui/pages/home.dart:52-66`.
+- `HomePage` инициирует переходы без параметров: `n.pushNamed(TaskListPage.routeName)`, `n.pushNamed(DomainListPage.routeName)`, `n.pushNamed(ContactListPage.routeName)`, `n.pushNamed(LoginPage.routeName)` — `lib/ui/pages/home.dart:137-176`.
 
 ## Deeplinks
 
@@ -62,5 +62,6 @@
 - `AppRouterDelegate.pushNamed` и `AppRouterDelegate.build.onDidRemovePage` при каждом изменении стека записывают его в репозиторий: `repository.lastNavStack = navStack;` — `lib/ui/navigation.dart:113-118, 151-155`.
 - `Repository.lastNavStack` — геттер/сеттер поверх `_localStorage`: `get lastNavStack => _localStorage.getOpItem('lastNavStack')?.cast<NavStackEntry>();`, `set lastNavStack(...) { if (late) return; if (lastNavStack == null) return; if (lastNavStack.isNotEmpty) { _localStorage.storeOpItem('lastNavStack', lastNavStack); } }` — `lib/repository/repository/repository.dart:508-518`.
 - На уровне `IsarStorage` операционные элементы (включая `lastNavStack`) хранятся в коллекции `OperationalBox` как JSON-строка через `storeOpItem`/`getOpItem`: список `NavStackEntry` кодируется `jsonEncode(item)` и пишется в `OperationalBox.data` (`lib/local_storage/isar/isar_storage.dart:169-182`), при чтении `getOpItem` разбирает JSON-массив и десериализует каждый элемент через `NavStackEntry.fromJson` (`lib/local_storage/isar/isar_storage.dart:154-167`).
-- Восстановление стека при следующем запуске идёт через `SplashScreen`: `App.locateUser(repository)` вызывает `repository.init()` и возвращает `repository.lastNavStack` — `lib/app.dart:12-21`; `SplashScreen.routeFunction` получает этот результат как `backgroundTask`, и если стек не пуст, вызывает `(Navigator.of(context) as AppNavigatorState).replaceNavigationStack(lastNavStack)` — `lib/ui/pages/splash_screen.dart:27-34`.
-- `AppNavigatorState.replaceNavigationStack` делегирует в `AppRouterDelegate.replaceNavigationStack(newNavStack)`, которая напрямую подменяет поле `navStack = newNavStack;` (без пересохранения в репозиторий на этом шаге) — `lib/ui/navigation.dart:35-38, 175-178`.
+- Восстановление стека при следующем запуске идёт через `SplashScreen`: `App.locateUser(repository)` вызывает `repository.init()` и возвращает `repository.lastNavStack` — `lib/app.dart:12-21`; `SplashScreen.routeFunction` получает этот результат как `backgroundTask`, и если стек не пуст, запоминает его через `AppNavigatorState.restoreNavigationStackAfterSplash(lastNavStack)` и возвращает пустое имя маршрута — `lib/ui/pages/splash_screen.dart:27-59`.
+- Восстановленный стек применяется только по запросу навигации самого splash: пакет `animated_splash_screen` через `duration` после фоновой задачи зовёт `pushReplacementNamed('')` на собственном context, и `AppRouterDelegate.pushReplacementNamed` с пустым именем применяет отложенный стек (`replaceNavigationStack`) — `lib/ui/navigation.dart:258-276, 303-309`. Заменять стек в момент завершения задачи нельзя: splash покидает дерево, и запрос навигации приходит на размонтированный context (в лог уходило `error in jump to next screen ... Null check operator used on a null value`). Побочно оба пути splash — на логин и на восстановленный стек — держат экран одинаковое время (`duration`). Ссылка, пришедшая после инициализации репозитория, строит свежий стек и отменяет отложенный — `lib/ui/navigation.dart:204-205`.
+- `AppNavigatorState.replaceNavigationStack` делегирует в `AppRouterDelegate.replaceNavigationStack(newNavStack)`, которая напрямую подменяет поле `navStack = newNavStack;` (без пересохранения в репозиторий на этом шаге) — `lib/ui/navigation.dart:37-40, 286-301`.

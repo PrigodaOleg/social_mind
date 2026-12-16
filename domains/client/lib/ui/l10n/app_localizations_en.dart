@@ -374,4 +374,14 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pushTaskCompletedNoActor => 'Task completed';
+
+  @override
+  String get syncBlockedAuthTitle => 'Changes are not syncing';
+
+  @override
+  String get syncBlockedAuthBody =>
+      'Saved on this device only: sign-in to the remote storage failed. Sign out and sign in again with the correct secret.';
+
+  @override
+  String get syncBlockedDismiss => 'Dismiss';
 }
