@@ -374,4 +374,14 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get pushTaskCompletedNoActor => 'Задача выполнена';
+
+  @override
+  String get syncBlockedAuthTitle => 'Изменения не синхронизируются';
+
+  @override
+  String get syncBlockedAuthBody =>
+      'Сохранены только на этом устройстве: не удалось войти в удалённое хранилище. Выйдите и войдите снова с верным секретом.';
+
+  @override
+  String get syncBlockedDismiss => 'Скрыть';
 }

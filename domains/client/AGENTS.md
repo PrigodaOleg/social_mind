@@ -131,7 +131,10 @@
   правила отвечают permission-denied (диагностика 15.12, POCO и A15: шторм
   `saveItems error (permission-denied)`); для путей без слушателя колбэк
   вызывается локально. Поэтому `FirebaseStorage` пишет только при
-  `.info/connected` и `currentUser != null` (`isReady`).
+  `.info/connected` и `currentUser != null` (`isReady`). Слушателей на
+  `models/` транспорт не держит: `getItems` читает только `get()` —
+  отладочная `onChildChanged`-подписка текла (не отменялась, на каждый вызов)
+  и ломала посылку «путь без слушателя».
 - Очередь сама себя не отправляется: таймер синка одноразовый. Возврат сети —
   событие `RemoteStorage.connection` → репозиторий повторяет авторизацию
   (`_authenticatePendingStorages`: учетка офлайн-логина создается тем же
@@ -167,6 +170,20 @@
   порождает push-интерты и sync-события. Удаление, отвергнутое правилами:
   локально модель не трогаем, удаление из очереди убираем (иначе оно
   блокировало бы все записи), `_accessDeniedCallback`.
+- Сигнал о блокировке синка (`addSyncBlockedListener` /
+  `removeSyncBlockedListener`, текущий код — `syncBlockedCode`): цикл
+  отложен с `not-authenticated` И все подключённые хранилища соединены
+  (`isConnected`) → слушатели получают код **один раз** при переходе
+  (`_setSyncBlocked` уведомляет только об изменении: каждый отложенный цикл
+  не спамит); `null` — после цикла, подтверждённого сервером
+  (`Sync completed` либо подтверждённые удаления). При офлайне код
+  блокировкой аккаунта не считается; `offline` и серверные коды не
+  сообщаются. UI — `HomePage` (StatefulWidget-обёртка над `HomeView`):
+  MaterialBanner через `ScaffoldMessenger`, закрытие действует до следующей
+  блокировки. В стеке могут жить несколько `HomePage` (выход → вход
+  подменяют только логин), слушатель у них общий — перед показом
+  `clearMaterialBanners()`, иначе баннеры встают в очередь. Ошибка
+  слушателя глотается (`Sync blocked listener failed`): UI не роняет цикл.
 - `createUserRemoteStorages` всегда ставит модель пользователя в очередь
   (`saveModel(me)`) и не рвётся на сетевой ошибке регистрации;
   `PushNotificationService.initOnLogin` вызывается из `_finishLoginSetup`

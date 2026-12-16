@@ -17,7 +17,7 @@
 
 - `SplashScreen.routeName = '/splash'` — `lib/ui/pages/splash_screen.dart:9`.
 - `LoginPage.routeName = '/login'` — `lib/ui/pages/login.dart:23`.
-- `HomePage.routeName = '/home'` — `lib/ui/pages/home.dart:11`.
+- `HomePage.routeName = '/home'` — `lib/ui/pages/home.dart:16`.
 - `DomainListPage.routeName = '/domains'` — `lib/ui/pages/domain_list.dart:9`.
 - `DomainContentPage.routeName = '/domain'` — `lib/ui/pages/domain_content.dart:9`.
 - `TaskListPage.routeName = '/tasklist'` — `lib/ui/pages/task_list.dart:13`.
@@ -47,7 +47,7 @@
 - Переход с параметрами инициируется через `Navigator.of(context).pushNamed('${TaskListPage.routeName}/${domain.id}')` — путь с ID домена в конце — `lib/ui/pages/domain_content.dart:43`.
 - `AppRouterDelegate.pushNamed` разбирает такой путь: берёт последний сегмент как `id`, обрезает `routeName` до родительского пути, если он не пуст, кладёт `id` в `symbolArguments['id']`, и добавляет `query`-параметры через `uri.queryParameters` — `lib/ui/navigation.dart:127-151`.
 - Итоговая запись `NavStackEntry(routeName, symbolArguments)` добавляется в `navStack`, а сам `navStack` сохраняется в репозиторий при каждом переходе: `repository.lastNavStack = navStack;` — `lib/ui/navigation.dart:151-155`.
-- `HomePage` инициирует переходы без параметров: `n.pushNamed(TaskListPage.routeName)`, `n.pushNamed(DomainListPage.routeName)`, `n.pushNamed(ContactListPage.routeName)`, `n.pushNamed(LoginPage.routeName)` — `lib/ui/pages/home.dart:52-66`.
+- `HomePage` инициирует переходы без параметров: `n.pushNamed(TaskListPage.routeName)`, `n.pushNamed(DomainListPage.routeName)`, `n.pushNamed(ContactListPage.routeName)`, `n.pushNamed(LoginPage.routeName)` — `lib/ui/pages/home.dart:137-176`.
 
 ## Deeplinks
 

@@ -4,7 +4,13 @@ import '../ui.dart';
 
 
 
-class HomePage extends StatelessWidget {
+/// Домашний экран. Следит за блокировкой синхронизации репозитория: когда
+/// правки не уходят в облако из-за отсутствия аккаунта, показывает
+/// MaterialBanner. Репозиторий сообщает о блокировке один раз при переходе и
+/// снимает её после подтверждённого сервером цикла; закрытый пользователем
+/// баннер возвращается только со следующей блокировкой. Ничего не ждёт от
+/// сети: это чистый подписчик репозитория (local-first).
+class HomePage extends StatefulWidget {
   // Страница, на которой просто в виде списка показаны все виды доступных пользователю моделей.
   // Знакомые, друзья, домены, списки задач, проекты, мысли, подходы, статусы, ...
   static const routeName = '/home';
@@ -19,8 +25,81 @@ class HomePage extends StatelessWidget {
   final Repository repository;
 
   @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  late final int _syncBlockedSubscription;
+
+  // Баннер закрыт пользователем до конца текущей блокировки.
+  bool _syncBannerDismissed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncBlockedSubscription = widget.repository.addSyncBlockedListener(
+      _onSyncBlocked,
+    );
+  }
+
+  @override
+  void dispose() {
+    widget.repository.removeSyncBlockedListener(_syncBlockedSubscription);
+    super.dispose();
+  }
+
+  void _onSyncBlocked(String? code) {
+    if (!mounted) return;
+    // Баннер живёт в мессенджере приложения и переживёт эту страницу, поэтому
+    // мессенджер запоминаем здесь: искать его по context после размонтажа
+    // нельзя. Баннеры приложения - только наши, так что «текущий» баннер
+    // мессенджера всегда наш.
+    final messenger = ScaffoldMessenger.of(context);
+    if (code == null) {
+      // Блокировка снята: баннер уходит, следующая блокировка покажет новый.
+      _syncBannerDismissed = false;
+      messenger.hideCurrentMaterialBanner();
+      return;
+    }
+    // Тексты есть только для блокировки аккаунта - другие коды репозиторий
+    // пока не сообщает.
+    if (code != 'not-authenticated') return;
+    if (_syncBannerDismissed) return;
+    final l = AppLocalizations.of(context);
+    // В стеке навигации могут жить несколько страниц дома (выход и вход
+    // подменяют только страницу логина), а слушатель у них общий: показываем
+    // один баннер, а не по одному с каждой страницы.
+    messenger.clearMaterialBanners();
+    messenger.showMaterialBanner(
+      MaterialBanner(
+        leading: Icon(Icons.cloud_off, color: Theme.of(context).colorScheme.error),
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              l.syncBlockedAuthTitle,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 2),
+            Text(l.syncBlockedAuthBody),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              _syncBannerDismissed = true;
+              messenger.hideCurrentMaterialBanner();
+            },
+            child: Text(l.syncBlockedDismiss),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return HomeView(title: title, repository: repository);
+    return HomeView(title: widget.title, repository: widget.repository);
   }
 }
 

@@ -22,6 +22,10 @@ typedef PeriodicCallback = void Function(int left);
 typedef DoneCallback = void Function();
 typedef ModelsChangedListener = void Function(ModelsChangedEvent event);
 
+/// Слушатель блокировки синхронизации: код причины (`not-authenticated`)
+/// или null, когда блокировка снята.
+typedef SyncBlockedListener = void Function(String? code);
+
 /// Абстрактное бизнес-событие "изменились модели" для бизнес-слоя.
 ///
 /// Не содержит деталей реестров: ни registryId, ни Transaction, ни changeType -
@@ -174,6 +178,65 @@ class Repository {
       postponeSync(30);
     }
   }
+
+  // # Блокировка синхронизации.
+  //
+  // Цикл отложен транспортом, и очередь сама не уедет: нет аккаунта при
+  // живом соединении (неверный секрет, учетка не восстанавливается). Без
+  // сигнала пользователю в логе только вечное «Sync deferred
+  // (not-authenticated)», а правки остаются на устройстве. Слушатели узнают
+  // код блокировки один раз при переходе - каждый отложенный цикл не спамит;
+  // null приходит, когда очередной цикл подтвердил запись сервером. Офлайн и
+  // временные ошибки сервера блокировкой не считаются: там очередь уедет
+  // сама при возврате сети или по ретраю.
+
+  final _syncBlockedListeners = <int, SyncBlockedListener>{};
+  int _syncBlockedListenersCounter = 0;
+  String? _syncBlockedCode;
+
+  /// Код текущей блокировки синхронизации или null.
+  String? get syncBlockedCode => _syncBlockedCode;
+
+  int addSyncBlockedListener(SyncBlockedListener listener) {
+    _syncBlockedListeners[_syncBlockedListenersCounter] = listener;
+    return _syncBlockedListenersCounter++;
+  }
+
+  void removeSyncBlockedListener(int id) {
+    _syncBlockedListeners.remove(id);
+  }
+
+  /// Уведомляет только об изменении: повторный отложенный цикл с тем же
+  /// кодом не сообщается заново.
+  void _setSyncBlocked(String? code) {
+    if (code == _syncBlockedCode) return;
+    _syncBlockedCode = code;
+    for (final listener in _syncBlockedListeners.values.toList()) {
+      try {
+        listener(code);
+      } catch (e) {
+        // Слушатель - это UI: его ошибка не должна ронять цикл синхронизации.
+        print('Sync blocked listener failed: $e');
+      }
+    }
+  }
+
+  /// Цикл отложен транспортом с кодом [code]. Отсутствие аккаунта -
+  /// единственная причина, которая не проходит сама, поэтому о ней
+  /// сообщается пользователю. Остальные коды (офлайн, ошибки сервера,
+  // сверка реестра) снимаются следующим циклом без участия пользователя.
+  void _reportSyncBlock(String code) {
+    // При офлайне код не считается блокировкой аккаунта: транспорт без
+    // проверки соединения отвечает так и без сети.
+    if (code == 'not-authenticated' && _remotesConnected) {
+      _setSyncBlocked('not-authenticated');
+    }
+  }
+
+  /// Все подключённые хранилища сообщают о соединении с сервером.
+  bool get _remotesConnected =>
+      _remoteStorages.isNotEmpty &&
+      _remoteStorages.values.every((storage) => storage.isConnected);
 
   // Номер дефолтного sync-слушателя. Дефолтные слушатели регистрируются при
   // первом обращении (см. [addSyncListener]) и складывают приехавшие модели
@@ -453,6 +516,7 @@ class Repository {
       // соединения (см. [_onRemoteConnected]) или новое изменение.
       print('Sync deferred (${e.code}): ${deletesSnapshot.length} deletions stay queued');
       _rescheduleAfter(e.code);
+      _reportSyncBlock(e.code);
       return;
     } on RemoteStorageWriteCollision {
       // Нет прав на удаление в remote: локально модель не трогаем, а
@@ -465,11 +529,16 @@ class Repository {
     }
     // Если все прошло успешно, то вызываем событие, по которому произойдет удаление такого объекта.
     // Из очереди убираем только отправленные удаления.
+    bool deletesConfirmed = false;
     for (final item in deletesSnapshot) {
       if (!outgoingDeletes.contains(item)) continue; // отвергнутые удаления выше
+      deletesConfirmed = true;
       _localStorage.deleteItem(item.id);
       outgoingDeletes.remove(item);
     }
+    // Удаления подтверждены сервером (транспорт вернулся без исключения):
+    // аккаунт в порядке, блокировка синхронизации снята.
+    if (deletesConfirmed) _setSyncBlocked(null);
 
     // Отправляем локальные изменения в удаленное хранилище (реестровый
     // конвейер: транзакции, ребейз, коллизии записи - syncWithRemoteStorage).
@@ -494,6 +563,7 @@ class Repository {
       // и возвращал число, пачка считалась залитой и терялась.
       print('Sync deferred (${e.code}): ${outgoingSnapshot.length} models stay queued');
       _rescheduleAfter(e.code);
+      _reportSyncBlock(e.code);
       return;
     }
     // 0 - отказ по правам или неразрешимый конфликт: правки уже откачены
@@ -501,6 +571,8 @@ class Repository {
     final confirmed = outgoingSnapshot.isNotEmpty && saved > 0;
     if (confirmed) {
       print('Sync completed: ${outgoingSnapshot.length} models confirmed by the server');
+      // Запись подтверждена сервером: блокировка синхронизации снята.
+      _setSyncBlocked(null);
     }
     // Побочные эффекты успешно отправленных СВОИХ моделей (push-интерты):
     // только после успешного syncWithRemoteStorage - интент публикуется тогда
