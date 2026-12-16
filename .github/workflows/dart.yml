@@ -84,7 +84,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: rules-emulator-logs
-          path: ./domains/client/.dart_tool/firebase_emulator/firebase.log
+          path: |
+            ./domains/client/.dart_tool/firebase_emulator/firebase.log
+            ./domains/client/.dart_tool/firebase_rules_compat/emulator.log
           if-no-files-found: ignore
 
   deploy-rules:

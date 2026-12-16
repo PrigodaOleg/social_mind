@@ -41,6 +41,8 @@ CLIENT_DIR = os.path.dirname(HERE)
 DEFAULT_RULES = os.path.join(
     CLIENT_DIR, 'database', 'database.rules.json')
 WORK_DIR = os.path.join(CLIENT_DIR, '.dart_tool', 'firebase_rules_compat')
+# Handle of emulator.log; closed when the emulator stops.
+_emulator_log = None
 
 sys.path.insert(0, HERE)
 from prepare_firebase_rules import sanitize  # noqa: E402
@@ -267,10 +269,11 @@ OPERATIONS = [
     op('retype_other_user_model', 'u2', 'PATCH', '',
        {**tx('r4', 1, 'r4-0', 'u2', {'u4': ''}),
         'models/u4/type': 'TaskList'}, 'deny'),
-    # Существующее приглашение авторизуется по данным в базе: незнакомец,
-    # знающий id, не может переписать автора на себя.
-    op('invitation_takeover_by_stranger', 'u3', 'PUT', 'invitations/inv2',
-       {**DOMAIN_JOIN, 'originatorId': 'u3', 'inviteeId': 'u3'}, 'deny'),
+    # Существующее приглашение авторизуется по данным в базе: посторонний
+    # (u2 - не автор, не адресат и не участник домена inv2), знающий id, не
+    # может переписать автора на себя.
+    op('invitation_takeover_by_stranger', 'u2', 'PUT', 'invitations/inv2',
+       {**DOMAIN_JOIN, 'originatorId': 'u2', 'inviteeId': 'u2'}, 'deny'),
     op('invitation_reassign_by_invitee', 'u2', 'PUT', 'invitations/inv3',
        {**DOMAIN_JOIN, 'originatorId': 'u2', 'inviteeId': 'u3'}, 'deny'),
     # Посторонний (не автор, не адресат, не участник домена) не удаляет.
@@ -382,7 +385,9 @@ def start_emulator(port: int, initial_rules: str) -> subprocess.Popen:
     my_env["CI"] = "true"
 
     emulator_log = os.path.join(WORK_DIR, 'emulator.log')
+    global _emulator_log
     log = open(emulator_log, 'w', encoding='utf-8')
+    _emulator_log = log
     proc = subprocess.Popen(
         [firebase, 'emulators:start', '--only', 'database',
          '--project', 'rules-compat-test'],
@@ -393,8 +398,21 @@ def start_emulator(port: int, initial_rules: str) -> subprocess.Popen:
         text=True
     )
 
+    def stop() -> None:
+        global _emulator_log
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        log.close()
+        _emulator_log = None
+
     for _ in range(90):
         if proc.poll() is not None:
+            log.close()
+            _emulator_log = None
             raise RuntimeError(
                 f'Firebase CLI exited with code {proc.returncode} before the '
                 f'emulator came up (see {emulator_log})')
@@ -409,8 +427,8 @@ def start_emulator(port: int, initial_rules: str) -> subprocess.Popen:
         except Exception:
             time.sleep(1)
 
-    proc.terminate()
-    raise RuntimeError('RTDB emulator failed to start')
+    stop()
+    raise RuntimeError(f'RTDB emulator failed to start (see {emulator_log})')
 
 
 def put_rules(port: int, rules_src: str) -> None:
@@ -493,6 +511,9 @@ def main() -> int:
             emulator.wait(timeout=10)
         except subprocess.TimeoutExpired:
             emulator.kill()
+            emulator.wait()
+        if _emulator_log is not None:
+            _emulator_log.close()
 
     fmt = lambda allowed: 'allowed' if allowed else 'denied'  # noqa: E731
     print(f'{"operation":<38} {"actor":<6} {"old":<9} {"new":<9} '

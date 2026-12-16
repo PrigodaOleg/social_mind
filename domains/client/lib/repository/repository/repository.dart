@@ -759,20 +759,25 @@ class Repository {
     final newIds = registryIds.difference(_watchedRegistryIds);
     if (newIds.isEmpty) return;
     _watchedRegistryIds.addAll(newIds);
+    // Снимок списка до цикла: за время await cancel() подписка другого
+    // хранилища могла отказаться (список тогда уже пуст) - новая подписка
+    // ставилась бы пустой до следующего реконнекта.
+    final watchedIds = _watchedRegistryIds.toList();
     for (var storageEntry in _remoteStorages.entries) {
       // Реестры маршрутизируем по storageKey родителя; для простоты подписываемся
       // на все новые ID в каждом подключенном хранилище, лишние события отфильтруются
       // при чтении (реестр не найдется в этом хранилище).
-      if (_registryWatchSubscriptions.containsKey(storageEntry.value)) {
-        await _registryWatchSubscriptions[storageEntry.value]?.cancel();
-      }
+      // Прежнюю подписку убираем из карты до await: параллельный вызов не
+      // оставит её сиротой.
+      final previous = _registryWatchSubscriptions.remove(storageEntry.value);
+      await previous?.cancel();
       // Отказ подписки (анонимное чтение после выхода - реестры закрыты
       // правилами доступа) не должен уходить необработанной ошибкой.
       // Подписка после отказа мертва: снимаем её и забываем список
       // отслеживаемых реестров, чтобы следующий updateRegistryWatches()
       // (после авторизации или реконнекта) переустановил её.
       _registryWatchSubscriptions[storageEntry.value] = storageEntry.value
-          .watchRegistries(_watchedRegistryIds.toList())
+          .watchRegistries(watchedIds)
           .listen(
             (event) => onRemoteRegistryChange(event.registryId),
             onError: (Object error) {

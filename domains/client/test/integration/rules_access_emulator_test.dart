@@ -209,15 +209,23 @@ void main() {
       await storage.saveRaw('invitations/inv-takeover', invitation),
       isTrue,
     );
-    // Незнакомец, знающий id, переписывает автора на себя: отказ - доступ к
-    // существующей записи определяется данными в базе, а не newData.
+    // Посторонний (не автор, не адресат, не участник домена), знающий id,
+    // переписывает автора на себя: отказ - доступ к существующей записи
+    // определяется данными в базе, а не newData.
+    await signInAs('rules-outsider');
+    expect(
+      await storage.saveRaw('invitations/inv-takeover',
+          {...invitation, 'originatorId': 'rules-outsider'}),
+      isFalse,
+    );
+    // Адресат не может сменить автора...
     await signInAs('rules-stranger');
     expect(
       await storage.saveRaw('invitations/inv-takeover',
           {...invitation, 'originatorId': 'rules-stranger'}),
       isFalse,
     );
-    // Адресат не может сменить автора и у себя.
+    // ...но пишет статус: автор записи при этом неизменен.
     expect(
       await storage.saveRaw('invitations/inv-takeover',
           {...invitation, 'status': 'accepted'}),

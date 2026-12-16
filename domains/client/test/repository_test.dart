@@ -1875,6 +1875,41 @@ void main() {
     });
   });
 
+  // Подписка на реестры после отказа мертва (например, выход: реестры
+  // закрыты анонимам, сервер отменяет слушатель). Следующее обновление -
+  // после авторизации или реконнекта - должно поставить её заново.
+  group('Registry watch recovery', () {
+    test('a rejected registry watch is re-established by the next update',
+        () async {
+      final remote = FailingWatchRemoteStorage();
+      final r = Repository(localStorage: MockLocalStorage(), remoteStorages: {'rs': remote});
+      final me = User(id: 'me', name: 'me');
+      me.registryId = 'r-me';
+      r.me = me;
+
+      await r.updateRegistryWatches();
+      expect(remote.watchCalls, 1);
+      // Без изменений подписка не дублируется.
+      await r.updateRegistryWatches();
+      expect(remote.watchCalls, 1);
+
+      // Сервер отменяет подписку с ошибкой.
+      remote.controllers.last.addError(Exception('permission-denied'));
+      await Future<void>.delayed(Duration.zero);
+
+      // Следующее обновление ставит подписку заново - и тоже без дублей.
+      await r.updateRegistryWatches();
+      expect(remote.watchCalls, 2);
+      await r.updateRegistryWatches();
+      expect(remote.watchCalls, 2);
+
+      await r.stopWatchingRegistries();
+      for (final controller in remote.controllers) {
+        await controller.close();
+      }
+    });
+  });
+
   // Локальный реестр «впереди» удалённого или реестра нет на сервере; или
   // контейнер вообще ни разу не подтверждён синком (создан офлайн, а очередь
   // жила только в памяти процесса). Сверка ставит кластер в очередь, чтобы он
@@ -2213,6 +2248,26 @@ class CountingRemoteStorage extends TrackingRemoteStorage {
   Future<Map<String, Model>> getItems(List ids) async {
     getItemsCalls++;
     return {};
+  }
+}
+
+/// Транспорт с управляемой подпиской на реестры: отказ - по команде теста.
+class FailingWatchRemoteStorage extends TrackingRemoteStorage {
+  final controllers = <StreamController<RegistryChangeEvent>>[];
+  int watchCalls = 0;
+
+  @override
+  bool isAuthenticated = true;
+
+  @override
+  bool get isReady => true;
+
+  @override
+  Stream<RegistryChangeEvent> watchRegistries(List<String> ids) {
+    watchCalls++;
+    final controller = StreamController<RegistryChangeEvent>();
+    controllers.add(controller);
+    return controller.stream;
   }
 }
 

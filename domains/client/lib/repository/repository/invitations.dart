@@ -584,27 +584,25 @@ class InvitationService {
       return;
     }
     // Приглашения храним в выделенном пути remote storage (не в models/, чтобы
-    // не смешивать с моделями и не требовать прав на запись models)
-    // Правило approvals/$voter (auth.token.email == $voter@a.aa) отклоняет
-    // запись с чужими голосами, но .validate в RTDB не проверяет null:
-    // замена записи целиком (set) СТИРАЕТ чужие голоса, о которых пишущий
-    // не знает (после знакомства на сервере оставался только голос
-    // приглашённого). Поэтому пишем слиянием (update) и не трогаем approvals
-    // вовсе, если своего голоса нет; кворум - за серверной частью
+    // не смешивать с моделями и не требовать прав на запись models).
+    // Голоса (approvals) в записываемый JSON не входят. Правило
+    // approvals/$voter пропускает только свой ключ, а .validate в RTDB не
+    // проверяет null: замена записи (set) СТИРАЕТ чужие голоса, о которых
+    // пишущий не знает (после знакомства на сервере оставался только голос
+    // приглашённого). Слияние (update) тут не спасает: вложенный map
+    // заменяется целиком, и свой голос стёр бы чужие. Поэтому запись идёт
+    // слиянием без approvals, а свой голос - дочерним путём сразу после
+    // (как в voteForInvitation); кворум - за серверной частью
     // (см. database.rules.json).
-    final json = invitation.toJson();
+    final json = invitation.toJson()..remove('approvals');
     final myId = _repo.myId ?? '';
-    final ownVote = invitation.approvals[myId];
-    if (json['approvals'] is Map) {
-      if (myId.isNotEmpty && ownVote != null) {
-        json['approvals'] = {myId: ownVote};
-      } else {
-        json.remove('approvals');
-      }
-    }
+    final ownVote = myId.isEmpty ? null : invitation.approvals[myId];
     for (var storageEntry in _repo.connectedStorages.entries) {
       try {
-        await storageEntry.value.saveRaw('invitations/$path', json, merge: true);
+        final saved = await storageEntry.value.saveRaw('invitations/$path', json, merge: true);
+        if (saved && ownVote != null && isSafeRemotePathId(myId)) {
+          await storageEntry.value.saveRawChild('invitations/$path/approvals/$myId', ownVote);
+        }
       } catch (e) {
         print('Failed to put invitation to ${storageEntry.key}: $e');
       }
