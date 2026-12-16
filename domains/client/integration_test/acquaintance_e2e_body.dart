@@ -17,7 +17,6 @@
 // test-acquaintance-e2e) starts both `flutter test` processes and passes the
 // shared run id via --dart-define=E2E_RUN_ID.
 import 'dart:io' show Platform;
-import 'dart:typed_data';
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart' as fb_auth;
@@ -26,13 +25,15 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
-import 'package:kinnee/local_storage/local_storage.dart';
 import 'package:kinnee/remote_storage/firebase_realtime_database.dart';
 import 'package:kinnee/repository/repository.dart';
 import 'package:kinnee/state/invitation/invitation.dart';
-import 'package:kinnee/testing/memory_local_storage.dart';
 import 'package:kinnee/ui/l10n/app_localizations.dart';
 import 'package:kinnee/ui/pages/invitation.dart';
+
+// Заглушка лежит в test/testing (вне lib): как и остальные тесты, импортируем
+// её относительным путем.
+import '../test/testing/memory_local_storage.dart';
 
 const project = 'closers-test';
 const authPort = 9099;
