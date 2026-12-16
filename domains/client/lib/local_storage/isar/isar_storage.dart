@@ -619,4 +619,15 @@ class IsarStorage extends LocalStorage {
       isar.historyQueueHeadIdxs.put(headIdx);
     });
   }
+
+  // Реестры ищутся по родителю (parentId), а не по registryId: у контейнера
+  // могла быть несинкнутая копия реестра с другим id.
+  @override
+  Future<void> replaceRegistry({required String parentId, Registry? registry}) async {
+    if (!_ready) return;
+    isar.write((isar) {
+      isar.registryBoxs.where().parentIdEqualTo(parentId).deleteAll();
+    });
+    if (registry != null) await storeItem(registry);
+  }
 }

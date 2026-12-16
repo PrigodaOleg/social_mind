@@ -1,4 +1,4 @@
-import 'dart:async' show Completer, unawaited;
+import 'dart:async' show Completer, StreamController, unawaited;
 import 'dart:io';
 
 import 'package:kinnee/local_storage/local_storage.dart';
@@ -8,12 +8,20 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isar_plus/isar_plus.dart';
 
+import 'testing/memory_local_storage.dart';
+
 class MockLocalStorage extends LocalStorage {
   Map<String, Model> lastModels = {};
   Map<String, Registry> lastRegistries = {};
   Map<String, dynamic> get lastItems => {...lastModels, ...lastRegistries};
   Map<String, Model> oldModels = {};
   int clearHistoryQueueHeadCallCount = 0;
+  int deleteItemCallCount = 0;
+
+  @override
+  Future<void> deleteItem(String id) async {
+    deleteItemCallCount++;
+  }
 
   //do we need real testing?
   @override
@@ -183,6 +191,9 @@ class TrackingRemoteStorage extends RemoteStorage {
   String? createLogin;
   String? createPassword;
   bool throwOnCreate = false;
+  // Создание аккаунта отвечает UserAlreadyExistException (типизированный
+  // аналог email-already-in-use).
+  bool createThrowsAlreadyExists = false;
 
   // accountExists: null = не проверялось/не умеет, false = учетки нет,
   // true = учетка есть. По умолчанию null (поведение базового класса).
@@ -218,6 +229,7 @@ class TrackingRemoteStorage extends RemoteStorage {
     }
     createLogin = login;
     createPassword = password;
+    if (createThrowsAlreadyExists) throw UserAlreadyExistException();
     return true;
   }
 }
@@ -446,6 +458,27 @@ void main() {
       expect(tracking.createPassword, 'pw1');
     });
 
+    test('creates the account when the transport throws InvalidCredentialException', () async {
+      // Транспорт после типизации auth (InvalidCredentialException вместо
+      // строки с кодом): строковой проверки больше недостаточно.
+      final tracking = TrackingRemoteStorage()..authInvalidCredential = true;
+      final r = offlineFirstLogin(tracking);
+      await r.authRemoteStorages();
+      expect(tracking.createLogin, 'me');
+      expect(tracking.createPassword, 'pw1');
+    });
+
+    test('does not re-queue the user when the late creation hits an existing account', () async {
+      // Учетка есть с другим паролем: это отказ, а не созданный аккаунт.
+      final tracking = TrackingRemoteStorage()
+        ..authInvalidCredential = true
+        ..createThrowsAlreadyExists = true;
+      final r = offlineFirstLogin(tracking);
+      await r.authRemoteStorages();
+      expect(tracking.createLogin, 'me');
+      expect(r.outgoingChanges.where((m) => m is User && m.id == 'me'), isEmpty);
+    });
+
     test('does not create the account on other auth errors', () async {
       final tracking = TrackingRemoteStorage()
         ..authError =
@@ -636,6 +669,40 @@ void main() {
       final success = await r.createUserRemoteStorages(null);
 
       expect(success, false);
+    });
+
+    // set me и createUserRemoteStorages писали модель только локально: на
+    // сервере пользователь появлялся лишь после первого изменения (правка
+    // профиля, linkTo) - контакты и домены не видели нового пользователя.
+    test('queues the user model for sync once the account exists', () async {
+      final user = User(id: 'me', name: 'me');
+      user.settings = {'remote_storages': {'MockStorage': {'instance': 'inst1'}}};
+      user.secrets = {'remote_storages': {'MockStorage': {'hashed_password': 'pw'}}};
+      final localStorage = ConfigurableLocalStorage()..meUser = user;
+      final tracking = TrackingRemoteStorage();
+      final r = Repository(localStorage: localStorage, remoteStorages: {'MockStorage': tracking});
+
+      final success = await r.createUserRemoteStorages(null);
+
+      expect(success, isTrue);
+      expect(r.outgoingChanges.where((m) => m is User && m.id == 'me').length, 1);
+      expect(r.reconcilePendingForTest, isTrue);
+    });
+
+    test('still queues the user model and does not throw when account creation fails offline', () async {
+      // Первый логин офлайн: регистрация падает по сети, пароль уже сохранён.
+      // Раньше исключение рвало настройку логина, и модель пользователя
+      // не попадала в очередь до перезапуска.
+      final user = User(id: 'me', name: 'me');
+      user.settings = {'remote_storages': {'MockStorage': {'instance': 'inst1'}}};
+      final localStorage = ConfigurableLocalStorage()..meUser = user;
+      final tracking = TrackingRemoteStorage()..throwOnCreate = true;
+      final r = Repository(localStorage: localStorage, remoteStorages: {'MockStorage': tracking});
+
+      final success = await r.createUserRemoteStorages('mysecret');
+
+      expect(success, isFalse);
+      expect(r.outgoingChanges.where((m) => m is User && m.id == 'me').length, 1);
     });
   });
 
@@ -1445,6 +1512,457 @@ void main() {
       expect((remote.lastModels['task1'] as Task?)?.title, 'Remote edit');
     });
   });
+
+  // Транспорт не подтвердил запись сервером (нет сети, нет аккаунта): пачка
+  // и удаления остаются в очереди, локальный реестр не «подтверждается»,
+  // push-интерты не публикуются. Проглоченная transport-ошибка раньше чистила
+  // очередь - до сервера запись не доходила и повторно не отправлялась.
+  group('Sync deferred by transport', () {
+    test('an unavailable save keeps the batch queued and unconfirmed', () async {
+      final localStorage = MockLocalStorage();
+      final remote = UnavailableRemoteStorage()..unavailable = true;
+      final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remote});
+      final notified = <List<Model>>[];
+      r.addOutgoingSyncListener(notified.add);
+      final user = User(id: 'me', name: 'me');
+      await r.saveModel(user, null, false);
+      await r.runSyncForTest();
+      expect(r.outgoingChanges, hasLength(1));
+      expect(localStorage.lastRegistries, isEmpty);
+      expect(localStorage.clearHistoryQueueHeadCallCount, 0);
+      expect(remote.lastItems, isEmpty);
+      expect(notified, isEmpty);
+      // Транспорт восстановился - следующий цикл отправляет и чистит очередь.
+      remote.unavailable = false;
+      await r.runSyncForTest();
+      expect(r.outgoingChanges, isEmpty);
+      expect(remote.lastRegistries[user.registryId]?.lastTransactionIndex, 0);
+      expect(localStorage.lastRegistries[user.registryId]?.lastTransactionIndex, 0);
+      expect(localStorage.clearHistoryQueueHeadCallCount, 1);
+      expect(notified, hasLength(1));
+    });
+
+    test('an unavailable deletion stays queued and keeps the local model', () async {
+      final localStorage = MockLocalStorage();
+      final remote = UnavailableRemoteStorage()..unavailable = true;
+      final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remote});
+      r.deleteModel(User(id: 'me', name: 'me'));
+      await r.runSyncForTest();
+      expect(r.outgoingDeletes, hasLength(1));
+      expect(localStorage.deleteItemCallCount, 0);
+      remote.unavailable = false;
+      await r.runSyncForTest();
+      expect(r.outgoingDeletes, isEmpty);
+      expect(localStorage.deleteItemCallCount, 1);
+    });
+
+    test('a pending save of a deleted model does not resurrect it', () async {
+      // Правка и удаление в одном окне: синк удалил бы модель и тут же
+      // перезаписал ожидающей отправки правкой.
+      final localStorage = MockLocalStorage();
+      final remote = MockRemoteStorage();
+      final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remote});
+      final model = User(id: 'gone', name: 'gone');
+      await r.saveModel(model, null, false);
+      r.deleteModel(model);
+      await r.runSyncForTest();
+      expect(remote.lastModels['gone'], isNull);
+      expect(r.outgoingChanges, isEmpty);
+      expect(r.outgoingDeletes, isEmpty);
+    });
+  });
+
+  // Первый логин офлайн: createUserAndAuth упал, пароль уже сохранен. Без
+  // повтора при возврате сети пользователь оставался без аккаунта до
+  // перезапуска, а таймер синхронизации одноразовый - очередь сама не ехала.
+  group('Reconnect after offline first login', () {
+    late ReconnectingRemoteStorage tracking;
+    late ConfigurableLocalStorage localStorage;
+    late Repository r;
+
+    setUp(() {
+      tracking = ReconnectingRemoteStorage();
+      final user = User(id: 'me', name: 'me');
+      user.secrets = {
+        'remote_storages': {'MockStorage': {'hashed_password': 'pw1'}}
+      };
+      localStorage = ConfigurableLocalStorage()..meUser = user;
+      r = Repository(localStorage: localStorage, remoteStorages: {'MockStorage': tracking});
+    });
+
+    test('creates the pending account, re-queues the user and wakes the sync', () async {
+      // Первый цикл подключает слушателя соединения.
+      await r.runSyncForTest();
+      // Сеть вернулась, учетки ещё нет.
+      tracking.isAuthenticated = false;
+      tracking.authInvalidCredential = true;
+      tracking.connectionController.add(true);
+      await _waitFor(() => tracking.createLogin != null, because: 'late account creation');
+      expect(tracking.createPassword, 'pw1');
+      expect(r.outgoingChanges.where((m) => m is User && m.id == 'me').length, 1);
+      expect(r.reconcilePendingForTest, isTrue);
+    });
+
+    test('a reconnect does not touch an authorized storage', () async {
+      await r.runSyncForTest();
+      tracking.connectionController.add(true);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(tracking.authLogin, isNull);
+      expect(r.outgoingChanges, isEmpty);
+    });
+  });
+
+  // Локальный реестр «впереди» удалённого или реестра нет на сервере; или
+  // контейнер вообще ни разу не подтверждён синком (создан офлайн, а очередь
+  // жила только в памяти процесса). Сверка ставит кластер в очередь, чтобы он
+  // уехал от реальной головы сервера (диагностика прод-сборки: POCO, A15).
+  group('Registry reconcile', () {
+    late MemoryLocalStorage localStorage;
+    late ReconcileRemoteStorage remote;
+    late Repository r;
+    late User user;
+
+    setUp(() {
+      localStorage = MemoryLocalStorage();
+      remote = ReconcileRemoteStorage();
+      r = Repository(localStorage: localStorage, remoteStorages: {'rs': remote});
+      Repository.instance = r;
+      user = User(id: 'me', name: 'me');
+    });
+
+    // Офлайн-созданный домен: модель в хранилище, реестра нет ни локально, ни
+    // на сервере, в очереди её тоже нет - так выглядит устройство после
+    // перезапуска. Любая запись пользователя отвергалась правилом
+    // domainsIds/$did (домен обязан быть в той же пачке).
+    Future<Domain> seedOfflineDomain() async {
+      final domain = Domain(id: 'domain1', title: 'Domain 1', originatorId: 'me');
+      domain.link(from: user);
+      user.link(to: domain);
+      r.me = user;
+      await localStorage.storeItem(domain);
+      return domain;
+    }
+
+    Future<Registry> confirmLocally(Domain domain) async {
+      final registry = Registry(parentId: domain.id);
+      registry.addNewTransaction(Transaction.zero('me', 'details', 'creation', [domain.id], 'path'));
+      domain.registryId = registry.id!;
+      await localStorage.storeItem(domain);
+      await localStorage.storeItem(registry);
+      return registry;
+    }
+
+    test('an offline-created container with no registry is re-queued and uploaded', () async {
+      final domain = await seedOfflineDomain();
+      expect(r.outgoingChanges, isEmpty);
+      r.requestRegistryReconcile();
+      await r.runSyncForTest();
+      expect(r.reconcilePendingForTest, isFalse);
+      expect(r.outgoingChanges, isEmpty);
+      expect(remote.lastModels['domain1'], isA<Domain>());
+      expect(remote.lastModels['me'], isA<User>());
+      expect(remote.lastRegistries[user.registryId]?.lastTransactionIndex, 0);
+      expect(remote.lastRegistries[domain.registryId]?.lastTransactionIndex, 0);
+    });
+
+    test('a locally confirmed registry missing on the server is reset and re-queued', () async {
+      final domain = await seedOfflineDomain();
+      final stale = await confirmLocally(domain);
+      r.requestRegistryReconcile();
+      await r.runSyncForTest();
+      expect(localStorage.registriesMap.containsKey(stale.id), isFalse);
+      expect(domain.registryId, isNot(stale.id));
+      // Новая genesis-транзакция от реальной (пустой) головы сервера.
+      expect(remote.lastRegistries[domain.registryId]?.lastTransactionIndex, 0);
+      expect(localStorage.registriesMap[domain.registryId]?.lastTransactionIndex, 0);
+    });
+
+    test('a local registry ahead of the server is reset to the server head', () async {
+      final domain = await seedOfflineDomain();
+      final registry = Registry(parentId: domain.id);
+      registry.addNewTransaction(Transaction.zero('me', 'details', 'creation', [domain.id], 'path'));
+      registry.addNewTransaction(Transaction.zero('me', 'details', 'creation', [domain.id], 'path'));
+      domain.registryId = registry.id!;
+      await localStorage.storeItem(domain);
+      await localStorage.storeItem(registry);
+      // Сервер знает только genesis (0); локально «подтверждена» ещё и 1.
+      remote.lastRegistries[registry.id!] = registry.copyWith(transactions: {0: registry.transactions[0]!});
+      r.requestRegistryReconcile();
+      await r.runSyncForTest();
+      expect(remote.lastRegistries[registry.id]?.lastTransactionIndex, 1);
+      expect(localStorage.registriesMap[registry.id]?.lastTransactionIndex, 1);
+    });
+
+    test('a failed remote read leaves the local registry alone', () async {
+      final domain = await seedOfflineDomain();
+      final stale = await confirmLocally(domain);
+      remote.readError = Exception('unavailable');
+      r.requestRegistryReconcile();
+      await r.runSyncForTest();
+      expect(remote.reads, [stale.id]);
+      expect(localStorage.registriesMap.containsKey(stale.id), isTrue);
+      // Домен не переотправлен: его реестр не сброшен.
+      expect(remote.lastModels['domain1'], isNull);
+    });
+
+    test('reconcile waits for a ready transport', () async {
+      await seedOfflineDomain();
+      remote.ready = false;
+      r.requestRegistryReconcile();
+      await r.runSyncForTest();
+      expect(remote.reads, isEmpty);
+      expect(r.reconcilePendingForTest, isTrue);
+      remote.ready = true;
+      await r.runSyncForTest();
+      expect(r.reconcilePendingForTest, isFalse);
+      expect(remote.lastModels['domain1'], isA<Domain>());
+    });
+
+    test('a registry in sync with the server is left alone', () async {
+      r.me = user;
+      final registry = Registry(parentId: user.id);
+      registry.addNewTransaction(Transaction.zero('me', 'details', 'creation', [user.id], 'path'));
+      user.registryId = registry.id!;
+      await localStorage.storeItem(registry);
+      remote.lastRegistries[registry.id!] = registry.copyWith();
+      r.requestRegistryReconcile();
+      await r.runSyncForTest();
+      expect(remote.reads, [registry.id]);
+      expect(r.outgoingChanges, isEmpty);
+      expect(remote.lastModels, isEmpty);
+    });
+
+    test('storages that cannot read registries are skipped', () async {
+      r.me = user;
+      final registry = Registry(parentId: user.id);
+      registry.addNewTransaction(Transaction.zero('me', 'details', 'creation', [user.id], 'path'));
+      user.registryId = registry.id!;
+      await localStorage.storeItem(registry);
+      final plain = Repository(localStorage: localStorage, remoteStorages: {'rs': MockRemoteStorage()});
+      plain.requestRegistryReconcile();
+      await plain.runSyncForTest();
+      expect(localStorage.registriesMap.containsKey(registry.id), isTrue);
+      expect(plain.outgoingChanges, isEmpty);
+    });
+
+    test('a registry known only on the server is adopted instead of forked', () async {
+      // Вошли с другого устройства: реестр пользователя уже на сервере, а
+      // локальной копии ещё нет. Без принятия первая запись создала бы
+      // вторую голову того же контейнера.
+      r.me = user;
+      final registry = Registry(parentId: user.id);
+      registry.addNewTransaction(Transaction.zero('me', 'details', 'creation', [user.id], 'path'));
+      user.registryId = registry.id!;
+      remote.lastRegistries[registry.id!] = registry.copyWith();
+      r.requestRegistryReconcile();
+      await r.runSyncForTest();
+      expect(localStorage.registriesMap[registry.id]?.lastTransactionIndex, 0);
+      expect(r.outgoingChanges, isEmpty);
+      expect(remote.reads, [registry.id]);
+    });
+
+    test('a container whose storage is not connected is skipped', () async {
+      // Непустой storageKey, но хранилище не подключено: чтение «не того»
+      // хранилища вернуло бы «реестра нет» и сбросило исправный реестр.
+      final domain = await seedOfflineDomain();
+      final stale = await confirmLocally(domain);
+      domain.storageKey = 'other';
+      r.requestRegistryReconcile();
+      await r.runSyncForTest();
+      expect(remote.reads, isEmpty);
+      expect(localStorage.registriesMap.containsKey(stale.id), isTrue);
+    });
+
+    test('models pending deletion are not resurrected by the reconcile', () async {
+      // Создано и удалено офлайн: модель ещё лежит в хранилище до подтверждения
+      // удаления - сверка не должна ставить её в очередь заново.
+      final domain = await seedOfflineDomain();
+      r.deleteModel(domain);
+      r.requestRegistryReconcile();
+      await r.runSyncForTest();
+      expect(remote.lastModels['domain1'], isNull);
+      expect(r.outgoingDeletes, isEmpty);
+    });
+
+    test('the cluster is collected by children links without scanning the storage', () async {
+      // Кластер собирается обходом по связям от контейнера: читаются только
+      // его модели, а не всё хранилище (на большой базе полный обход с
+      // декодированием каждой модели был бы дорогим).
+      final domain = await seedOfflineDomain();
+      final list = TaskList(id: 'list1', title: 'List 1');
+      list.link(from: domain);
+      domain.link(to: list);
+      final task = Task(id: 'task1', title: 'Task 1', originatorId: 'me');
+      task.link(from: list);
+      list.link(to: task);
+      // Чужая модель в хранилище сверку не касается.
+      final stranger = User(id: 'stranger', name: 'Stranger');
+      await localStorage.storeItems({'domain1': domain, 'list1': list, 'task1': task, 'stranger': stranger});
+      r.requestRegistryReconcile();
+      await r.runSyncForTest();
+      expect(remote.lastModels.keys, containsAll(['me', 'domain1', 'list1', 'task1']));
+      expect(remote.lastModels.containsKey('stranger'), isFalse);
+    });
+  });
+
+  // Удаление отвергнуто правилами: локально модель не трогаем, удаление из
+  // очереди убираем - иначе оно навсегда блокировало бы исходящие записи.
+  group('Deletion rejected', () {
+    test('a rejected deletion does not block outgoing saves', () async {
+      final localStorage = MockLocalStorage();
+      final remote = RejectingDeleteRemoteStorage();
+      final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remote});
+      Map<String, dynamic>? denied;
+      final listenerId = r.addSyncListener((id, item) {}, (local, remoteItems) {}, (items) => denied = items);
+      final user = User(id: 'me', name: 'me');
+      final gone = User(id: 'gone', name: 'gone');
+      r.subscribeToSync(gone.id, listenerId);
+      await r.saveModel(user, null, false);
+      r.deleteModel(gone);
+      await r.runSyncForTest();
+      expect(r.outgoingDeletes, isEmpty);
+      expect(localStorage.deleteItemCallCount, 0); // «нет прав на удаление - нельзя удалять локально»
+      expect(denied, isNotNull);
+      expect(denied!.keys, ['gone']);
+      expect(remote.lastModels['me'], isNotNull); // запись уехала в том же цикле
+      expect(r.outgoingChanges, isEmpty);
+    });
+  });
+
+  // Отказ первой записи нового контейнера: удалённого реестра ещё нет, и
+  // сравнение голов по длине не распознавало отказ - каждая итерация строила
+  // новый registryId и снова получала permission-denied (шторм в logcat,
+  // синк навсегда висел на мьютексе).
+  group('Write denied for a new container', () {
+    test('rolls back once instead of looping on permission-denied', () async {
+      final localStorage = MockLocalStorage();
+      final remote = DenyingRemoteStorage()..deny = true;
+      final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remote});
+      var deniedCalls = 0;
+      final listenerId = r.addSyncListener((id, item) {}, (local, remoteItems) {}, (items) => deniedCalls++);
+      final user = User(id: 'me', name: 'me');
+      r.subscribeToSync(user.id, listenerId);
+      final result = await r.syncWithRemoteStorage({user.id: user});
+      expect(result, 0);
+      expect(deniedCalls, 1);
+      expect(localStorage.clearHistoryQueueHeadCallCount, 1);
+    });
+
+    test('a denied batch publishes no push intents', () async {
+      // Откатанные правки не «уехали в облако»: исходящие слушатели
+      // (push-интерты) и sync-слушатели не вызываются.
+      final localStorage = MockLocalStorage();
+      final remote = DenyingRemoteStorage()..deny = true;
+      final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remote});
+      final notified = <List<Model>>[];
+      r.addOutgoingSyncListener(notified.add);
+      await r.saveModel(User(id: 'me', name: 'me'), null, false);
+      await r.runSyncForTest();
+      expect(notified, isEmpty);
+      expect(r.outgoingChanges, isEmpty);
+    });
+
+    test('a local registry ahead of the server requests a reconcile instead of a rollback', () async {
+      final localStorage = MockLocalStorage();
+      final remote = StaleDenyingRemoteStorage();
+      final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remote});
+      var deniedCalls = 0;
+      final listenerId = r.addSyncListener((id, item) {}, (local, remoteItems) {}, (items) => deniedCalls++);
+      final user = User(id: 'me', name: 'me');
+      // Локально «подтверждён» реестр, которого на сервере нет: транзакция
+      // строится поверх несуществующей головы и отвергается правилами.
+      final registry = Registry(parentId: user.id);
+      registry.addNewTransaction(Transaction.zero('me', 'details', 'creation', [user.id], 'path'));
+      user.registryId = registry.id!;
+      localStorage.lastModels[user.id] = user;
+      localStorage.lastRegistries[registry.id!] = registry;
+      r.subscribeToSync(user.id, listenerId);
+      await expectLater(
+        r.syncWithRemoteStorage({user.id: user}),
+        throwsA(isA<RemoteStorageUnavailable>().having((e) => e.code, 'code', 'stale-local-registry')),
+      );
+      // Отката нет: правки на месте, пачка ждёт сверки в следующем цикле.
+      expect(deniedCalls, 0);
+      expect(localStorage.clearHistoryQueueHeadCallCount, 0);
+      expect((localStorage.lastModels[user.id] as User?)?.registryId, registry.id);
+      expect(r.reconcilePendingForTest, isTrue);
+    });
+  });
+}
+
+Future<void> _waitFor(bool Function() condition, {String because = 'condition'}) async {
+  final sw = Stopwatch()..start();
+  while (!condition() && sw.elapsedMilliseconds < 5000) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+  expect(condition(), isTrue, reason: 'Timed out waiting: $because');
+}
+
+/// Транспорт, который по флагу «не подтверждает» запись: нет сети, нет аккаунта.
+class UnavailableRemoteStorage extends MockRemoteStorage {
+  bool unavailable = false;
+
+  @override
+  Future<int> saveItems(Map<String, dynamic> items, {Map<String, Map<String, Set<String>>> deletions = const {}}) async {
+    if (unavailable) throw const RemoteStorageUnavailable('offline');
+    return super.saveItems(items, deletions: deletions);
+  }
+
+  @override
+  Future<int> deleteItems(Map<String, dynamic> items) async {
+    if (unavailable) throw const RemoteStorageUnavailable('not-authenticated');
+    return super.deleteItems(items);
+  }
+}
+
+/// Транспорт с управляемым состоянием соединения/авторизации.
+class ReconnectingRemoteStorage extends TrackingRemoteStorage {
+  final connectionController = StreamController<bool>.broadcast();
+
+  @override
+  bool isAuthenticated = true;
+
+  @override
+  bool get isReady => isAuthenticated;
+
+  @override
+  Stream<bool> get connection => connectionController.stream;
+}
+
+/// Транспорт, умеющий отвечать на одиночное чтение реестра.
+class ReconcileRemoteStorage extends MockRemoteStorage {
+  bool ready = true;
+  Object? readError;
+  final reads = <String>[];
+
+  @override
+  bool get isReady => ready;
+
+  @override
+  bool get canReadRegistries => true;
+
+  @override
+  Future<Registry?> readRegistry(String id, {int count = 1}) async {
+    reads.add(id);
+    if (readError != null) throw readError!;
+    return lastRegistries[id]?.copyWith();
+  }
+}
+
+/// Сервер отвергает любую запись (несуществующая голова реестра).
+class StaleDenyingRemoteStorage extends MockRemoteStorage {
+  @override
+  Future<int> saveItems(Map<String, dynamic> items, {Map<String, Map<String, Set<String>>> deletions = const {}}) async {
+    throw RemoteStorageWriteCollision('permission-denied', 403);
+  }
+}
+
+/// Сервер отвергает удаления правилами, записи принимает.
+class RejectingDeleteRemoteStorage extends MockRemoteStorage {
+  @override
+  Future<int> deleteItems(Map<String, dynamic> items) async {
+    throw RemoteStorageWriteCollision('permission-denied', 403);
+  }
 }
 
 class ThrowingSaveRemoteStorage extends TrackingRemoteStorage {
