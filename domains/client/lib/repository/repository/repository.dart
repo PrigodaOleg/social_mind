@@ -768,14 +768,25 @@ class Repository {
       }
       // Отказ подписки (анонимное чтение после выхода - реестры закрыты
       // правилами доступа) не должен уходить необработанной ошибкой.
+      // Подписка после отказа мертва: снимаем её и забываем список
+      // отслеживаемых реестров, чтобы следующий updateRegistryWatches()
+      // (после авторизации или реконнекта) переустановил её.
       _registryWatchSubscriptions[storageEntry.value] = storageEntry.value
           .watchRegistries(_watchedRegistryIds.toList())
           .listen(
             (event) => onRemoteRegistryChange(event.registryId),
-            onError: (Object error) =>
-                print('Registry watch of ${storageEntry.key} failed: $error'),
+            onError: (Object error) {
+              print('Registry watch of ${storageEntry.key} failed: $error');
+              _dropRegistryWatch(storageEntry.value);
+            },
+            onDone: () => _dropRegistryWatch(storageEntry.value),
           );
     }
+  }
+
+  void _dropRegistryWatch(RemoteStorage storage) {
+    unawaited(_registryWatchSubscriptions.remove(storage)?.cancel());
+    _watchedRegistryIds.clear();
   }
 
   Future<void> stopWatchingRegistries() async {

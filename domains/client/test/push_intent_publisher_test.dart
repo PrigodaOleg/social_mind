@@ -37,7 +37,7 @@ class MockRemoteStorage extends RemoteStorage {
   final saved = <String, Map<String, dynamic>>{};
 
   @override
-  Future<bool> saveRaw(String path, Map<String, dynamic> json) async {
+  Future<bool> saveRaw(String path, Map<String, dynamic> json, {bool merge = false}) async {
     saved[path] = json;
     return true;
   }

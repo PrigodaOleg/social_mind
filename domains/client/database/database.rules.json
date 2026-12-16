@@ -78,8 +78,12 @@
     "models": {
       "$mid": {
         ".read": "auth.token.email.endsWith('@a.aa')",
+        // Проверяются и прежний, и новый тип: иначе чужую User-модель можно
+        // перезаписать с другим type (или удалить) и дальше писать в неё
+        // любые поля.
         ".write": "
           auth.token.email.endsWith('@a.aa')
+          && (data.child('type').val() != 'User' || $mid + '@a.aa' == auth.token.email)
           && ((newData.exists() ? newData.child('type').val() : data.child('type').val()) != 'User'
               || $mid + '@a.aa' == auth.token.email)
         ",
@@ -236,6 +240,8 @@
             newData.hasChildren(['token', 'provider'])
             && newData.child('token').isString()
             && newData.child('provider').isString()
+            && newData.child('token').val().length > 0
+            && newData.child('token').val().length <= 4096
           "
         }
       }
@@ -283,13 +289,14 @@
     //   - значение голоса - строго boolean.
     //
     // ОГРАНИЧЕНИЯ (см. также firestore/firestore.rules):
-    //   1. RTDB .validate не умеет сравнивать старые и новые данные (нет diff),
-    //      поэтому клиентский протокол записи приглашения "целиком" не позволяет
-    //      применить правило "менять можно только свой ключ approvals" к
-    //      whole-object записи - правило ниже действует для записи ключа
-    //      approvals по дочернему пути (invitations/$iid/approvals/$voter).
-    //      Переход протокола записи на дочерние пути + серверная проверка
-    //      (Cloud Function) - последующая задача.
+    //   1. Подделать или перезаписать чужой голос нельзя (approvals/$voter:
+    //      свой ключ + участие в домене). Но СТЕРЕТЬ чужой голос может любой,
+    //      у кого есть .write на приглашении (автор, адресат, участник
+    //      домена): .validate не проверяется при записи null (в т.ч. при
+    //      whole-object записи без чужих голосов). Адресат может стереть
+    //      голос «против». До серверной проверки клиент пишет приглашения
+    //      слиянием (update), не задевая чужие голоса; строгий кворум -
+    //      за серверной частью (Cloud Function).
     //   2. "Добавление нового участника домена только при одобрении всеми
     //      участниками" проверяется на стороне Domain (models/<domainId>):
     //      связать participantsIds модели с конкретным приглашением в правилах
@@ -309,7 +316,8 @@
               $uid + '@a.aa' == auth.token.email
               || (newData.exists()
                   && newData.child('originatorId').exists()
-                  && newData.child('originatorId').val() + '@a.aa' == auth.token.email)
+                  && newData.child('originatorId').val() + '@a.aa' == auth.token.email
+                  && (!data.exists() || data.child('originatorId').val() == newData.child('originatorId').val()))
             ",
             ".validate": "
             	newData.hasChildren(['originatorId', 'inviteeId', 'invitationType', 'status'])
@@ -330,15 +338,32 @@
           || (data.child('domainId').exists() && data.child('domainId').val() != ''
               && root.child('models').child(data.child('domainId').val()).child('participantsIds').hasChild(auth.token.email.replace('@a.aa', '')))
         ",
+        // Существующую запись авторизуем по данным, которые уже в базе:
+        // авторизация по newData позволяла бы захватить приглашение, зная
+        // его id (переписать originatorId на себя). Создание - только от
+        // своего имени; автор существующего приглашения неизменен; удаление
+        // - автор, адресат или участник домена.
         ".write": "
-          (newData.exists()
-              && ((newData.child('originatorId').exists() && newData.child('originatorId').val() + '@a.aa' == auth.token.email)
-                   || (newData.child('inviteeId').exists() && newData.child('inviteeId').val() + '@a.aa' == auth.token.email)
-                   || (newData.child('domainId').exists() && newData.child('domainId').val() != ''
-                       && root.child('models').child(newData.child('domainId').val()).child('participantsIds').hasChild(auth.token.email.replace('@a.aa', '')))))
-          || (!newData.exists()
-              && ((data.child('originatorId').exists() && data.child('originatorId').val() + '@a.aa' == auth.token.email)
-                   || (data.child('inviteeId').exists() && data.child('inviteeId').val() + '@a.aa' == auth.token.email)))
+          (
+            data.exists()
+            && (
+                 (data.child('originatorId').exists() && data.child('originatorId').val() + '@a.aa' == auth.token.email)
+              || (data.child('inviteeId').exists() && data.child('inviteeId').val() + '@a.aa' == auth.token.email)
+              || (data.child('domainId').exists() && data.child('domainId').val() != ''
+                  && root.child('models').child(data.child('domainId').val()).child('participantsIds').hasChild(auth.token.email.replace('@a.aa', '')))
+            )
+            && (
+                 !newData.exists()
+              || !newData.child('originatorId').exists()
+              || data.child('originatorId').val() == newData.child('originatorId').val()
+            )
+          )
+          || (
+               !data.exists()
+            && newData.exists()
+            && newData.child('originatorId').exists()
+            && newData.child('originatorId').val() + '@a.aa' == auth.token.email
+          )
         ",
         ".validate": "
         	newData.hasChildren(['originatorId', 'inviteeId', 'invitationType', 'status'])

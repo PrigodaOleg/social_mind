@@ -95,10 +95,7 @@ void main() {
     await storage.init(app.name);
     // Базу между сьютами чистит харнесс (tool/run_emulator_tests.sh - REST
     // эмулятора с токеном владельца): запись в корень закрыта этими же
-    // правилами. Попытка остаётся на случай открытого корня.
-    try {
-      await db.ref().set(null);
-    } catch (_) {}
+    // правилами, клиентский тест очистить её не может.
   });
 
   tearDownAll(() async {
@@ -150,7 +147,9 @@ void main() {
       throwsA(isA<RemoteStorageWriteCollision>()),
     );
 
-    // Владелец чужой модели недоступен и на уровне поля.
+    // Голая запись поля чужой модели отвергается (контейнер по .validate
+    // пишется только вместе с транзакцией реестра); само правило
+    // владельца проверяет следующий тест - полноценной пачкой.
     await signInAs('rules-stranger');
     await expectLater(
       db.ref('models/rules-owner/name').set('hacked'),
@@ -159,6 +158,71 @@ void main() {
     // Но чужие модели читать можно (контактам нужны имена участников).
     final seen = await storage.getItem(id: 'rules-owner');
     expect((seen as User?)?.name, 'Owner');
+  });
+
+  test('a user model cannot be taken over by changing its type', () async {
+    // Правило владельца смотрит и на прежний тип: иначе чужую User-модель
+    // можно перезаписать с другим type и дальше писать в неё любые поля.
+    // Попытка - полноценной пачкой (смена type + продолжение реестра
+    // владельца): её может отвергнуть только правило владельца, а не
+    // .validate (контейнер пишется только вместе с транзакцией реестра).
+    await signInAs('rules-stranger');
+    final headId =
+        (await db.ref('registries/rules-reg/transactions/0/id').get()).value
+            as String;
+    await expectLater(
+      db.ref().update({
+        'models/rules-owner/type': 'TaskList',
+        'registries/rules-reg/lastIdx': 1,
+        'registries/rules-reg/transactions/1': {
+          'id': 'rules-reg-1',
+          'prevId': headId,
+          'originatorId': 'rules-stranger',
+          'changes': {'rules-owner': ''},
+        },
+      }),
+      throwsA(isA<Exception>()),
+    );
+    // Модель владельца не пострадала; удалить её чужой тоже не может
+    // (свою модель владелец пишет обычной пачкой - тестом выше).
+    expect((await storage.getItem(id: 'rules-owner') as User?)?.name, 'Owner');
+    await expectLater(
+      db.ref('models/rules-owner').remove(),
+      throwsA(isA<Exception>()),
+    );
+  });
+
+  test('an existing invitation cannot be taken over', () async {
+    await signInAs('rules-owner');
+    final invitation = <String, dynamic>{
+      'originatorId': 'rules-owner',
+      'inviteeId': 'rules-stranger',
+      'invitationType': 'domainJoin',
+      'status': 'pending',
+      'role': 'participant',
+      'domainId': '',
+      'storageKey': '',
+      'storageInstance': '',
+      'approvals': <String, bool>{},
+    };
+    expect(
+      await storage.saveRaw('invitations/inv-takeover', invitation),
+      isTrue,
+    );
+    // Незнакомец, знающий id, переписывает автора на себя: отказ - доступ к
+    // существующей записи определяется данными в базе, а не newData.
+    await signInAs('rules-stranger');
+    expect(
+      await storage.saveRaw('invitations/inv-takeover',
+          {...invitation, 'originatorId': 'rules-stranger'}),
+      isFalse,
+    );
+    // Адресат не может сменить автора и у себя.
+    expect(
+      await storage.saveRaw('invitations/inv-takeover',
+          {...invitation, 'status': 'accepted'}),
+      isTrue,
+    );
   });
 
   test('push tokens are owner-only', () async {

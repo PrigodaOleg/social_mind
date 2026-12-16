@@ -170,6 +170,41 @@ void main() {
         reason: 'every write still requires an app account');
   });
 
+  test('every rule expression has balanced parentheses', () {
+    // Эмулятор отвергает файл правил целиком из-за одной лишней скобки
+    // (missed ; before statement) - и молча fallback'ит на permissive.
+    // Скобки внутри строковых литералов не считаются.
+    final rules = sanitizedRules();
+    bool balanced(String expression) {
+      var depth = 0;
+      var inString = false;
+      for (final ch in expression.split('')) {
+        if (ch == "'") inString = !inString;
+        if (inString) continue;
+        if (ch == '(') depth++;
+        if (ch == ')') depth--;
+        if (depth < 0) return false;
+      }
+      return depth == 0;
+    }
+
+    void check(Map<String, dynamic> node, String path) {
+      for (final entry in node.entries) {
+        if (entry.key.startsWith('.')) {
+          final value = entry.value;
+          if (value is String) {
+            expect(balanced(value), isTrue,
+                reason: 'unbalanced parentheses in $path/${entry.key}');
+          }
+        } else if (entry.value is Map<String, dynamic>) {
+          check(entry.value as Map<String, dynamic>, '$path/${entry.key}');
+        }
+      }
+    }
+
+    check(rules, '');
+  });
+
   test('every path the client uses has its own access rule', () {
     final rules = sanitizedRules();
     // Чтение и запись моделей/реестров - любой аккаунт приложения (структуру
@@ -188,6 +223,10 @@ void main() {
     expect(userWrite, contains("'User'"));
     expect(userWrite, contains(r"$mid + '@a.aa' == auth.token.email"),
         reason: 'a user model is written by its owner only');
+    // И прежний, и новый тип: иначе чужую модель перезаписывают с другим
+    // type (обход правила владельца).
+    expect(userWrite, contains("data.child('type').val() != 'User'"));
+    expect(userWrite, contains("newData.child('type').val()"));
 
     // push_tokens/<uid>, notification_rules/<uid> - владелец.
     for (final node in ['push_tokens', 'notification_rules']) {
@@ -220,5 +259,15 @@ void main() {
       expect(rule, contains('inviteeId'), reason: kind);
       expect(rule, contains('participantsIds'), reason: kind);
     }
+    // Доступ к существующему приглашению - по данным в базе, а не по newData
+    // (иначе приглашение захватывают, зная id); автор неизменен.
+    expect(invitation['.write'].toString(), contains('data.exists()'));
+    expect(invitation['.write'].toString(),
+        contains("data.child('originatorId').val() == newData.child('originatorId').val()"));
+    // Автор записи в чужом инбоксе неизменен.
+    final inboxRecord = ((rules['invitations'] as Map<String, dynamic>)['by-user']
+            as Map<String, dynamic>)['\$uid'] as Map<String, dynamic>;
+    expect((inboxRecord['\$iid'] as Map<String, dynamic>)['.write'].toString(),
+        contains("data.child('originatorId').val() == newData.child('originatorId').val()"));
   });
 }

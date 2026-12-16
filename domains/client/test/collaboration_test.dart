@@ -121,8 +121,10 @@ class FakeRemoteStorage extends RemoteStorage {
   Future<dynamic> getItem({required String id}) async => lastModels[id];
 
   @override
-  Future<bool> saveRaw(String path, Map<String, dynamic> json) async {
-    rawStorage[path] = json;
+  Future<bool> saveRaw(String path, Map<String, dynamic> json, {bool merge = false}) async {
+    // Как в RTDB: merge (update) сливает с существующей записью, set -
+    // заменяет целиком.
+    rawStorage[path] = merge ? {...?rawStorage[path], ...json} : json;
     return true;
   }
 
@@ -656,6 +658,43 @@ void main() {
       expect(domains.length, 1);
       expect(domains.first.id, domain.id);
       expect(me.domainsIds.contains(domain.id), true);
+    });
+
+    test('accepting a domainJoin invitation keeps the creator vote on the server', () async {
+      // RTDB .validate не проверяет null: замена приглашения целиком (set)
+      // стирала чужие голоса, о которых пишущий не знает - после знакомства
+      // на сервере оставался только голос приглашённого. Запись идёт
+      // слиянием (merge), approvals не трогаются, если своего голоса нет.
+      final localStorage = FakeLocalStorage();
+      final remoteStorage = FakeRemoteStorage();
+      final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
+      Repository.instance = r;
+      final me = User(id: 'me', name: 'me');
+      localStorage.lastModels['me'] = me;
+      final service = InvitationService(r);
+
+      final domain = Domain(originatorId: 'user2', title: 'Знакомство с me');
+      domain.participantsIds.addAll(['me', 'user2']);
+      remoteStorage.lastModels[domain.id] = domain;
+      final invitation = Invitation(
+        originatorId: 'user2',
+        inviteeId: 'me',
+        invitationType: InvitationType.domainJoin,
+        status: InvitationStatus.pending,
+        domainId: domain.id,
+        storageKey: '',
+      );
+      invitation.approve('user2'); // голос создателя
+      final canonicalPath = 'invitations/${invitation.id}';
+      await remoteStorage.saveRaw(canonicalPath, invitation.toJson());
+      await remoteStorage.saveRaw('invitations/by-user/me/${invitation.id}', invitation.toJson());
+
+      await service.acceptAcquaintanceInvitations();
+
+      final canonical = remoteStorage.rawStorage[canonicalPath]!;
+      // Голос создателя на месте; локальная копия приглашения (без чужих
+      // голосов) его не стёрла.
+      expect(canonical['approvals'], containsPair('user2', true));
     });
 
     test('acceptAcquaintanceInvitations syncs domainJoin status to inbox copy (no re-processing)', () async {

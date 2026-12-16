@@ -37,7 +37,9 @@ EOF
 # trap реально гасит эмуляторы после прогона.
 (cd "$EMULATOR_DIR" && exec firebase emulators:start --only auth,database --project "$PROJECT" &> firebase.log) &
 EMULATOR_PID=$!
-trap 'kill "$EMULATOR_PID" 2>/dev/null || true; pkill -f "firebase emulators:start" 2>/dev/null || true' EXIT
+# Только свой эмулятор (PID): pkill по строке запуска убивал бы эмуляторы
+# других сеансов на этой машине.
+trap 'kill "$EMULATOR_PID" 2>/dev/null || true' EXIT
 
 # Wait for the emulator hub and the database emulator (.info/* недоступен по
 # REST эмулятора - ждём ответа самой базы).

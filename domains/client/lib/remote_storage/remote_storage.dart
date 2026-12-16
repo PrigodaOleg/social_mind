@@ -147,7 +147,10 @@ abstract class RemoteStorage {  // todo: abstract?
   Stream<RegistryChangeEvent> watchRegistries(List<String> ids) async* {}
 
   /// Записать произвольный JSON по пути (используется для приглашений).
-  Future<bool> saveRaw(String path, Map<String, dynamic> json) async {return false;}
+  /// [merge] - слить с существующей записью вместо замены: так запись
+  /// приглашения не стирает чужие голоса (approvals), о которых пишущий
+  /// не знает.
+  Future<bool> saveRaw(String path, Map<String, dynamic> json, {bool merge = false}) async {return false;}
 
   /// Записать примитив/JSON по дочернему пути (листовое значение).
   /// Нужен для протокола приглашений: правила RTDB проверяют голоса

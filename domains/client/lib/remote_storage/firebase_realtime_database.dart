@@ -579,11 +579,20 @@ class FirebaseStorage extends RemoteStorage {
   }
 
   @override
-  Future<bool> saveRaw(String path, Map<String, dynamic> json) async {
+  Future<bool> saveRaw(
+    String path,
+    Map<String, dynamic> json, {
+    bool merge = false,
+  }) async {
     // Контракт в форме bool: true - сервер подтвердил (push_tokens,
     // приглашения). Без аккаунта не пишем: запрос обречён, а повтора у
-    // raw-записей нет (см. _writeConfirmed).
-    return _writeConfirmed(() => database.child(path).set(json));
+    // raw-записей нет (см. _writeConfirmed). merge - мультипутевая запись
+    // (update): отсутствующие в json ключи остаются на месте.
+    return _writeConfirmed(
+      () => merge
+          ? database.child(path).update(json)
+          : database.child(path).set(json),
+    );
   }
 
   @override

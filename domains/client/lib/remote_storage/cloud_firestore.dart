@@ -262,7 +262,11 @@ class CloudFirestoreStorage extends RemoteStorage {
   }
 
   @override
-  Future<bool> saveRaw(String path, Map<String, dynamic> json) async {
+  Future<bool> saveRaw(
+    String path,
+    Map<String, dynamic> json, {
+    bool merge = false,
+  }) async {
     try {
       final segments = path.split('/');
       final docPath = segments.where((s) => s.isNotEmpty).toList();
@@ -274,7 +278,9 @@ class CloudFirestoreStorage extends RemoteStorage {
         // промежуточные сегменты кодируем в id документа
       }
       final compositeId = docPath.sublist(1).join('__');
-      await ref.doc(compositeId).set(json);
+      await ref
+          .doc(compositeId)
+          .set(json, merge ? SetOptions(merge: true) : null);
       return true;
     } catch (e) {
       print('saveRaw error: $e');

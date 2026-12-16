@@ -58,6 +58,7 @@ ACTORS = {
     'u1': 'u1@a.aa',
     'u2': 'u2@a.aa',
     'u4': 'u4@a.aa',
+    'u5': 'u5@a.aa',  # owner of the backward-compatibility chain
     'u3': 'u3@a.aa',
     'bad': 'someone@evil.example',
     'anon': None,
@@ -227,6 +228,12 @@ OPERATIONS = [
        'deny'),
     op('invitation_delete_by_invitee', 'u2', 'DELETE', 'invitations/inv1',
        None, 'allow'),
+    op('invitation_create_2', 'u1', 'PUT', 'invitations/inv2',
+       {**DOMAIN_JOIN, 'inviteeId': 'u3'}, 'allow'),
+    op('invitation_create_3', 'u1', 'PUT', 'invitations/inv3', DOMAIN_JOIN,
+       'allow'),
+    op('vote_own_key_participant_3', 'u4', 'PUT',
+       'invitations/inv3/approvals/u4', True, 'allow'),
     # --- invitations: inbox copies ---
     op('inbox_write_by_other_user', 'u2', 'PUT', 'invitations/by-user/u1/inv2',
        {**DOMAIN_JOIN, 'originatorId': 'u2', 'inviteeId': 'u1', 'domainId': ''},
@@ -245,6 +252,85 @@ OPERATIONS = [
        'invitations/by-user/u1/inv2/status', 'accepted', 'allow'),
     op('inbox_delete_by_non_owner', 'u2', 'DELETE',
        'invitations/by-user/u1/inv2', None, 'deny'),
+    # --- takeover attempts (review of PR #116) ---
+    # Чужую User-модель нельзя переписать с другим type (иначе открывался бы
+    # доступ к её полям). Попытка - полноценной пачкой (смена type +
+    # продолжение реестра владельца): её может отвергнуть только правило
+    # владельца. Голая запись поля чужой модели отвергается и без него
+    # (.validate: контейнер пишется только с транзакцией реестра), поэтому
+    # такой проверкой правило владельца не доказать. Свою модель владелец
+    # пишет (write_own_user_field), удалить чужую не может
+    # (delete_other_user_model). Жертва - u4: её модель и реестр до этой
+    # операции не трогает ни одна другая, поэтому база к моменту проверки
+    # одинакова при старых и новых правилах, и строка отчёта показывает
+    # именно ужесточение (allowed -> denied).
+    op('retype_other_user_model', 'u2', 'PATCH', '',
+       {**tx('r4', 1, 'r4-0', 'u2', {'u4': ''}),
+        'models/u4/type': 'TaskList'}, 'deny'),
+    # Существующее приглашение авторизуется по данным в базе: незнакомец,
+    # знающий id, не может переписать автора на себя.
+    op('invitation_takeover_by_stranger', 'u3', 'PUT', 'invitations/inv2',
+       {**DOMAIN_JOIN, 'originatorId': 'u3', 'inviteeId': 'u3'}, 'deny'),
+    op('invitation_reassign_by_invitee', 'u2', 'PUT', 'invitations/inv3',
+       {**DOMAIN_JOIN, 'originatorId': 'u2', 'inviteeId': 'u3'}, 'deny'),
+    # Посторонний (не автор, не адресат, не участник домена) не удаляет.
+    op('invitation_delete_by_stranger', 'u3', 'DELETE', 'invitations/inv3',
+       None, 'deny'),
+    # В чужом инбоксе запись пишет тот, кто назван автором, - и только
+    # создав её; автора существующей записи сменить нельзя (в т.ч. назвав
+    # себя автором).
+    op('inbox_write_naming_another_author', 'u2', 'PUT',
+       'invitations/by-user/u1/inv2',
+       {**DOMAIN_JOIN, 'originatorId': 'u4', 'inviteeId': 'u1'}, 'deny'),
+    op('inbox_author_updates_own_record', 'u2', 'PUT',
+       'invitations/by-user/u1/inv2',
+       {**DOMAIN_JOIN, 'originatorId': 'u2', 'inviteeId': 'u1',
+        'domainId': '', 'status': 'accepted'}, 'allow'),
+    op('inbox_author_is_immutable', 'u4', 'PUT',
+       'invitations/by-user/u1/inv2',
+       {**DOMAIN_JOIN, 'originatorId': 'u4', 'inviteeId': 'u1'}, 'deny'),
+    # ИЗВЕСТНОЕ ОГРАНИЧЕНИЕ RTDB: .validate не проверяется при записи null,
+    # поэтому любой, у кого есть .write на приглашении, может стереть чужой
+    # голос - здесь адресат стирает голос участника. Ожидание allow
+    # фиксирует текущее состояние, чтобы его изменение (серверная
+    # проверка) не прошло незамеченным.
+    op('vote_erasure_known_limitation', 'u2', 'DELETE',
+       'invitations/inv3/approvals/u4', None, 'allow'),
+    # --- backward compatibility: реальные записи клиента без expect ---
+    # Эти операции обязаны остаться разрешёнными при любых изменениях правил
+    # (BREAK, если новые правила их запрещают).
+    op('compat_create_user', 'u5', 'PATCH', '', user_with_registry('u5', 'r5')),
+    op('compat_update_own_field', 'u5', 'PATCH', '', {
+        **tx('r5', 1, 'r5-0', 'u5', {'u5': ''}),
+        'models/u5/field1': 'value1'}),
+    op('compat_link_tasklist_to_user', 'u5', 'PATCH', '', {
+        'models/c5': {'id': 'c5', 'type': 'TaskList', 'title': 'List',
+                      'parents': {'u5': 'User'}},
+        'models/u5/children/c5': 'TaskList',
+        **tx('r5', 2, 'r5-1', 'u5', {'c5': '', 'u5': ''})}),
+    op('compat_create_domain_with_registry', 'u5', 'PATCH', '', {
+        'models/d5': {'id': 'd5', 'type': 'Domain', 'title': 'D',
+                      'registryId': 'r6', 'parents': {'u5': 'User'},
+                      'participantsIds': {'u5': ''}},
+        'models/u5/children/d5': 'Domain',
+        'models/u5/domainsIds/d5': '',
+        'registries/r6/metadata': {'id': 'r6', 'parentId': 'd5'},
+        **tx('r6', 0, '', 'u5', {'d5': ''}),
+        **tx('r5', 3, 'r5-2', 'u5', {'u5': ''})}),
+    op('compat_link_timeline_event_to_domain', 'u5', 'PATCH', '', {
+        'models/e5': {'id': 'e5', 'type': 'TimelineEvent', 'title': 'Event',
+                      'originatorId': 'u5', 'parents': {'d5': 'Domain'}},
+        'models/d5/children/e5': 'TimelineEvent',
+        **tx('r6', 1, 'r6-0', 'u5', {'e5': '', 'd5': ''})}),
+    op('compat_link_state_to_user', 'u5', 'PATCH', '', {
+        'models/s5': {'id': 's5', 'type': 'FatigueState', 'ownerId': 'u5',
+                      'intensity': 0.5, 'parents': {'u5': 'User'}},
+        'models/u5/children/s5': 'FatigueState',
+        **tx('r5', 4, 'r5-3', 'u5', {'s5': '', 'u5': ''})}),
+    op('compat_delete_child_model', 'u5', 'PATCH', '', {'models/c5': None}),
+    op('compat_read_model', 'u3', 'GET', 'models/d5', None),
+    op('compat_read_registry_transactions', 'u3', 'GET',
+       'registries/r6/transactions', None),
     # NB: .info/connected (service node the client listens to before login)
     # is not reachable over the emulator REST API; it is covered by the
     # SDK-level integration test (test/integration/rules_access_emulator_test.dart).
@@ -295,12 +381,14 @@ def start_emulator(port: int, initial_rules: str) -> subprocess.Popen:
     my_env = os.environ.copy()
     my_env["CI"] = "true"
 
+    emulator_log = os.path.join(WORK_DIR, 'emulator.log')
+    log = open(emulator_log, 'w', encoding='utf-8')
     proc = subprocess.Popen(
         [firebase, 'emulators:start', '--only', 'database',
          '--project', 'rules-compat-test'],
         cwd=WORK_DIR,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stdout=log,
+        stderr=subprocess.STDOUT,
         env=my_env,
         text=True
     )
@@ -309,7 +397,7 @@ def start_emulator(port: int, initial_rules: str) -> subprocess.Popen:
         if proc.poll() is not None:
             raise RuntimeError(
                 f'Firebase CLI exited with code {proc.returncode} before the '
-                f'emulator came up (see firebase-tools output)')
+                f'emulator came up (see {emulator_log})')
         try:
             urllib.request.urlopen(
                 f'http://127.0.0.1:{port}/.json?ns=rules-compat-test',
@@ -355,9 +443,9 @@ def run_operation(port: int, operation: dict) -> bool:
         urllib.request.urlopen(req, timeout=10).read()
         return True
     except urllib.error.HTTPError as e:
-        if e.code in (401, 403, 404):
+        if e.code in (401, 403):
             return False
-        raise
+        raise  # 404 = опечатка в пути, а не отказ правил
 
 
 def evaluate_rules(port: int, rules_src: str) -> dict:
