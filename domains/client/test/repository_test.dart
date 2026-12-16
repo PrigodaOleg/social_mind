@@ -1597,6 +1597,36 @@ void main() {
       r.addSyncBlockedListener(events.add);
     });
 
+    test('logout clears the blocked code', () async {
+      remote.code = 'not-authenticated';
+      await r.saveModel(User(id: 'me', name: 'me'), null, false);
+      await r.runSyncForTest();
+      expect(events, ['not-authenticated']);
+
+      r.myId = null;
+      expect(r.syncBlockedCode, isNull);
+      expect(events, ['not-authenticated', null]);
+    });
+
+    test('a queue emptied without confirmation clears the blocked code', () async {
+      // Откат по отказу правил снимает пачку из очереди без подтверждения:
+      // блокировки больше нет, и следующая должна сообщиться заново, а не
+      // глушиться дедупом.
+      remote.code = 'not-authenticated';
+      await r.saveModel(User(id: 'me', name: 'me'), null, false);
+      await r.runSyncForTest();
+      expect(events, ['not-authenticated']);
+
+      r.outgoingChanges.clear();
+      await r.runSyncForTest();
+      expect(events, ['not-authenticated', null]);
+      expect(r.syncBlockedCode, isNull);
+
+      await r.saveModel(User(id: 'me', name: 'me'), null, false);
+      await r.runSyncForTest();
+      expect(events, ['not-authenticated', null, 'not-authenticated']);
+    });
+
     test('a missing account on a live connection is reported once', () async {
       remote.code = 'not-authenticated';
       await r.saveModel(User(id: 'me', name: 'me'), null, false);

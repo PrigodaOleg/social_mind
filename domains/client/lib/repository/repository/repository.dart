@@ -429,6 +429,12 @@ class Repository {
       print('Sync failed: $e');
     } finally {
       _syncInProgress = false;
+      // Очередь опустела без подтверждения (откат по отказу правил) -
+      // блокировки больше нет: иначе следующая такая же глушится дедупом
+      // и баннер в этой сессии не появится.
+      if (outgoingChanges.isEmpty && outgoingDeletes.isEmpty) {
+        _setSyncBlocked(null);
+      }
     }
   }
 
@@ -2380,6 +2386,7 @@ class Repository {
     _cachedMyId = id;
     if (id == null) {
       _cachedMe = null; // logout
+      _setSyncBlocked(null);
     } else {
       _localStorage.setUserId(id);
     }
