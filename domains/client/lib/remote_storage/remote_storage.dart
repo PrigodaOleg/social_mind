@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:kinnee/repository/models/models.dart';
 
+export 'appwrite.dart';
 export 'firebase_realtime_database.dart';
 export 'cloud_firestore.dart';
 export 'supabase.dart';

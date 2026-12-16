@@ -89,6 +89,7 @@ dependencies:
   pretty_qr_code: ^3.6.0
   mobile_scanner: ^7.5.0
   app_links: ^7.0.0
+  appwrite: ^29.0.0
 
 dev_dependencies:
   flutter_test:

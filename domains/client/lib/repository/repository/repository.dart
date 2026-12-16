@@ -177,6 +177,7 @@ class Repository {
     'FirebaseRealtimeDatabase': () => FirebaseStorage(),
     'CloudFirestore': () => CloudFirestoreStorage(),
     'Supabase': () => SupabaseStorage(),
+    'Appwrite': () => AppwriteStorage(),
   };
 
   // # Исходящая очередь: свои изменения, ожидающие отправки в удаленные хранилища.
