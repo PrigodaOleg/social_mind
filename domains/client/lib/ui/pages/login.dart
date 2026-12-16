@@ -76,6 +76,8 @@ class LoginPage extends StatelessWidget {
                         User blankUser = User(name: '');
                         bool? isPerformed = await showModalBottomSheet(
                           context: context,
+                          isScrollControlled: true,
+                          useSafeArea: true,
                           builder: (BuildContext context) {
                             return SaveUserCredentialsPage(repository, blankUser);
                           }
@@ -99,6 +101,8 @@ class LoginPage extends StatelessWidget {
                       onPressed: () async {
                         User? tryingUser = await showModalBottomSheet(
                           context: context,
+                          isScrollControlled: true,
+                          useSafeArea: true,
                           builder: (BuildContext context) {
                             return LoginUserExistingPage(repository);
                           }
@@ -119,6 +123,8 @@ class LoginPage extends StatelessWidget {
                       onPressed: () async {
                         User? tryingUser = await showModalBottomSheet(
                           context: context,
+                          isScrollControlled: true,
+                          useSafeArea: true,
                           builder: (BuildContext context) {
                             return CreateUserPage(repository);
                           }
@@ -126,6 +132,8 @@ class LoginPage extends StatelessWidget {
                         if (null == tryingUser) return;
                         bool? isPerformed = await showModalBottomSheet(
                           context: context,
+                          isScrollControlled: true,
+                          useSafeArea: true,
                           builder: (BuildContext context) {
                             return SaveUserCredentialsPage(repository, tryingUser);
                           }

@@ -53,6 +53,7 @@
   (rename домена не доезжал до второй стороны, хотя Isar-версия уже была исправлена).
 - Стиль: `flutter_test`, `group('...', () { test('...', () async {...}); });`.
 - Новый тест — файл `test/<name>_test.dart`, импорт кода через `package:kinnee/...`.
+- Widget-тесты с кириллическими подписями: в `flutter test` текст набран квадратным тестовым шрифтом (глиф = 1em), поэтому на ширине телефона подписи переполняют `Row`/`DropdownButton` (`RenderFlex overflowed` — тест падает ещё до expect-ов), хотя на устройстве помещаются. Рабочая пара: ширина экрана 800 + `tester.platformDispatcher.textScaleFactorTestValue = 0.75` (пример — `test/login_sheet_keyboard_test.dart`).
 
 ### Знакомства и контакты (грабли прод-RTDB)
 
