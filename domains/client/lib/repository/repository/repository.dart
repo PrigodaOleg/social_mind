@@ -12,9 +12,11 @@ import 'package:hashlib/hashlib.dart';
 import '../models/models.dart';
 import '../navigation/navigation_stack.dart';
 
-
 typedef SyncListener = void Function(String id, dynamic syncedItem);
-typedef MergeConflictListener = void Function(Map<String, Model> localChanges, Map<String, Model> remoteChanges);
+typedef MergeConflictListener = void Function(
+  Map<String, Model> localChanges,
+  Map<String, Model> remoteChanges,
+);
 typedef AccessDeniedListener = void Function(Map<String, dynamic> items);
 typedef PeriodicCallback = void Function(int left);
 typedef DoneCallback = void Function();
@@ -51,6 +53,16 @@ class RebaseCollision implements Exception {
   String toString() => 'RebaseCollision ($statusCode): $message';
 }
 
+// Remote authorization exceptions, бросаются транспортами (Supabase,
+// Firebase Realtime Database) и интерпретируются в tryLogin/authRemoteStorages.
+class InvalidCredentialException implements Exception {}
+
+class UserAlreadyExistException implements Exception {}
+
+class AuthNetworkException implements Exception {
+  final String message;
+  AuthNetworkException([this.message = 'Authentication failed']);
+}
 
 class Timer {
   Timer([this.done, this.periodic]);
@@ -67,7 +79,7 @@ class Timer {
     _timerSubscription?.cancel();
     _timer = Stream.periodic(
       Duration(seconds: lastActualPeriod),
-      (x) => time - x - 1
+      (x) => time - x - 1,
     ).take(time);
     _timerSubscription = _timer?.listen(
       periodic,
@@ -78,7 +90,7 @@ class Timer {
         _timerSubscription = null;
         done?.call();
       },
-      cancelOnError: true
+      cancelOnError: true,
     );
   }
 
@@ -109,7 +121,6 @@ class Timer {
   }
 }
 
-
 // Operates (soon) with 3 types of storages (databases):
 //    - Local storage - stores data on this device (exclude web).
 //    - Remote storage - stores data remotely in back-end database (now it is 3d party).
@@ -121,12 +132,10 @@ class Repository {
   static late Repository instance;
   Repository({
     LocalStorage? localStorage,
-    Map<String, RemoteStorage>? remoteStorages
-  }) :
-  _localStorage = localStorage ?? IsarStorage(),
-  
-  _remoteStorages = remoteStorages ?? <String, RemoteStorage>{}
-  ;
+    Map<String, RemoteStorage>? remoteStorages,
+  }) : _localStorage = localStorage ?? IsarStorage(),
+
+       _remoteStorages = remoteStorages ?? <String, RemoteStorage>{};
 
   bool late = true;
 
@@ -177,13 +186,13 @@ class Repository {
   var outgoingDeletes = Queue<dynamic>();
 
   // Listeners to incoming changes
-  var syncListeners = <int, SyncListener>{};  // by subscribers
-  var mergeConflictListeners = <int, MergeConflictListener>{};  // by subscribers
+  var syncListeners = <int, SyncListener>{}; // by subscribers
+  var mergeConflictListeners = <int, MergeConflictListener>{}; // by subscribers
   // Уведомляется, когда удаленное хранилище отказывает в записи изменений (нет прав доступа)
-  var accessDeniedListeners = <int, AccessDeniedListener>{};  // by subscribers
+  var accessDeniedListeners = <int, AccessDeniedListener>{}; // by subscribers
   var syncBackIndex = <int, Set<String>>{}; // for find all IDs by subscriber
   int subscribersCounter = 0;
-  var incomingSyncIds = <String, Set<int>>{};  // with set of subscribers
+  var incomingSyncIds = <String, Set<int>>{}; // with set of subscribers
 
   var syncedThisTime = <String>{};
 
@@ -214,12 +223,13 @@ class Repository {
 
   int addSyncListener(
     SyncListener syncListener,
-    MergeConflictListener mergeConflictListener,
-    [AccessDeniedListener? accessDeniedListener]
-  ) {
+    MergeConflictListener mergeConflictListener, [
+    AccessDeniedListener? accessDeniedListener,
+  ]) {
     syncListeners[subscribersCounter] = syncListener;
     mergeConflictListeners[subscribersCounter] = mergeConflictListener;
-    if (accessDeniedListener != null) accessDeniedListeners[subscribersCounter] = accessDeniedListener;
+    if (accessDeniedListener != null)
+      accessDeniedListeners[subscribersCounter] = accessDeniedListener;
     return subscribersCounter++;
   }
 
@@ -262,14 +272,18 @@ class Repository {
   void _adoptMeIfMine(dynamic model) {
     if (model is! User || myId == null || model.id != myId) return;
     final previous = _cachedMe;
-    if (previous == null || previous.id != myId || identical(previous, model)) return;
+    if (previous == null || previous.id != myId || identical(previous, model))
+      return;
     model.settings = previous.settings;
     model.secrets = previous.secrets;
     model.secret = previous.secret;
     _cachedMe = model;
   }
 
-  void _defaultMergeConflictListener(Map<String, Model> localItems, Map<String, Model> remoteItems) {
+  void _defaultMergeConflictListener(
+    Map<String, Model> localItems,
+    Map<String, Model> remoteItems,
+  ) {
     print('Merge conflict detected for items: $localItems');
     print('Remote items: $remoteItems');
   }
@@ -282,7 +296,8 @@ class Repository {
     if (subscriberId != null) {
       if (!incomingSyncIds.containsKey(modelId)) incomingSyncIds[modelId] = {};
       incomingSyncIds[modelId]?.add(subscriberId);
-      if (!syncBackIndex.containsKey(subscriberId)) syncBackIndex[subscriberId] = {};
+      if (!syncBackIndex.containsKey(subscriberId))
+        syncBackIndex[subscriberId] = {};
       syncBackIndex[subscriberId]?.add(modelId);
     }
   }
@@ -382,7 +397,9 @@ class Repository {
     // их молча: модель удалялась бы локально, но в remote не уезжала и
     // «воскресала» при следующем чтении.
     final deletesSnapshot = outgoingDeletes.toList();
-    int deleted = await _deleteFromAllRemoteStorages(Map.fromEntries(deletesSnapshot.map((item) => MapEntry(item.id, item))));
+    int deleted = await _deleteFromAllRemoteStorages(
+      Map.fromEntries(deletesSnapshot.map((item) => MapEntry(item.id, item))),
+    );
     // Если все прошло успешно, то вызываем событие, по которому произойдет удаление такого объекта.
     // Из очереди убираем только отправленные удаления.
     for (final item in deletesSnapshot) {
@@ -426,7 +443,10 @@ class Repository {
     }
 
     // Актуализируем элементы, на синхронизацию которых поступил запрос от слушателей
-    var idsToSync = incomingSyncIds.keys.toSet().difference(syncedThisTime).toList();
+    var idsToSync = incomingSyncIds.keys
+        .toSet()
+        .difference(syncedThisTime)
+        .toList();
     var syncedModels = await _getFromAllRemoteStorages(idsToSync);
     // Вот тут, внимание(!), сохраняем приехвашие изменения в локальное хранилище, хотя надо делать слияние
     await _localStorage.storeItems(syncedModels);
@@ -478,7 +498,9 @@ class Repository {
       }
     }
     for (final listenerId in involvedListenerIds) {
-      accessDeniedListeners[listenerId]?.call(itemsByListener[listenerId] ?? {});
+      accessDeniedListeners[listenerId]?.call(
+        itemsByListener[listenerId] ?? {},
+      );
     }
   }
 
@@ -514,7 +536,10 @@ class Repository {
       final localForListener = localModelsByListeners[listenerId] ?? {};
       final remoteForListener = remoteModelsByListeners[listenerId] ?? {};
       if (localForListener.isNotEmpty || remoteForListener.isNotEmpty) {
-        mergeConflictListeners[listenerId]?.call(localForListener, remoteForListener);
+        mergeConflictListeners[listenerId]?.call(
+          localForListener,
+          remoteForListener,
+        );
       }
     }
   }
@@ -622,7 +647,9 @@ class Repository {
       final localRegistry = _localStorage.getRegistry(id: registryId, count: 1);
       final lastLocalIndex = localRegistry?.lastTransactionIndex ?? -1;
       // Читаем транзакции, опережающие локальную голову
-      final remoteRegistries = await _readRegistriesRoutedCounts([(registryId, 50)]);
+      final remoteRegistries = await _readRegistriesRoutedCounts([
+        (registryId, 50),
+      ]);
       final remoteRegistry = remoteRegistries[registryId];
       if (remoteRegistry == null) return;
       final freshTransactions = remoteRegistry.transactions.entries
@@ -634,7 +661,10 @@ class Repository {
       await _localStorage.storeItems({registryId: remoteRegistry});
       // Определяем изменившиеся модели и дочитываем их: реестр знает только
       // ID, чтение моделей - транспортная операция.
-      final changedModelIds = freshTransactions.expand((t) => t.changes).toSet().toList();
+      final changedModelIds = freshTransactions
+          .expand((t) => t.changes)
+          .toSet()
+          .toList();
       if (changedModelIds.isNotEmpty) {
         final remoteModels = await _fetchModelsForRegistry(changedModelIds);
         // Ребейзим с локальными копиями, если они изменены локально
@@ -657,17 +687,23 @@ class Repository {
   // отдаем его диспетчеру [_onModelsChanged]. Интерпретация (какие типы
   // уведомлений порождает событие) - ответственность бизнес-слоя
   // (state/notifications/event_interpreter.dart).
-  void _emitModelsChanged(Transaction transaction, String containerId, Map<String, Model> models) {
+  void _emitModelsChanged(
+    Transaction transaction,
+    String containerId,
+    Map<String, Model> models,
+  ) {
     final changedModels = <String, Model>{
       for (final id in transaction.changes)
         if (models[id] != null) id: models[id]!,
     };
     if (changedModels.isEmpty) return;
-    _onModelsChanged(ModelsChangedEvent(
-      actorId: transaction.originatorId,
-      containerId: containerId,
-      changedModels: changedModels,
-    ));
+    _onModelsChanged(
+      ModelsChangedEvent(
+        actorId: transaction.originatorId,
+        containerId: containerId,
+        changedModels: changedModels,
+      ),
+    );
   }
 
   // Дочитываем изменившиеся модели по ID с маршрутизацией по хранилищам
@@ -679,7 +715,10 @@ class Repository {
 
   // После сохранения приехавших моделей: помечаем их синхронизированными в этой
   // сессии и уведомляем sync-слушателей, подписанных на конкретные ID.
-  void _onIncomingModelsStored(List<String> modelIds, Map<String, Model> models) {
+  void _onIncomingModelsStored(
+    List<String> modelIds,
+    Map<String, Model> models,
+  ) {
     for (final id in modelIds) {
       incomingSyncIds[id]?.forEach((subscriberId) {
         final model = models[id];
@@ -771,7 +810,9 @@ class Repository {
   }
 
   // Читаем реестры с указанным количеством транзакций, маршрутизируя по storageKey родителя.
-  Future<Map<String, Registry>> _readRegistriesRoutedCounts(List<(String, int)> registriesIdsToRead) async {
+  Future<Map<String, Registry>> _readRegistriesRoutedCounts(
+    List<(String, int)> registriesIdsToRead,
+  ) async {
     Map<String, Registry> registries = {};
     final idsByStorage = <RemoteStorage, List<(String, int)>>{};
     for (final (id, count) in registriesIdsToRead) {
@@ -798,7 +839,9 @@ class Repository {
     final oldItems = _localStorage.getNextItemsFromHistoryQueue();
 
     // Проходим по моделям и определяем, к каким доменам/пользователям они относятся.
-    Map<Model, Map<String, dynamic>> parentItems = _clusterItemsByParent(localItems);
+    Map<Model, Map<String, dynamic>> parentItems = _clusterItemsByParent(
+      localItems,
+    );
 
     var localRegistries = _getRegistries(parentItems.keys.toList());
 
@@ -821,7 +864,9 @@ class Repository {
     // или пока не обнаружим отсутствие прав на запись (пока индексы транзакций меняются при перечитывании).
     do {
       if (isRemoteRegistriesActual == false) {
-        latestRemoteRegistries = await _readRegistriesRouted(localRegistries.keys.toList());
+        latestRemoteRegistries = await _readRegistriesRouted(
+          localRegistries.keys.toList(),
+        );
         if (_isIndexesEqual(remoteRegistries, latestRemoteRegistries)) {
           // Индексы не изменились, значит нет прав на запись
           _rollbackLastTransaction(oldItems, localRegistries);
@@ -829,10 +874,18 @@ class Repository {
           _accessDeniedCallback(localchanges);
           return 0; // Ошибка доступа
         }
-        remoteRegistries = await _getRemoteRegistries(localRegistries, remoteRegistries, latestRemoteRegistries);
+        remoteRegistries = await _getRemoteRegistries(
+          localRegistries,
+          remoteRegistries,
+          latestRemoteRegistries,
+        );
         remoteChanges = await _getRemoteChanges(remoteRegistries);
         isRemoteRegistriesActual = true;
-        (localUpdates, remoteUpdates, mergeConflict) = _rebaseTransaction(localchanges, remoteChanges, oldItems.cast<String, Model>());
+        (localUpdates, remoteUpdates, mergeConflict) = _rebaseTransaction(
+          localchanges,
+          remoteChanges,
+          oldItems.cast<String, Model>(),
+        );
         if (mergeConflict) {
           _rollbackLastTransaction(oldItems, localRegistries);
           _localStorage.clearHistoryQueueHead();
@@ -842,13 +895,27 @@ class Repository {
       } else {
         remoteUpdates = localUpdates;
       }
-      remoteRegistries = _buildTransactions(remoteRegistries, remoteUpdates, originatorId);
+      remoteRegistries = _buildTransactions(
+        remoteRegistries,
+        remoteUpdates,
+        originatorId,
+      );
       try {
         // Tombstones (удалённые ключи map-полей) считаются здесь, в
         // repository, по базе ребейза - транспорт получает готовые удаления
         // и не знает прежнего состояния моделей (blocker-1 ревью, архитектура
         // 996dc23 переделана на tombstones).
-        if (remoteUpdates.isNotEmpty) await _saveToAllRemoteStorages(remoteUpdates, remoteRegistries.map((k, v) => MapEntry(k, v.onlyLastTransaction())), deletions: _buildMapDeletions(oldItems.cast<String, Model>(), remoteUpdates));
+        if (remoteUpdates.isNotEmpty)
+          await _saveToAllRemoteStorages(
+            remoteUpdates,
+            remoteRegistries.map(
+              (k, v) => MapEntry(k, v.onlyLastTransaction()),
+            ),
+            deletions: _buildMapDeletions(
+              oldItems.cast<String, Model>(),
+              remoteUpdates,
+            ),
+          );
         // Залилось
         localRegistries = remoteRegistries;
         if (localUpdates.isNotEmpty) {
@@ -865,14 +932,16 @@ class Repository {
           }
         }
         _localStorage.clearHistoryQueueHead();
-      } on RemoteStorageWriteCollision catch (e) {
+      } on RemoteStorageWriteCollision {
         // Не залилось
         isRemoteRegistriesActual = false;
-        remoteRegistries.forEach((id, registry) => registry.removeLastTransaction());
+        remoteRegistries.forEach(
+          (id, registry) => registry.removeLastTransaction(),
+        );
         localUpdates = <String, Model>{};
       }
-
-    } while (!_isIndexesEqual(localRegistries, remoteRegistries) || isRemoteRegistriesActual == false);
+    } while (!_isIndexesEqual(localRegistries, remoteRegistries) ||
+        isRemoteRegistriesActual == false);
 
     return localItems.length;
   }
@@ -881,15 +950,16 @@ class Repository {
     var registries = <String, Registry>{};
     for (final item in items) {
       final registry =
-         // Реестр уже существует, сценарий 3
-        _localStorage.getRegistry(parentId: item.id, count: 1)
-        // Реестра еще нет,
-        // Нет, тут, кажется, ситуация посложнее. Наверное, при логине старого пользователя нужно подтянуть все домены и реестры.
-        // Назовем такую ситуацию - "получить контекст пользователя" (get_user_context()).
-        // И тогда они не будут пустыми. Можно поверх них писать транзакции.
-        // Тогда ситуация отсутствия реестра будет только в том случае, если пользователь или домен только что создан.
-        // Создаем новый реестр с нулевой транзакцией.
-        ?? Registry(parentId: item.id);
+          // Реестр уже существует, сценарий 3
+          _localStorage.getRegistry(parentId: item.id, count: 1)
+          // Реестра еще нет,
+          // Нет, тут, кажется, ситуация посложнее. Наверное, при логине старого пользователя нужно подтянуть все домены и реестры.
+          // Назовем такую ситуацию - "получить контекст пользователя" (get_user_context()).
+          // И тогда они не будут пустыми. Можно поверх них писать транзакции.
+          // Тогда ситуация отсутствия реестра будет только в том случае, если пользователь или домен только что создан.
+          // Создаем новый реестр с нулевой транзакцией.
+          ??
+          Registry(parentId: item.id);
       // Линкуем реестр к контейнеру и сохраняем в локальное хранилище.
       // Реестры существуют ТОЛЬКО у контейнеров (User/Domain) — бизнес-правило
       // проекта; дочерние модели фиксируются в реестре своего родителя.
@@ -904,7 +974,8 @@ class Repository {
     if (a.length != b.length) return false;
     if (!a.keys.every((key) => b.keys.contains(key))) return false;
     for (final id in a.keys) {
-      if (a[id]?.lastTransactionIndex != b[id]?.lastTransactionIndex) return false;
+      if (a[id]?.lastTransactionIndex != b[id]?.lastTransactionIndex)
+        return false;
     }
     return true;
   }
@@ -917,20 +988,26 @@ class Repository {
   Future<Map<String, Registry>> _getRemoteRegistries(
     Map<String, Registry> localRegistries,
     Map<String, Registry> remoteRegistries,
-    Map<String, Registry> knownFragment
+    Map<String, Registry> knownFragment,
   ) async {
     List<(String, int)> registriesIdsToRead = [];
     for (final localRegistry in localRegistries.values) {
       final lastLocalIndex = localRegistry.lastTransactionIndex ?? -1;
-      final lastRemoteIndex = remoteRegistries[localRegistry.id]?.lastTransactionIndex ?? -1;
-      final firstRemoteIndex = knownFragment[localRegistry.id]?.transactions.keys.reduce(min) ?? -1;
-      final lastFragmentIndex = knownFragment[localRegistry.id]?.lastTransactionIndex ?? -1;
-      final firstFragmentIndex = knownFragment[localRegistry.id]?.transactions.keys.reduce(min) ?? -1;
+      final lastRemoteIndex =
+          remoteRegistries[localRegistry.id]?.lastTransactionIndex ?? -1;
+      final firstRemoteIndex =
+          knownFragment[localRegistry.id]?.transactions.keys.reduce(min) ?? -1;
+      final lastFragmentIndex =
+          knownFragment[localRegistry.id]?.lastTransactionIndex ?? -1;
+      final firstFragmentIndex =
+          knownFragment[localRegistry.id]?.transactions.keys.reduce(min) ?? -1;
       // Просто проверяем, является ли [knownFragment] бесшовным продолжением [remoteRegistries]
       // Если нет, то отбрасываем его, поскольку все равно перечитывать надо будет всё
       int latestRemoteIndex = lastLocalIndex;
-      if (latestRemoteIndex >= firstRemoteIndex - 1) latestRemoteIndex = lastRemoteIndex;
-      if (latestRemoteIndex >= firstFragmentIndex - 1) latestRemoteIndex = lastFragmentIndex;
+      if (latestRemoteIndex >= firstRemoteIndex - 1)
+        latestRemoteIndex = lastRemoteIndex;
+      if (latestRemoteIndex >= firstFragmentIndex - 1)
+        latestRemoteIndex = lastFragmentIndex;
       // Читать будем чуть больше, чтобы транзакции точно склеились
       final count = latestRemoteIndex - lastLocalIndex + 2;
       registriesIdsToRead.add((localRegistry.id!, count));
@@ -941,10 +1018,14 @@ class Repository {
   // Собираем ID всех моделей из транзакций [registries] и считываем их изменения.
   // Реестр знает только ID; чтение моделей - транспортная операция
   // ([_fetchModelsForRegistry]).
-  Future<Map<String, Model>> _getRemoteChanges(Map<String, Registry> registries) async {
+  Future<Map<String, Model>> _getRemoteChanges(
+    Map<String, Registry> registries,
+  ) async {
     Set<String> allModels = {};
     for (final registry in registries.values) {
-      registry.transactions.values.forEach((transaction) => allModels.addAll(transaction.changes));
+      registry.transactions.values.forEach(
+        (transaction) => allModels.addAll(transaction.changes),
+      );
     }
     return await _fetchModelsForRegistry(allModels.toList());
   }
@@ -957,11 +1038,17 @@ class Repository {
   // А именно, не факт, что для каждого изменения найдется реестр. Не факт, что [registries] не пусты.
   // Получается, что нам все-таки нужно сравнивать с локальными/старыми реестрами.
   // [originatorId] - автор транзакций (локальный пользователь).
-  Map<String, Registry> _buildTransactions(Map<String, Registry> registries, Map<String, Model> items, String? originatorId) {
+  Map<String, Registry> _buildTransactions(
+    Map<String, Registry> registries,
+    Map<String, Model> items,
+    String? originatorId,
+  ) {
     Map<Model, Map<String, dynamic>> parentItems = _clusterItemsByParent(items);
     if (parentItems.isEmpty) return registries;
     if (originatorId == null) {
-      throw StateError('Local user is unknown: transactions require an originator');
+      throw StateError(
+        'Local user is unknown: transactions require an originator',
+      );
     }
     for (final pItemEntry in parentItems.entries) {
       final pItem = pItemEntry.key;
@@ -977,7 +1064,10 @@ class Repository {
       if (recentRegistry != null) {
         if (lastRecentIndex < lastOldIndex) {
           // добавляем в recentRegistry цепочку старых транзакций из oldRegistry
-          oldRegistry = _localStorage.getRegistry(id: pItem.id, count: lastOldIndex - lastRecentIndex);
+          oldRegistry = _localStorage.getRegistry(
+            id: pItem.id,
+            count: lastOldIndex - lastRecentIndex,
+          );
           actualTransactionChain = oldRegistry?.transactions ?? {};
         }
       } else if (oldRegistry != null) {
@@ -997,8 +1087,8 @@ class Repository {
           '\$session - \$app - \$device',
           'creation',
           pItemItems.keys.toList(),
-          'path'
-        )
+          'path',
+        ),
       );
       registries[recentRegistry.id!] = recentRegistry;
     }
@@ -1024,7 +1114,7 @@ class Repository {
   (Map<String, Model>, Map<String, Model>, bool) _rebaseTransaction(
     Map<String, Model> localItems,
     Map<String, Model> remoteItems,
-    Map<String, Model> oldItems
+    Map<String, Model> oldItems,
   ) {
     var localModels = <String, Model>{};
     var remoteModels = <String, Model>{};
@@ -1033,7 +1123,7 @@ class Repository {
     for (final modelId in localItems.keys) {
       if (remoteItems.containsKey(modelId)) {
         conflicts.add(modelId);
-      } else{
+      } else {
         remoteModels[modelId] = localItems[modelId]!;
       }
     }
@@ -1065,9 +1155,13 @@ class Repository {
       return (localModels, remoteModels, false);
     } else {
       return (
-        Map.fromEntries(localItems.entries.where((e) => insolubleConflicts.contains(e.key))),
-        Map.fromEntries(remoteItems.entries.where((e) => insolubleConflicts.contains(e.key))),
-        true
+        Map.fromEntries(
+          localItems.entries.where((e) => insolubleConflicts.contains(e.key)),
+        ),
+        Map.fromEntries(
+          remoteItems.entries.where((e) => insolubleConflicts.contains(e.key)),
+        ),
+        true,
       );
     }
   }
@@ -1087,16 +1181,24 @@ class Repository {
         if (localMap.containsKey(field)) {
           // поле изменилось в обоих местах
           if (remoteMap[field] != localMap[field]) {
-            if (oldMap.containsKey(field) && remoteMap[field] == oldMap[field]) {
+            if (oldMap.containsKey(field) &&
+                remoteMap[field] == oldMap[field]) {
               // Remote не менял поле - берем локальное значение.
               remoteMap[field] = localMap[field];
               continue;
             }
             // нужно решить конфликт
             if (remoteMap[field] is Map) {
-              remoteMap[field] = _rebaseMap(remoteMap[field], localMap[field], oldMap[field] is Map ? oldMap[field] as Map : null);
+              remoteMap[field] = _rebaseMap(
+                remoteMap[field],
+                localMap[field],
+                oldMap[field] is Map ? oldMap[field] as Map : null,
+              );
             } else if (remoteMap[field] is List) {
-              remoteMap[field] = {...remoteMap[field], ...(localMap[field] as List)}.toList();
+              remoteMap[field] = {
+                ...remoteMap[field],
+                ...(localMap[field] as List),
+              }.toList();
             } else {
               // в остальных случаях нужно спросить пользователя
               // todo: пока берем удаленную версию, локальные изменения теряем
@@ -1111,21 +1213,34 @@ class Repository {
     return FirebaseStorage().models[remoteModel.type]!(remoteMap);
   }
 
-  Map<String, dynamic>? _rebaseMap(Map<String, dynamic> remoteMap, Map<String, dynamic> localMap, [Map? oldMap]) {
+  Map<String, dynamic>? _rebaseMap(
+    Map<String, dynamic> remoteMap,
+    Map<String, dynamic> localMap, [
+    Map? oldMap,
+  ]) {
     final keys = <String>{...remoteMap.keys, ...localMap.keys};
     for (final key in keys) {
       if (remoteMap.containsKey(key) && localMap.containsKey(key)) {
         if (remoteMap[key] is Map && localMap[key] is Map) {
           final oldVal = oldMap?[key];
-          final rebasedMap = _rebaseMap(remoteMap[key], localMap[key], oldVal is Map ? oldVal : null);
+          final rebasedMap = _rebaseMap(
+            remoteMap[key],
+            localMap[key],
+            oldVal is Map ? oldVal : null,
+          );
           if (rebasedMap == null) return null;
           remoteMap[key] = rebasedMap;
-        } else if ( remoteMap[key] is List && localMap[key] is List) {
-          remoteMap[key] = {...remoteMap[key], ...(localMap[key] as List)}.toList();
+        } else if (remoteMap[key] is List && localMap[key] is List) {
+          remoteMap[key] = {
+            ...remoteMap[key],
+            ...(localMap[key] as List),
+          }.toList();
         } else {
           if (remoteMap[key] != localMap[key]) {
             // нужно решить конфликт
-            if (oldMap != null && oldMap.containsKey(key) && remoteMap[key] == oldMap[key]) {
+            if (oldMap != null &&
+                oldMap.containsKey(key) &&
+                remoteMap[key] == oldMap[key]) {
               // remote не менял значение (совпадает со старым) - берем локальное
               remoteMap[key] = localMap[key];
               continue;
@@ -1141,7 +1256,10 @@ class Repository {
     return remoteMap;
   }
 
-  void _rollbackLastTransaction(Map<String, dynamic> oldItems, Map<String, Registry> registries) {
+  void _rollbackLastTransaction(
+    Map<String, dynamic> oldItems,
+    Map<String, Registry> registries,
+  ) {
     // Что такое последняя транзакция?
     // Работа репозитория устроена так, что поступающие изменения сразу сохраняются в локальное хранилище.
     // При этом репозиторий накапливает эти изменения за некоторый период времени, зависящий от действий пользователя,
@@ -1172,10 +1290,18 @@ class Repository {
   }
 
   Future<void> initRemoteStorages() async {
-    for (var storage in me.settings.getDeep('remote_storages', defaultValue: {}).entries) {
+    for (var storage
+        in me.settings.getDeep('remote_storages', defaultValue: {}).entries) {
       final storageFactory = knownRemoteStorages[storage.key];
       if (storageFactory == null) {
         print('Unknown remote storage ${storage.key} is skipped');
+        continue;
+      }
+      // Отключенное пользователем хранилище (enabled == false) не
+      // подключается вообще: приложение работает с ним только локально,
+      // креды записи не затрагиваются.
+      if (!isRemoteStorageEnabled(me.settings, storage.key as String)) {
+        print('Remote storage ${storage.key} is disabled - skipped');
         continue;
       }
       _remoteStorages[storage.key] = storageFactory();
@@ -1184,14 +1310,18 @@ class Repository {
       var instanceFieldName = 'remote_storages.${storage.key}.instance';
       String? instance = me.settings.getDeep(instanceFieldName);
       if (instance != null) {
-        final anonKey = me.settings.getDeep('remote_storages.${storage.key}.anon_key');
+        final anonKey = me.settings.getDeep(
+          'remote_storages.${storage.key}.anon_key',
+        );
         try {
           await storage.value.init(instance, anonKey: anonKey);
         } catch (e) {
           print('Remote storage ${storage.key} init failed: $e');
         }
       } else {
-        print('No parameter $instanceFieldName is specified for ${storage.key}');
+        print(
+          'No parameter $instanceFieldName is specified for ${storage.key}',
+        );
       }
     }
   }
@@ -1214,9 +1344,13 @@ class Repository {
           // пользователь, созданный без сети, оставался навсегда локальным
           // (prod: A15). Для существующей учетки с другим паролем создание
           // падает с email-already-in-use - как и раньше, просто auth failed.
-          if (message.contains('user-not-found') || message.contains('invalid-credential')) {
+          if (message.contains('user-not-found') ||
+              message.contains('invalid-credential')) {
             try {
-              final created = await storage.value.createUserAndAuth(me.id, password);
+              final created = await storage.value.createUserAndAuth(
+                me.id,
+                password,
+              );
               if (created) {
                 // Учетка создана с опозданием (первый логин был офлайн). Модель
                 // пользователя к этому моменту уже «подтверждена» локально:
@@ -1227,25 +1361,33 @@ class Repository {
                 try {
                   await saveModel(me);
                 } catch (saveError) {
-                  print('Remote storage ${storage.key}: account created late, but re-queueing the user model failed: $saveError');
+                  print(
+                    'Remote storage ${storage.key}: account created late, but re-queueing the user model failed: $saveError',
+                  );
                 }
               }
             } catch (createError) {
-              print('Remote storage ${storage.key} create user failed: $createError');
+              print(
+                'Remote storage ${storage.key} create user failed: $createError',
+              );
             }
           } else {
             print('Remote storage ${storage.key} auth failed: $e');
           }
         }
       } else {
-        print('No parameter $passwordFieldName is specified for ${storage.key}');
+        print(
+          'No parameter $passwordFieldName is specified for ${storage.key}',
+        );
       }
     }
   }
 
   Future<bool> createUserRemoteStorages(String? secret) async {
     if (myId == null) {
-      throw Exception('Cant create user for remote storages while local user not initialized');
+      throw Exception(
+        'Cant create user for remote storages while local user not initialized',
+      );
     }
     bool success = true;
     for (var storage in _remoteStorages.entries) {
@@ -1254,8 +1396,15 @@ class Repository {
       String? password = me.secrets.getDeep(passwordFieldName);
       String? instance = me.settings.getDeep(instanceFieldName);
       if (password == null) {
-        if (secret == null) throw Exception('User secret for remote storage ${storage.key} is not specified');
-        String password = scrypt(utf8.encode(secret), utf8.encode('${storage.key}$instance'),dklen: 32).toString();
+        if (secret == null)
+          throw Exception(
+            'User secret for remote storage ${storage.key} is not specified',
+          );
+        String password = scrypt(
+          utf8.encode(secret),
+          utf8.encode('${storage.key}$instance'),
+          dklen: 32,
+        ).toString();
         // Персистим выведенный пароль ДО создания учетки: если сеть недоступна
         // и createUserAndAuth упадет (офлайн-первый логин), пароль не потеряется -
         // на следующем старте authRemoteStorages аутентифицируется, а при
@@ -1265,7 +1414,17 @@ class Repository {
         final localSecrets = _localStorage.getUserSecrets(me.id) ?? me.secrets;
         localSecrets.setDeep(passwordFieldName, password);
         await _localStorage.setUserSecrets(me.id, localSecrets);
-        await storage.value.createUserAndAuth(me.id, password);
+        try {
+          await storage.value.createUserAndAuth(me.id, password);
+        } on UserAlreadyExistException {
+          success = false;
+          // Учетка уже есть с другим паролем (секрет не подошел) - пароль
+          // молча не подменяем, предлагаем пользователю проверить секрет.
+          print('Account already exists in remote storage ${storage.key}');
+        } catch (e) {
+          success = false;
+          print('Failed to create account in ${storage.key}: $e');
+        }
       } else {
         try {
           await storage.value.createUserAndAuth(me.id, password);
@@ -1301,6 +1460,24 @@ class Repository {
 
   // Доступные для подключения типы удаленных хранилищ (для UI).
   List<String> get knownRemoteStorageTypes => knownRemoteStorages.keys.toList();
+
+  // Хранилище считается используемым, если в его настройках нет явного
+  // enabled == false (обратная совместимость: у настроек, записанных до
+  // появления флага, поля нет - такие хранилища продолжают работать).
+  static const remoteStorageEnabledField = 'enabled';
+
+  /// Подключено ли хранилище [storageKey] в настройках [settings]
+  /// (значение `remote_storages.<key>.enabled` не равно false).
+  ///
+  /// ВАЖНО: [settings] - ПОЛНАЯ карта настроек пользователя (User.settings /
+  /// loginSettings), а НЕ вложенная карта remote_storages: путь поиска уже
+  /// включает префикс remote_storages.
+  static bool isRemoteStorageEnabled(
+    Map<String, dynamic> settings,
+    String storageKey,
+  ) {
+    return settings.getDeep('remote_storages.$storageKey.enabled') != false;
+  }
 
   // Настройки/секреты, подготовленные на экране логина для userId.
   Map<String, dynamic>? get loginSettings => _loginSettings;
@@ -1357,10 +1534,15 @@ class Repository {
     }
     _loginSettings!.setDeep('remote_storages.$storageType', {
       ...?_loginSettings!.getDeep('remote_storages.$storageType') is Map
-          ? (_loginSettings!.getDeep('remote_storages.$storageType') as Map).cast<String, dynamic>()
+          ? (_loginSettings!.getDeep('remote_storages.$storageType') as Map)
+                .cast<String, dynamic>()
           : null,
       if (instance != null) 'instance': instance,
       if (anonKey != null) 'anon_key': anonKey,
+      // Новое хранилище подключено сразу; повторное добавление существующего
+      // не сбрасывает выбор пользователя (enabled не перезаписывается).
+      if (_loginSettings!.getDeep('remote_storages.$storageType') is! Map)
+        remoteStorageEnabledField: true,
     });
     // Хранилище сразу доступно в текущей сессии логина (init - в tryLogin).
     if (!_remoteStorages.containsKey(storageType)) {
@@ -1371,7 +1553,10 @@ class Repository {
 
   /// Отключить удаленное хранилище [storageType] у пользователя [userId]
   /// (из настроек экрана логина; физическое хранилище не затрагивается).
-  Future<bool> removeLoginRemoteStorage(String userId, String storageType) async {
+  Future<bool> removeLoginRemoteStorage(
+    String userId,
+    String storageType,
+  ) async {
     if (userId != _loginSettingsUserId || _loginSettings == null) {
       loadUserSettings(userId);
     }
@@ -1382,8 +1567,51 @@ class Repository {
     return true;
   }
 
+  /// Включить/отключить использование удаленного хранилища [storageType]
+  /// (чекбокс на экране логина). Креды записи сохраняются, но при отключении
+  /// хранилище не подключается: синхронизация через него не выполняется,
+  /// аутентификация и создание учетных записей пропускаются. Отключение
+  /// немедленно убирает хранилище из текущей сессии логина (обратно - возвращает).
+  Future<bool> setLoginRemoteStorageEnabled(
+    String userId,
+    String storageType, {
+    required bool enabled,
+  }) async {
+    final factory = knownRemoteStorages[storageType];
+    if (factory == null) {
+      print('Unknown remote storage $storageType is rejected');
+      return false;
+    }
+    if (userId != _loginSettingsUserId || _loginSettings == null) {
+      loadUserSettings(userId);
+    }
+    final storageSettings = _loginSettings!.getDeep(
+      'remote_storages.$storageType',
+    );
+    if (storageSettings is! Map) {
+      print(
+        'Remote storage $storageType is not configured - nothing to toggle',
+      );
+      return false;
+    }
+    _loginSettings!.setDeep(
+      'remote_storages.$storageType.$remoteStorageEnabledField',
+      enabled,
+    );
+    // Хранилище сразу доступно/недоступно в текущей сессии логина
+    // (init и auth - в tryLogin).
+    if (enabled) {
+      if (!_remoteStorages.containsKey(storageType)) {
+        _remoteStorages[storageType] = factory();
+      }
+    } else {
+      _remoteStorages.remove(storageType);
+    }
+    return true;
+  }
+
   Future<bool> tryLogin(String userId, String secret) async {
-    bool success = true;
+    bool success = true; // TODO need better flag handle
     derivedLoginPasswords.clear();
     // Настройки подключаемых удаленных хранилищ берутся из локального
     // хранилища по введенному ID (подтягиваются на экране логина при вводе ID,
@@ -1395,7 +1623,10 @@ class Repository {
     // Пересобираем подключенные хранилища строго по настройкам этого
     // пользователя: данные и хранилища разных пользователей не смешиваются.
     _remoteStorages.clear();
-    final settingsStorages = loginSettings.getDeep('remote_storages', defaultValue: {});
+    final settingsStorages = loginSettings.getDeep(
+      'remote_storages',
+      defaultValue: {},
+    );
     if (settingsStorages is Map) {
       for (var storage in settingsStorages.entries) {
         final storageKey = storage.key as String;
@@ -1405,16 +1636,31 @@ class Repository {
           success = false;
           continue;
         }
+        // Отключенное хранилище не подключается и не аутентифицируется:
+        // логин выполняется полностью локально (учетные записи удаленных
+        // хранилищ не создаются).
+        if (!isRemoteStorageEnabled(loginSettings, storageKey)) {
+          print('Remote storage $storageKey is disabled - skipped');
+          continue;
+        }
         _remoteStorages[storageKey] = storageFactory();
       }
     }
     for (var storage in _remoteStorages.entries) {
       var instanceFieldName = 'remote_storages.${storage.key}.instance';
-      String? instance = loginSettings.getDeep(instanceFieldName);
+      String? instance = loginSettings.getDeep(
+        instanceFieldName,
+      ); //settingStorages instead?
       if (instance != null) {
         // todo: show error message to user
         try {
-          if (!await storage.value.init(instance, anonKey: loginSettings.getDeep('remote_storages.${storage.key}.anon_key'))) success = false;
+          if (!await storage.value.init(
+            instance,
+            anonKey: loginSettings.getDeep(
+              'remote_storages.${storage.key}.anon_key',
+            ),
+          ))
+            success = false;
         } catch (e) {
           // Неавторизованное исключение здесь не давало модальному окну логина
           // закрыться (переход на /home не происходил). Неинициализированное
@@ -1423,17 +1669,60 @@ class Repository {
           success = false;
           continue;
         }
-        String password = scrypt(utf8.encode(secret), utf8.encode('${storage.key}$instance'),dklen: 32).toString();
+        String password = scrypt(
+          utf8.encode(secret),
+          utf8.encode('${storage.key}$instance'),
+          dklen: 32,
+        ).toString();
         // var passwordFieldName = 'remote_storages.${storage.key}.hashed_password';
-        // todo: wrap in try-catch and show error message to user
-        if (await storage.value.auth(userId, password)) {
-          derivedLoginPasswords[storage.key] = password;
-        } else {
-          success = false;
+        // Аутентифицируем хранилище даже после неудачного init (пароль нужен
+        // одинаковый), но результат auth не должен затирать уже накопленную
+        // ошибку init - итоговый успех складывается по всем шагам и хранилищам.
+        bool authSuccess = false;
+        try {
+          //trying signing in existing user
+          //we need somehow remove failed storage from login settings
+          authSuccess = await storage.value.auth(userId, password);
+          if (authSuccess) {
+            derivedLoginPasswords[storage.key] = password;
+          }
+        } on InvalidCredentialException {
+          //user might not exist yet
+          //Авто-создание учетки допустимо только для пользователя, уже
+          //известного этому устройству (созданного здесь офлайн). Полностью
+          //неизвестный ID должен отклоняться: иначе логин любым id+secret
+          //создавал бы аккаунт в удаленном хранилище (ломает e2e-сценарии
+          //'negative: unknown user id is rejected' / 'correct secret for
+          //wrong user is rejected' и позволяет занять чужой аккаунт).
+          final userKnownLocally = _localStorage.getItem(id: userId) != null;
+          if (!userKnownLocally) {
+            authSuccess = false;
+          } else {
+            try {
+              authSuccess = await storage.value.createUserAndAuth(
+                userId,
+                password,
+              );
+              if (authSuccess) {
+                derivedLoginPasswords[storage.key] = password;
+              }
+            } on UserAlreadyExistException {
+              //password might be wrong
+              authSuccess = false;
+            } catch (_) {
+              authSuccess = false;
+            }
+          }
+        } catch (e) {
+          authSuccess = false;
+          //network error
         }
+        if (!authSuccess) success = false;
       } else {
         success = false;
-        print('No parameter $instanceFieldName is specified for ${storage.key}');
+        print(
+          'No parameter $instanceFieldName is specified for ${storage.key}',
+        );
       }
     }
     return success;
@@ -1446,10 +1735,11 @@ class Repository {
   }
 
   Future<void> saveModel(
-    Model model,
-    [int? subscriberId, // Item ID - sync callback pair
-    bool immediate = false] // немедленная отправка (без дебаунса) - для важных изменений
-  ) async  {
+    Model model, [
+    int? subscriberId, // Item ID - sync callback pair
+    bool immediate =
+        false, // немедленная отправка (без дебаунса) - для важных изменений
+  ]) async {
     await _localStorage.storeItem(model);
     _adoptMeIfMine(model);
     subscribeToSync(model.id, subscriberId);
@@ -1469,9 +1759,9 @@ class Repository {
   }
 
   T? getModel<T>(
-    String modelId,
-    [int? subscriberId] // Item ID - sync callback pair
-  ) {
+    String modelId, [
+    int? subscriberId, // Item ID - sync callback pair
+  ]) {
     T? model = _localStorage.getItem(id: modelId);
     subscribeToSync(modelId, subscriberId);
     postponeSync();
@@ -1482,14 +1772,12 @@ class Repository {
     T? model = _localStorage.getItem(id: modelId);
     // На свежем устройстве до логина удаленные хранилища не подключены -
     // возвращаем null вместо исключения "No element".
-    model = model ?? await _remoteStorages.values.firstOrNull?.getItem(id: modelId);
+    model =
+        model ?? await _remoteStorages.values.firstOrNull?.getItem(id: modelId);
     return model;
   }
 
-  Map<String, T> getModels<T>(
-    List<String> ids,
-    [int? subscriberId]
-  ) {
+  Map<String, T> getModels<T>(List<String> ids, [int? subscriberId]) {
     Map<String, T> models = _localStorage.getItems(ids);
     subscribeToSyncAll(ids, subscriberId);
     _markSyncedAll(models);
@@ -1498,11 +1786,11 @@ class Repository {
   }
 
   Future<void> saveModels(
-    List<Model> models,
-    [int? subscriberId, // Item ID - sync callback pair
-    bool immediate = false]
-  ) async {
-    var modelsMap = { for (var model in models) model.id : model };
+    List<Model> models, [
+    int? subscriberId, // Item ID - sync callback pair
+    bool immediate = false,
+  ]) async {
+    var modelsMap = {for (var model in models) model.id: model};
     await _localStorage.storeItems(modelsMap);
     for (final model in models) {
       _adoptMeIfMine(model);
@@ -1524,24 +1812,25 @@ class Repository {
   }
 
   void deleteModel(
-    Model model,
-    [int? subscriberId] // Item ID - sync callback pair
-  ) {
+    Model model, [
+    int? subscriberId, // Item ID - sync callback pair
+  ]) {
     outgoingDeletes.addLast(model);
     postponeSync();
   }
 
- Future<void> saveImage(String name, Uint8List imageBytes) async {
+  Future<void> saveImage(String name, Uint8List imageBytes) async {
     await _localStorage.storeImage(name, imageBytes);
   }
 
-Uint8List? getImage(String name) {
-  return _localStorage.getImage(name);
-}
+  Uint8List? getImage(String name) {
+    return _localStorage.getImage(name);
+  }
 
-Future<void> deleteImage(String name) async {
-  await _localStorage.deleteImage(name);
-}
+  Future<void> deleteImage(String name) async {
+    await _localStorage.deleteImage(name);
+  }
+
   // Get user associated with this instance of application
   // User must be set already
   // Синхронный кеш локального пользователя. Чтение из локального хранилища
@@ -1570,6 +1859,7 @@ Future<void> deleteImage(String name) async {
     _cachedMe = me;
     return me;
   }
+
   // Call once at startup
   set me(User me) {
     _cachedMe = me;
@@ -1650,7 +1940,7 @@ Future<void> deleteImage(String name) async {
   set lastRoute(String? lastRoute) {
     if (late) return;
     if (lastRoute != null) {
-      _localStorage.setOperational('lastRoute', lastRoute);  // await
+      _localStorage.setOperational('lastRoute', lastRoute); // await
     }
   }
 
@@ -1678,7 +1968,9 @@ Future<void> deleteImage(String name) async {
       final localItem = _localStorage.getItem(id: id as String);
       // Модель с известным storageKey читаем из его хранилища, иначе (обратная
       // совместимость) - из первого подключенного.
-      final storage = (localItem != null ? _storageForModel(localItem) : null) ?? _remoteStorages.values.firstOrNull;
+      final storage =
+          (localItem != null ? _storageForModel(localItem) : null) ??
+          _remoteStorages.values.firstOrNull;
       if (storage == null) continue;
       idsByStorage.putIfAbsent(storage, () => []).add(id);
     }
@@ -1696,7 +1988,10 @@ Future<void> deleteImage(String name) async {
   // состояния не знает (архитектурное решение: только repository владеет
   // историей). Модели, удалённые целиком, обрабатываются deleteItems - здесь
   // только исчезнувшие ключи выживших моделей.
-  Map<String, Map<String, Set<String>>> _buildMapDeletions(Map<String, Model> oldItems, Map<String, Model> newItems) {
+  Map<String, Map<String, Set<String>>> _buildMapDeletions(
+    Map<String, Model> oldItems,
+    Map<String, Model> newItems,
+  ) {
     final deletions = <String, Map<String, Set<String>>>{};
     for (final entry in newItems.entries) {
       final oldModel = oldItems[entry.key];
@@ -1704,8 +1999,12 @@ Future<void> deleteImage(String name) async {
       final oldJson = oldModel.toJson();
       for (final field in entry.value.toJson().entries) {
         if (field.value is! Map) continue;
-        final newKeys = (field.value as Map).keys.map((k) => k.toString()).toSet();
-        final oldKeys = ((oldJson[field.key] as Map?)?.keys ?? const <String>[]).map((k) => k.toString()).toSet();
+        final newKeys = (field.value as Map).keys
+            .map((k) => k.toString())
+            .toSet();
+        final oldKeys = ((oldJson[field.key] as Map?)?.keys ?? const <String>[])
+            .map((k) => k.toString())
+            .toSet();
         final removed = oldKeys.difference(newKeys);
         if (removed.isEmpty) continue;
         deletions.putIfAbsent(entry.key, () => {})[field.key] = removed;
@@ -1717,7 +2016,11 @@ Future<void> deleteImage(String name) async {
   // Сохраняем модели в их удаленные хранилища. Каждая пачка кластеризуется
   // по родителю, и каждая пачка пишется ровно в одно хранилище - то, которое
   // указано в поле storageKey родителя.
-  Future<int> _saveToAllRemoteStorages(Map<String, Model> items, Map<String, Registry> registries, {Map<String, Map<String, Set<String>>> deletions = const {}}) async {
+  Future<int> _saveToAllRemoteStorages(
+    Map<String, Model> items,
+    Map<String, Registry> registries, {
+    Map<String, Map<String, Set<String>>> deletions = const {},
+  }) async {
     int count = 0;
     Map<Model, Map<String, dynamic>> parentItems = _clusterItemsByParent(items);
     // RTDB update - одна атомарная мультилокационная запись: правила требуют,
@@ -1737,11 +2040,15 @@ Future<void> deleteImage(String name) async {
       // пишутся в первое подключенное хранилище.
       storage ??= _remoteStorages.values.firstOrNull;
       if (storage == null) {
-        print('No remote storage configured for ${parent.runtimeType} ${parent.id}'); // todo: показывать ошибку пользователю
+        print(
+          'No remote storage configured for ${parent.runtimeType} ${parent.id}',
+        ); // todo: показывать ошибку пользователю
         continue;
       }
-      final bucket =
-          updatesByStorage.putIfAbsent(storage, () => <String, dynamic>{});
+      final bucket = updatesByStorage.putIfAbsent(
+        storage,
+        () => <String, dynamic>{},
+      );
       bucket.addAll(parentEntry.value);
       // Реестр едет строго с моделями своего родителя: правило
       // registries/$rid/transactions/$tidx/changes/$chid требует модели
@@ -1753,14 +2060,19 @@ Future<void> deleteImage(String name) async {
       }
     }
     for (var storageEntry in updatesByStorage.entries) {
-      count += await storageEntry.key.saveItems(storageEntry.value, deletions: deletions);
+      count += await storageEntry.key.saveItems(
+        storageEntry.value,
+        deletions: deletions,
+      );
     }
     // Реестры, чей родитель не среди items и неизвестен локально (некому их
     // маршрутизировать), пишем в хранилище пользователя.
     final orphanRegistries = <String, Registry>{};
     for (var registryEntry in registries.entries) {
       if (items.containsKey(registryEntry.value.parentId)) continue;
-      final parentModel = _localStorage.getItem(id: registryEntry.value.parentId ?? '');
+      final parentModel = _localStorage.getItem(
+        id: registryEntry.value.parentId ?? '',
+      );
       // Родитель известен локально: его реестр либо ушел вместе с кластером
       // родителя выше, либо новых транзакций не имеет. Перезапись уже
       // закоммиченной транзакции запрещена правилами (index == lastIdx + 1) -
@@ -1769,7 +2081,8 @@ Future<void> deleteImage(String name) async {
       orphanRegistries[registryEntry.key] = registryEntry.value;
     }
     if (orphanRegistries.isNotEmpty) {
-      final storage = (_storageByKey(me.storageKey) ?? _remoteStorages.values.firstOrNull);
+      final storage =
+          (_storageByKey(me.storageKey) ?? _remoteStorages.values.firstOrNull);
       if (storage != null) {
         count += await storage.saveItems(orphanRegistries);
       }
@@ -1780,9 +2093,13 @@ Future<void> deleteImage(String name) async {
   // Удаляем модели из их удаленных хранилищ.
   Future<int> _deleteFromAllRemoteStorages(Map<String, dynamic> items) async {
     int count = 0;
-    Map<Model, Map<String, dynamic>> parentItems = _clusterItemsByParent(items.cast<String, Model>());
+    Map<Model, Map<String, dynamic>> parentItems = _clusterItemsByParent(
+      items.cast<String, Model>(),
+    );
     for (var parentEntry in parentItems.entries) {
-      final storage = _storageForModel(parentEntry.key) ?? _remoteStorages.values.firstOrNull;
+      final storage =
+          _storageForModel(parentEntry.key) ??
+          _remoteStorages.values.firstOrNull;
       if (storage == null) continue;
       count += await storage.deleteItems(parentEntry.value);
     }
@@ -1811,7 +2128,9 @@ Future<void> deleteImage(String name) async {
   // Извлекаем домен для модели.
   Model? _getParent(Model model) {
     if (model is Domain || model is User) return model;
-    Map<String, Model> parents = _localStorage.getItems(model.parents.keys.toList());
+    Map<String, Model> parents = _localStorage.getItems(
+      model.parents.keys.toList(),
+    );
     while (parents.isNotEmpty) {
       Model? parent = parents.remove(parents.keys.first);
       if (parent is Domain || parent is User) {
@@ -1865,7 +2184,9 @@ Future<void> deleteImage(String name) async {
   // Кластеризуем модели по родителю (домену/пользователю): модельная иерархия
   // нужна и транспорту (маршрутизация записи/удаления), и слою реестров
   // (ассоциация изменений с реестрами - внедряется туда колбэком).
-  Map<Model, Map<String, dynamic>> _clusterItemsByParent(Map<String, dynamic> items) {
+  Map<Model, Map<String, dynamic>> _clusterItemsByParent(
+    Map<String, dynamic> items,
+  ) {
     Map<Model, Map<String, dynamic>> paretnItems = {};
     // Кластер по ID родителя, а не по экземпляру: экземпляр из пачки и его
     // копия из ЛХ (прочитанная для детей) - разные объекты Equatable
@@ -1877,12 +2198,16 @@ Future<void> deleteImage(String name) async {
       final parent = _getParent(entry.value);
       if (parent != null) {
         final knownParent = parentById.putIfAbsent(parent.id, () => parent);
-        paretnItems.putIfAbsent(knownParent, () => <String, dynamic>{})[entry.key] = entry.value;
+        paretnItems.putIfAbsent(
+          knownParent,
+          () => <String, dynamic>{},
+        )[entry.key] = entry.value;
       } else {
-        print('No domain found for ${entry.value.runtimeType} ${entry.key}'); // todo: handle users
+        print(
+          'No domain found for ${entry.value.runtimeType} ${entry.key}',
+        ); // todo: handle users
       }
     }
     return paretnItems;
   }
-
 }

@@ -93,9 +93,19 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
     await _refreshStorages();
   }
 
+  Future<void> _toggleStorage(String storageKey, bool enabled) async {
+    if (userId == null || userId!.isEmpty) return;
+    await widget.repository.setLoginRemoteStorageEnabled(
+      userId!,
+      storageKey,
+      enabled: enabled,
+    );
+    await _refreshStorages();
+  }
+
   Future<void> _tryLogin() async {
-    if (userId?.isEmpty ?? false) return;
-    if (secret?.isEmpty ?? false) return;
+    if (userId?.isEmpty ?? true) return;
+    if (secret?.isEmpty ?? true) return;
     if (await widget.repository.tryLogin(userId!, secret!)) {
       User? tryingUser = await widget.repository.getModelNow<User>(userId!);
       if (tryingUser != null && mounted) {
@@ -148,19 +158,41 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
             ),
             // Настройки remote storages пользователя (подтянуты из локального
             // хранилища по введенному ID, до нажатия кнопки логина).
+            // Чекбокс строки - использовать ли хранилище (enabled): креды
+            // сохраняются, но отключенное хранилище не синхронизируется.
             if (settingsLoaded) ...[
               const Divider(),
               for (final entry in storagesSettings.entries)
-                ListTile(
-                  title: Text(entry.key),
-                  subtitle: Text(
-                    (entry.value is Map ? entry.value['instance'] : null)?.toString() ?? '-',
-                  ),
-                  trailing: IconButton(
-                    icon: const Icon(Icons.delete_outline),
-                    onPressed: () => _removeStorage(entry.key as String),
-                  ),
-                ),
+                () {
+                  final storageKey = entry.key;
+                  // ВАЖНО: isRemoteStorageEnabled ждет ПОЛНЫЕ настройки
+                  // пользователя (loginSettings), а не карту remote_storages -
+                  // storagesSettings здесь уже является вложенной картой.
+                  final enabled = Repository.isRemoteStorageEnabled(
+                    widget.repository.loginSettings ??
+                        const <String, dynamic>{},
+                    storageKey,
+                  );
+                  final instance =
+                      (entry.value is Map ? entry.value['instance'] : null)
+                          ?.toString() ??
+                      '-';
+                  return CheckboxListTile(
+                    value: enabled,
+                    onChanged: (value) =>
+                        _toggleStorage(storageKey, value ?? false),
+                    title: Text(storageKey),
+                    subtitle: Text(
+                      enabled
+                          ? instance
+                          : '$instance (${l.loginStorageDisabled})',
+                    ),
+                    secondary: IconButton(
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: () => _removeStorage(storageKey),
+                    ),
+                  );
+                }(),
               DropdownButton<String>(
                 hint: Text(l.loginAddStorageHintText),
                 value: newStorageType,

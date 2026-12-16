@@ -15,6 +15,7 @@
     "loginPutIdHintText": "Введите ID для входа",
     "loginExistingUserButtonText": "Существующий пользователь",
     "loginAddStorageHintText": "Добавить удаленное хранилище",
+    "loginStorageDisabled": "отключено",
     "loginExistingUserActionLabel": "Введите ваш ID",
     "loginNewUserButtonText": "Новый пользователь",
     "loginBlankUserButtonText": "Пустой пользователь",

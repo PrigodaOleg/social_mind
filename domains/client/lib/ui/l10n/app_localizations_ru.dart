@@ -60,6 +60,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get loginAddStorageHintText => 'Добавить удаленное хранилище';
 
   @override
+  String get loginStorageDisabled => 'отключено';
+
+  @override
   String get loginExistingUserActionLabel => 'Введите ваш ID';
 
   @override

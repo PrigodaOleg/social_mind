@@ -77,6 +77,16 @@ class CreateUserPageState extends State<StatefulWidget> {
     });
   }
 
+  void _toggleStorage(String storageKey, bool enabled) {
+    if (user == null) return;
+    setState(() {
+      user!.settings.setDeep(
+        'remote_storages.$storageKey.enabled',
+        enabled,
+      );
+    });
+  }
+
   void _tryFinish() {
     if (user == null) return;
     if (secret == null) return;
@@ -140,18 +150,39 @@ class CreateUserPageState extends State<StatefulWidget> {
                 },
               ),
               // Выбор удаленных хранилищ нового пользователя (можно несколько).
+              // Чекбокс строки - использовать ли хранилище (enabled): креды
+              // сохраняются, но отключенное хранилище не синхронизируется.
               const Divider(),
               for (final entry in _storagesSettings.entries)
-                ListTile(
-                  title: Text(entry.key),
-                  subtitle: Text(
-                    (entry.value is Map ? entry.value['instance'] : null)?.toString() ?? '-',
-                  ),
-                  trailing: IconButton(
-                    icon: const Icon(Icons.delete_outline),
-                    onPressed: () => _removeStorage(entry.key as String),
-                  ),
-                ),
+                () {
+                  final storageKey = entry.key;
+                  // ВАЖНО: isRemoteStorageEnabled ждет ПОЛНЫЕ настройки
+                  // пользователя (user.settings), а не карту remote_storages -
+                  // _storagesSettings здесь уже является вложенной картой.
+                  final enabled = Repository.isRemoteStorageEnabled(
+                    user!.settings,
+                    storageKey,
+                  );
+                  final instance =
+                      (entry.value is Map ? entry.value['instance'] : null)
+                          ?.toString() ??
+                      '-';
+                  return CheckboxListTile(
+                    value: enabled,
+                    onChanged: (value) =>
+                        _toggleStorage(storageKey, value ?? false),
+                    title: Text(storageKey),
+                    subtitle: Text(
+                      enabled
+                          ? instance
+                          : '$instance (${l.loginStorageDisabled})',
+                    ),
+                    secondary: IconButton(
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: () => _removeStorage(storageKey),
+                    ),
+                  );
+                }(),
               DropdownButton<String>(
                 hint: Text(l.loginAddStorageHintText),
                 value: newStorageType,

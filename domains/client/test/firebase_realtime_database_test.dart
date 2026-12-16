@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:kinnee/remote_storage/remote_storage.dart' as rs;
+import 'package:kinnee/repository/repository.dart' as repo;
 import 'package:kinnee/repository/models/models.dart' as models;
 
 // --- Firebase core mocks ----------------------------------------------------
@@ -84,6 +85,9 @@ class TestFirebaseAuthPlatform extends FirebaseAuthPlatform {
   final List<bool> tokenRequests = [];
   final List<String?> displayNames = [];
   String? currentUserUid = 'user-1';
+  // When set, the next createUser/signIn throws FirebaseAuthException with this code.
+  String? createUserErrorCode;
+  String? signInErrorCode;
 
   @override
   FirebaseAuthPlatform delegateFor(
@@ -104,6 +108,9 @@ class TestFirebaseAuthPlatform extends FirebaseAuthPlatform {
   @override
   Future<UserCredentialPlatform> createUserWithEmailAndPassword(
       String email, String password) async {
+    if (createUserErrorCode != null) {
+      throw FirebaseAuthException(code: createUserErrorCode!);
+    }
     createdUsers.add(email);
     return _TestUserCredential(auth: this);
   }
@@ -111,6 +118,9 @@ class TestFirebaseAuthPlatform extends FirebaseAuthPlatform {
   @override
   Future<UserCredentialPlatform> signInWithEmailAndPassword(
       String email, String password) async {
+    if (signInErrorCode != null) {
+      throw FirebaseAuthException(code: signInErrorCode!);
+    }
     signedInUsers.add(email);
     return _TestUserCredential(auth: this);
   }
@@ -128,7 +138,14 @@ class TestFirebaseAuthPlatform extends FirebaseAuthPlatform {
 }
 
 class _TestUserCredential extends UserCredentialPlatform {
-  _TestUserCredential({required FirebaseAuthPlatform auth}) : super(auth: auth);
+  _TestUserCredential({required FirebaseAuthPlatform auth})
+      : super(
+          auth: auth,
+          user: TestUserPlatform(
+            auth,
+            (auth as TestFirebaseAuthPlatform).currentUserUid ?? 'user-1',
+          ),
+        );
 }
 
 
@@ -288,6 +305,8 @@ void main() {
     mockDb.registryTransactions = {};
     mockDb.registryMetadata = {};
     mockDb.updateError = null;
+    mockAuth.createUserErrorCode = null;
+    mockAuth.signInErrorCode = null;
     app = await Firebase.initializeApp(
       name: 'testApp',
       options: const FirebaseOptions(
@@ -332,6 +351,75 @@ void main() {
       final result = await storage.auth('petya', 'pwd');
       expect(result, isTrue);
       expect(mockAuth.signedInUsers, ['petya@a.aa']);
+    });
+
+    test('createUserAndAuth with existing email throws UserAlreadyExistException',
+        () async {
+      mockAuth.createUserErrorCode = 'email-already-in-use';
+      await expectLater(
+        storage.createUserAndAuth('vasya', 'pwd'),
+        throwsA(isA<repo.UserAlreadyExistException>()),
+      );
+      // failure happens before user registration bookkeeping
+      expect(mockAuth.createdUsers, isEmpty);
+    });
+
+    test(
+        'createUserAndAuth with other FirebaseAuthException throws AuthNetworkException',
+        () async {
+      mockAuth.createUserErrorCode = 'weak-password';
+      await expectLater(
+        storage.createUserAndAuth('vasya', 'pwd'),
+        throwsA(isA<repo.AuthNetworkException>()
+            .having((e) => e.message, 'message', contains('weak-password'))),
+      );
+    });
+
+    test('createUserAndAuth with unexpected error throws AuthNetworkException',
+        () async {
+      mockAuth.createUserErrorCode = 'weird-code';
+      await expectLater(
+        storage.createUserAndAuth('vasya', 'pwd'),
+        throwsA(isA<repo.AuthNetworkException>()),
+      );
+    });
+
+    test('auth with wrong credentials throws InvalidCredentialException',
+        () async {
+      mockAuth.signInErrorCode = 'invalid-credential';
+      await expectLater(
+        storage.auth('petya', 'pwd'),
+        throwsA(isA<repo.InvalidCredentialException>()),
+      );
+      expect(mockAuth.signedInUsers, isEmpty);
+    });
+
+    test('auth with wrong-password code throws InvalidCredentialException',
+        () async {
+      mockAuth.signInErrorCode = 'wrong-password';
+      await expectLater(
+        storage.auth('petya', 'pwd'),
+        throwsA(isA<repo.InvalidCredentialException>()),
+      );
+    });
+
+    test('auth with user-not-found code throws InvalidCredentialException',
+        () async {
+      mockAuth.signInErrorCode = 'user-not-found';
+      await expectLater(
+        storage.auth('petya', 'pwd'),
+        throwsA(isA<repo.InvalidCredentialException>()),
+      );
+    });
+
+    test('auth with other FirebaseAuthException throws AuthNetworkException',
+        () async {
+      mockAuth.signInErrorCode = 'too-many-requests';
+      await expectLater(
+        storage.auth('petya', 'pwd'),
+        throwsA(isA<repo.AuthNetworkException>()
+            .having((e) => e.message, 'message', contains('too-many-requests'))),
+      );
     });
   });
 
