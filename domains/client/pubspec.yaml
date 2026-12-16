@@ -44,12 +44,17 @@ dependencies:
   firebase_core: ^4.9.0
 
   # local_storage
-  isar_plus: ^1.2.6
+  # Зафиксировано ровно до патч-версии: вендореные web/isar.js + web/isar.wasm
+  # собраны под ABI isar_plus 1.2.x (экспортируют isar_string и т.п.).
+  # Пакет 1.3.x ждёт другой ABI (isar_plus_string) и роняет web-запуск с
+  # NoSuchMethodError: IsarCore.b.isar_plus_string. Поднимая версию, не забудь
+  # пережать web/isar.{js,wasm} под ту же версию и перегенерить *.g.dart.
+  isar_plus: 1.2.6
   # Нативные бинарники Isar: только регулярная зависимость попадает в
   # release-сборку. В dev_dependencies libisar.so не линкуется в APK —
   # IsarStorage.init падает (IsarNotReadyError), все чтения локального
   # хранилища бросают LateInitializationError (симптом: «контакты-спиннер»).
-  isar_plus_flutter_libs: ^1.2.6
+  isar_plus_flutter_libs: 1.2.6
   path_provider: ^2.1.6
 
   # remote_storage
