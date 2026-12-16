@@ -371,9 +371,12 @@ class FirebaseStorage extends RemoteStorage {
       );
       return items;
     }
-    // Чтение - только get(), без подписки на модели: слушатель на пути
+    // Чтение - только get(), никаких подписок на модели: слушатель на пути
     // модели менял бы для SDK момент завершения записи (см. _write -
-    // «путь без слушателя»), а изменения и так приходят через реестры.
+    // «путь без слушателя»), отладочная onChildChanged-подписка на первый id
+    // к тому же утекала (не отменялась, на каждый вызов), а с закрытыми
+    // правилами её отказ (анонимное чтение после выхода) падал
+    // необработанной ошибкой. Изменения и так приходят через реестры.
     for (var id in ids) {
       var item = await getItem(id: id);
       if (item != null) {
@@ -564,7 +567,7 @@ class FirebaseStorage extends RemoteStorage {
             if (value is int) lastIndex = value;
             if (value is String) lastIndex = int.tryParse(value);
             controller.add(RegistryChangeEvent(id, lastIndex));
-          });
+          }, onError: controller.addError);
       subscriptions.add(lastIdxSub);
     }
     controller.onCancel = () {

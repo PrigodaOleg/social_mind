@@ -1851,6 +1851,30 @@ void main() {
     });
   });
 
+  // Синк не читает удаленное хранилище без готовности транспорта (нет сети
+  // или аккаунта): доступ к моделям закрыт для анонимов правилами RTDB, и
+  // каждый цикл после выхода превращался в отказ сервера.
+  group('Reads without an account', () {
+    test('a sync cycle skips a storage that is not ready', () async {
+      final remote = CountingRemoteStorage()..ready = false;
+      final r = Repository(localStorage: MockLocalStorage(), remoteStorages: {'rs': remote});
+      final listenerId = r.addSyncListener((id, item) {}, (local, remoteItems) {});
+      // Первый цикл - без аккаунта: чтения нет, и объект НЕ помечается
+      // синхронизированным (иначе после появления аккаунта он не дочитается).
+      r.subscribeToSync(User(id: 'me', name: 'me').id, listenerId);
+      await r.runSyncForTest();
+      expect(remote.getItemsCalls, 0);
+      // Второй - транспорт готов: объект дочитывается (пачка входящих и
+      // отдельное чтение для уведомления слушателя - как всегда в цикле).
+      remote.ready = true;
+      await r.runSyncForTest();
+      expect(remote.getItemsCalls, 2);
+      // Третий - объект уже синхронизирован в этой сессии, повторного чтения нет.
+      await r.runSyncForTest();
+      expect(remote.getItemsCalls, 2);
+    });
+  });
+
   // Локальный реестр «впереди» удалённого или реестра нет на сервере; или
   // контейнер вообще ни разу не подтверждён синком (создан офлайн, а очередь
   // жила только в памяти процесса). Сверка ставит кластер в очередь, чтобы он
@@ -2175,6 +2199,21 @@ class ReconnectingRemoteStorage extends TrackingRemoteStorage {
 
   @override
   Stream<bool> get connection => connectionController.stream;
+}
+
+/// Транспорт со счётчиком чтений и управляемой готовностью.
+class CountingRemoteStorage extends TrackingRemoteStorage {
+  bool ready = true;
+  int getItemsCalls = 0;
+
+  @override
+  bool get isReady => ready;
+
+  @override
+  Future<Map<String, Model>> getItems(List ids) async {
+    getItemsCalls++;
+    return {};
+  }
 }
 
 /// Транспорт, умеющий отвечать на одиночное чтение реестра.
