@@ -25,12 +25,21 @@ class SplashScreen extends StatelessWidget {
   get splash => null;
 
   Future<String> routeFunction(BuildContext context) async {
+    // Навигатор ищем до await: после асинхронного разрыва context splash
+    // использовать нельзя (анализатор: use_build_context_synchronously).
+    final navigator = Navigator.of(context) as AppNavigatorState;
+    // Будущее задачи - строго в типе поля. У функции, объявленной как
+    // Future<List<NavStackEntry>> (без ?), проверка аргумента onTimeout
+    // падала TypeError: задача «падала», и вошедший пользователь попадал на
+    // логин вместо восстановленного стека.
+    Future<List<NavStackEntry>?> runTask() async =>
+        backgroundTask?.call(repository);
     List<NavStackEntry>? lastNavStack;
     try {
       // Фоновая задача старта может упасть или зависнуть на сетевых операциях,
       // но приложение обязано покинуть splash: таймаут возвращает управление,
       // дальше показывается либо восстановленный стек, либо логин.
-      lastNavStack = await backgroundTask?.call(repository).timeout(
+      lastNavStack = await runTask().timeout(
         const Duration(seconds: 30),
         onTimeout: () => null,
       );
@@ -39,8 +48,12 @@ class SplashScreen extends StatelessWidget {
     }
     if (lastNavStack == null) return nextRoute;
     if (lastNavStack.isEmpty) return nextRoute;
-    final navigator = Navigator.of(context) as AppNavigatorState;
-    navigator.replaceNavigationStack(lastNavStack);
+    // Стек применит маршрутизатор по запросу навигации самого splash: пакет
+    // сплеша через `duration` после возврата отсюда зовёт
+    // pushReplacementNamed('') на собственном context. Заменять стек сразу
+    // нельзя - splash покидает дерево, и запрос навигации приходит на
+    // размонтированный context.
+    navigator.restoreNavigationStackAfterSplash(lastNavStack);
     return '';
     // return await backgroundTask?.call(repository) ?? nextRoute;
   }

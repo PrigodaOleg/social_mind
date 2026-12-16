@@ -38,6 +38,13 @@ class AppNavigatorState extends NavigatorState {
     final appRouterDelegate = Router.of(context).routerDelegate as AppRouterDelegate;
     appRouterDelegate.replaceNavigationStack(navStack);
   }
+
+  /// Отложить восстановление стека до запроса навигации самого splash
+  /// (см. [AppRouterDelegate.restoreNavigationStackAfterSplash]).
+  void restoreNavigationStackAfterSplash(List<NavStackEntry> navStack) {
+    final appRouterDelegate = Router.of(context).routerDelegate as AppRouterDelegate;
+    appRouterDelegate.restoreNavigationStackAfterSplash(navStack);
+  }
 }
 
 // Класс для парсинга информации о маршруте
@@ -83,6 +90,15 @@ AppRouterDelegate({
 
   // Отложенная цель веб-ссылки: холодный старт или отсутствие пользователя.
   NavStackEntry? _pendingLink;
+
+  // Стек, восстановленный splash-экраном после фоновой задачи (locateUser).
+  // Применяется не сразу, а по запросу навигации самого splash -
+  // pushReplacementNamed с пустым именем. Пакет сплеша после завершения
+  // задачи ждёт ещё `duration` и зовёт навигацию на собственном context:
+  // мгновенная замена стека размонтировала splash, и запрос приходил на
+  // мёртвый context (в лог уходило "error in jump to next screen ... Null
+  // check operator used on a null value", хотя стек уже был восстановлен).
+  List<NavStackEntry>? _pendingRestoredStack;
 
   @override
   GlobalKey<AppNavigatorState> get navigatorKey => _navigatorKey;
@@ -185,6 +201,8 @@ AppRouterDelegate({
       _routePath = path;
       return;
     }
+    // Ссылка строит свежий стек: восстановленный splash'ем уже не применяется.
+    _pendingRestoredStack = null;
     if (repository.myId == null) {
       // Нет пользователя: сначала логин, цель ссылки применится после входа.
       _pendingLink = entry;
@@ -242,7 +260,15 @@ AppRouterDelegate({
     TO extends Object?
   >(String routeName, {TO? result, Object? arguments}) async {
     if (routeName.isEmpty) {
-      notifyListeners();
+      // Запрос навигации самого splash: применяем отложенный стек
+      // (см. [restoreNavigationStackAfterSplash]).
+      final restored = _pendingRestoredStack;
+      _pendingRestoredStack = null;
+      if (restored != null) {
+        replaceNavigationStack(restored);
+      } else {
+        notifyListeners();
+      }
       return null;
     }
     // Вход выполнен (pushReplacementNamed(loginRoute) вызывается после set me):
@@ -272,5 +298,13 @@ AppRouterDelegate({
       _routePath = Uri.parse(navStack.last.path);
     }
     notifyListeners();
+  }
+
+  /// Запомнить стек, восстановленный splash-экраном. В отличие от
+  /// [replaceNavigationStack], не перестраивает стек немедленно: его применит
+  /// [pushReplacementNamed] с пустым именем - запрос навигации самого splash,
+  /// пока тот ещё в дереве.
+  void restoreNavigationStackAfterSplash(List<NavStackEntry> navStack) {
+    _pendingRestoredStack = navStack;
   }
 }
