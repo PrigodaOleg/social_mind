@@ -84,6 +84,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: rules-emulator-logs
+          # include-hidden-files: пути в скрытом .dart_tool/, v4 без флага
+          # их не берёт.
+          include-hidden-files: true
           path: |
             ./domains/client/.dart_tool/firebase_emulator/firebase.log
             ./domains/client/.dart_tool/firebase_rules_compat/emulator.log
@@ -370,6 +373,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: e2e-android-logs
+          # include-hidden-files: .dart_tool/ - скрытый каталог, v4 без флага
+          # не берёт из него ни одного файла (в артефакт попадал только QEMU-лог).
+          include-hidden-files: true
           path: |
             /tmp/closers_e2e_emulator.log
             ./domains/client/.dart_tool/firebase_emulator/firebase.log

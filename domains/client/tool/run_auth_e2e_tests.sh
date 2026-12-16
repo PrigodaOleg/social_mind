@@ -502,6 +502,24 @@ run_android_tests() {
   # for the offline suite. (Same parameters as the e2e-android CI job,
   # which invokes this script.)
   echo "== Running merged device-farm e2e on android emulator ($ANDROID_SERIAL) =="
+
+  # Прогрев установки и прав до первого прогона (диагностика e2e-android
+  # 16.12): свежеустановленный пакет без granted POST_NOTIFICATIONS получает
+  # системный диалог при первом requestNotificationsPermission (после входа в
+  # тесте), PermissionController обновляет права uid и Android ПЕРЕСОЗДАЁТ
+  # MainActivity - FlutterEngine с тестовым изолятом погибает, прогон висит
+  # без единой строки тестов. Grant до запуска проходит без живой Activity;
+  # sleep даёт системе закончить обновление прав до старта теста.
+  local sdk adb
+  sdk="$(find_android_sdk)"
+  adb="${sdk}/platform-tools/adb"
+  if [ -x "$adb" ] && [ -n "$ANDROID_SERIAL" ] && [ -f build/app/outputs/flutter-apk/app-debug.apk ]; then
+    "$adb" -s "$ANDROID_SERIAL" install -r build/app/outputs/flutter-apk/app-debug.apk >/dev/null 2>&1 || true
+    "$adb" -s "$ANDROID_SERIAL" shell pm grant app.kinnee.mobile android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
+    echo "== warm-up install + POST_NOTIFICATIONS grant done =="
+    sleep 15
+  fi
+
   local log=.dart_tool/android_e2e_flutter_test.log
   # STARTUP_TIMEOUT: за это время здоровый прогон уже печатает строки тестов
   # («00:00 +0: ...»). Ни одной строки - приложение не стартовало на
@@ -514,7 +532,11 @@ run_android_tests() {
     sdk="$(find_android_sdk)"
     adb="${sdk}/platform-tools/adb"
     [ -x "$adb" ] || adb="$(command -v adb || true)"
-    # Чистый logcat на попытку: диагностика относится только к ней.
+    # Чистый logcat на попытку: диагностика относится только к ней. Плюс
+    # force-stop приложения: после убитого прогона остаётся живое приложение
+    # (и возможный системный диалог поверх) - новая попытка должна стартовать
+    # с чистого состояния (диагностика e2e-android 16.12).
+    [ -n "$adb" ] && "$adb" -s "$ANDROID_SERIAL" shell am force-stop app.kinnee.mobile 2>/dev/null || true
     [ -n "$adb" ] && "$adb" -s "$ANDROID_SERIAL" logcat -c 2>/dev/null || true
     echo "== flutter test attempt $attempt =="
     rc=0
@@ -524,6 +546,7 @@ run_android_tests() {
     (
       timeout 900 flutter test integration_test/device_farm_e2e_test.dart \
         -d "$ANDROID_SERIAL" \
+        --reporter expanded \
         --dart-define=RUN_EMULATOR_TESTS=true \
         --timeout 300s ${extra[@]+"${extra[@]}"} 2>&1 | tee "$log"
       exit "${PIPESTATUS[0]}"

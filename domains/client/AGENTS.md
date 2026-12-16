@@ -51,6 +51,20 @@
   снимок состояния ДО изменения, неразрушающее чтение до `clearHistoryQueueHead`)
   нужно зеркалить и туда, и в `isar_storage.dart` — рассинхрон маскирует баги
   (rename домена не доезжал до второй стороны, хотя Isar-версия уже была исправлена).
+- Гонка POST_NOTIFICATIONS в e2e-android (диагностика 16.12, зависание без единой
+  строки тестов, 2 красных прогона #116): свежеустановленный пакет без granted
+  права на первом `requestNotificationsPermission()` (после логина в create_buttons-сьюте)
+  получает системный диалог, PermissionController обновляет права uid и Android
+  ПЕРЕСОЗДАЁТ `MainActivity` (`wm_relaunch_activity`) — FlutterEngine с тестовым
+  изолятом погибает, ни у одной стороны нет таймаута. Фиксы: в тесте логин без
+  `onLoggedIn` (пуш-инициализация не запускается), в `run_auth_e2e_tests.sh` прогрев
+  install + `pm grant POST_NOTIFICATIONS` + sleep 15 до первого прогона, force-stop
+  перед ретраем. В CI репортер `github` буферизует print до конца теста: строки
+  `NN:NN +N` не печатаются вовсе — watchdog харнесса по ним в CI не сработает
+  (`--reporter expanded` исправляет); `--timeout` не действует на
+  LiveTestWidgetsFlutterBinding (`defaultTestTimeout = Timeout.none`). Диагностику
+  из скрытого `.dart_tool/` не выгрузить без `include-hidden-files: true` в
+  upload-artifact@v4.
 - Стиль: `flutter_test`, `group('...', () { test('...', () async {...}); });`.
 - Новый тест — файл `test/<name>_test.dart`, импорт кода через `package:kinnee/...`.
 - Widget-тесты с кириллическими подписями: в `flutter test` текст набран квадратным тестовым шрифтом (глиф = 1em), поэтому на ширине телефона подписи переполняют `Row`/`DropdownButton` (`RenderFlex overflowed` — тест падает ещё до expect-ов), хотя на устройстве помещаются. Рабочая пара: ширина экрана 800 + `tester.platformDispatcher.textScaleFactorTestValue = 0.75` (пример — `test/login_sheet_keyboard_test.dart`).
