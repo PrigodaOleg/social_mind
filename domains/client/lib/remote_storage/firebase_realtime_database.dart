@@ -125,8 +125,20 @@ class FirebaseStorage extends RemoteStorage {
   @visibleForTesting
   set debugConnected(bool? value) => _connected = value;
 
+  /// Поток состояния соединения: подписчик сразу получает текущее значение
+  /// (если SDK уже ответил), затем изменения. Обычный broadcast терял первое
+  /// значение - оно приходит в момент подписки на .info/connected, ещё до
+  /// того, как репозиторий успевает слушать (диагностика на эмуляторе).
   @override
-  Stream<bool> get connection => _connectionController.stream;
+  Stream<bool> get connection => Stream<bool>.multi((controller) {
+    if (_connected != null) controller.add(_connected!);
+    final subscription = _connectionController.stream.listen(
+      controller.add,
+      onError: controller.addError,
+      onDone: controller.close,
+    );
+    controller.onCancel = subscription.cancel;
+  }, isBroadcast: true);
 
   @override
   bool get isConnected => _connected ?? true;
@@ -162,7 +174,13 @@ class FirebaseStorage extends RemoteStorage {
     try {
       await database.update(updates);
     } on FirebaseException catch (e) {
+      // Пути отклонённого батча (только id моделей, без значений): без них
+      // отказ мультипутевой записи в logcat неотличим - какой лист правил
+      // не пустил. Значения не печатаем (могут содержать личные данные).
       print('write error (${e.code}): ${e.message}');
+      print(
+        'rejected batch paths (${updates.length}): ${updates.keys.toList()}',
+      );
       if (e.code == 'permission-denied') {
         // Отказ без авторизованного пользователя - не «нет прав», а «нет
         // аккаунта»: транзакция ждёт регистрации, откат правок недопустим.
