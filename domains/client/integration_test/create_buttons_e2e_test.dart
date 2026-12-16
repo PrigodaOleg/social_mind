@@ -6,7 +6,8 @@
 //   - TaskListPage "rename list" flow: the AppBar settings button
 //     (Icons.settings_outlined) opens a dialog whose Save button renames
 //     the list (AppBar title updates, the rename persists across restart).
-//   - DomainListPage "create new domain" button (Icons.add_circle).
+//   - DomainListPage "create new domain" button (Icons.add; FAB since
+//     the domain list restyle - previously Icons.add_circle).
 //
 // NOTE: the test resets its own state at startup (deletes the Isar files
 // from the app's documents directory), so NO `pm clear` / uninstall is
@@ -239,13 +240,13 @@ void main() {
     await tester.tap(find.byIcon(Icons.group_work));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byIcon(Icons.add_circle));
+    await tester.tap(find.byIcon(Icons.add));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(
       find.text('New domain'),
       findsOneWidget,
-      reason: 'Domain creation button (Icons.add_circle) must add a visible '
+      reason: 'Domain creation button (Icons.add) must add a visible '
           'domain tile (Bug 2: lib/state/domain_list/domain_list.dart '
           '_onCreation may throw before emit)',
     );
@@ -285,7 +286,7 @@ void main() {
     expect(tester.takeException(), isNull);
 
     // Create one more domain on the restored page.
-    await tester.tap(find.byIcon(Icons.add_circle));
+    await tester.tap(find.byIcon(Icons.add));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('New domain'), findsNWidgets(2));
