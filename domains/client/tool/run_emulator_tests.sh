@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run ALL Firebase emulator integration tests (web platform), including
-# the collaboration scenario (test/integration/collaboration_emulator_test.dart).
+# the collaboration scenario (test/integration/collaboration_emulator_test.dart)
+# and the access rules at SDK level (test/integration/rules_access_emulator_test.dart).
 #
 # Reuses the setup from run_firebase_emulator_tests.sh: sanitizes the
 # production RTDB rules, starts Auth + Database emulators, pushes the rules,
@@ -29,13 +30,18 @@ cat > "$EMULATOR_DIR/firebase.json" <<EOF
 }
 EOF
 
-(cd "$EMULATOR_DIR" && firebase emulators:start --only auth,database --project "$PROJECT" &> firebase.log &)
-trap 'kill $(jobs -pr) 2>/dev/null || true' EXIT
+# exec: под-оболочка превращается в процесс firebase - его PID известен, и
+# trap реально гасит эмуляторы (раньше `... &` внутри под-оболочки оставлял
+# их висеть на 9099/9000/4400 после прогона).
+(cd "$EMULATOR_DIR" && exec firebase emulators:start --only auth,database --project "$PROJECT" &> firebase.log) &
+EMULATOR_PID=$!
+trap 'kill "$EMULATOR_PID" 2>/dev/null || true; pkill -f "firebase emulators:start" 2>/dev/null || true' EXIT
 
-# Wait for the emulator hub and the database emulator.
+# Wait for the emulator hub and the database emulator (.info/* недоступен по
+# REST эмулятора - ждём ответа самой базы, код ответа не важен).
 for i in $(seq 1 90); do
   if curl -s -o /dev/null "http://127.0.0.1:4400/emulators" 2>/dev/null &&
-     curl -s -o /dev/null "http://127.0.0.1:9000/.info/connected.json?ns=$PROJECT" 2>/dev/null; then
+     curl -s -o /dev/null "http://127.0.0.1:9000/.json?ns=$PROJECT" 2>/dev/null; then
     break
   fi
   sleep 1
@@ -52,7 +58,21 @@ for i in $(seq 1 10); do
   sleep 2
 done
 
-flutter test --platform chrome test/integration/firebase_emulator_test.dart \
-  test/integration/collaboration_emulator_test.dart \
-  --dart-define=RUN_EMULATOR_TESTS=true --timeout 120s
+# Доступ по путям (корневые .read/.write закрыты): клиентские тесты не могут
+# чистить базу записью в корень - между сьютами её чистит харнесс через REST
+# эмулятора с токеном владельца. Каждый файл гоняется отдельно.
+clean_database() {
+  curl -s -o /dev/null -X DELETE -H "Authorization: Bearer owner" \
+    "http://127.0.0.1:9000/.json?ns=$PROJECT"
+}
 
+rc=0
+for test_file in \
+  test/integration/firebase_emulator_test.dart \
+  test/integration/collaboration_emulator_test.dart \
+  test/integration/rules_access_emulator_test.dart; do
+  clean_database
+  flutter test --platform chrome "$test_file" \
+    --dart-define=RUN_EMULATOR_TESTS=true --timeout 120s || rc=1
+done
+exit "$rc"

@@ -152,6 +152,9 @@ void main() {
   late fb_db.FirebaseDatabase db;
   late fb_auth.FirebaseAuth auth;
 
+  // Firebase-приложения «устройств» (по одному на пользователя).
+  final deviceApps = <FirebaseApp>[];
+
   setUpAll(() async {
     app = await _initApp('collaboration-test');
     auth = fb_auth.FirebaseAuth.instanceFor(app: app);
@@ -166,19 +169,39 @@ void main() {
       await auth.signInWithEmailAndPassword(
           email: 'clean@a.aa', password: 'secret123');
     }
-    await db.ref().set(null);
+    // Запись в корень закрыта правилами доступа (16.12.2026): базу между
+    // сьютами чистит харнесс (tool/run_emulator_tests.sh - REST эмулятора с
+    // токеном владельца). Попытка остаётся на случай открытого корня.
+    try {
+      await db.ref().set(null);
+    } catch (_) {}
   });
 
   tearDownAll(() async {
+    for (final deviceApp in deviceApps) {
+      await deviceApp.delete();
+    }
     await app.delete();
   });
 
   // Creates a repository for a "device" of the given user, registered in the
   // emulator with a stable secret. Uses createUserAndAuth with secrets.
+  //
+  // Каждое «устройство» - своё Firebase-приложение со своей авторизацией.
+  // Правила доступа персонифицированы (16.12.2026): модель пользователя
+  // пишет и свой инбокс читает только владелец, поэтому два пользователя в
+  // одном приложении (одна авторизация - последний вошедший) не изображают
+  // два устройства.
   Future<(TestRepository, User)> createUserAndRepo(String userId) async {
+    final deviceApp = await _initApp('collab-$userId');
+    deviceApps.add(deviceApp);
+    fb_auth.FirebaseAuth.instanceFor(app: deviceApp)
+        .useAuthEmulator('localhost', authPort);
+    fb_db.FirebaseDatabase.instanceFor(app: deviceApp)
+        .useDatabaseEmulator('localhost', dbPort);
     final localStorage = MemoryLocalStorage();
     final fs = FirebaseStorage();
-    await fs.init(app.name);
+    await fs.init(deviceApp.name);
     final repository = TestRepository(
       localStorage: localStorage,
       remoteStorages: {'FirebaseRealtimeDatabase': fs},
@@ -189,14 +212,13 @@ void main() {
     await localStorage.storeItems({user.id: user});
     repository.myId = user.id;
     // Register the user in the remote storage with a derived password.
-    // Register the user in the remote storage with a derived password.
     await fs.createUserAndAuth(user.id, 'secret-$userId');
     // Point the user's default remote storage at the already-initialized
     // Firebase app of this test, then start the sync timer. Without init()
     // the repository stays in the pre-init state and debounced (non-immediate)
     // saves never reach remote.
     user.settings['remote_storages'] = {
-      'FirebaseRealtimeDatabase': {'instance': app.name}
+      'FirebaseRealtimeDatabase': {'instance': deviceApp.name}
     };
     user.secrets['remote_storages']['FirebaseRealtimeDatabase']['hashed_password'] = 'secret-$userId';
     await repository.init();
@@ -211,6 +233,13 @@ void main() {
       final (repoB, userB) = await createUserAndRepo(
           'ub${DateTime.now().millisecondsSinceEpoch}');
 
+      // Model.linkTo/linkFrom сохраняют модели через статический
+      // Repository.instance - в приложении репозиторий один, в этом тесте
+      // два. Перед действиями актёра синглтон обязан указывать на его
+      // репозиторий, иначе его модели попадают в чужую очередь, и чужая
+      // авторизация пишет чужую User-модель (правила доступа такое
+      // отвергают - и правильно).
+      Repository.instance = repoA;
       // A creates a domain with participants [A, B].
       final domain = Domain(
         originatorId: userA.id,
@@ -256,6 +285,7 @@ void main() {
         parentDomain.id: parentDomain,
       });
 
+      Repository.instance = repoB;
       // B updates the task: isCompleted = true.
       final updated = seen.copyWith(isCompleted: true);
       updated.link(from: parentDomain);
@@ -288,6 +318,8 @@ void main() {
       final serviceA = InvitationService(repoA);
       final serviceB = InvitationService(repoB);
 
+      // Синглтон для Model.linkTo: см. комментарий в первом сценарии.
+      Repository.instance = repoB;
       // B scans A's QR and sends an acquaintance invitation to A.
       final invitation = await serviceB.sendAcquaintanceInvitation(
         initiatorId: userA.id,
@@ -297,6 +329,7 @@ void main() {
       );
       expect(invitation.inviteeId, userA.id);
 
+      Repository.instance = repoA;
       // A accepts incoming invitations: a mutual domain must be created.
       final domains = await serviceA.acceptAcquaintanceInvitations();
       expect(domains, isNotEmpty,

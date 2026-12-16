@@ -150,6 +150,18 @@ void main() {
   late fb_db.FirebaseDatabase db;
   late FirebaseStorage storage;
 
+  // Модель пользователя пишет только её владелец (правила доступа RTDB,
+  // models/\$mid): перед записью User-модели транспорт входит её аккаунтом.
+  // Аккаунты переживают очистку базы между прогонами - поэтому create, а при
+  // «уже есть» - вход.
+  Future<void> signInAs(String userId) async {
+    try {
+      await storage.createUserAndAuth(userId, 'secret123');
+    } on Exception {
+      await storage.auth(userId, 'secret123');
+    }
+  }
+
   setUpAll(() async {
     app = await _initApp('integration-test');
     fb_auth.FirebaseAuth.instanceFor(app: app)
@@ -167,7 +179,12 @@ void main() {
       await auth.signInWithEmailAndPassword(
           email: 'clean@a.aa', password: 'secret123');
     }
-    await db.ref().set(null);
+    // Запись в корень закрыта правилами доступа (16.12.2026): базу между
+    // сьютами чистит харнесс (tool/run_emulator_tests.sh - REST эмулятора с
+    // токеном владельца). Попытка остаётся на случай открытого корня.
+    try {
+      await db.ref().set(null);
+    } catch (_) {}
   });
 
   tearDownAll(() async {
@@ -186,6 +203,7 @@ void main() {
     });
 
     test('saveItems, getItem, getItems roundtrip for User + Registry', () async {
+      await signInAs('u1');
       final user = User(id: 'u1', name: 'alice');
       final registry = Registry(id: 'r1', parentId: user.id);
       user.registryId = registry.id!;
@@ -256,6 +274,7 @@ void main() {
     });
 
     test('deleteItems removes models', () async {
+      await signInAs('u2');
       final user = User(id: 'u2', name: 'bob');
       // Rules require a model to be referenced by its registry transaction.
       final registry = Registry(id: 'r2', parentId: user.id);
@@ -349,7 +368,8 @@ void main() {
       );
       repository.myId = 'me';
 
-      final user = User(name: 'sync_user');
+      await signInAs('sync_user');
+      final user = User(id: 'sync_user', name: 'sync_user');
       final saved = await repository.syncWithRemoteStorage({user.id: user});
       expect(saved, 1);
 
@@ -383,7 +403,8 @@ void main() {
       );
       repository.myId = 'me';
 
-      var user = User(name: 'sync_user2');
+      await signInAs('sync_user2');
+      var user = User(id: 'sync_user2', name: 'sync_user2');
       await repository.syncWithRemoteStorage({user.id: user});
       user = user.copyWith(name: 'sync_user2_renamed');
       await repository.syncWithRemoteStorage({user.id: user});
