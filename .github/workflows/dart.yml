@@ -331,14 +331,17 @@ jobs:
           chmod +x tool/run_auth_e2e_tests.sh
           tool/run_auth_e2e_tests.sh --platform android
 
-      - name: Upload e2e logs on failure
-        if: failure()
+      # always(): диагностика нужна и при «зелёном» ретрае - артефакт
+      # startup_hang_* показывает, почему первая попытка не стартовала.
+      - name: Upload e2e logs
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: e2e-android-logs
           path: |
             /tmp/closers_e2e_emulator.log
             ./domains/client/.dart_tool/firebase_emulator/firebase.log
+            ./domains/client/.dart_tool/android_e2e_*
           if-no-files-found: ignore
 
 
