@@ -64,6 +64,7 @@ abstract class RemoteStorage {  // todo: abstract?
     'TaskList': (json) => TaskList.fromJson(json),
     'ContactList': (json) => ContactList.fromJson(json),
     'Contact': (json) => Contact.fromJson(json),
+    'MemberProfile': (json) => MemberProfile.fromJson(json),
     'Invitation': (json) => Invitation.fromJson(json),
     'TimelineEvent': (json) => TimelineEvent.fromJson(json),
     'FatigueState': (json) => FatigueState.fromJson(json),

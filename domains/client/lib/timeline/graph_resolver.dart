@@ -251,7 +251,8 @@ class GraphResolver {
     required List<ContextStateNode> states,
     required TimeRange? window,
   }) {
-    // События и списки задач, прилинкованные к домену.
+    // События и списки задач, прилинкованные к домену, и маскированные
+    // копии участников (профили, расшаренные статусы, «Занят» личных дел).
     _collectFromChildren(
       domain.children,
       ownerUserId: focusUserId,
@@ -261,27 +262,13 @@ class GraphResolver {
       users: users,
       domains: domains,
       window: window,
+      othersCopies: true,
     );
 
-    // Участники: их children (события, задачи) + их состояния,
-    // расшаренные в этот домен.
-    for (final participantId in domain.participantsIds) {
-      if (participantId == focusUserId) continue; // свои уже собраны
-      final participant = _getModel<User>(participantId);
-      if (participant != null) users[participant.id] = participant;
-      _collectFromChildren(
-        participant?.children ?? domain.children,
-        ownerUserId: participantId,
-        schedulables: schedulables,
-        geoNodes: geoNodes,
-        states: states,
-        users: users,
-        domains: domains,
-        window: window,
-        // Чужие состояния видимы, только если расшарены в этот домен.
-        visibleStateFilter: (state) => state.sharedWithDomainIds.contains(domain.id),
-      );
-    }
+    // Участники: их User-модели приватны (экспонирование) - в граф экрана
+    // лежат карточки из профилей-копий (id + имя). Всё, что участник
+    // показывает домену, лежит в кластере домена и собрано выше; в children
+    // чужой User-модели не заглядываем (там личные списки и контакты).
   }
 
   void _collectFromChildren(
@@ -294,6 +281,7 @@ class GraphResolver {
     required Map<String, Domain> domains,
     required TimeRange? window,
     bool Function(ContextStateNode)? visibleStateFilter,
+    bool othersCopies = false,
   }) {
     if (children == null) return;
     for (final id in children.keys) {
@@ -309,6 +297,7 @@ class GraphResolver {
         domains: domains,
         window: window,
         visibleStateFilter: visibleStateFilter,
+        othersCopies: othersCopies,
         depth: 0,
       );
     }
@@ -327,6 +316,7 @@ class GraphResolver {
     required TimeRange? window,
     required int depth,
     bool Function(ContextStateNode)? visibleStateFilter,
+    bool othersCopies = false,
   }) {
     if (depth > 3) return;
     if (model is Domain) {
@@ -341,8 +331,21 @@ class GraphResolver {
       if (depth > 0) return;
     }
 
+    // Профиль участника домена (маскированная копия чужой User-модели):
+    // карточка id + имя - материал группового вида (на личной странице
+    // users содержит только меня). Настоящая User-модель в users не
+    // попадает - её читает только владелец; putIfAbsent не затирает мой
+    // реальный User.
+    if (model is MemberProfile) {
+      if (othersCopies) users.putIfAbsent(model.userId, () => model.toUserCard());
+      return;
+    }
+
     // States.
     if (model is ContextStateNode) {
+      // Свою маскированную копию пропускаем: в групповом виде моя нить
+      // строится из оригиналов (me.children), копия в домене - для других.
+      if (model.isExpositionCopy && model.ownerId == ownerUserId) return;
       if (visibleStateFilter == null || visibleStateFilter(model)) {
         states.add(model);
       }
@@ -350,9 +353,26 @@ class GraphResolver {
       return;
     }
 
-    // Schedulable и Geo.
+    // Маскированная копия «Занят»: свою пропускаем всегда (моя нить
+    // строится из оригиналов личных задач, копия в домене - для других);
+    // чужую собираем только для группового вида - в личном расписании
+    // чужая занятость не показывается.
+    if (model is Schedulable && model.isExpositionCopy) {
+      // Просроченную копию не показываем: срок действия ей ставит автор.
+      if (model.participantIds.contains(ownerUserId) ||
+          !othersCopies ||
+          model.isExpiredCopy) {
+        return;
+      }
+    }
+
+    // Schedulable и Geo. Владелец у чужой копии «Занят» - тот, кого она
+    // описывает: экран относит ноду к нити по ownerUserId, и с владельцем
+    // «фокусный пользователь» чужая занятость вставала бы и на мою нить.
     if (model is Schedulable) {
-      final ref = SchedulableRef.of(model, ownerUserId: ownerUserId);
+      final busyCopy = model.isExpositionCopy && model.participantIds.isNotEmpty;
+      final ref = SchedulableRef.of(model,
+          ownerUserId: busyCopy ? model.participantIds.first : ownerUserId);
       if (window == null || ref.overlapsWith(window)) {
         schedulables.add(ref);
       } else if (ref.inBacklog) {
@@ -387,6 +407,7 @@ class GraphResolver {
         window: window,
         depth: depth + 1,
         visibleStateFilter: visibleStateFilter,
+        othersCopies: othersCopies,
       );
     }
   }

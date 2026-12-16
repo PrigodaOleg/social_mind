@@ -89,8 +89,12 @@
 
 ## Экспонирование
 
-- Задуманный механизм: пользователь делится с доменами маскированными копиями своих моделей (подмножество полей). Применим к любой модели пользователя, не только к статусам.
-- Статус реализации: не реализован; расшаривание сейчас — вся нода через parents-ссылки. См. `docs/ai/01-architecture.md`, раздел «Экспонирование», и `lib/repository/models/context_state.dart` (ContextStateNode — первый частный случай).
+- Механизм (`Exposition`, `lib/repository/repository/exposition.dart`): пользователь делится с доменами маскированными копиями своих моделей — подмножеством полей. Применим к любой модели пользователя. Оригинал остаётся в приватном кластере владельца, копия лежит в `Domain.children`; синхронизация односторонняя «оригинал → копии». Подробно — `docs/ai/01-architecture.md`, «Экспонирование».
+- Копии: профиль участника (`MemberProfile`), статус без текстов (`ContextStateNode.maskedCopy`), «Занят» личной задачи или события (`Exposition.maskedBusyCopy`). Копия узнаётся по непустому `sourceId` (`isExpositionCopy`); id детерминированный — `Exposition.copyId`.
+
+## MemberProfile
+
+- `class MemberProfile extends Model` — маскированная копия чужой `User`-модели в общем домене: `userId`, `name`, `firstName`, `lastName` (`lib/repository/models/member_profile.dart`). `toUserCard()` — лёгкая карточка `User(id, name)` для кода, работающего с `User` (пикер исполнителя, нити группы). Настоящую `User`-модель другого пользователя клиент не читает.
 
 ## TimelineEvent
 

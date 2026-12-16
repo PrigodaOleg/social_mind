@@ -61,6 +61,10 @@ class MemoryLocalStorage extends LocalStorage {
 
   @override
   Future<int> storeItems(Map<String, dynamic> items) async {
+    // Счётчик записей - зеркало IsarStorage: по нему экспонирование видит
+    // поздний приезд задачи (наполнение поддерева), которого не замечают
+    // ни дети пользователя, ни дети доменов.
+    countWrites(items.length);
     for (final item in items.values) {
       if (item is Model) {
         // База для 3-way ребейза на коллизии: состояние ДО изменения (так же

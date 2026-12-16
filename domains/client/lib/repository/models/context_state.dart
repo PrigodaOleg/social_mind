@@ -306,6 +306,27 @@ mixin Schedulable on Model {
   /// Политика оповещений слота; null - действует политика домена/по умолчанию.
   NotificationPolicy? notificationPolicy;
 
+  /// id оригинала у маскированной копии «Занят» (экспонирование личной
+  /// задачи/события в общий домен: период и категория, без названия); ''
+  /// у оригинала и у обычных задач общего домена.
+  String sourceId = '';
+
+  /// Срок действия маскированной копии «Занят» (только у копии). Ставит
+  /// автор при экспонировании (по умолчанию - конец дела плюс месяц) и сам
+  /// её подчищает; просроченные копии участников, которые их не убрали,
+  /// удаляет сборщик мусора администратора домена. Читатели просроченную
+  /// копию не показывают.
+  DateTime? copyExpiresAt;
+
+  bool get isExpiredCopy =>
+      isExpositionCopy &&
+      copyExpiresAt != null &&
+      DateTime.now().isAfter(copyExpiresAt!);
+
+  /// Это маскированная копия, экспонированная в домен (не оригинал):
+  /// событием не является - пуши и локальные уведомления по ней не создаются.
+  bool get isExpositionCopy => sourceId.isNotEmpty;
+
   bool get inBacklog => timeRange == null;
 
   /// Полное занятое окно: событие + prepBuffer + восстановление.
@@ -332,6 +353,8 @@ mixin Schedulable on Model {
         'participantIds': participantIds,
         'categoryLabel': categoryLabel,
         'notificationPolicy': notificationPolicy?.toJson(),
+        'sourceId': sourceId,
+        'copyExpiresAt': copyExpiresAt?.toIso8601String(),
       };
 
   void readSchedulableFromJson(Map<String, dynamic> json) {
@@ -343,6 +366,8 @@ mixin Schedulable on Model {
         List<String>.from(json['participantIds'] ?? const <String>[]);
     categoryLabel = json['categoryLabel']?.toString() ?? '';
     notificationPolicy = NotificationPolicy.fromJson(json['notificationPolicy']);
+    sourceId = json['sourceId']?.toString() ?? '';
+    copyExpiresAt = DateTime.tryParse(json['copyExpiresAt']?.toString() ?? '');
   }
 }
 
@@ -373,15 +398,16 @@ mixin GeoTagged on Model {
 // ---------------------------------------------------------------------------
 // Модели состояний и контекста.
 //
-// Заготовка под механизм ЭКСПОНИРОВАНИЯ: пользователь создаёт любые свои
-// модели (в том числе статусы) и делится с доменами их МАСКИРОВАННЫМИ
-// копиями — подмножеством полей, которое он готов показать. Механизм
-// маскирования полей ещё не реализован: сейчас расшаривается вся нода
-// целиком через штатные parents-ссылки на Domain (связь + синхронизация).
-// ContextStateNode — первый частный случай экспонирования: статус
-// пользователя (усталость, настроение, сон, фаза жизни), который он
-// линкует в свой User.children и (по желанию) в Domain.children, чтобы
-// группа видела его состояние.
+// ЭКСПОНИРОВАНИЕ (см. Exposition в repository/exposition.dart): пользователь
+// создаёт любые свои модели (в том числе статусы) и делится с доменами их
+// МАСКИРОВАННЫМИ копиями — подмножеством полей, которое он готов показать.
+// Оригинал всегда лежит в приватном кластере владельца; в кластер домена
+// кладётся отдельная модель-копия (ContextStateNode.maskedCopy,
+// Exposition.maskedBusyCopy), синхронизация «оригинал → копии».
+// ContextStateNode — первый частный случай: статус пользователя (усталость,
+// настроение, сон, фаза жизни). Оригинал линкуется в User.children
+// владельца; в `sharedDomainIds` перечислены домены, куда он расшарен, -
+// там лежат копии без title/description, и группа видит состояние.
 // ---------------------------------------------------------------------------
 
 // ignore: must_be_immutable
@@ -400,11 +426,15 @@ abstract class ContextStateNode extends Model {
     double? intensity,
     StateVisualHint? visualHint,
     bool isPredicted = false,
+    String sourceId = '',
+    List<String>? sharedDomainIds,
   })  : ownerId = ownerId ?? '',
         validRange = validRange,
         intensity = (intensity ?? 0.5).clamp(0.0, 1.0).toDouble(),
         _visualHintOverride = visualHint,
-        isPredicted = isPredicted;
+        isPredicted = isPredicted,
+        sourceId = sourceId,
+        sharedDomainIds = sharedDomainIds ?? <String>[];
 
   /// Разбирает сериализованное состояние. `super.json` форвардит аргумент
   /// в `Model.fromJson` и остаётся доступным в инициализаторах подклассов.
@@ -415,6 +445,10 @@ abstract class ContextStateNode extends Model {
             (((json['intensity'] ?? 0.5) as num?) ?? 0.5).clamp(0.0, 1.0).toDouble(),
         _visualHintOverride = StateVisualHint.fromJson(json['visualHint']),
         isPredicted = (json['isPredicted'] ?? false) as bool,
+        sourceId = json['sourceId']?.toString() ?? '',
+        sharedDomainIds = List<String>.from(json['sharedDomainIds'] is List
+            ? json['sharedDomainIds']
+            : (json['sharedDomainIds'] as Map?)?.keys ?? const <String>[]),
         super.fromJson();
 
   /// Владелец состояния (id модели User).
@@ -445,11 +479,43 @@ abstract class ContextStateNode extends Model {
   /// когда при разборе не задана.
   StateVisualHint get defaultHint => fallbackHint;
 
-  /// Домены, в которые состояние расшарено (parents-ссылки на Domain).
-  List<String> get sharedWithDomainIds => [
-        for (final entry in parents.entries)
-          if (entry.value == 'Domain') entry.key,
-      ];
+  /// Домены, в которые состояние расшарено (экспонирование). Оригинал всегда
+  /// лежит в приватном кластере владельца; в каждый домен из этого списка
+  /// кладется маскированная копия ([maskedCopy]).
+  List<String> sharedDomainIds;
+
+  /// id оригинала у маскированной копии; '' у оригинала.
+  String sourceId;
+
+  /// Это маскированная копия, экспонированная в домен (не оригинал).
+  bool get isExpositionCopy => sourceId.isNotEmpty;
+
+  List<String> get sharedWithDomainIds => sharedDomainIds;
+
+  /// Разобрать JSON в экземпляр того же класса, что и эта нода (нужен для
+  /// [maskedCopy]: базовый класс не знает конструкторов наследников).
+  ContextStateNode fromJsonOfSameType(Map<String, dynamic> json);
+
+  /// Маскированная копия для экспонирования в домен [domainId]: тот же класс,
+  /// тот же период, интенсивность и подсказка, но без текстов (`title`,
+  /// `description`) и с id [copyId]; лежит в кластере домена
+  /// (parents: Domain). Какую маску применять, решает [maskedFields].
+  ContextStateNode maskedCopy({required String copyId, required String domainId}) {
+    final json = Map<String, dynamic>.from(toJson());
+    for (final field in maskedFields) {
+      json[field] = '';
+    }
+    json['id'] = copyId;
+    json['children'] = <String, String>{};
+    json['parents'] = <String, String>{domainId: 'Domain'};
+    json['sourceId'] = id;
+    json['sharedDomainIds'] = <String>[domainId];
+    return fromJsonOfSameType(json);
+  }
+
+  /// Поля, которые копия не показывает. Маску можно уточнять по классу
+  /// (переопределить в наследнике).
+  List<String> get maskedFields => const ['title', 'description'];
 
   bool get isPersonal => sharedWithDomainIds.isEmpty;
 
@@ -469,6 +535,8 @@ abstract class ContextStateNode extends Model {
         'intensity': intensity,
         'visualHint': visualHint.toJson(),
         'isPredicted': isPredicted,
+        'sourceId': sourceId,
+        'sharedDomainIds': sharedDomainIds,
       };
 }
 
@@ -494,6 +562,10 @@ class FatigueState extends ContextStateNode {
 
   @override
   StateVisualHint get defaultHint => _hint;
+
+  @override
+  ContextStateNode fromJsonOfSameType(Map<String, dynamic> json) =>
+      FatigueState.fromJson(json);
 
   @override
   // ignore: overridden_fields
@@ -528,6 +600,10 @@ class MoodState extends ContextStateNode {
 
   @override
   StateVisualHint get defaultHint => _hint;
+
+  @override
+  ContextStateNode fromJsonOfSameType(Map<String, dynamic> json) =>
+      MoodState.fromJson(json);
 
   @override
   // ignore: overridden_fields
@@ -567,6 +643,10 @@ class SleepState extends ContextStateNode {
 
   @override
   StateVisualHint get defaultHint => _hint;
+
+  @override
+  ContextStateNode fromJsonOfSameType(Map<String, dynamic> json) =>
+      SleepState.fromJson(json);
 
   @override
   // ignore: overridden_fields
@@ -614,6 +694,10 @@ class HungerState extends ContextStateNode {
   StateVisualHint get defaultHint => _hint;
 
   @override
+  ContextStateNode fromJsonOfSameType(Map<String, dynamic> json) =>
+      HungerState.fromJson(json);
+
+  @override
   // ignore: overridden_fields
   final String type = 'HungerState';
 
@@ -651,6 +735,10 @@ class LifePhaseState extends ContextStateNode {
 
   @override
   StateVisualHint get defaultHint => _hint;
+
+  @override
+  ContextStateNode fromJsonOfSameType(Map<String, dynamic> json) =>
+      LifePhaseState.fromJson(json);
 
   @override
   // ignore: overridden_fields

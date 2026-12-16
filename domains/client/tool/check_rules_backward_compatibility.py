@@ -109,6 +109,16 @@ OPERATIONS = [
       'registries/r1/transactions/5': {
           'id': '5', 'prevId': '4', 'originatorId': 'u1',
           'changes': {'s1': '', 'm2': ''}}}),
+    # Профиль участника домена (MemberProfile) - маскированная копия
+    # User-модели (экспонирование): лежит в кластере домена.
+    ('link_member_profile_to_domain', 'PATCH', '',
+     {'models/p1': {'id': 'p1', 'type': 'MemberProfile', 'userId': 'm2',
+                    'name': 'Имя', 'parents': {'d1': 'Domain'}},
+      'models/d1/children/p1': 'MemberProfile',
+      'registries/r2/lastIdx': 2,
+      'registries/r2/transactions/2': {
+          'id': '2', 'prevId': '1', 'originatorId': 'u1',
+          'changes': {'p1': '', 'd1': ''}}}),
     ('delete_model', 'PATCH', '', {'models/m2': None}),
 ]
 

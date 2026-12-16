@@ -47,7 +47,16 @@ List<Model> buildGraph(String meId) {
   final task =
       Task(id: 'task-1', title: 'Купить хлеб', originatorId: meId);
   list.addTask(task);
-  return [me, olya, domain, list, task];
+  // Чужая User-модель приватна (экспонирование): в домене лежит её
+  // маскированная копия - профиль участника (id + имя), из него пикер
+  // исполнителя берёт карточку.
+  final olyaProfile = MemberProfile(
+    id: Exposition.profileId('u2', domain.id),
+    userId: olya.id,
+    name: olya.name,
+  )..parents[domain.id] = 'Domain';
+  domain.children[olyaProfile.id] = olyaProfile.type;
+  return [me, domain, list, task, olyaProfile];
 }
 
 void main() {
@@ -111,7 +120,7 @@ void main() {
   });
 
   group('TaskListBloc: кандидаты в исполнители', () {
-    test('init подписывает User-модели участников домена на синк', () async {
+    test('init подписывает профили участников домена на синк', () async {
       final repo = FakeRepository.withModels(buildGraph('me'), 'me');
       final bloc = TaskListBloc(repository: repo, parentId: 'list-1')
         ..add(const TaskListStateInitRequested());
@@ -119,20 +128,40 @@ void main() {
 
       // Пикер исполнителя строится из локального кэша. Без подписки
       // (subscribeToSync при subscriberId == null молча не подписывается)
-      // чужая User-модель никогда не скачивается - пикер показывает только «Я».
-      expect(repo.incomingSyncIds['u2'], isNotNull);
+      // профиль участника никогда не скачивается - пикер показывает только
+      // «Я». Чужая User-модель приватна и не подписывается вовсе.
+      final profileId = Exposition.profileId('u2', 'domain-1');
+      expect(repo.incomingSyncIds[profileId], isNotNull);
+      expect(repo.incomingSyncIds['u2'], isNull);
       await bloc.close();
     });
 
-    test('subscribeUser возвращает модель и держит подписку', () async {
+    test('subscribeUser возвращает карточку из профиля и держит подписку',
+        () async {
       final repo = FakeRepository.withModels(buildGraph('me'), 'me');
       final bloc = TaskListBloc(repository: repo, parentId: 'list-1')
         ..add(const TaskListStateInitRequested());
       await bloc.stream.firstWhere((s) => s.list != null);
 
       final olya = bloc.subscribeUser('u2');
+      expect(olya?.id, 'u2');
       expect(olya?.name, 'Оля');
-      expect(repo.incomingSyncIds['u2'], isNotNull);
+      expect(repo.incomingSyncIds[Exposition.profileId('u2', 'domain-1')], isNotNull);
+      await bloc.close();
+    });
+
+    test('в личном списке под пользователем кандидатов, кроме себя, нет',
+        () async {
+      final models = buildGraph('me');
+      final personal = TaskList(id: 'personal-list', title: 'Личное')
+        ..parents['me'] = 'User';
+      final repo = FakeRepository.withModels([...models, personal], 'me');
+      final bloc = TaskListBloc(repository: repo, parentId: 'personal-list')
+        ..add(const TaskListStateInitRequested());
+      await bloc.stream.firstWhere((s) => s.list != null);
+
+      expect(bloc.userName('u2'), ''); // профиль не из этого домена
+      expect(bloc.userName('me'), 'Дима');
       await bloc.close();
     });
   });

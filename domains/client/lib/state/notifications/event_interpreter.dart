@@ -39,7 +39,9 @@ List<InterpretedNotificationEvent> interpretModelsChangedEvent(
   if (event.actorId == myId || myId.isEmpty) return [];
   final result = <InterpretedNotificationEvent>[];
   for (final model in event.changedModels.values) {
-    if (model is Task) {
+    // Маскированная копия «Занят» (экспонирование личной задачи в общий
+    // домен) событием не является.
+    if (model is Task && !model.isExpositionCopy) {
       if (model.executorId == myId && model.executorId.isNotEmpty) {
         result.add(InterpretedNotificationEvent(
           eventType: 'task_assigned',

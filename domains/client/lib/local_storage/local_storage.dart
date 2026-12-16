@@ -17,6 +17,7 @@ abstract class LocalStorage {
     'TaskList': (json) => TaskList.fromJson(json),
     'ContactList': (json) => ContactList.fromJson(json),
     'Contact': (json) => Contact.fromJson(json),
+    'MemberProfile': (json) => MemberProfile.fromJson(json),
     'TimelineEvent': (json) => TimelineEvent.fromJson(json),
     'FatigueState': (json) => FatigueState.fromJson(json),
     'MoodState': (json) => MoodState.fromJson(json),
@@ -63,6 +64,19 @@ abstract class LocalStorage {
   Map<String, T> getItems<T>(List<String> ids) {
     Map<String, T> items = {};
     return items;
+  }
+
+  /// Счётчик записей (модели и реестры): монотонный, в памяти, с открытия
+  /// хранилища. Растёт на каждое сохранение - в том числе на приехавшее с
+  /// удалённого, которое идёт МИМО Repository.saveModel. По нему экспонирование
+  /// видит, что наполнение поддерева изменилось: число детей пользователя и
+  /// доменов этого не замечает (задача приехала ПОД уже посчитанным списком).
+  int get writes => _writes;
+  int _writes = 0;
+
+  /// Зовут реализации из [storeItem] и [storeItems].
+  void countWrites(int count) {
+    _writes += count;
   }
 
   Future<void> storeItem(dynamic item) async {}

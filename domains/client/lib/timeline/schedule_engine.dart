@@ -290,10 +290,20 @@ enum SlotVisibility {
 /// Полный показ - если событие прилинковано к выбранному домену (по
 /// parents-ссылке события или children домена). Иначе: не пустая
 /// [Schedulable.categoryLabel] - маскируем с категорией, пустая - busyOnly.
+///
+/// Исключение - маскированная копия «Занят» ([Schedulable.isExpositionCopy]):
+/// она прилинкована к домену (это её единственный родитель), но событием
+/// домена не является - показывается только маской.
 SlotVisibility slotVisibilityFor(
   SchedulableRef ref, {
   required String domainId,
 }) {
+  final schedulable = ref.asSchedulable;
+  if (schedulable.isExpositionCopy) {
+    return schedulable.categoryLabel.isEmpty
+        ? SlotVisibility.busyOnly
+        : SlotVisibility.categoryOnly;
+  }
   final model = ref.model;
   if (model.parents.containsKey(domainId)) return SlotVisibility.full;
   if (model.parents[domainId] != null) return SlotVisibility.full;

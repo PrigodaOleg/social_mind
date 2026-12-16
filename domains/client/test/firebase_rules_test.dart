@@ -142,6 +142,8 @@ void main() {
     // пользователем (оригиналы) и в домене (маскированные копии).
     final domainBlock = blockFor('Domain');
     expect(domainBlock, contains("== 'TimelineEvent'"));
+    // Профиль участника - маскированная копия User-модели (экспонирование).
+    expect(domainBlock, contains("== 'MemberProfile'"));
     for (final type in stateTypes) {
       expect(domainBlock, contains("== '$type'"), reason: 'Domain -> $type');
       expect(blockFor('User'), contains("== '$type'"), reason: 'User -> $type');

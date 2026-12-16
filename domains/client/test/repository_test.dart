@@ -77,6 +77,44 @@ class MockLocalStorage extends LocalStorage {
   }
 }
 
+
+/// Хранилище, которое на каждое чтение отдаёт НОВЫЙ экземпляр (как Isar), а
+/// не тот, что лежит в нём; реестр ищет по родителю (строки реестра есть,
+/// даже если id в JSON контейнера пуст).
+class _FreshReadLocalStorage extends MockLocalStorage {
+  @override
+  dynamic getItem({required String id}) {
+    if (id == 'me') return User(id: 'me', name: 'me'); // как в MockLocalStorage
+    final item = lastModels[id];
+    if (item is User) return item.copyWith();
+    if (item is Domain) return item.copyWith();
+    return item;
+  }
+
+  /// Родителя синк разрешает через getItems (базовый LocalStorage отдаёт
+  /// пустой словарь): как Isar - свежий экземпляр на каждое чтение.
+  @override
+  Map<String, T> getItems<T>(List<String> ids) {
+    final items = <String, T>{};
+    for (final id in ids) {
+      final item = getItem(id: id);
+      if (item is T) items[id] = item;
+    }
+    return items;
+  }
+
+  @override
+  Registry? getRegistry({String? id, String? parentId, int count = 5}) {
+    if (id != null) return lastRegistries[id];
+    if (parentId != null) {
+      for (final registry in lastRegistries.values) {
+        if (registry.parentId == parentId) return registry;
+      }
+    }
+    return null;
+  }
+}
+
 class MockRemoteStorage extends RemoteStorage {
   Map<String, Model> lastModels = {};
   Map<String, Registry> lastRegistries = {};
@@ -1016,6 +1054,60 @@ void main() {
   });
 
   group('Repository', () {
+
+
+    test('syncWithRemoteStorage: registryId встаёт на ОТПРАВЛЯЕМЫЙ экземплял '
+        'контейнера', () async {
+      // Хранилище на каждое чтение отдаёт новый экземпляр (как Isar), а в
+      // очереди первым стоит ребёнок: синк находит реестр через СВОЙ
+      // экземпляр родителя из хранилища, а в remote должен уйти id на
+      // экземпляре из очереди - иначе контейнер едет с пустым registryId,
+      // правила RTDB отвергают батч, и синк зацикливается.
+      final localStorage = _FreshReadLocalStorage();
+      final remoteStorage = MockRemoteStorage();
+      final r = Repository(
+          localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
+      final user = User(name: 'test_user');
+      final list = TaskList(id: 'list-1', title: 'Дела')
+        ..parents[user.id] = 'User';
+      final queuedUser = user.copyWith(); // не тот экземпляр, что в хранилище
+      localStorage.lastModels[user.id] = user.copyWith();
+      // Строк реестра локально ещё нет: контейнер синхронизируется впервые.
+
+      await r.syncWithRemoteStorage({list.id: list, user.id: queuedUser});
+
+      final sent = remoteStorage.lastModels[user.id] as User?;
+      expect(sent, isNotNull);
+      expect(sent!.registryId, isNotEmpty);
+      // Id - тот самый реестр, что едет в этом же батче.
+      expect(remoteStorage.lastRegistries.keys, contains(sent.registryId));
+      expect(localStorage.lastRegistries.keys, contains(sent.registryId));
+    });
+
+
+    test('syncWithRemoteStorage: контейнер с известным registryId не получает '
+        'вторую цепочку', () async {
+      // Домен/пользователь приехал с удалённого (в JSON уже есть id
+      // реестра), но строк реестра локально ещё нет. Новым реестром синк
+      // молча создал бы вторую цепочку: батч согласован, правила его
+      // принимают, а другие устройства смотрят старую цепочку и перестают
+      // видеть транзакции этого.
+      final localStorage = _FreshReadLocalStorage();
+      final remoteStorage = MockRemoteStorage();
+      final r = Repository(
+          localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
+      final user = User(name: 'test_user');
+      final known = user.copyWith()..registryId = 'registry-from-remote';
+      localStorage.lastModels[user.id] = known.copyWith();
+
+      await r.syncWithRemoteStorage({user.id: known.copyWith()});
+
+      expect(remoteStorage.lastRegistries.keys, ['registry-from-remote']);
+      expect(
+          (remoteStorage.lastModels[user.id] as User?)?.registryId,
+          'registry-from-remote');
+    });
+
     test('syncWithRemoteStorage simple', () async {
       final localStorage = MockLocalStorage();
       final remoteStorage = MockRemoteStorage();

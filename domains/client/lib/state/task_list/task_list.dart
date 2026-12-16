@@ -1,5 +1,6 @@
 import 'package:bloc/bloc.dart';
 import 'package:equatable/equatable.dart';
+import 'package:kinnee/repository/models/models.dart';
 import 'package:kinnee/repository/repository.dart';
 
 class TaskListBloc extends Bloc<TaskEvent, TaskListState> {
@@ -21,15 +22,27 @@ class TaskListBloc extends Bloc<TaskEvent, TaskListState> {
   late final int _subscriberId;
   String get selfUserId => repository.myId ?? '';
 
-  /// Имя пользователя по id (подпись исполнителя на плитке задачи в списке);
-  /// пустая строка, если пользователь не найден или исполнитель не назначен.
-  String userName(String userId) {
-    final user = repository.getModel<User>(userId, _subscriberId);
-    return user?.name ?? '';
+  /// Домен списка (null - личный список под пользователем): по нему ищем
+  /// профили участников.
+  String? _domainId;
+
+  /// Карточка участника домена: своя User-модель целиком; чужая - из
+  /// профиля-копии (экспонирование: id + имя), null, если профиль ещё не
+  /// приехал. Настоящую чужую User-модель не читает никто.
+  User? _participantCard(String userId) {
+    final domainId = _domainId;
+    if (domainId == null) {
+      return userId == selfUserId ? repository.getModel<User>(userId) : null;
+    }
+    return Exposition.profileCard(repository, domainId, userId, _subscriberId);
   }
 
+  /// Имя пользователя по id (подпись исполнителя на плитке задачи в списке);
+  /// пустая строка, если пользователь не найден или исполнитель не назначен.
+  String userName(String userId) => _participantCard(userId)?.name ?? '';
+
   void _onRemoteChange(String id, dynamic value) {
-    if (value is TaskList || value is Task) {
+    if (value is TaskList || value is Task || value is MemberProfile) {
       add(const TaskListStateInitRequested());
     }
   }
@@ -46,28 +59,37 @@ class TaskListBloc extends Bloc<TaskEvent, TaskListState> {
   }
 
   /// Участники домена списка - кандидаты в исполнители (см. шторку деталей).
-  /// Подписываем их User-модели на синк: subscribeToSync при subscriberId
-  /// == null молча не подписывается, getModel без подписки не добавляет id
-  /// в очередь закачки - чужие User-модели никогда не попадают в локальное
-  /// хранилище, и пикер исполнителя показывает только «Я».
+  /// Подписываем их ПРОФИЛИ (маскированные копии в домене) на синк:
+  /// subscribeToSync при subscriberId == null молча не подписывается, а
+  /// getModel без подписки не добавляет id в очередь закачки - профили
+  /// никогда не попадут в локальное хранилище, и пикер исполнителя
+  /// показывает только «Я». Чужие User-модели приватны и не читаются.
   void _subscribeDomainParticipants(TaskList list) {
-    for (final entry in list.parents.entries) {
-      // Личный список лежит под пользователем (parents {me: User}) -
-      // фильтруем по типу: getModel<Domain> на User-ид бросил бы каст.
-      if (entry.value != 'Domain') continue;
-      final domain = repository.getModel<Domain>(entry.key);
-      if (domain == null) continue;
-      for (final pid in domain.participantsIds) {
-        if (pid.isEmpty || pid == selfUserId) continue;
-        repository.getModel<User>(pid, _subscriberId);
-      }
+    // Домен - предок списка на любом уровне (Project -> TaskList и т.п.);
+    // личный список лежит под пользователем (parents {me: User}).
+    final domainId = repository.ancestorIdOf<Domain>(list);
+    if (domainId == null) return;
+    final domain = repository.getModel<Domain>(domainId);
+    if (domain == null) return;
+    _domainId = domainId;
+    for (final pid in domain.participantsIds) {
+      if (pid.isEmpty || pid == selfUserId) continue;
+      repository.getModel<MemberProfile>(
+          Exposition.profileId(pid, domainId), _subscriberId);
     }
   }
 
-  /// Подписка на User-модель для пикера исполнителя (вызывается UI при
-  /// открытии шторки: кандидат мог не доехать к моменту init списка).
-  User? subscribeUser(String userId) =>
-      repository.getModel<User>(userId, _subscriberId);
+  /// Карточка участника для пикера исполнителя (вызывается UI при открытии
+  /// шторки: профиль мог не доехать к моменту init списка) - с подпиской
+  /// на профиль.
+  User? subscribeUser(String userId) {
+    final domainId = _domainId;
+    if (domainId != null && userId != selfUserId) {
+      repository.getModel<MemberProfile>(
+          Exposition.profileId(userId, domainId), _subscriberId);
+    }
+    return _participantCard(userId);
+  }
 
   Future<void> _onAdd(
       TaskAddRequested event, Emitter<TaskListState> emit) async {
