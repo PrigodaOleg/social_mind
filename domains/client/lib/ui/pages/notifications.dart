@@ -36,7 +36,8 @@ class NotificationsView extends StatelessWidget {
       body: BlocBuilder<NotificationsBloc, NotificationsState>(
         builder: (context, state) {
           return ListView(
-            padding: const EdgeInsets.all(16),
+            padding: EdgeInsets.fromLTRB(
+                16, 16, 16, 16 + MediaQuery.of(context).padding.bottom),
             children: [
               Text(l.notificationsRulesTitle, style: t.textTheme.titleLarge),
               Text(

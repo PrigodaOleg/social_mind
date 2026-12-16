@@ -123,8 +123,8 @@ class Timer {
 // Operates (soon) with 3 types of storages (databases):
 //    - Local storage - stores data on this device (exclude web).
 //    - Remote storage - stores data remotely in back-end database (now it is 3d party).
-//    - Peer to peer storage - stores data locally on this device, but periodically updates it from closers devices.
-//          Uses remote beacons to get link to closers devices.
+//    - Peer to peer storage - stores data locally on this device, but periodically updates it from other user devices.
+//          Uses remote beacons to get link to user devices.
 //          All data transmitted directly between user devices in encrypted form.
 //          Merge conflicts solves according user chosen merge politic.
 class Repository {
@@ -246,6 +246,36 @@ class Repository {
 
   void _defaultSyncListener(String id, dynamic syncedItem) async {
     await _localStorage.storeItem(syncedItem);
+    // Read-back - эхо более раннего состояния: если локально уже ждет
+    // отправки более свежий экземпляр пользователя, кеш не откатываем.
+    if (!_hasPendingMeWrite()) _adoptMeIfMine(syncedItem);
+  }
+
+  /// В очереди на отправку есть запись модели текущего пользователя.
+  bool _hasPendingMeWrite() {
+    for (final item in outgoingChanges) {
+      if (item is User && item.id == myId) return true;
+    }
+    return false;
+  }
+
+  /// Сохраненная модель текущего пользователя становится кешем [me].
+  ///
+  /// Правка профиля сохраняет КОПИЮ (copyWithList), входящие с remote модели и
+  /// перебазированные синком - новые экземпляры; кеш при этом оставался
+  /// прежним, и следующая запись me (например, me.linkTo при отправке
+  /// знакомства) перезаписывала модель старым состоянием - правка имени
+  /// откатывалась и локально, и в remote (prod: AYYA, 15.12.2026).
+  /// Настройки, секреты и введенный секрет не сериализуются с моделью -
+  /// переносим их из прежнего кеша.
+  void _adoptMeIfMine(dynamic model) {
+    if (model is! User || myId == null || model.id != myId) return;
+    final previous = _cachedMe;
+    if (previous == null || previous.id != myId || identical(previous, model)) return;
+    model.settings = previous.settings;
+    model.secrets = previous.secrets;
+    model.secret = previous.secret;
+    _cachedMe = model;
   }
 
   void _defaultMergeConflictListener(
@@ -886,8 +916,19 @@ class Repository {
           );
         // Залилось
         localRegistries = remoteRegistries;
-        if (localUpdates.isNotEmpty)
+        if (localUpdates.isNotEmpty) {
           _localStorage.storeItems({...localUpdates, ...localRegistries});
+          for (final model in localUpdates.values) {
+            final sent = localItems[model.id];
+            // В кеш берем только ПЕРЕБАЗИРОВАННЫЕ экземпляры (слияние с remote).
+            // Отправленный экземпляр и так в кеше (правки на месте), а если за
+            // время записи сохранили более свежего пользователя (правка
+            // профиля), кеш не откатываем - он уйдет следующим синком.
+            if (sent == null || identical(model, sent)) continue;
+            if (!identical(_cachedMe, sent)) continue;
+            _adoptMeIfMine(model);
+          }
+        }
         _localStorage.clearHistoryQueueHead();
       } on RemoteStorageWriteCollision catch (e) {
         // Не залилось
@@ -1291,14 +1332,34 @@ class Repository {
         try {
           await storage.value.auth(me.id, password);
         } catch (e) {
-          if (e.toString().contains('user-not-found')) {
-            // Учетка не создалась при офлайн-первом логине (см.
-            // createUserRemoteStorages: пароль персистится до создания) -
-            // создаем ее сейчас тем же паролем.
+          final message = e.toString();
+          // Учетка не создалась при офлайн-первом логине (см.
+          // createUserRemoteStorages: пароль персистится до создания) -
+          // создаем ее сейчас тем же паролем. При включенной защите от
+          // перечисления email (дефолт новых проектов) Firebase отвечает на
+          // несуществующий аккаунт invalid-credential, а не user-not-found -
+          // по одной только user-not-found ветка не срабатывала никогда, и
+          // пользователь, созданный без сети, оставался навсегда локальным
+          // (prod: A15). Для существующей учетки с другим паролем создание
+          // падает с email-already-in-use - как и раньше, просто auth failed.
+          if (message.contains('user-not-found') || message.contains('invalid-credential')) {
             try {
-              await storage.value.createUserAndAuth(me.id, password);
+              final created = await storage.value.createUserAndAuth(me.id, password);
+              if (created) {
+                // Учетка создана с опозданием (первый логин был офлайн). Модель
+                // пользователя к этому моменту уже «подтверждена» локально:
+                // офлайн-запись ушла в кэш Firebase SDK и больше не повторится,
+                // хотя до сервера не дошла. Пересохраняем пользователя - новая
+                // транзакция уйдет обычным синком (prod: A15, 15.12.2026 -
+                // аккаунт и push-токен в remote были, модели пользователя нет).
+                try {
+                  await saveModel(me);
+                } catch (saveError) {
+                  print('Remote storage ${storage.key}: account created late, but re-queueing the user model failed: $saveError');
+                }
+              }
             } catch (createError) {
-              print('Remote storage ${storage.key} auth failed: $e');
+              print('Remote storage ${storage.key} create user failed: $createError');
             }
           } else {
             print('Remote storage ${storage.key} auth failed: $e');
@@ -1337,7 +1398,8 @@ class Repository {
         // Персистим выведенный пароль ДО создания учетки: если сеть недоступна
         // и createUserAndAuth упадет (офлайн-первый логин), пароль не потеряется -
         // на следующем старте authRemoteStorages аутентифицируется, а при
-        // user-not-found создаст учетку тем же паролем (self-heal).
+        // user-not-found / invalid-credential (несуществующий аккаунт) создаст
+        // учетку тем же паролем (self-heal) и перешлет модель пользователя.
         me.secrets.setDeep(passwordFieldName, password);
         final localSecrets = _localStorage.getUserSecrets(me.id) ?? me.secrets;
         localSecrets.setDeep(passwordFieldName, password);
@@ -1672,6 +1734,7 @@ class Repository {
         false, // немедленная отправка (без дебаунса) - для важных изменений
   ]) async {
     await _localStorage.storeItem(model);
+    _adoptMeIfMine(model);
     subscribeToSync(model.id, subscriberId);
     outgoingChanges.addLast(model);
     if (immediate) {
@@ -1722,6 +1785,9 @@ class Repository {
   ]) async {
     var modelsMap = {for (var model in models) model.id: model};
     await _localStorage.storeItems(modelsMap);
+    for (final model in models) {
+      _adoptMeIfMine(model);
+    }
     subscribeToSyncAll(modelsMap.keys.toList(), subscriberId);
     outgoingChanges.addAll(models);
     if (immediate) {
@@ -2067,6 +2133,45 @@ class Repository {
       }
     }
     return null;
+  }
+
+  /// id ближайшего предка типа [T] по цепочке `parents` - ЛЮБОЙ глубины
+  /// (Task -> TaskList -> Domain, Task -> Section -> TaskList -> Domain...).
+  /// Тип связи объявлен в самой ссылке (`parents[id] = type`, см. Model.link),
+  /// поэтому подгружать модели промежуточных предков нужно только чтобы идти
+  /// дальше; сам предок может и не быть подгружен локально. Поиск в ширину:
+  /// сначала прямые родители, затем их родители. Отсутствующие модели и циклы
+  /// пропускаются. Хардкод цепочек типов не нужен - новые типы и вложенность
+  /// работают сами.
+  String? ancestorIdOf<T extends Model>(Model model, {int maxDepth = 16}) {
+    final wanted = T.toString();
+    final visited = <String>{model.id};
+    var frontier = <Model>[model];
+    for (var depth = 0; depth < maxDepth && frontier.isNotEmpty; depth++) {
+      final next = <Model>[];
+      for (final current in frontier) {
+        for (final entry in current.parents.entries) {
+          // Тип проверяем до visited: один id может быть объявлен разными
+          // типами в разных связях (устаревшая ссылка) - нужная связь не
+          // должна теряться из-за ранее пройденной чужой.
+          if (entry.value == wanted) return entry.key;
+          if (!visited.add(entry.key)) continue;
+          final Model? parent = _localStorage.getItem(id: entry.key);
+          if (parent != null) next.add(parent);
+        }
+      }
+      frontier = next;
+    }
+    return null;
+  }
+
+  /// Ближайший предок типа [T] (см. [ancestorIdOf]); null, если предок не
+  /// найден либо его модель не подгружена локально.
+  T? findAncestor<T extends Model>(Model model) {
+    final id = ancestorIdOf<T>(model);
+    if (id == null) return null;
+    final found = _localStorage.getItem(id: id);
+    return found is T ? found : null;
   }
 
   // Кластеризуем модели по родителю (домену/пользователю): модельная иерархия

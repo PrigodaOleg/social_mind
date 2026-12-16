@@ -122,7 +122,8 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
     final knownTypes = widget.repository.knownRemoteStorageTypes;
     return Scaffold(
       body: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+        padding: EdgeInsets.fromLTRB(
+            24, 32, 24, 32 + MediaQuery.of(context).padding.bottom),
         child: Column(
           children: [
             Align(

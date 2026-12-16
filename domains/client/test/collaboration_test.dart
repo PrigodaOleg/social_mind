@@ -118,8 +118,23 @@ class FakeRemoteStorage extends RemoteStorage {
   }
 
   @override
+  Future<dynamic> getItem({required String id}) async => lastModels[id];
+
+  @override
   Future<bool> saveRaw(String path, Map<String, dynamic> json) async {
     rawStorage[path] = json;
+    return true;
+  }
+
+  @override
+  Future<bool> saveRawChild(String path, Object? value) async {
+    // Дочерняя запись (…/<id>/status): как в RTDB, применяем к объекту
+    // по родительскому пути - иначе статус, писанный дочерним путем
+    // (голос/кворум), в фейке терялся.
+    final segments = path.split('/');
+    final target = rawStorage[segments.sublist(0, segments.length - 1).join('/')];
+    if (target == null) return false;
+    target[segments.last] = value;
     return true;
   }
 
@@ -129,6 +144,20 @@ class FakeRemoteStorage extends RemoteStorage {
   @override
   Future<List<Map<String, dynamic>>> readRawPrefix(String pathPrefix) async {
     return rawStorage.entries.where((e) => e.key.startsWith(pathPrefix)).map((e) => e.value).toList();
+  }
+}
+
+/// InvitationService со счётчиком голосов: показывает, была ли повторная
+/// обработка приглашения (идемпотентность «Принять входящие знакомства»).
+class VoteCountingInvitationService extends InvitationService {
+  VoteCountingInvitationService(super.repo);
+
+  int votes = 0;
+
+  @override
+  Future<void> voteForInvitation(Invitation invitation, Domain domain, {bool approved = true, String? voterId}) {
+    votes++;
+    return super.voteForInvitation(invitation, domain, approved: approved, voterId: voterId);
   }
 }
 
@@ -213,6 +242,7 @@ void main() {
       final remoteStorage = FakeRemoteStorage();
       final otherStorage = FakeRemoteStorage();
       final r = Repository(localStorage: localStorage, remoteStorages: {'first': remoteStorage, 'second': otherStorage});
+      Repository.instance = r;
       final user = User(name: 'test_user'); // без storageKey
       await r.syncWithRemoteStorage({user.id: user});
       expect(remoteStorage.lastModels[user.id], isNotNull);
@@ -224,6 +254,7 @@ void main() {
       final remoteStorage = FakeRemoteStorage();
       final otherStorage = FakeRemoteStorage();
       final r = Repository(localStorage: localStorage, remoteStorages: {'first': remoteStorage, 'second': otherStorage});
+      Repository.instance = r;
       final user = User(id: 'me', name: 'me', storageKey: 'second');
       localStorage.lastModels['me'] = user;
       final domain = Domain(originatorId: 'me', title: 'd', storageKey: 'second');
@@ -239,6 +270,7 @@ void main() {
       final localStorage = FakeLocalStorage();
       final remoteStorage = FakeRemoteStorage();
       final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
+      Repository.instance = r;
       final service = InvitationService(r);
       final url = service.acquaintanceQrPayload();
       // URL-форма: лендинг + параметр d (base64url без padding)
@@ -284,8 +316,11 @@ void main() {
       final localStorage = FakeLocalStorage();
       final remoteStorage = FakeRemoteStorage();
       final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
+      Repository.instance = r;
       final me = User(id: 'me', name: 'me', storageKey: 'rs');
       localStorage.lastModels['me'] = me;
+      // User-модель инициатора в remote - для докачки в локальный кеш
+      remoteStorage.lastModels['initiator1'] = User(id: 'initiator1', name: 'Инициатор');
       final service = InvitationService(r);
 
       final invitation = await service.sendAcquaintanceInvitation(
@@ -299,16 +334,30 @@ void main() {
       expect(invitation.inviteeId, 'initiator1');
       // Приглашение лежит по пути инициатора
       expect(remoteStorage.rawStorage.containsKey('invitations/by-user/initiator1/${invitation.id}'), true);
-      // Контакт добавлен
+      // Контакт добавлен: в ContactList.contactList лежит ID Contact-модели
+      // (не сырой User ID - экран «Контакты» читает Contact-модели).
       final contactLists = localStorage.lastModels.values.whereType<ContactList>().toList();
       expect(contactLists.isNotEmpty, true);
-      expect(contactLists.first.contactList.contains('initiator1'), true);
+      final contactList = contactLists.first;
+      expect(contactList.contactList.contains('initiator1'), false);
+      final contacts = contactList.contactList
+          .map((id) => localStorage.lastModels[id])
+          .whereType<Contact>()
+          .toList();
+      expect(contacts.length, 1);
+      expect(contacts.first.userId, 'initiator1');
+      expect(contacts.first.name, 'Инициатор');
+      // Список слинкован к пользователю - иначе ContactListBloc его не найдет
+      expect(me.children.containsValue('ContactList'), true);
+      // User-модель контакта подтянута в локальный кеш
+      expect(localStorage.lastModels['initiator1'], isA<User>());
     });
 
     test('acceptAcquaintanceInvitations creates mutual domain for two participants', () async {
       final localStorage = FakeLocalStorage();
       final remoteStorage = FakeRemoteStorage();
       final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
+      Repository.instance = r;
       final me = User(id: 'me', name: 'me', storageKey: 'rs');
       localStorage.lastModels['me'] = me;
       final service = InvitationService(r);
@@ -318,8 +367,10 @@ void main() {
         originatorId: 'user2',
         inviteeId: 'me',
         invitationType: InvitationType.acquaintance,
+        title: 'Знакомство с User Два',
       );
       await remoteStorage.saveRaw('invitations/by-user/me/${incoming.id}', incoming.toJson());
+      remoteStorage.lastModels['user2'] = User(id: 'user2', name: 'User Два');
 
       final domains = await service.acceptAcquaintanceInvitations();
 
@@ -329,9 +380,91 @@ void main() {
       // Приглашение помечено принятым
       final stored = await remoteStorage.readRaw('invitations/by-user/me/${incoming.id}');
       expect(Invitation.fromJson(stored!).status, InvitationStatus.accepted);
-      // Контакт добавлен
+      // Контакт добавлен: ID Contact-модели, имя из title без префикса
       final contactLists = localStorage.lastModels.values.whereType<ContactList>().toList();
-      expect(contactLists.first.contactList.contains('user2'), true);
+      expect(contactLists.first.contactList.contains('user2'), false);
+      final contacts = contactLists.first.contactList
+          .map((id) => localStorage.lastModels[id])
+          .whereType<Contact>()
+          .toList();
+      expect(contacts.length, 1);
+      expect(contacts.first.userId, 'user2');
+      expect(contacts.first.name, 'User Два');
+      // User-модель контакта подтянута в локальный кеш
+      expect(localStorage.lastModels['user2'], isA<User>());
+    });
+
+    test('createMutualDomain dedup path still adds contact (prod: P20 - домен есть, контактов нет)', () async {
+      final localStorage = FakeLocalStorage();
+      final remoteStorage = FakeRemoteStorage();
+      final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
+      Repository.instance = r;
+      final me = User(id: 'me', name: 'me', storageKey: 'rs');
+      localStorage.lastModels['me'] = me;
+      remoteStorage.lastModels['user2'] = User(id: 'user2', name: 'User Два');
+      // Общий домен уже создан первым принятием (дедуп его и вернет)
+      final existing = Domain(originatorId: 'me', title: 'Знакомство с User Два');
+      existing.participantsIds.addAll(['me', 'user2']);
+      existing.link(from: me);
+      me.link(to: existing);
+      me.domainsIds.add(existing.id);
+      localStorage.lastModels[existing.id] = existing;
+      final service = InvitationService(r);
+
+      final domain = await service.createMutualDomain(otherUserId: 'user2', otherUserName: 'Знакомство с User Два');
+
+      // Дедуп: новый домен не создан
+      expect(domain.id, existing.id);
+      expect(localStorage.lastModels.values.whereType<Domain>().length, 1);
+      // ...но контакт создан: раньше ранний return шел ДО _addContact
+      final contacts = localStorage.lastModels.values.whereType<Contact>().toList();
+      expect(contacts.length, 1);
+      expect(contacts.first.userId, 'user2');
+      expect(contacts.first.name, 'User Два');
+      // Список контактов слинкован к пользователю
+      expect(me.children.containsValue('ContactList'), true);
+    });
+
+    test('withRemoteChildId backfills id from RTDB child key (legacy invitation без id)', () {
+      // Приглашение старого клиента без поля id: accept писал статус в
+      // by-user/<uid>/ -> «Rejected unsafe invitation path», приглашение
+      // навсегда pending, повторные тапы шли дублями domainJoin (prod: P20).
+      final legacy = withRemoteChildId(
+        {'title': 'Знакомство с Ольга', 'status': 'pending'},
+        '15f6604d-7dd9-4779-adf2-96f995a57c4e',
+      );
+      expect(legacy['id'], '15f6604d-7dd9-4779-adf2-96f995a57c4e');
+      // id уже есть - ключ не перетирает его
+      expect(withRemoteChildId({'id': 'abc'}, 'other-key')['id'], 'abc');
+      // Пустой id и отсутствующий ключ - без изменений
+      expect(withRemoteChildId({'id': ''}, null)['id'], '');
+      expect(withRemoteChildId({'id': ''}, '')['id'], '');
+    });
+
+    test('readDomainInvitation backfills id from path for legacy invitation without id', () async {
+      // Симметрично readRawPrefix: каноническая копия invitations/<id> старого
+      // клиента без поля id не должна терять id при чтении по QR.
+      final localStorage = FakeLocalStorage();
+      final remoteStorage = FakeRemoteStorage();
+      final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
+      Repository.instance = r;
+      localStorage.lastModels['me'] = User(id: 'me', name: 'me');
+      final service = InvitationService(r);
+      const invitationId = '3effa257-e373-4717-a010-9478ee81046d';
+      await remoteStorage.saveRaw('invitations/$invitationId', {
+        'originatorId': 'user2',
+        'inviteeId': 'me',
+        'invitationType': 'domainJoin',
+        'status': 'pending',
+        'domainId': 'domain-1',
+      });
+
+      final invitation = await service.readDomainInvitation(invitationId);
+
+      expect(invitation, isNotNull);
+      expect(invitation!.id, invitationId);
+      // Приглашение сохранено локально под своим id
+      expect(localStorage.lastModels[invitationId], isA<Invitation>());
     });
   });
 
@@ -340,6 +473,7 @@ void main() {
       final localStorage = FakeLocalStorage();
       final remoteStorage = FakeRemoteStorage();
       final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
+      Repository.instance = r;
       final me = User(id: 'me', name: 'me', storageKey: 'rs');
       localStorage.lastModels['me'] = me;
       final service = InvitationService(r);
@@ -364,6 +498,7 @@ void main() {
       final localStorage = FakeLocalStorage();
       final remoteStorage = FakeRemoteStorage();
       final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
+      Repository.instance = r;
       final me = User(id: 'me', name: 'me', storageKey: 'rs');
       localStorage.lastModels['me'] = me;
       final service = InvitationService(r);
@@ -383,6 +518,7 @@ void main() {
       final localStorage = FakeLocalStorage();
       final remoteStorage = FakeRemoteStorage();
       final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
+      Repository.instance = r;
       final me = User(id: 'me', name: 'me', storageKey: 'rs');
       localStorage.lastModels['me'] = me;
       final service = InvitationService(r);
@@ -404,6 +540,176 @@ void main() {
       // чтение отклоняется (защита от утечки storageInstance третьим лицам).
       final read = await service.readDomainInvitation(parsed.invitationId);
       expect(read, isNull);
+    });
+  });
+
+  group('InvitationService legacy empty storageKey (prod regression Fold7<->iPhone14)', () {
+    test('acceptDomainInvitation resolves empty storageKey to connected storage', () async {
+      final localStorage = FakeLocalStorage();
+      final remoteStorage = FakeRemoteStorage();
+      final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
+      Repository.instance = r;
+      // В проде User.storageKey пуст: присваивается только при подключении
+      // доп. хранилища через приглашение, а при обычном логине - никогда.
+      final me = User(id: 'me', name: 'me');
+      localStorage.lastModels['me'] = me;
+      final service = InvitationService(r);
+
+      // Домен создан другой стороной до фикса: storageKey пуст, домен лежит
+      // в remote (обе стороны используют одно хранилище).
+      final domain = Domain(originatorId: 'user2', title: 'Знакомство с me', storageKey: '');
+      domain.participantsIds.addAll(['me', 'user2']);
+      remoteStorage.lastModels[domain.id] = domain;
+
+      final invitation = Invitation(
+        originatorId: 'user2',
+        inviteeId: 'me',
+        invitationType: InvitationType.domainJoin,
+        status: InvitationStatus.pending,
+        domainId: domain.id,
+        storageKey: '',
+      );
+      await remoteStorage.saveRaw('invitations/by-user/me/${invitation.id}', invitation.toJson());
+
+      // До фикса: connectedStorages[''] -> null, тихий return null - домен
+      // не появлялся, приглашение навсегда pending, кнопка молчала.
+      final joined = await service.acceptDomainInvitation(invitation);
+
+      expect(joined, isNotNull);
+      expect(joined!.status, InvitationStatus.accepted);
+      // storageKey резолвнулся на подключенное хранилище
+      expect(invitation.storageKey, 'rs');
+      // Домен слинкован с пользователем
+      expect(me.domainsIds.contains(domain.id), true);
+      // Приглашение в remote обновлено (легаси-запись само-лечится):
+      // acceptDomainInvitation пишет статус в top-level путь invitations/<id>,
+      // копия by-user остается pending - идемпотентность повторных нажатий
+      // держится на локальной копии с accepted-статусом.
+      final stored = await remoteStorage.readRaw('invitations/${invitation.id}');
+      expect(Invitation.fromJson(stored!).status, InvitationStatus.accepted);
+    });
+
+    test('createMutualDomain sets real storageKey when me.storageKey is empty', () async {
+      final localStorage = FakeLocalStorage();
+      final remoteStorage = FakeRemoteStorage();
+      final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
+      Repository.instance = r;
+      final me = User(id: 'me', name: 'Олег ');
+      localStorage.lastModels['me'] = me;
+      final service = InvitationService(r);
+
+      final domain = await service.createMutualDomain(otherUserId: 'user2', otherUserName: 'Знакомство с Олег ');
+
+      // Новые домены несут реальный ключ хранилища - не пустую строку
+      expect(domain.storageKey, 'rs');
+      // Имя без хвостового пробела
+      expect(domain.title, 'Знакомство с Олег');
+    });
+
+    test('createMutualDomain returns existing mutual domain instead of duplicate', () async {
+      final localStorage = FakeLocalStorage();
+      final remoteStorage = FakeRemoteStorage();
+      final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
+      Repository.instance = r;
+      final me = User(id: 'me', name: 'me', storageKey: 'rs');
+      localStorage.lastModels['me'] = me;
+      final service = InvitationService(r);
+
+      // Домен на двоих уже существует (создан при первой обработке знакомства)
+      final existing = Domain(originatorId: 'me', title: 'Знакомство с user2', storageKey: 'rs');
+      existing.participantsIds.addAll(['me', 'user2']);
+      localStorage.lastModels[existing.id] = existing;
+      me.domainsIds.add(existing.id);
+
+      final domain = await service.createMutualDomain(otherUserId: 'user2', otherUserName: 'Знакомство с me');
+
+      expect(domain.id, existing.id);
+    });
+
+    test('acceptAcquaintanceInvitations with empty me.storageKey joins legacy domainJoin', () async {
+      final localStorage = FakeLocalStorage();
+      final remoteStorage = FakeRemoteStorage();
+      final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
+      Repository.instance = r;
+      final me = User(id: 'me', name: 'me');
+      localStorage.lastModels['me'] = me;
+      final service = InvitationService(r);
+
+      // Полный prod-сценарий: в инбоксе легаси domainJoin (storageKey пуст),
+      // домен в remote. До фикса кнопка «Принять входящие знакомства»
+      // молча ничего не делала.
+      final domain = Domain(originatorId: 'user2', title: 'Знакомство с me', storageKey: '');
+      domain.participantsIds.addAll(['me', 'user2']);
+      remoteStorage.lastModels[domain.id] = domain;
+      final invitation = Invitation(
+        originatorId: 'user2',
+        inviteeId: 'me',
+        invitationType: InvitationType.domainJoin,
+        status: InvitationStatus.pending,
+        domainId: domain.id,
+        storageKey: '',
+      );
+      await remoteStorage.saveRaw('invitations/by-user/me/${invitation.id}', invitation.toJson());
+
+      final domains = await service.acceptAcquaintanceInvitations();
+
+      expect(domains.length, 1);
+      expect(domains.first.id, domain.id);
+      expect(me.domainsIds.contains(domain.id), true);
+    });
+
+    test('acceptAcquaintanceInvitations syncs domainJoin status to inbox copy (no re-processing)', () async {
+      // prod (POCO, 6 domainJoin от P20): acceptDomainInvitation и
+      // voteForInvitation пишут статус только в каноническую копию
+      // invitations/<id>, а входящие читаются из by-user/<uid>/<id>. Копия
+      // в инбоксе оставалась pending, и каждое нажатие «Принять входящие
+      // знакомства» обрабатывало приглашение заново (после кворума локальный
+      // статус approved, а guard идемпотентности проверял только accepted).
+      final localStorage = FakeLocalStorage();
+      final remoteStorage = FakeRemoteStorage();
+      final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
+      Repository.instance = r;
+      final me = User(id: 'me', name: 'me');
+      localStorage.lastModels['me'] = me;
+      final service = VoteCountingInvitationService(r);
+
+      final domain = Domain(originatorId: 'user2', title: 'Знакомство с me');
+      domain.participantsIds.addAll(['me', 'user2']);
+      remoteStorage.lastModels[domain.id] = domain;
+      final invitation = Invitation(
+        originatorId: 'user2',
+        inviteeId: 'me',
+        invitationType: InvitationType.domainJoin,
+        status: InvitationStatus.pending,
+        domainId: domain.id,
+        storageKey: '',
+      );
+      invitation.approve('user2'); // голос создателя учтен при создании
+      final inboxPath = 'invitations/by-user/me/${invitation.id}';
+      await remoteStorage.saveRaw(inboxPath, invitation.toJson());
+
+      final first = await service.acceptAcquaintanceInvitations();
+      expect(first.length, 1);
+      expect(service.votes, 1);
+      // Кворум (создатель + me): approved в канонической копии И в инбоксе
+      expect(remoteStorage.rawStorage['invitations/${invitation.id}']!['status'], 'approved');
+      expect(remoteStorage.rawStorage[inboxPath]!['status'], 'approved');
+
+      // Повторный опрос: в инбоксе уже не pending - приглашение не обрабатывается
+      final second = await service.acceptAcquaintanceInvitations();
+      expect(second, isEmpty);
+      expect(service.votes, 1);
+
+      // Запись статуса в инбокс не дошла до remote (например, отвергнута
+      // правилами): локальная копия approved - повторной обработки нет,
+      // статус только дозаписывается в инбокс.
+      final stale = Invitation.fromJson(invitation.toJson());
+      stale.status = InvitationStatus.pending;
+      await remoteStorage.saveRaw(inboxPath, stale.toJson());
+      final healed = await service.acceptAcquaintanceInvitations();
+      expect(healed, isEmpty);
+      expect(service.votes, 1);
+      expect(remoteStorage.rawStorage[inboxPath]!['status'], 'approved');
     });
   });
 
@@ -482,6 +788,7 @@ void main() {
       final localStorage = FakeLocalStorage();
       final remoteStorage = FakeRemoteStorage();
       final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
+      Repository.instance = r;
       final me = User(id: 'me', name: 'me');
       localStorage.lastModels['me'] = me;
 
@@ -540,6 +847,7 @@ void main() {
       final localStorage = FakeLocalStorage();
       final remoteStorage = FakeRemoteStorage();
       final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
+      Repository.instance = r;
       final me = User(id: 'me', name: 'me');
       localStorage.lastModels['me'] = me;
 
@@ -600,6 +908,7 @@ group('Security fixes from review', () {
     final localStorage = FakeLocalStorage();
     final remoteStorage = FakeRemoteStorage();
     final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
+      Repository.instance = r;
     final me = User(id: 'me', name: 'me', storageKey: 'rs');
     localStorage.lastModels['me'] = me;
     final service = InvitationService(r);
@@ -622,6 +931,7 @@ group('Security fixes from review', () {
     final localStorage = FakeLocalStorage();
     final remoteStorage = FakeRemoteStorage();
     final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
+      Repository.instance = r;
     final me = User(id: 'me', name: 'me', storageKey: 'rs');
     me.secret = 'topsecret';
     localStorage.lastModels['me'] = me;

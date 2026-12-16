@@ -139,6 +139,9 @@ class TrackingRemoteStorage extends RemoteStorage {
   String? authLogin;
   String? authPassword;
   bool authResult = true;
+  // Если задано - auth() бросает исключение с этим текстом (код ошибки
+  // Firebase в квадратных скобках, как в FirebaseAuthException.toString()).
+  String? authError;
 
   String? createLogin;
   String? createPassword;
@@ -167,6 +170,7 @@ class TrackingRemoteStorage extends RemoteStorage {
   Future<bool> auth(String login, String password) async {
     authLogin = login;
     authPassword = password;
+    if (authError != null) throw Exception(authError);
     return authResult;
   }
 
@@ -311,6 +315,141 @@ void main() {
       final r = Repository(localStorage: localStorage, remoteStorages: {'MockStorage': tracking});
       await r.authRemoteStorages();
       expect(tracking.authLogin, null);
+    });
+
+    // Офлайн-первый логин: регистрация в Firebase Auth не прошла (нет сети),
+    // пароль уже персистится. После появления сети auth() для несуществующего
+    // аккаунта должен привести к createUserAndAuth тем же паролем.
+    Repository offlineFirstLogin(TrackingRemoteStorage tracking) {
+      final user = User(id: 'me', name: 'me');
+      user.secrets = {
+        'remote_storages': {'MockStorage': {'hashed_password': 'pw1'}}
+      };
+      final localStorage = ConfigurableLocalStorage()..meUser = user;
+      return Repository(localStorage: localStorage, remoteStorages: {'MockStorage': tracking});
+    }
+
+    test('creates the account when auth fails with invalid-credential (email enumeration protection)', () async {
+      // prod (A15, 15.12): Firebase отвечает invalid-credential, а не
+      // user-not-found - ветка самовосстановления не срабатывала.
+      final tracking = TrackingRemoteStorage()
+        ..authError = '[firebase_auth/invalid-credential] The supplied auth credential is incorrect, malformed or has expired.';
+      final r = offlineFirstLogin(tracking);
+      await r.authRemoteStorages();
+      expect(tracking.createLogin, 'me');
+      expect(tracking.createPassword, 'pw1');
+    });
+
+    test('creates the account when auth fails with user-not-found', () async {
+      final tracking = TrackingRemoteStorage()
+        ..authError = '[firebase_auth/user-not-found] There is no user record corresponding to this identifier.';
+      final r = offlineFirstLogin(tracking);
+      await r.authRemoteStorages();
+      expect(tracking.createLogin, 'me');
+      expect(tracking.createPassword, 'pw1');
+    });
+
+    test('does not create the account on other auth errors', () async {
+      final tracking = TrackingRemoteStorage()
+        ..authError = '[firebase_auth/network-request-failed] A network error has occurred.';
+      final r = offlineFirstLogin(tracking);
+      await r.authRemoteStorages();
+      expect(tracking.createLogin, null);
+    });
+
+    test('late account creation re-queues the user model for sync', () async {
+      // Офлайн-запись модели пользователя «подтвердилась» из кэша SDK и до
+      // сервера не дошла; после поздней регистрации модель нужно отправить
+      // заново - иначе аккаунт есть, а модели пользователя в remote нет.
+      final tracking = TrackingRemoteStorage()
+        ..authError = '[firebase_auth/invalid-credential] The supplied auth credential is incorrect, malformed or has expired.';
+      final r = offlineFirstLogin(tracking);
+      await r.authRemoteStorages();
+      expect(r.outgoingChanges.where((m) => m is User && m.id == 'me').length, 1);
+    });
+
+    test('no re-queue when auth succeeds normally', () async {
+      final tracking = TrackingRemoteStorage();
+      final r = offlineFirstLogin(tracking);
+      await r.authRemoteStorages();
+      expect(tracking.createLogin, null);
+      expect(r.outgoingChanges.where((m) => m is User), isEmpty);
+    });
+  });
+
+  group('Repository me cache', () {
+    // prod (AYYA, 15.12.2026): правка профиля сохраняет КОПИЮ пользователя
+    // (copyWithList), кеш me оставался старым экземпляром - и следующая запись
+    // me (me.linkTo при отправке знакомства) откатывала имя и локально, и в
+    // remote.
+    Repository withMe(ConfigurableLocalStorage localStorage, User user) {
+      final r = Repository(localStorage: localStorage, remoteStorages: {});
+      Repository.instance = r;
+      r.me = user;
+      return r;
+    }
+
+    test('saving a copy of the current user makes it me', () async {
+      final localStorage = ConfigurableLocalStorage()..meUser = User(id: 'me', name: 'Old');
+      final r = withMe(localStorage, localStorage.meUser!);
+      await r.saveModel(r.me.copyWith(name: 'New'));
+      expect(r.me.name, 'New');
+    });
+
+    test('incoming synced model of the current user makes it me', () async {
+      final localStorage = ConfigurableLocalStorage()..meUser = User(id: 'me', name: 'Old');
+      final r = withMe(localStorage, localStorage.meUser!);
+      r.syncListeners[r.defaultSyncSubscriber]!('me', User(id: 'me', name: 'From remote'));
+      await Future<void>.delayed(Duration.zero);
+      expect(r.me.name, 'From remote');
+    });
+
+    test('saving the cached me itself keeps identity and settings', () async {
+      final localStorage = ConfigurableLocalStorage()..meUser = User(id: 'me', name: 'Old');
+      final r = withMe(localStorage, localStorage.meUser!);
+      final before = r.me;
+      before.settings['marker'] = 'kept';
+      await r.saveModel(before);
+      expect(identical(r.me, before), isTrue);
+      await r.saveModel(before.copyWith(name: 'New'));
+      expect(r.me.name, 'New');
+      // Настройки/секреты не сериализуются с моделью - переносятся из кеша
+      expect(r.me.settings['marker'], 'kept');
+    });
+
+    test('adopt carries secrets and the typed-in secret', () async {
+      // Из User.secret выводится пароль при подключении хранилища по
+      // приглашению (invitations.dart: scrypt(me.secret)) - потерять его
+      // значит вывести пароль из пустой строки.
+      final localStorage = ConfigurableLocalStorage()..meUser = User(id: 'me', name: 'Old');
+      final r = withMe(localStorage, localStorage.meUser!);
+      r.me.secrets['remote_storages.rs.hashed_password'] = 'pw';
+      r.me.secret = 'typed-secret';
+      await r.saveModel(r.me.copyWith(name: 'New'));
+      expect(r.me.name, 'New');
+      expect(r.me.secrets['remote_storages.rs.hashed_password'], 'pw');
+      expect(r.me.secret, 'typed-secret');
+    });
+
+    test('read-back does not roll the cache back while a newer me write is pending', () async {
+      // Эхо с remote более раннего состояния не должно затирать сохраненную
+      // правку, которая еще ждет отправки (иначе me.linkTo в этом окне
+      // откатил бы правку - тот же симптом, что чинит adopt).
+      final localStorage = ConfigurableLocalStorage()..meUser = User(id: 'me', name: 'Old');
+      final r = withMe(localStorage, localStorage.meUser!);
+      await r.saveModel(r.me.copyWith(name: 'New'));
+      r.syncListeners[r.defaultSyncSubscriber]!('me', User(id: 'me', name: 'Old'));
+      await Future<void>.delayed(Duration.zero);
+      expect(r.me.name, 'New');
+    });
+
+    test('other users saved or synced do not touch me', () async {
+      final localStorage = ConfigurableLocalStorage()..meUser = User(id: 'me', name: 'Old');
+      final r = withMe(localStorage, localStorage.meUser!);
+      await r.saveModel(User(id: 'someone-else', name: 'X'));
+      r.syncListeners[r.defaultSyncSubscriber]!('someone-else', User(id: 'someone-else', name: 'Y'));
+      await Future<void>.delayed(Duration.zero);
+      expect(r.me.name, 'Old');
     });
   });
 

@@ -47,13 +47,21 @@ function createTransport({ fcmSend, getRustoreProjectId, getRustoreServiceToken 
 }
 
 // data-only: уведомление показывает сам клиент (локальный show) - см.
-// PushNotificationService._handlePushMessage. Для iOS в форграунде
-// firebase_messaging нужен contentAvailable, иначе APNs не доставит data
-// при открытом приложении... на самом деле доставит в onMessage, но
-// contentAvailable гарантирует бэкграунд-пробуждение.
+// PushNotificationService._handlePushMessage. На Android этого достаточно;
+// на iOS/macOS локальный show работает только из фона (background isolate не
+// подвластен delegate'у), а в форграунде его глушит delegate
+// firebase_messaging (пустые presentation options чужим локальным
+// уведомлениям - диагностика 12.12 и 13.12, iPhone 8: баннера нет).
+// Поэтому для iOS/macOS добавляем notification payload: баннер показывает
+// сама система (форграунд - через setForegroundNotificationPresentationOptions,
+// фон/локскрин - без делегата). contentAvailable заодно будит приложение
+// в фоне, чтобы Dart-код получил data.
 async function sendFcm(fcmSend, token, platform, data) {
   const message = { token, data };
   if (platform === 'ios' || platform === 'macos') {
+    if (data.title || data.body) {
+      message.notification = { title: data.title || '', body: data.body || '' };
+    }
     message.apns = { payload: { aps: { contentAvailable: true } } };
   } else {
     message.android = { priority: PRIORITY === 'high' ? 'high' : 'normal' };

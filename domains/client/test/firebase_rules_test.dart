@@ -106,4 +106,45 @@ void main() {
     expect(rootValidate.toString(), contains('auth'),
         reason: 'root .validate must depend on auth');
   });
+
+  // Таблица пар «тип родителя -> тип ребёнка» (models/$mid/parents/$pid).
+  // 15.12.2026: TimelineEvent и статусы пользователя в таблице отсутствовали,
+  // поэтому их запись отвергалась и роняла весь батч синка (в проде не было
+  // ни одного события таймлайна и ни одного статуса).
+  test('link-type table allows timeline events and user states', () {
+    final sanitized = runSanitize();
+    expect(sanitized.exitCode, 0, reason: 'sanitize must succeed');
+    final rules = (jsonDecode(File(sanitizedPath).readAsStringSync())
+        as Map<String, dynamic>)['rules'] as Map<String, dynamic>;
+    final mid = (rules['models'] as Map<String, dynamic>)['\$mid']
+        as Map<String, dynamic>;
+    final table = ((mid['parents'] as Map<String, dynamic>)['\$pid']
+            as Map<String, dynamic>)['.validate']
+        .toString();
+
+    // Блок одного родителя: от «newData.val() == '<тип>'» до следующего блока.
+    String blockFor(String parentType) {
+      final start = table.indexOf("newData.val() == '$parentType'");
+      expect(start, greaterThanOrEqualTo(0),
+          reason: 'table must have a block for parent type $parentType');
+      final next = table.indexOf("|| (newData.val() == '", start + 1);
+      return table.substring(start, next < 0 ? table.length : next);
+    }
+
+    final stateTypes = [
+      'FatigueState',
+      'MoodState',
+      'SleepState',
+      'HungerState',
+      'LifePhaseState',
+    ];
+    // События таймлайна создаются прямо в домене; статусы лежат под
+    // пользователем (оригиналы) и в домене (маскированные копии).
+    final domainBlock = blockFor('Domain');
+    expect(domainBlock, contains("== 'TimelineEvent'"));
+    for (final type in stateTypes) {
+      expect(domainBlock, contains("== '$type'"), reason: 'Domain -> $type');
+      expect(blockFor('User'), contains("== '$type'"), reason: 'User -> $type');
+    }
+  });
 }

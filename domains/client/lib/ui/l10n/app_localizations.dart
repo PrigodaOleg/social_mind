@@ -515,6 +515,12 @@ abstract class AppLocalizations {
   /// **'Принять входящие знакомства'**
   String get invitationsAcceptIncoming;
 
+  /// No description provided for @invitationsNoIncoming.
+  ///
+  /// In ru, this message translates to:
+  /// **'Нет входящих приглашений'**
+  String get invitationsNoIncoming;
+
   /// No description provided for @invitationsDomainCreated.
   ///
   /// In ru, this message translates to:
@@ -736,6 +742,42 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'Настроение'**
   String get lifeTimelineMood;
+
+  /// No description provided for @notificationsChannelName.
+  ///
+  /// In ru, this message translates to:
+  /// **'События'**
+  String get notificationsChannelName;
+
+  /// No description provided for @notificationsOpenAction.
+  ///
+  /// In ru, this message translates to:
+  /// **'Открыть'**
+  String get notificationsOpenAction;
+
+  /// No description provided for @pushTaskAssignedBody.
+  ///
+  /// In ru, this message translates to:
+  /// **'{actor}: назначена задача'**
+  String pushTaskAssignedBody(String actor);
+
+  /// No description provided for @pushTaskAssignedNoActor.
+  ///
+  /// In ru, this message translates to:
+  /// **'Вам назначена задача'**
+  String get pushTaskAssignedNoActor;
+
+  /// No description provided for @pushTaskCompletedBody.
+  ///
+  /// In ru, this message translates to:
+  /// **'{actor}: задача выполнена'**
+  String pushTaskCompletedBody(String actor);
+
+  /// No description provided for @pushTaskCompletedNoActor.
+  ///
+  /// In ru, this message translates to:
+  /// **'Задача выполнена'**
+  String get pushTaskCompletedNoActor;
 }
 
 class _AppLocalizationsDelegate

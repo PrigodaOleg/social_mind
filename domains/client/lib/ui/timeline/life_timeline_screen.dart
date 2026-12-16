@@ -675,6 +675,19 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         scrolledUnderElevation: 0,
         elevation: 0,
         automaticallyImplyLeading: false,
+        // iOS: системного back нет (канва забирает краевой свайп) — шеврон
+        // обязателен, иначе с таймлайна не выйти. Android: системный back
+        // есть всегда (кнопки или жест от края) — шапка остаётся чистой.
+        leading: Theme.of(context).platform == TargetPlatform.iOS
+            ? IconButton(
+                onPressed: () => Navigator.of(context).maybePop(),
+                icon: Icon(
+                  Icons.arrow_back_ios_new,
+                  size: 20,
+                  color: palette.textPrimary,
+                ),
+              )
+            : null,
         title: Text(
           _dayTitle(viewedDay, isToday: isToday),
           style: TextStyle(
@@ -686,12 +699,18 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         ),
       ),
       body: _weekMode
-          ? LayoutBuilder(
-              builder: (context, constraints) {
-                // Умные границы зума недельного вида (см. дневной вариант).
-                _updateZoomBounds(constraints.maxHeight);
-                return _buildWeekView(resolved, plan, palette, brightness);
-              },
+          // Недельный вид без дока: нижний системный отступ (бар кнопок
+          // Android / home-indicator iOS) резервируем SafeArea — иначе канва
+          // лежит под барами (Android 15 edge-to-edge).
+          ? SafeArea(
+              top: false,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  // Умные границы зума недельного вида (см. дневной вариант).
+                  _updateZoomBounds(constraints.maxHeight);
+                  return _buildWeekView(resolved, plan, palette, brightness);
+                },
+              ),
             )
           : Column(
               children: [
@@ -775,7 +794,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                         return Row(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Expanded(flex: 7, child: pager),
+                            Expanded(flex: 7, child: _LeftPullBack(child: pager)),
                             Container(width: 1, color: palette.border),
                             Expanded(
                               flex: 3,
@@ -789,7 +808,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                           ],
                         );
                       }
-                      return pager;
+                      return _LeftPullBack(child: pager);
                     },
                   ),
                 ),
@@ -5025,7 +5044,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       builder: (sheetContext) {
         final palette = TimelinePalette.of(Theme.of(sheetContext).brightness);
         return Container(
-          margin: const EdgeInsets.all(12),
+          margin: EdgeInsets.fromLTRB(
+              12, 12, 12, 12 + MediaQuery.of(sheetContext).padding.bottom),
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             color: palette.card,
@@ -5102,7 +5122,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       builder: (sheetContext) {
         final palette = TimelinePalette.of(Theme.of(sheetContext).brightness);
         return Container(
-          margin: const EdgeInsets.all(12),
+          margin: EdgeInsets.fromLTRB(
+              12, 12, 12, 12 + MediaQuery.of(sheetContext).padding.bottom),
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             color: palette.card,
@@ -5220,7 +5241,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       builder: (sheetContext) {
         final p = TimelinePalette.of(Theme.of(sheetContext).brightness);
         return Container(
-          margin: const EdgeInsets.all(12),
+          margin: EdgeInsets.fromLTRB(
+              12, 12, 12, 12 + MediaQuery.of(sheetContext).padding.bottom),
           child: ConstrainedBox(
             constraints: BoxConstraints(
               maxHeight: MediaQuery.of(sheetContext).size.height * 0.8,
@@ -5415,7 +5437,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         final palette = TimelinePalette.of(Theme.of(sheetContext).brightness);
         final owner = resolved.usersById[ref.ownerUserId];
         return Container(
-          margin: const EdgeInsets.all(12),
+          margin: EdgeInsets.fromLTRB(
+              12, 12, 12, 12 + MediaQuery.of(sheetContext).padding.bottom),
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             color: palette.card,
@@ -5517,7 +5540,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         final palette = TimelinePalette.of(Theme.of(sheetContext).brightness);
         final current = ref.asSchedulable.notificationPolicy;
         return Container(
-          margin: const EdgeInsets.all(12),
+          margin: EdgeInsets.fromLTRB(
+              12, 12, 12, 12 + MediaQuery.of(sheetContext).padding.bottom),
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             color: palette.card,
@@ -5596,7 +5620,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         final resolved = _resolve();
         final candidates = _suggestTasksFor(gap, resolved);
         return Container(
-          margin: const EdgeInsets.all(12),
+          margin: EdgeInsets.fromLTRB(
+              12, 12, 12, 12 + MediaQuery.of(sheetContext).padding.bottom),
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             color: palette.card,
@@ -5742,7 +5767,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                 bottom: MediaQuery.of(sheetContext).viewInsets.bottom,
               ),
               child: Container(
-                margin: const EdgeInsets.all(12),
+                margin: EdgeInsets.fromLTRB(
+              12, 12, 12, 12 + MediaQuery.of(sheetContext).padding.bottom),
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
                   color: palette.card,
@@ -5968,7 +5994,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
               maxChildSize: 0.92,
               expand: false,
               builder: (sheetCtx, scrollController) => Container(
-                margin: const EdgeInsets.all(12),
+                margin: EdgeInsets.fromLTRB(
+              12, 12, 12, 12 + MediaQuery.of(sheetContext).padding.bottom),
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
                 decoration: BoxDecoration(
                   color: sheetPalette.card,
@@ -8261,6 +8288,99 @@ class _BottomControlDockState extends State<_BottomControlDock> {
 
 /// День недельного скраббера в доке: «Пн 30» + до 5 микро-точек событий.
 /// Активный день выделен; тап смотрит этот день.
+/// Упор влево на странице «Лично» (крайней левой пейджера «Лично + домены»)
+/// = жест «назад»: тянешь за левую границу — резинка (BouncingScrollPhysics
+/// в [_TabSnapPhysics]), отпустил за порогом — Navigator.maybePop. Левая
+/// граница достижима только на странице 0, отдельная проверка страницы не
+/// нужна. Решение о возврате — на отпускании пальца по последнему упору:
+/// drag→ballistic не шлёт ScrollEndNotification, уведомления годятся только
+/// для отслеживания величины упора. Горизонтальные скроллы внутри страниц
+/// (нити) отфильтрованы depth != 0, пинч — счётчиком пальцев.
+class _LeftPullBack extends StatefulWidget {
+  const _LeftPullBack({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_LeftPullBack> createState() => _LeftPullBackState();
+}
+
+class _LeftPullBackState extends State<_LeftPullBack> {
+  /// Порог срабатывания: доля ширины страницы, кламп в px.
+  static const double _thresholdFraction = 0.2;
+  static const double _minThreshold = 90;
+  static const double _maxThreshold = 160;
+
+  /// Активные пальцы: пинч (2+) не должен триггерить возврат.
+  int _pointers = 0;
+
+  /// Последний известный упор за левую границу, px (0 — за границей нет).
+  /// Левая граница достижима только на странице 0 («Лично»).
+  double _pull = 0;
+  double _threshold = _minThreshold;
+
+  /// Гаптик при пересечении порога — один раз за жест.
+  bool _hapticFired = false;
+
+  /// Уведомления самого пейджера: depth 0 (вложенные скроллы страниц —
+  /// глубже), горизонтальная ось. Отпускание пальца через уведомления не
+  /// ловится (drag→ballistic не шлёт ScrollEnd), поэтому решение о возврате
+  /// — на onPointerUp по последнему известному упору.
+  bool _onNotification(ScrollNotification n) {
+    if (n.depth != 0 || n.metrics.axis != Axis.horizontal) return false;
+    if (n is ScrollUpdateNotification) {
+      _threshold = (n.metrics.viewportDimension * _thresholdFraction)
+          .clamp(_minThreshold, _maxThreshold);
+      _pull = math.max(0.0, n.metrics.minScrollExtent - n.metrics.pixels);
+      if (!_hapticFired && _pull >= _threshold) {
+        _hapticFired = true;
+        HapticFeedback.mediumImpact();
+      } else if (_pull <= 0) {
+        _hapticFired = false;
+      }
+    }
+    return false;
+  }
+
+  void _onPointerDown(PointerDownEvent e) {
+    _pointers += 1;
+    if (_pointers == 1) {
+      _pull = 0;
+      _hapticFired = false;
+    }
+  }
+
+  void _onPointerUp(PointerUpEvent e) {
+    _pointers = math.max(0, _pointers - 1);
+    if (_pointers == 0 && _pull >= _threshold) {
+      Navigator.of(context).maybePop();
+    }
+  }
+
+  void _onPointerCancel(PointerCancelEvent e) {
+    _pointers = math.max(0, _pointers - 1);
+    if (_pointers == 0) {
+      _pull = 0;
+      _hapticFired = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      // opaque: палец может лечь на «пустую» канву без ребёнка в хит-пути.
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: _onPointerDown,
+      onPointerUp: _onPointerUp,
+      onPointerCancel: _onPointerCancel,
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _onNotification,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
 class _WeekScrubberDay extends StatelessWidget {
   const _WeekScrubberDay({
     required this.day,

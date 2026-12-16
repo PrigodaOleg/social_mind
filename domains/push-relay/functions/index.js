@@ -49,6 +49,16 @@ exports.pushRelay = onValueCreated(
     // иначе триггер не срабатывает ("region outside the database region").
     region: process.env.PUSH_RELAY_REGION || 'europe-west1',
     // instance не указываем: дефолтный экземпляр проекта (deploy всегда в closers-cd24f).
+    // Потолок масштабирования (страховка от DDoS/бага клиента на Blaze):
+    // пуш-доставка не требует параллелизма, интенты в очереди ждут - функция
+    // догонит. Денег не добавляет: это предел, а не резерв (minInstances не ставим).
+    maxInstances: 5,
+    // Секрет - явно в dependency-массиве функции: одного defineSecret мало.
+    // Без этого секрет не привязывается к функции (prod 14.12.2026: первый
+    // деплой ушел с пустым secretEnvironmentVariables), runtimeValue() вернул
+    // бы '' и RuStore-отправка падала бы по auth. На эмуляторе не ловилось:
+    // dry-run transport токен не читает.
+    secrets: [rustoreServiceToken],
   },
   async (event) => {
     const intentId = event.params.intentId;
