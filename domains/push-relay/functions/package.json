@@ -2,7 +2,7 @@
   "name": "push-relay-functions",
   "description": "Kinnee push relay: RTDB trigger -> FCM / RuStore Push Kit",
   "private": true,
-  "engines": { "node": "20" },
+  "engines": { "node": "24" },
   "main": "index.js",
   "scripts": {
     "test": "node --test test/",

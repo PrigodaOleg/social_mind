@@ -4,6 +4,19 @@ import 'package:flutter/foundation.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 
 import 'package:kinnee/notifications/push_provider.dart';
+import 'package:kinnee/notifications/push_notification_service.dart';
+
+/// Фоновая изоляция firebase_messaging: handler обязан быть топ-левел
+/// функцией с entry-point. Показывает локальное уведомление - без него
+/// data-only пуш при свернутом приложении доставляется FCM, но молча
+/// теряется (диагностика 13.12: POCO, приложение в фоне - шторка пуста).
+@pragma('vm:entry-point')
+Future<void> gmsMessagingBackgroundHandler(RemoteMessage message) async {
+  await PushNotificationService.showPushFromBackground(
+    title: message.data['title'] as String? ?? message.notification?.title,
+    body: message.data['body'] ?? message.notification?.body ?? '',
+  );
+}
 
 /// Провайдер пушей через Firebase Cloud Messaging (требует GMS-сервисы).
 /// Платформы: android/ios/macos - как и прежде (см. PushNotificationService).
@@ -49,6 +62,10 @@ class GmsPushProvider implements PushProvider {
         },
       ));
     });
+
+    // Фоновая доставка: при свернутом приложении data-only пуш приходит в
+    // фоновую изоляцию - без зарегистрированного обработчика теряется.
+    FirebaseMessaging.onBackgroundMessage(gmsMessagingBackgroundHandler);
 
     messaging.onTokenRefresh.listen(onTokenRefresh);
   }

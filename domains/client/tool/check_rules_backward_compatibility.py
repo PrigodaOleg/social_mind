@@ -76,6 +76,39 @@ OPERATIONS = [
           'id': '3', 'prevId': '2', 'originatorId': 'u1',
           'changes': {'m2': ''}},
       'models/m2/field1': 'value1'}),
+    # 15.12.2026: домен под пользователем, событие таймлайна в домене и
+    # статус под пользователем (lib/state/timeline/timeline.dart,
+    # life_timeline_screen.dart). До фикса таблицы пар TimelineEvent и
+    # статусы отвергались - они не синхронизировались в проде.
+    ('create_domain_with_registry', 'PATCH', '',
+     {'models/d1': {'id': 'd1', 'type': 'Domain', 'registryId': 'r2',
+                    'parents': {'m2': 'User'}},
+      'models/m2/children/d1': 'Domain',
+      'registries/r2/metadata': {'id': 'r2', 'parentId': 'd1'},
+      'registries/r2/lastIdx': 0,
+      'registries/r2/transactions/0': {
+          'id': '0', 'prevId': '', 'originatorId': 'u1',
+          'changes': {'d1': ''}},
+      'registries/r1/lastIdx': 4,
+      'registries/r1/transactions/4': {
+          'id': '4', 'prevId': '3', 'originatorId': 'u1',
+          'changes': {'m2': ''}}}),
+    ('link_timeline_event_to_domain', 'PATCH', '',
+     {'models/e1': {'id': 'e1', 'type': 'TimelineEvent', 'title': 'Событие',
+                    'originatorId': 'u1', 'parents': {'d1': 'Domain'}},
+      'models/d1/children/e1': 'TimelineEvent',
+      'registries/r2/lastIdx': 1,
+      'registries/r2/transactions/1': {
+          'id': '1', 'prevId': '0', 'originatorId': 'u1',
+          'changes': {'e1': '', 'd1': ''}}}),
+    ('link_state_to_user', 'PATCH', '',
+     {'models/s1': {'id': 's1', 'type': 'FatigueState', 'ownerId': 'm2',
+                    'intensity': 0.5, 'parents': {'m2': 'User'}},
+      'models/m2/children/s1': 'FatigueState',
+      'registries/r1/lastIdx': 5,
+      'registries/r1/transactions/5': {
+          'id': '5', 'prevId': '4', 'originatorId': 'u1',
+          'changes': {'s1': '', 'm2': ''}}}),
     ('delete_model', 'PATCH', '', {'models/m2': None}),
 ]
 

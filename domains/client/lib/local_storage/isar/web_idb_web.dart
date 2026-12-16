@@ -4,6 +4,8 @@
 // страницы с флагом-защитой от цикла в sessionStorage.
 import 'package:web/web.dart' as web;
 
+/// Ключ уже записан в sessionStorage у web-пользователей: не переименовывать,
+/// иначе защита от цикла пересоздания БД сработает повторно.
 const String kIsarRecreateFlag = 'closers.isarRecreateAttempted';
 
 /// Просит IndexedDB удалить БД [name]; завершение не ждём, а даём

@@ -60,7 +60,8 @@ class ContactListView extends StatelessWidget {
             );
           }
           return ListView.separated(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
+            padding: EdgeInsets.fromLTRB(
+                16, 12, 16, 88 + MediaQuery.of(context).padding.bottom),
             itemCount: contacts.length,
             separatorBuilder: (_, __) => const SizedBox(height: 8),
             itemBuilder: (context, index) {

@@ -42,7 +42,32 @@ class TaskListBloc extends Bloc<TaskEvent, TaskListState> {
     final ordered = list.order(tasks.values);
     final taskMap = <String, Task>{for (final task in ordered) task.id: task};
     emit(TaskListState(list: list, tasks: taskMap));
+    _subscribeDomainParticipants(list);
   }
+
+  /// Участники домена списка - кандидаты в исполнители (см. шторку деталей).
+  /// Подписываем их User-модели на синк: subscribeToSync при subscriberId
+  /// == null молча не подписывается, getModel без подписки не добавляет id
+  /// в очередь закачки - чужие User-модели никогда не попадают в локальное
+  /// хранилище, и пикер исполнителя показывает только «Я».
+  void _subscribeDomainParticipants(TaskList list) {
+    for (final entry in list.parents.entries) {
+      // Личный список лежит под пользователем (parents {me: User}) -
+      // фильтруем по типу: getModel<Domain> на User-ид бросил бы каст.
+      if (entry.value != 'Domain') continue;
+      final domain = repository.getModel<Domain>(entry.key);
+      if (domain == null) continue;
+      for (final pid in domain.participantsIds) {
+        if (pid.isEmpty || pid == selfUserId) continue;
+        repository.getModel<User>(pid, _subscriberId);
+      }
+    }
+  }
+
+  /// Подписка на User-модель для пикера исполнителя (вызывается UI при
+  /// открытии шторки: кандидат мог не доехать к моменту init списка).
+  User? subscribeUser(String userId) =>
+      repository.getModel<User>(userId, _subscriberId);
 
   Future<void> _onAdd(
       TaskAddRequested event, Emitter<TaskListState> emit) async {

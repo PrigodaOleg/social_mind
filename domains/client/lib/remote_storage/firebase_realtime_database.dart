@@ -6,6 +6,81 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart'; // https://firebase.google.com/docs/database/flutter/start
 
+/// List-поля моделей в JSON. Транспорт пишет непустые списки словарём
+/// `{значение: ''}` (RTDB не хранит пустые списки), а вложенные - массивами,
+/// которые после удалений читаются словарём с числовыми ключами
+/// `{"0": "a", "2": "c"}`. Перед десериализацией обе формы превращаются
+/// обратно в списки. Перечень ведется здесь, в слое транспорта: модели остаются
+/// агностичными к хранилищу (в `fromJson` никаких «словарь вместо списка»).
+/// Пропущенное в перечне list-поле = модель молча не читается (getItem
+/// проглатывает исключение fromJson), поэтому новое list-поле модели
+/// добавляется и сюда (вложенные - в [rtdbNestedListFields]).
+const rtdbListFields = [
+  'participantsIds', // Domain
+  'observersIds', // Domain
+  'domainsIds', // User
+  'participantIds', // Schedulable: Task, TimelineEvent
+  'contactList', // ContactList
+];
+
+/// Вложенные объекты моделей, чьи list-поля нормализуются рекурсивно
+/// (ключ -> поля-списки внутри него).
+const rtdbNestedListFields = {
+  'notificationPolicy': ['allowedDomainIds', 'allowedUserIds'],
+};
+
+/// Нормализация list-полей ответа RTDB (см. [rtdbListFields]): словарь-форма
+/// списка становится списком - `{id: ''}` / `{id: true}` -> ключи,
+/// `{"0": "a", "2": "c"}` -> значения по порядку ключей. Массивы и прочие
+/// map-поля (children, parents, approvals - значения там не маркеры списка,
+/// ключи не индексы) не трогаются. Входной JSON не мутируется.
+Map<String, dynamic> normalizeRemoteLists(Map<String, dynamic> json) {
+  List<String>? asList(dynamic value) {
+    if (value is! Map) return null;
+    final entries = value.entries.toList();
+    if (entries.isEmpty) return const [];
+    final allMarkers = entries.every((e) => e.value == true || e.value == '' || e.value == null);
+    if (allMarkers) return entries.map((e) => e.key.toString()).toList();
+    final indexed = <(int, String)>[];
+    for (final e in entries) {
+      final index = int.tryParse(e.key.toString());
+      if (index == null) return null; // настоящий словарь, не список
+      indexed.add((index, e.value.toString()));
+    }
+    indexed.sort((a, b) => a.$1.compareTo(b.$1));
+    return indexed.map((x) => x.$2).toList();
+  }
+
+  Map<String, dynamic> normalize(Map<String, dynamic> source, List<String> keys) {
+    final normalized = Map<String, dynamic>.from(source);
+    for (final key in keys) {
+      final list = asList(normalized[key]);
+      if (list != null) normalized[key] = list;
+    }
+    return normalized;
+  }
+
+  final normalized = normalize(json, rtdbListFields);
+  for (final entry in rtdbNestedListFields.entries) {
+    final nested = normalized[entry.key];
+    if (nested is Map) {
+      normalized[entry.key] = normalize(Map<String, dynamic>.from(nested), entry.value);
+    }
+  }
+  return normalized;
+}
+
+/// Легаси-записи (старый клиент) пришли без поля `id`: accept писал статус
+/// в `by-user/<uid>/` -> «Rejected unsafe invitation path», приглашение
+/// навсегда pending, повторные тапы шли дублями domainJoin. Ключ ребёнка
+/// в RTDB - и есть id записи; подставляем его, если id отсутствует.
+Map<String, dynamic> withRemoteChildId(Map<String, dynamic> json, String? childKey) {
+  final id = json['id'];
+  if ((id is! String || id.isEmpty) && childKey != null && childKey.isNotEmpty) {
+    json['id'] = childKey;
+  }
+  return json;
+}
 
 class FirebaseStorage extends RemoteStorage {
   FirebaseStorage();
@@ -112,30 +187,12 @@ class FirebaseStorage extends RemoteStorage {
       if (snapshot.exists) {
         var json = Map<String, dynamic>.from(snapshot.value as Map);
         if (!json.containsKey('type')) return;
-        return models[json['type']]?.call(_normalizeRemoteLists(json));
+        return models[json['type']]?.call(normalizeRemoteLists(json));
       }
     } catch (error) {
       print(error);
     }
     return;
-  }
-
-  /// RTDB не умеет хранить пустые списки и представляет списки словарями
-  /// (ключ -> ''). Нормализуем список-как-словарь обратно в список до
-  /// десериализации - модели остаются агностичными к транспорту.
-  Map<String, dynamic> _normalizeRemoteLists(Map<String, dynamic> json) {
-    final normalized = Map<String, dynamic>.from(json);
-    for (final key in ['participantsIds', 'observersIds', 'domainsIds']) {
-      final value = normalized[key];
-      if (value is List) continue;
-      if (value is Map) {
-        normalized[key] = value.entries
-            .where((e) => e.value == true || e.value == '' || e.value == null)
-            .map((e) => e.key.toString())
-            .toList();
-      }
-    }
-    return normalized;
   }
 
   @override
@@ -443,7 +500,7 @@ class FirebaseStorage extends RemoteStorage {
       if (snapshot.exists) {
         for (final child in snapshot.children) {
           if (child.value is Map) {
-            result.add(Map<String, dynamic>.from(child.value as Map));
+            result.add(withRemoteChildId(Map<String, dynamic>.from(child.value as Map), child.key));
           }
         }
       }
