@@ -802,7 +802,10 @@ class Repository {
   }
 
   Future<void> stopWatchingRegistries() async {
-    for (var sub in _registryWatchSubscriptions.values) {
+    // Снимок: onDone во время await cancel() мутирует карту через
+    // _dropRegistryWatch - итерация по живым values кидает CME, а метод
+    // обязателен на пути выхода (myId = null).
+    for (final sub in List.of(_registryWatchSubscriptions.values)) {
       await sub.cancel();
     }
     _registryWatchSubscriptions.clear();
@@ -2626,6 +2629,12 @@ class Repository {
   /// подписки следят за чужими реестрами.
   Future<void> _resetRemoteSessions() async {
     await stopWatchingRegistries();
+    // За время остановки подписок мог начаться новый логин: свежую сессию
+    // не сигнаутим - хранилища делят default Firebase app, signOut убил бы
+    // её (гейты и так закрывают записи до доказанной личности). Поле, а не
+    // геттер: myId падает в getUserId() локального хранилища, которое
+    // персистентно и при logout ещё возвращает прежнего пользователя.
+    if (_cachedMyId != null) return;
     for (final storage in _remoteStorages.values.toList()) {
       try {
         await storage.signOut();

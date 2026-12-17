@@ -254,6 +254,8 @@ class TrackingRemoteStorage extends RemoteStorage {
 
   @override
   Future<bool> auth(String login, String password) async {
+    // authLogin здесь - шпион «auth вызывался с этим логином», ставится до
+    // броска; реальный FirebaseStorage ставит личность ТОЛЬКО на успехе.
     authLogin = login;
     authPassword = password;
     if (authInvalidCredential) throw InvalidCredentialException();

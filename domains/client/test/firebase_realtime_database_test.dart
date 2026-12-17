@@ -742,6 +742,26 @@ void main() {
       expect(storage.canReadRegistries, isTrue);
     });
 
+    test('an inherited session is not authenticated until proven in-process', () async {
+      // Ядро фикса наследованной auth-сессии (PR #122): currentUser есть
+      // (персистентность Firebase Auth), но личность в этом процессе не
+      // доказана - записи недопустимы, хотя isAuthenticated истинен.
+      // Реальный путь (ферма 4/4): офлайн-логин нового пользователя после
+      // logout наследовал сессию прежнего - синк писал User-модель
+      // не-владельцем, правила отвергали батч с разрушительным откатом.
+      expect(storage.isAuthenticated, isTrue);
+      storage.debugAuthLogin = null;
+      expect(storage.isReady, isFalse);
+      await expectLater(
+        storage.saveItems({'t-inh': task('t-inh')}),
+        throwsA(isA<rs.RemoteStorageUnavailable>().having((e) => e.code, 'code', 'not-authenticated')),
+      );
+      expect(await storage.saveRaw('push_tokens/u1/d1', {'token': 't'}), isFalse);
+      // Личность доказана - гейты открыты.
+      storage.debugAuthLogin = 'user-1';
+      expect(storage.isReady, isTrue);
+    });
+
     test('readRegistry of an uninitialized storage is an error, not absence', () async {
       // Сверка реестров различает «реестра нет» (null) и «чтение не удалось».
       final fresh = rs.FirebaseStorage();
