@@ -26,6 +26,7 @@
 - Тяжёлые Gradle-джобы в CI — прогрев кеша Gradle + кеширование `~/.gradle` (Maven-троттлинг раннеров). Параллельные Gradle-сборки локально запрещены.
 - HTTP/3 (QUIC) зоны kinnee.app выключен специально (сети РФ блокируют UDP 443) — не включать без проверки из РФ-сетей.
 - TestFlight публикуется осознанно: push в `release/testflight` или dispatch. Cloudflare Pages: проект создаётся шагом `pages project create` (см. deploy-landing.yml).
+- iOS-джобы CI (`build-ios`, `e2e-ios-simulator`) отключены (`if: ${{ false }}`) — GitHub не выдаёт macOS-раннеры. Локально: `flutter test` (+ `test/libisar_macos.dylib`), `tool/run_firebase_emulator_tests.sh`, `make test-auth-e2e-ios`; iOS-сборка — `make ios`. Позже — свой self-hosted раннер (детали — `docs/ai/05-build.md`, «iOS-джобы CI отключены»).
 - Детали (пуши, iOS-подпись, деплои, офлайн-логин): `docs/ai/05-build.md`, раздел «CI/мерж и пуш-инфраструктура».
 
 Кодогенерация: команда запуска `build_runner` в репозитории не найдена (пакет есть в

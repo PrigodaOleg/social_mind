@@ -461,9 +461,13 @@ jobs:
   # и деплоит в одном ране (см. комментарий у воркфлоу — почему без
   # cross-run артефактов).
 
+  # ОТКЛЮЧЕНО (17.12.2026): GitHub не выдаёт macOS-раннеры — джоба висит
+  # 15 минут и падает «not acquired by Runner» (PR #120). Проверки отсюда
+  # гоняются локально на macOS (см. docs/ai/05-build.md, «iOS-джобы CI
+  # отключены»). Когда настроим self-hosted раннер на нашей машине —
+  # вернуть runs-on: [self-hosted, macOS] и убрать if: false.
   build-ios:
-    # см. комментарий к job build: тяжёлые джобы — только прекоммит (PR) и вручную
-    if: github.event_name != 'push'
+    if: ${{ false }}
     runs-on: macos-latest
 
     steps:
@@ -523,8 +527,10 @@ jobs:
   #   make test-auth-e2e-ios-debug      (--debug: verbose)
   #   make test-auth-e2e-ios-interactive(интерактивный запуск приложения на симуляторе)
   e2e-ios-simulator:
-    # см. комментарий к job build: тяжёлые джобы — только прекоммит (PR) и вручную
-    if: github.event_name != 'push'
+    # ОТКЛЮЧЕНО (17.12.2026): см. комментарий у build-ios — macOS-раннеры не
+    # выдаются. Локально: make test-auth-e2e-ios (или
+    # tool/run_auth_e2e_tests.sh --platform ios --debug, как было в CI).
+    if: ${{ false }}
     runs-on: macos-latest
     # macOS-раннер: первый pod install может идти долго, но подвисший джобе
     # путь без лимита (кейс PR #54) крутится часами — ограничиваем жёстко.
