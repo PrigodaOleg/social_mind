@@ -388,6 +388,10 @@ class Repository {
   }
 
   void subscribeToSync(String modelId, int? subscriberId) {
+    // Пустой id (list-поля с дефолтом '', подписки с id ?? '') доходит до
+    // транспорта как getItem('') - чтение узла /models целиком,
+    // permission-denied на каждый цикл.
+    if (modelId.isEmpty) return;
     if (subscriberId != null) {
       if (!incomingSyncIds.containsKey(modelId)) incomingSyncIds[modelId] = {};
       incomingSyncIds[modelId]?.add(subscriberId);
@@ -1078,6 +1082,7 @@ class Repository {
         }
         if (verdict == CollisionVerdict.denied) {
           // Головы равны: удалённый не продвинулся - гонки не было, значит нет прав на запись.
+          print('Sync collision denied: heads equal, no write permission (registries: ${localRegistries.keys.toList()})');
           _rollbackLastTransaction(oldItems, localRegistries);
           _localStorage.clearHistoryQueueHead();
           _accessDeniedCallback(localchanges);
@@ -1336,7 +1341,7 @@ class Repository {
         if (lastRecentIndex < lastOldIndex) {
           // добавляем в recentRegistry цепочку старых транзакций из oldRegistry
           oldRegistry = _localStorage.getRegistry(
-            id: pItem.id,
+            parentId: pItem.id,
             count: lastOldIndex - lastRecentIndex,
           );
           actualTransactionChain = oldRegistry?.transactions ?? {};
@@ -1842,11 +1847,6 @@ class Repository {
       if (domain is Domain) containers.add(domain);
     }
     for (final container in containers) {
-      final registryId = container is User
-          ? container.registryId
-          : container is Domain
-              ? container.registryId
-              : '';
       try {
         // Строгое разрешение хранилища: пустой ключ - первое подключённое,
         // непустой неподключённый - пропустить. Чтение «не того» хранилища
@@ -1858,25 +1858,42 @@ class Repository {
                 : '';
         final storage = storageKey.isEmpty ? _remoteStorages.values.firstOrNull : _storageByKey(storageKey);
         if (storage == null || !storage.canReadRegistries) continue;
-        if (registryId.isEmpty) {
+        // Локальные строки реестра - то, на чём _buildTransactions строит
+        // транзакции; их id и есть рабочий реестр контейнера. Поле
+        // registryId модели могло остаться от прошлой попытки.
+        final local = _localStorage.getRegistry(parentId: container.id, count: 1);
+        final localIndex = local?.lastTransactionIndex;
+        final modelRegistryId = container is Domain
+            ? container.registryId
+            : container is User
+                ? container.registryId
+                : '';
+        final reconcileId = local?.id ?? modelRegistryId;
+        if (reconcileId.isEmpty) {
           // Контейнер ни разу не подтверждён синком (создан офлайн, аккаунт
           // появился позже; либо дожидается первого цикла - дубликаты в
           // очереди схлопываются в одну пачку по id).
           await _requeueCluster(container.id);
           continue;
         }
-        // Реестры ищутся по родителю: локальный registryId модели мог
-        // остаться от прошлой (несинкнутой) попытки.
-        final local = _localStorage.getRegistry(parentId: container.id, count: 1);
-        final localIndex = local?.lastTransactionIndex;
-        final remote = await storage.readRegistry(registryId);
+        final remote = await storage.readRegistry(reconcileId);
         if (remote == null) {
           // Реестра на сервере нет: локальная голова (если есть)
           // «подтверждена» без ответа сервера. Сброс и новая genesis.
           print('Registry of ${container.id} is missing on the server (local ${localIndex ?? -1}): resetting and re-queueing the cluster');
-          _registriesMissingOnServer.add(registryId);
+          _registriesMissingOnServer.add(reconcileId);
           await _localStorage.replaceRegistry(parentId: container.id, registry: null);
           await _requeueCluster(container.id);
+          continue;
+        }
+        // Принадлежность: чужой реестр (metadata.parentId другого контейнера
+        // либо id не совпадает с локальными строками) не даёт права
+        // сравнивать головы и тем более сбрасывать локальные строки.
+        // Чинить поле registryId модели здесь нельзя без сохранения -
+        // просто пропускаем: рабочий реестр у строк, батч получит id из них.
+        if (remote.metadata.parentId != container.id ||
+            (local != null && remote.id != local.id)) {
+          print('Registry of ${container.id} mismatch: checked $reconcileId, local rows ${local?.id}, remote ${remote.id} (parent ${remote.metadata.parentId}) - skipped');
           continue;
         }
         if (localIndex == null) {
@@ -1893,6 +1910,11 @@ class Repository {
         print('Registry of ${container.id} is ahead of the server (local $localIndex, remote $remoteIndex): resetting and re-queueing the cluster');
         await _localStorage.replaceRegistry(parentId: container.id, registry: remote);
         await _requeueCluster(container.id);
+      } on RemoteStorageUnavailable catch (error) {
+        // Ошибка чтения = отмена сверки, не «реестра нет» (canReadRegistries):
+        // пробрасываем - цикл повторит сверку после реконнекта/авторизации.
+        print('Registry reconcile interrupted for ${container.id}: $error');
+        rethrow;
       } catch (error) {
         print('Registry reconcile for ${container.id} skipped: $error');
       }
@@ -1915,6 +1937,14 @@ class Repository {
         if (!pendingDeletion.contains(model.id)) await saveModel(model);
         for (final childId in model.children.keys) {
           if (!visited.contains(childId)) next.add(childId);
+        }
+        // Список задач ссылается на задачи list-полем tasks, не связью
+        // children: без обхода поля задачи после сброса реестра не попадают
+        // в новую цепочку и теряются из кластера.
+        if (model is TaskList) {
+          for (final taskId in model.taskIds) {
+            if (taskId.isNotEmpty && !visited.contains(taskId)) next.add(taskId);
+          }
         }
       }
       frontier = next;

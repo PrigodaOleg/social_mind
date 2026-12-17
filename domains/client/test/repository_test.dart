@@ -2101,6 +2101,50 @@ void main() {
       expect(remote.lastModels.keys, containsAll(['me', 'domain1', 'list1', 'task1']));
       expect(remote.lastModels.containsKey('stranger'), isFalse);
     });
+
+    // Прод-инцидент 17.12.2026 (POCO): задача связана со списком list-полем
+    // tasks и parents задачи, но НЕ в children списка - requeue её не видел,
+    // и после сброса реестра задача выпала из кластера.
+    test('tasks reachable only through TaskList.tasks are re-queued with the cluster', () async {
+      final domain = await seedOfflineDomain();
+      final registry = Registry(parentId: domain.id);
+      registry.addNewTransaction(Transaction.zero('me', 'details', 'creation', [domain.id], 'path'));
+      registry.addNewTransaction(Transaction.zero('me', 'details', 'creation', [domain.id], 'path'));
+      domain.registryId = registry.id!;
+      final taskList = TaskList(id: 'list1', title: 'B');
+      final task = Task(id: 'task1', title: 'T1', originatorId: 'me');
+      // Обе стороны связи домен-список (как в приложении), но задача связана
+      // со списком ТОЛЬКО list-полем tasks и parents задачи - в children
+      // списка её нет, ровно как в прод-инциденте POCO.
+      domain.children[taskList.id] = taskList.type;
+      taskList.parents[domain.id] = domain.type;
+      taskList.tasks[task.id] = task.type;
+      task.parents[taskList.id] = taskList.type;
+      await localStorage.storeItems({'domain1': domain, 'list1': taskList, 'task1': task});
+      await localStorage.storeItem(registry);
+      // Сервер знает только genesis (0), локально подтверждена ещё и 1:
+      // reset + requeue должны донести список И задачу.
+      remote.lastRegistries[registry.id!] = registry.copyWith(transactions: {0: registry.transactions[0]!});
+      r.requestRegistryReconcile();
+      await r.runSyncForTest();
+      expect(remote.lastModels['list1'], isA<TaskList>());
+      expect(remote.lastModels['task1'], isA<Task>());
+    });
+
+    test('a remote registry of another container does not reset the local rows', () async {
+      final domain = await seedOfflineDomain();
+      final stale = await confirmLocally(domain);
+      // Битый маршрут / чужой реестр под этим id: принадлежность не та -
+      // сброс невозможен, локальные строки не трогаем, запись не уходит.
+      final foreign = Registry(parentId: 'me');
+      foreign.addNewTransaction(Transaction.zero('me', 'details', 'creation', ['me'], 'path'));
+      remote.lastRegistries[stale.id!] = foreign;
+      r.requestRegistryReconcile();
+      await r.runSyncForTest();
+      expect(remote.reads, [stale.id]);
+      expect(localStorage.registriesMap.containsKey(stale.id), isTrue);
+      expect(remote.lastModels['domain1'], isNull);
+    });
   });
 
   // Удаление отвергнуто правилами: локально модель не трогаем, удаление из

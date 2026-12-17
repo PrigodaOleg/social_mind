@@ -535,20 +535,22 @@ class IsarStorage extends LocalStorage {
   }
 
   /// Reads registry by [id] or [parentId] with [count] of last   s if these are exists.
+  /// [id] задан - строки ИМЕННО этого реестра (защита от развилок
+  /// `_knownRegistryOf`, резолв хранилища по id); иначе - строки родителя.
+  /// Раньше фильтр по id был закомментирован: любой вызов с id возвращал
+  /// строки родителя или null, и fork-защита была мертва.
   @override
   Registry? getRegistry({String? id, String? parentId, int count = 5}) {
     // Get item by parent ID
     if (!_ready) return null;
     String? registryId;
     String? registryParentId;
-    Map<String, dynamic> transactions = Map.fromEntries(isar
-      .registryBoxs
-      .where()
-      .parentIdEqualTo(parentId)
-      // .registryIdEqualTo(id)
-      // .sortByTransactionIndex()
-      .sortByTransactionIndexDesc()
-      .findAll(limit: count)
+    final rows = (id != null
+            ? isar.registryBoxs.where().registryIdEqualTo(id)
+            : isar.registryBoxs.where().parentIdEqualTo(parentId))
+        .sortByTransactionIndexDesc()
+        .findAll(limit: count);
+    Map<String, dynamic> transactions = Map.fromEntries(rows
       .where((e) => e.ttransaction != null)
       .map((e) {
         registryId = e.registryId;
@@ -627,6 +629,15 @@ class IsarStorage extends LocalStorage {
   @override
   Future<void> replaceRegistry({required String parentId, Registry? registry}) async {
     if (!_ready) return;
+    // Замена обязана принадлежать контейнеру parentId: сброс чужим реестром
+    // (расхождение id или parentId после ложного 'ahead' сверки) удалил бы
+    // подтверждённые строки контейнера (прод-инцидент 17.12.2026, POCO).
+    if (registry != null && registry.parentId != parentId) {
+      print(
+        'IsarStorage: replaceRegistry($parentId) skipped: replacement ${registry.id} belongs to ${registry.parentId}',
+      );
+      return;
+    }
     isar.write((isar) {
       isar.registryBoxs.where().parentIdEqualTo(parentId).deleteAll();
     });
