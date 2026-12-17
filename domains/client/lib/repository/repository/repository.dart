@@ -853,6 +853,11 @@ class Repository {
     try {
       final localRegistry = _localStorage.getRegistry(id: registryId, count: 1);
       final lastLocalIndex = localRegistry?.lastTransactionIndex ?? -1;
+      // Эхо собственного письма: событие не опережает локальную голову -
+      // читать нечего, экономим три GET (metadata + lastIdx + транзакция)
+      // на каждое собственное изменение. remoteLastIdx без значения
+      // (событие не распарсилось) - читаем как раньше.
+      if (remoteLastIdx != null && remoteLastIdx <= lastLocalIndex) return;
       // Читаем транзакции, опережающие локальную голову. Окно - реальный
       // дельта-прогресс из события подписки: каждая транзакция окна -
       // отдельный адресный GET (см. readRegistry), константа 50 читала бы

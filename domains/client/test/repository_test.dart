@@ -2151,6 +2151,31 @@ void main() {
       expect(localStorage.registriesMap[registry.id]?.lastTransactionIndex, 1);
       expect(remote.lastModels['domain1'], isNull);
     });
+
+    test('an echo of our own write is not read back from the server', () async {
+      // Собственная запись бампает lastIdx и возвращает событие подписки:
+      // дельта нулевая, чтение реестра не выполняется вовсе (метаданные +
+      // lastIdx + транзакция экономятся на каждом собственном изменении).
+      final domain = await seedOfflineDomain();
+      final registry = await confirmLocally(domain);
+      remote.lastRegistries[registry.id!] = registry.copyWith();
+      await r.onRemoteRegistryChange(registry.id!, remoteLastIdx: 0);
+      expect(remote.reads, isEmpty);
+    });
+
+    test('a watch event ahead of the local head reads the delta', () async {
+      final domain = await seedOfflineDomain();
+      final registry = await confirmLocally(domain);
+      // Сервер ушёл вперёд на одну транзакцию: дельта читается и доезжает
+      // до локальных строк.
+      final advanced = Registry(id: registry.id!, parentId: domain.id);
+      advanced.addNewTransaction(Transaction.zero('me', 'details', 'creation', [domain.id], 'path'));
+      advanced.addNewTransaction(Transaction.zero('me', 'details', 'creation', [domain.id], 'path'));
+      remote.lastRegistries[registry.id!] = advanced;
+      await r.onRemoteRegistryChange(registry.id!, remoteLastIdx: 1);
+      expect(remote.reads, [registry.id]);
+      expect(localStorage.registriesMap[registry.id]?.lastTransactionIndex, 1);
+    });
   });
 
   // Удаление отвергнуто правилами: локально модель не трогаем, удаление из
@@ -2338,6 +2363,24 @@ class ReconcileRemoteStorage extends MockRemoteStorage {
     reads.add(id);
     if (readError != null) throw readError!;
     return lastRegistries[id]?.copyWith();
+  }
+
+  @override
+  Future<Map<String, Registry>> readRegistries({
+    List<String>? ids,
+    List<(String id, int? count)>? idsCounts,
+    int count = 1,
+  }) async {
+    // Зеркало транспорта: readRegistries маршрутизируется через readRegistry
+    // (там же фиксируются reads - иначе routed-чтения невидимы для тестов).
+    final registries = <String, Registry>{};
+    final requests =
+        idsCounts ?? [for (final id in (ids ?? [])) (id, count)];
+    for (final (id, c) in requests) {
+      final registry = await readRegistry(id, count: c ?? count);
+      if (registry != null) registries[id] = registry;
+    }
+    return registries;
   }
 }
 
