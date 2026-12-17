@@ -120,6 +120,12 @@
 
 ## CI/мерж и пуш-инфраструктура: детали
 
+### iOS-джобы CI отключены (macOS-раннеры не выдаются)
+- 17.12.2026 GitHub перестал выдавать macOS-раннеры: джобы `build-ios` и `e2e-ios-simulator` в `.github/workflows/dart.yml` висели 15 минут и падали «not acquired by Runner» (PR #120). Обе джобы отключены через `if: false` — в PR они видны как skipped и раннер не запрашивают. Определения джоб сохранены: после настройки self-hosted раннера на нашей машине вернуть им `runs-on: [self-hosted, macOS]` и убрать `if: false` (пропущенные прогоны добиваются `gh run rerun --failed`).
+- Локальная замена `build-ios` (macOS, из `domains/client`): `flutter test` (сначала скопировать нативную Isar-библиотеку: `cp "$(find "$HOME/.pub-cache" -path '*isar_plus_flutter_libs*/macos/libisar.dylib' | head -n 1)" test/libisar_macos.dylib`), затем `tool/run_firebase_emulator_tests.sh`, затем `flutter build ios --release --no-codesign --dart-define ...` (флаги `CLOSERS_*` — из `.env`/`--dart-define-from-file`).
+- Локальная замена `e2e-ios-simulator`: `make test-auth-e2e-ios` (= `tool/run_auth_e2e_tests.sh --platform ios`), отладочно — `make test-auth-e2e-ios-debug` (= тот же скрипт с `--debug`, как было в CI).
+- `ios-testflight.yml` тоже на `macos-latest`, но запускается только вручную/по push в `release/testflight`, PR не блокирует — оставлен как есть до перевода на self-hosted.
+
 ### Gradle-джобы и Maven-троттлинг
 - Maven Central троттлит GitHub Actions-раннеры (HTTP 429 на kotlin-*.pom). Тяжёлые Gradle-джобы (e2e-android и т.п.) требуют прогрева кеша Gradle (`flutter build apk --debug` с ретраями) и кеширования `~/.gradle` между запусками — шаги «Warm up Gradle dependencies» и «Cache Gradle» в `.github/workflows/dart.yml`.
 - Параллельные Gradle-сборки локально запрещены — дерутся за `build/`, собирать последовательно.
