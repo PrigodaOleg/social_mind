@@ -166,7 +166,10 @@
   обходит правила (токены актёров — только через `?auth=`); в single-project
   mode правила из `firebase.json` достаются `<project>-default-rtdb`, поэтому
   правила в эмулятор пушатся REST'ом (`/.settings/rules.json`); firebase-tools
-  15.x требует JDK 21+ (на 17 эмулятор не стартует).
+  в CI пиннится (`FIREBASE_TOOLS_VERSION=15.40.0` в `.github/workflows/dart.yml`):
+  16.x требует JDK 25 и Node 22+, пара локальной разработки — 15.34.2/15.40.0
+  и JDK 21 (`JAVA_HOME=/opt/homebrew/opt/openjdk@21`; на JDK 25 эмулятор не
+  проверялся, на 17 не стартует).
 - Грабли харнесса: клиентские тесты не могут чистить базу записью в корень —
   `tool/run_emulator_tests.sh` чистит её через REST с токеном владельца и
   гоняет файлы по одному; тест, пишущий User-модель, обязан войти под её id

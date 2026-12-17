@@ -513,6 +513,9 @@ run_android_tests() {
   local sdk adb
   sdk="$(find_android_sdk)"
   adb="${sdk}/platform-tools/adb"
+  # Фолбэк как в цикле попыток ниже: вне CI без ANDROID_HOME find_android_sdk
+  # пуст, но adb может лежать в PATH - без фолбэка прогрев тихо пропускался.
+  [ -x "$adb" ] || adb="$(command -v adb || true)"
   if [ -x "$adb" ] && [ -n "$ANDROID_SERIAL" ] && [ -f build/app/outputs/flutter-apk/app-debug.apk ]; then
     "$adb" -s "$ANDROID_SERIAL" install -r build/app/outputs/flutter-apk/app-debug.apk >/dev/null 2>&1 || true
     "$adb" -s "$ANDROID_SERIAL" shell pm grant app.kinnee.mobile android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
