@@ -371,7 +371,9 @@ class FirebaseStorage extends RemoteStorage {
         return models[json['type']]?.call(normalizeRemoteLists(json));
       }
     } catch (error) {
-      print(error);
+      // Зонд фермы (17.12.2026): отказ чтения называет id - иначе путь
+      // /models целиком неотличим в logcat. id не является личными данными.
+      print('FirebaseStorage: getItem($id) error: $error');
     }
     return;
   }
@@ -604,6 +606,7 @@ class FirebaseStorage extends RemoteStorage {
       return controller.stream;
     }
     final subscriptions = <StreamSubscription>[];
+    print('FirebaseStorage: watchRegistries([${ids.join(",")}])');
     for (final id in ids) {
       // Пустой id дал бы путь registries//lastIdx - мусор вместо подписки.
       if (id.isEmpty) continue;
@@ -630,6 +633,7 @@ class FirebaseStorage extends RemoteStorage {
               }, onError: controller.addError),
         );
       }, (error, stack) {
+        print('FirebaseStorage: registries/$id watch unhandled: $error');
         controller.addError(error);
       });
     }
