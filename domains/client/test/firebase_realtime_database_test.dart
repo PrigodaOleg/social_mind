@@ -350,6 +350,11 @@ void main() {
     );
     storage = rs.FirebaseStorage();
     await storage.init('testApp');
+    // Гейты записи требуют личность, доказанную в этом процессе (сессия
+    // Firebase Auth персистентна и может остаться от другого пользователя
+    // устройства) - тестовое доказательство без вызова auth(): он попортил
+    // бы счётчики мока (signedInUsers).
+    storage.debugAuthLogin = 'user-1';
   });
 
   tearDown(() async {

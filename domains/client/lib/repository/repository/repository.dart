@@ -807,6 +807,9 @@ class Repository {
     }
     _registryWatchSubscriptions.clear();
     _watchedRegistryIds.clear();
+    // Карта маршрутизации реестров накапливается и переживает пользователей:
+    // после выхода забываем её целиком вместе с подписками.
+    _registryStorageKeys.clear();
   }
 
   /// Обновление реестров всех доменов пользователя + личного реестра (мультиустройство).
@@ -1809,7 +1812,17 @@ class Repository {
   // по умолчанию «авторизованы» и сюда не попадают.
   Future<void> _authenticatePendingStorages() async {
     for (var storage in _remoteStorages.entries) {
-      if (storage.value.isAuthenticated) continue;
+      if (storage.value.isAuthenticated) {
+        // Сессия транспорта персистентна и может остаться от предыдущего
+        // пользователя устройства (logout не рвал её: Firebase Auth живет
+        // в приложении глобально). Личность сверяем: чужую переавторизуем,
+        // иначе поздняя регистрация офлайн-учетки пропускается и синк пишет
+        // под чужой сессией - правила «User пишет только владелец» отвергают
+        // батч (prod: POCO/P20/A15 17.12.2026, сценарий C). null - транспорт
+        // личность не отслеживает (моки), считаем совпадающей.
+        final login = storage.value.authLogin;
+        if (login == null || login == myId) continue;
+      }
       String? password = me.secrets.getDeep('remote_storages.${storage.key}.hashed_password');
       if (password == null) continue;
       await _authenticateStorage(storage.key, storage.value, password);
@@ -2598,8 +2611,27 @@ class Repository {
     if (id == null) {
       _cachedMe = null; // logout
       _setSyncBlocked(null);
+      unawaited(_resetRemoteSessions());
     } else {
       _localStorage.setUserId(id);
+    }
+  }
+
+  /// Выход: закрываем сессии транспортов и реестровые подписки. Сессия
+  /// Firebase Auth персистентна - без signOut следующий логин (особенно
+  /// офлайн, где signIn/createUser не отвечают) наследует личность прежнего
+  /// пользователя устройства, и правила отвергают его записи как записи
+  /// не-владельца (prod: POCO/P20/A15 17.12.2026, сценарий C). Накопленный
+  /// список реестров прежнего пользователя тоже забываем - иначе новые
+  /// подписки следят за чужими реестрами.
+  Future<void> _resetRemoteSessions() async {
+    await stopWatchingRegistries();
+    for (final storage in _remoteStorages.values.toList()) {
+      try {
+        await storage.signOut();
+      } catch (e) {
+        print('Sign out of ${storage.runtimeType} failed: $e');
+      }
     }
   }
 

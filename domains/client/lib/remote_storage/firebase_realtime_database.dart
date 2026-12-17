@@ -125,6 +125,19 @@ class FirebaseStorage extends RemoteStorage {
   @visibleForTesting
   set debugConnected(bool? value) => _connected = value;
 
+  /// Тестовый доступ к личности: в unit-тестах auth() не вызывается, а гейты
+  /// записи и isReady требуют личность, доказанную в этом процессе.
+  @visibleForTesting
+  set debugAuthLogin(String? value) => _authLogin = value;
+
+  /// Логин, под которым этот экземпляр успешно авторизован (auth или
+  /// createUserAndAuth). Сессия Firebase Auth персистентна: currentUser
+  /// переживает выход пользователя и перезапуск процесса, поэтому без
+  /// доказанной в этом процессе личности isReady/записи недопустимы -
+  /// сессия может оказаться сессией другого пользователя устройства
+  /// (prod: POCO/P20/A15 17.12.2026, сценарий C офлайн -> онлайн).
+  String? _authLogin;
+
   /// Поток состояния соединения: подписчик сразу получает текущее значение
   /// (если SDK уже ответил), затем изменения. Обычный broadcast терял первое
   /// значение - оно приходит в момент подписки на .info/connected, ещё до
@@ -148,6 +161,16 @@ class FirebaseStorage extends RemoteStorage {
       _ready && FirebaseAuth.instanceFor(app: app).currentUser != null;
 
   @override
+  String? get authLogin => _authLogin;
+
+  /// Поверх базового (isConnected && isAuthenticated) требует и личности,
+  /// доказанной в этом процессе: персистентная сессия Firebase Auth может
+  /// остаться от другого пользователя устройства - сверять реестры и писать
+  /// под ней нельзя (правило «User пишет только владелец»).
+  @override
+  bool get isReady => super.isReady && _authLogin != null;
+
+  @override
   bool get canReadRegistries => isReady && _connected == true;
 
   /// Запись вызывает только соединённый и авторизованный клиент. Правила
@@ -157,7 +180,9 @@ class FirebaseStorage extends RemoteStorage {
   void _ensureWritable() {
     if (!_ready) throw const RemoteStorageUnavailable('not-initialized');
     if (!isConnected) throw const RemoteStorageUnavailable('offline');
-    if (!isAuthenticated) {
+    // _authLogin == null: сессия унаследована (персистентность Firebase Auth),
+    // личность в этом процессе не доказана - ждем авторизации.
+    if (!isAuthenticated || _authLogin == null) {
       throw const RemoteStorageUnavailable('not-authenticated');
     }
   }
@@ -184,7 +209,10 @@ class FirebaseStorage extends RemoteStorage {
       if (e.code == 'permission-denied') {
         // Отказ без авторизованного пользователя - не «нет прав», а «нет
         // аккаунта»: транзакция ждёт регистрации, откат правок недопустим.
-        if (!isAuthenticated) {
+        // То же для личности, не доказанной в этом процессе: сессия может
+        // быть чужой (персистентность Firebase Auth), её запись отклоняют
+        // правила владельца - откат по «коллизии» был бы разрушительным.
+        if (!isAuthenticated || _authLogin == null) {
           throw RemoteStorageUnavailable('not-authenticated', e.code);
         }
         // Отказано правилами доступа - репозиторий откатывает правки.
@@ -292,7 +320,9 @@ class FirebaseStorage extends RemoteStorage {
         await auth.currentUser?.updateDisplayName(claim);
         await auth.currentUser?.getIdToken(true);
       }
-      return userCredential.user != null;
+      final created = userCredential.user != null;
+      if (created) _authLogin = login;
+      return created;
     } on FirebaseAuthException catch (e) {
       if (e.code == 'email-already-in-use') {
         throw UserAlreadyExistException();
@@ -315,7 +345,9 @@ class FirebaseStorage extends RemoteStorage {
         email: '$login$emailSuffix',
         password: password,
       );
-      return userCredential.user != null;
+      final signedIn = userCredential.user != null;
+      if (signedIn) _authLogin = login;
+      return signedIn;
     } on FirebaseAuthException catch (e) {
       if (e.code == 'invalid-credential' ||
           e.code == 'wrong-password' ||
@@ -349,6 +381,15 @@ class FirebaseStorage extends RemoteStorage {
     await user.reauthenticateWithCredential(credential);
     await user.updatePassword(newPassword);
     return true;
+  }
+
+  @override
+  Future<void> signOut() async {
+    // Сессия Firebase Auth персистентна: без signOut она переживает выход,
+    // и следующий логин (особенно офлайн, где signIn/createUser не отвечают)
+    // наследует личность предыдущего пользователя устройства.
+    _authLogin = null;
+    await FirebaseAuth.instanceFor(app: app).signOut();
   }
 
   @override
@@ -680,7 +721,10 @@ class FirebaseStorage extends RemoteStorage {
   /// сервером -> true, иначе false.
   Future<bool> _writeConfirmed(Future<void> Function() write) async {
     try {
-      if (!_ready || !isAuthenticated) {
+      // Личность, не доказанная в этом процессе (унаследованная сессия),
+      // приравнивается к «нет аккаунта»: raw-запись под чужой сессией
+      // правила отвергнут, а очереди с повтором у raw-записей нет.
+      if (!_ready || !isAuthenticated || _authLogin == null) {
         throw RemoteStorageUnavailable(
           _ready ? 'not-authenticated' : 'not-initialized',
         );

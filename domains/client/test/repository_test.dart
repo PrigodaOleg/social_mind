@@ -216,6 +216,7 @@ class TrackingRemoteStorage extends RemoteStorage {
   bool initResult = true;
   bool throwOnInit = false;
 
+  @override
   String? authLogin;
   String? authPassword;
   bool authResult = true;
@@ -268,7 +269,16 @@ class TrackingRemoteStorage extends RemoteStorage {
     createLogin = login;
     createPassword = password;
     if (createThrowsAlreadyExists) throw UserAlreadyExistException();
+    authLogin = login;
     return true;
+  }
+
+  bool signedOut = false;
+
+  @override
+  Future<void> signOut() async {
+    signedOut = true;
+    authLogin = null;
   }
 }
 
@@ -1848,6 +1858,58 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 100));
       expect(tracking.authLogin, isNull);
       expect(r.outgoingChanges, isEmpty);
+    });
+
+    test('a reconnect re-authenticates a session left by another user', () async {
+      // Сессия транспорта персистентна (Firebase Auth) и после выхода
+      // остаётся от предыдущего пользователя устройства: isAuthenticated
+      // истинен, но личность чужая. Раньше ретрай авторизации пропускался -
+      // поздняя регистрация офлайн-учётки не шла, синк писал под чужой
+      // сессией, и правила «User пишет только владелец» отвергали батч
+      // (prod: POCO/P20/A15/AYYA, сценарий C офлайн -> онлайн, 17.12.2026).
+      await r.runSyncForTest();
+      tracking.isAuthenticated = true;
+      tracking.authLogin = 'previous-user';
+      tracking.connectionController.add(true);
+      await _waitFor(() => tracking.authLogin == 'me', because: 'identity re-auth');
+      // Учетка 'me' существует: signIn, а не создание.
+      expect(tracking.createLogin, isNull);
+    });
+  });
+
+  // Выход закрывает сессии транспортов и забывает реестровое состояние:
+  // персистентная сессия Firebase Auth иначе переживает logout, следующий
+  // (особенно офлайн) логин наследует личность прежнего пользователя
+  // устройства, а watch-список дозаполняется чужими реестрами
+  // (prod: POCO/P20/A15 17.12.2026, сценарий C).
+  group('Logout resets remote sessions', () {
+    test('signs out storages and forgets accumulated registry watches', () async {
+      final remote = FailingWatchRemoteStorage();
+      final r = Repository(localStorage: MockLocalStorage(), remoteStorages: {'rs': remote});
+      final me = User(id: 'me', name: 'me');
+      me.registryId = 'r-me';
+      r.me = me;
+
+      await r.updateRegistryWatches();
+      expect(remote.watchCalls, 1);
+
+      r.myId = null;
+      await _waitFor(() => remote.signedOut, because: 'storages signed out');
+
+      // Состояние подписок забыто: ре-логин ставит их заново с чистого
+      // листа, а не молчит по накопленному списку прежнего пользователя.
+      // me после logout перечитывается из хранилища без registryId -
+      // возвращаем в кеш экземпляр с реестром (в продукте его приносит
+      // логин), как это делает настоящий вход.
+      r.myId = 'me';
+      r.me = me;
+      await r.updateRegistryWatches();
+      expect(remote.watchCalls, 2);
+
+      await r.stopWatchingRegistries();
+      for (final controller in remote.controllers) {
+        await controller.close();
+      }
     });
   });
 
