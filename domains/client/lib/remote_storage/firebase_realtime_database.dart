@@ -371,8 +371,8 @@ class FirebaseStorage extends RemoteStorage {
         return models[json['type']]?.call(normalizeRemoteLists(json));
       }
     } catch (error) {
-      // Зонд фермы (17.12.2026): отказ чтения называет id - иначе путь
-      // /models целиком неотличим в logcat. id не является личными данными.
+      // Отказ чтения называет id: без него отказ на корне /models в logcat
+      // неотличим. id не является личными данными.
       print('FirebaseStorage: getItem($id) error: $error');
     }
     return;
@@ -564,14 +564,33 @@ class FirebaseStorage extends RemoteStorage {
         : lastIdxValue is String ? int.tryParse(lastIdxValue) : null;
     if (lastIdx != null && lastIdx >= 0) {
       final from = lastIdx - count + 1 < 0 ? 0 : lastIdx - count + 1;
-      final List<DataSnapshot> transactions = await Future.wait([
-        for (var idx = from; idx <= lastIdx; idx++)
-          database.child('registries/$id/transactions/$idx').get()
-      ]);
-      for (var i = 0; i < transactions.length; i++) {
-        final snapshot = transactions[i];
-        if (!snapshot.exists) continue;
-        registry['transactions']['${from + i}'] = snapshot.value;
+      if (count <= 3) {
+        // Малые выборки - адресно: путь возвращает ровно ту запись, что
+        // стоит под этим индексом, ключи истинные.
+        final List<DataSnapshot> transactions = await Future.wait([
+          for (var idx = from; idx <= lastIdx; idx++)
+            database.child('registries/$id/transactions/$idx').get()
+        ]);
+        for (var i = 0; i < transactions.length; i++) {
+          final snapshot = transactions[i];
+          if (!snapshot.exists) continue;
+          registry['transactions']['${from + i}'] = snapshot.value;
+        }
+      } else {
+        // Большие выборки - узел целиком одним чтением: у RTDB-массива
+        // позиция ребёнка совпадает с индексом транзакции, ключи истинные.
+        // limit-выборки применять нельзя (см. комментарий выше), а
+        // per-index чтение на count=50 давало бы 52 запроса на каждое
+        // событие подписки.
+        final snapshot =
+            await database.child('registries/$id/transactions').get();
+        if (snapshot.exists) {
+          for (final child in snapshot.children) {
+            final idx = int.tryParse(child.key ?? '');
+            if (idx == null || idx < from) continue;
+            registry['transactions'][child.key!] = child.value;
+          }
+        }
       }
     }
     return Registry.fromJson(registry);
@@ -606,20 +625,20 @@ class FirebaseStorage extends RemoteStorage {
       return controller.stream;
     }
     final subscriptions = <StreamSubscription>[];
+    // Имена реестров - не личные данные; путь отказавшей подписки в logcat
+    // иначе неотличим (SyncTree пишет только у нативных слушателей).
     print('FirebaseStorage: watchRegistries([${ids.join(",")}])');
-    for (final id in ids) {
-      // Пустой id дал бы путь registries//lastIdx - мусор вместо подписки.
-      if (id.isEmpty) continue;
-      // Подписываемся на метаданные реестра и на lastIdx - минимальный набор путей,
-      // чтобы не спамить подписками на все транзакции
-      // Ошибки преобразования платформенных исключений FlutterFire бросаются
-      // внутри трансформера broadcast-потока и уходят в зону как
-      // необработанные, минуя onError (convertPlatformException объявлен
-      // Never и бросает внутри обработчика потока). Регистрируем подписку в
-      // guarded-зоне: необработанная ошибка доставки попадает в её handler,
-      // который маршрутизирует её обычному onError - восстановление подписок
-      // реестра в repository.dart живёт на addError.
-      runZonedGuarded(() {
+    // Одна зона на весь вызов: ошибки конвертации FlutterFire
+    // (convertPlatformException объявлен Never и бросает внутри трансформера
+    // broadcast-потока, мимо onError) уходят в её handler и маршрутизируются
+    // обычному onError слушателя потока - восстановление подписок реестра в
+    // repository.dart живёт на addError.
+    runZonedGuarded(() {
+      for (final id in ids) {
+        // Пустой id дал бы путь registries//lastIdx - мусор вместо подписки.
+        if (id.isEmpty) continue;
+        // Подписываемся на lastIdx - минимальный набор путей, чтобы не
+        // спамить подписками на все транзакции.
         subscriptions.add(
           database
               .child('registries/$id/lastIdx')
@@ -632,11 +651,10 @@ class FirebaseStorage extends RemoteStorage {
                 controller.add(RegistryChangeEvent(id, lastIndex));
               }, onError: controller.addError),
         );
-      }, (error, stack) {
-        print('FirebaseStorage: registries/$id watch unhandled: $error');
-        controller.addError(error);
-      });
-    }
+      }
+    }, (error, stack) {
+      controller.addError(error);
+    });
     controller.onCancel = () {
       for (final sub in subscriptions) {
         sub.cancel();

@@ -2133,16 +2133,22 @@ void main() {
 
     test('a remote registry of another container does not reset the local rows', () async {
       final domain = await seedOfflineDomain();
-      final stale = await confirmLocally(domain);
+      final registry = await confirmLocally(domain);
+      // Локально подтверждена ещё и 1: головы различаются, и код без
+      // проверки принадлежности уходил бы в деструктивный «ahead» -
+      // на origin/main этот тест красный.
+      registry.addNewTransaction(Transaction.zero('me', 'details', 'creation', [domain.id], 'path'));
+      await localStorage.storeItem(registry);
       // Битый маршрут / чужой реестр под этим id: принадлежность не та -
       // сброс невозможен, локальные строки не трогаем, запись не уходит.
       final foreign = Registry(parentId: 'me');
       foreign.addNewTransaction(Transaction.zero('me', 'details', 'creation', ['me'], 'path'));
-      remote.lastRegistries[stale.id!] = foreign;
+      remote.lastRegistries[registry.id!] = foreign;
       r.requestRegistryReconcile();
       await r.runSyncForTest();
-      expect(remote.reads, [stale.id]);
-      expect(localStorage.registriesMap.containsKey(stale.id), isTrue);
+      expect(remote.reads, [registry.id]);
+      expect(localStorage.registriesMap.containsKey(registry.id), isTrue);
+      expect(localStorage.registriesMap[registry.id]?.lastTransactionIndex, 1);
       expect(remote.lastModels['domain1'], isNull);
     });
   });

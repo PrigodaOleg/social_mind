@@ -37,7 +37,7 @@
 - Отсутствие входных данных для операции выражается через `throw Exception('...')`: `throw Exception('Cant create user for remote storages while local user not initialized');` (`lib/repository/repository/repository.dart:187`), `throw Exception('User secret for remote storage ${storage.key} is not specified');` (`lib/repository/repository/repository.dart:196`).
 - `Repository.createUserRemoteStorages` перехватывает `on Exception catch (e)`, логирует и продолжает цикл по остальным хранилищам, устанавливая `success = false` — `lib/repository/repository/repository.dart:201-207`.
 - Ошибки, не влияющие на бизнес-логику (недоступный элемент, недостающий параметр настроек), не бросаются, а логируются через `print(...)` и функция возвращает управление без исключения: `print('No parameter $instanceFieldName is specified for ${storage.key}');` в `initRemoteStorages`/`authRemoteStorages` (`lib/repository/repository/repository.dart:168, 180, 227`).
-- В `FirebaseStorage.getItem` сетевые ошибки перехватываются широким `catch (error) { print(error); }` без пробрасывания — `lib/remote_storage/firebase_realtime_database.dart:44-53`.
+- В `FirebaseStorage.getItem` сетевые ошибки перехватываются широким `catch` и логируются с id модели без пробрасывания — функция возвращает `null`: `print('FirebaseStorage: getItem($id) error: $error');` — `lib/remote_storage/firebase_realtime_database.dart`.
 - Ошибки логина в UI не бросаются, а просто логируются и форма остаётся на месте: `print('login $userId failed');` в трёх местах `LoginUserExistingPage` — `lib/ui/pages/login_user_existing.dart:39, 63, 83`.
 
 ## Логирование

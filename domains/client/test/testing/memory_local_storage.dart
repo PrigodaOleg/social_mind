@@ -130,7 +130,10 @@ class MemoryLocalStorage extends LocalStorage {
 
   @override
   Future<void> replaceRegistry({required String parentId, Registry? registry}) async {
-    // Зеркало IsarStorage: реестры контейнера заменяются целиком.
+    // Зеркало IsarStorage: реестры контейнера заменяются целиком; замена
+    // чужого контейнера (расхождение parentId) отклоняется - иначе ложный
+    // «ahead» сверки удалял бы подтверждённые строки (прод 17.12.2026).
+    if (registry != null && registry.parentId != parentId) return;
     registriesMap.removeWhere((_, r) => r.parentId == parentId);
     if (registry != null) registriesMap[registry.id!] = registry;
   }

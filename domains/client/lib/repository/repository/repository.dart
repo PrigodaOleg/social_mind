@@ -1829,8 +1829,9 @@ class Repository {
   /// хранилищами, различающими «реестра нет» и «чтение не удалось»
   /// ([RemoteStorage.canReadRegistries]): реагировать на ошибку чтения как
   /// на «удаленного нет» значило бы сбросить исправный локальный реестр.
-  /// Ошибка по одному реестру не мешает остальным; сверка - разовая, следующий
-  /// запрос делает логин/реконнект.
+  /// Неготовность транспорта отменяет сверку целиком (исключение
+  /// пробрасывается, [_reconcilePending] живёт до успешной сверки); прочая
+  /// ошибка по одному реестру - skip контейнера, остальные сверяются.
   ///
   /// Диагностика прод-сборки (POCO и A15): после офлайн-логина домен живёт
   /// только в локальном хранилище - не в очереди (память процесса) и без
@@ -1857,7 +1858,10 @@ class Repository {
                 ? container.storageKey
                 : '';
         final storage = storageKey.isEmpty ? _remoteStorages.values.firstOrNull : _storageByKey(storageKey);
-        if (storage == null || !storage.canReadRegistries) continue;
+        if (storage == null || !storage.canReadRegistries) {
+          print('Registry reconcile of ${container.id} skipped: transport not ready for registry reads');
+          continue;
+        }
         // Локальные строки реестра - то, на чём _buildTransactions строит
         // транзакции; их id и есть рабочий реестр контейнера. Поле
         // registryId модели могло остаться от прошлой попытки.
@@ -1894,6 +1898,13 @@ class Repository {
         if (remote.metadata.parentId != container.id ||
             (local != null && remote.id != local.id)) {
           print('Registry of ${container.id} mismatch: checked $reconcileId, local rows ${local?.id}, remote ${remote.id} (parent ${remote.metadata.parentId}) - skipped');
+          continue;
+        }
+        if (remote.transactions.isEmpty) {
+          // lastIdx на сервере есть, а транзакции не прочитались
+          // (неконклюзивное чтение): голова неизвестна - и сброс, и
+          // «принятие» опирались бы на выдуманную голову.
+          print('Registry of ${container.id} has no readable transactions on the server - skipped');
           continue;
         }
         if (localIndex == null) {
