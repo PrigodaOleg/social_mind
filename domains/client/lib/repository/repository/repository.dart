@@ -610,6 +610,12 @@ class Repository {
         .toSet()
         .difference(syncedThisTime)
         .toList();
+    // Неготовый транспорт не читается; помечать объекты синхронизированными
+    // тогда нельзя - иначе после появления сети или аккаунта они уже не
+    // будут дочитаны (offline-first: циклы до авторизации).
+    if (idsToSync.isNotEmpty && !_storagesReady) {
+      return;
+    }
     var syncedModels = await _getFromAllRemoteStorages(idsToSync);
     // Вот тут, внимание(!), сохраняем приехвашие изменения в локальное хранилище, хотя надо делать слияние
     await _localStorage.storeItems(syncedModels);
@@ -744,20 +750,48 @@ class Repository {
   /// Подписаться на изменения реестров [registryIds] в соответствующих хранилищах.
   /// Входящие события обрабатываются через [onRemoteRegistryChange].
   Future<void> watchRegistries(Set<String> registryIds) async {
+    // Неготовый транспорт (нет сети или аккаунта) не подписываем: реестры
+    // закрыты для анонимов правилами доступа, подписка превратилась бы в
+    // отказ. Идём дальше, только когда все хранилища готовы; после
+    // авторизации (authRemoteStorages) или реконнекта подписка
+    // переустанавливается.
+    if (!_storagesReady) return;
     final newIds = registryIds.difference(_watchedRegistryIds);
     if (newIds.isEmpty) return;
     _watchedRegistryIds.addAll(newIds);
+    // Снимок списка до цикла: за время await cancel() подписка другого
+    // хранилища могла отказаться (список тогда уже пуст) - новая подписка
+    // ставилась бы пустой до следующего реконнекта.
+    final watchedIds = _watchedRegistryIds.toList();
     for (var storageEntry in _remoteStorages.entries) {
       // Реестры маршрутизируем по storageKey родителя; для простоты подписываемся
       // на все новые ID в каждом подключенном хранилище, лишние события отфильтруются
       // при чтении (реестр не найдется в этом хранилище).
-      if (_registryWatchSubscriptions.containsKey(storageEntry.value)) {
-        await _registryWatchSubscriptions[storageEntry.value]?.cancel();
-      }
+      // Прежнюю подписку убираем из карты до await: параллельный вызов не
+      // оставит её сиротой.
+      final previous = _registryWatchSubscriptions.remove(storageEntry.value);
+      await previous?.cancel();
+      // Отказ подписки (анонимное чтение после выхода - реестры закрыты
+      // правилами доступа) не должен уходить необработанной ошибкой.
+      // Подписка после отказа мертва: снимаем её и забываем список
+      // отслеживаемых реестров, чтобы следующий updateRegistryWatches()
+      // (после авторизации или реконнекта) переустановил её.
       _registryWatchSubscriptions[storageEntry.value] = storageEntry.value
-          .watchRegistries(_watchedRegistryIds.toList())
-          .listen((event) => onRemoteRegistryChange(event.registryId));
+          .watchRegistries(watchedIds)
+          .listen(
+            (event) => onRemoteRegistryChange(event.registryId),
+            onError: (Object error) {
+              print('Registry watch of ${storageEntry.key} failed: $error');
+              _dropRegistryWatch(storageEntry.value);
+            },
+            onDone: () => _dropRegistryWatch(storageEntry.value),
+          );
     }
+  }
+
+  void _dropRegistryWatch(RemoteStorage storage) {
+    unawaited(_registryWatchSubscriptions.remove(storage)?.cancel());
+    _watchedRegistryIds.clear();
   }
 
   Future<void> stopWatchingRegistries() async {
@@ -1571,18 +1605,29 @@ class Repository {
   }
 
   Future<void> authRemoteStorages() async {
-    for (var storage in _remoteStorages.entries) {
-      var passwordFieldName = 'remote_storages.${storage.key}.hashed_password';
-      String? password = me.secrets.getDeep(passwordFieldName);
-      if (password != null) {
-        await _authenticateStorage(storage.key, storage.value, password);
-      } else {
-        print(
-          'No parameter $passwordFieldName is specified for ${storage.key}',
-        );
+    _authInFlight++;
+    try {
+      for (var storage in _remoteStorages.entries) {
+        var passwordFieldName =
+            'remote_storages.${storage.key}.hashed_password';
+        String? password = me.secrets.getDeep(passwordFieldName);
+        if (password != null) {
+          await _authenticateStorage(storage.key, storage.value, password);
+        } else {
+          print(
+            'No parameter $passwordFieldName is specified for ${storage.key}',
+          );
+        }
       }
+    } finally {
+      _authInFlight--;
     }
+    // Подписки реестров ставятся только под готовым аккаунтом (доступ к
+    // реестрам анонимам закрыт) - поэтому здесь, после авторизации, а не
+    // при подключении хранилищ.
+    await updateRegistryWatches();
   }
+
 
   /// Авторизация в хранилище с самовосстановлением офлайн-первого логина.
   Future<void> _authenticateStorage(
@@ -1685,6 +1730,9 @@ class Repository {
   bool _reconnectInProgress = false;
   bool _reconnectRequested = false;
 
+  // Счётчик идущих авторизаций хранилищ (authRemoteStorages).
+  int _authInFlight = 0;
+
   /// Слушатели «хранилища снова готовы» - вызываются после повторной
   /// авторизации при возврате сети. Пуш-сервис повторяет инициализацию
   /// провайдеров: при офлайн-логине токен получить не удалось.
@@ -1712,7 +1760,9 @@ class Repository {
     try {
       do {
         _reconnectRequested = false;
-        await _authenticatePendingStorages();
+        // Пока идёт штатная авторизация (authRemoteStorages при старте и
+        // после входа), повторный вход не запускаем - она завершится сама.
+        if (_authInFlight == 0) await _authenticatePendingStorages();
         await updateRegistryWatches();
         requestRegistryReconcile();
         postponeSync();
@@ -2528,7 +2578,10 @@ class Repository {
       final storage =
           (localItem != null ? _storageForModel(localItem) : null) ??
           _remoteStorages.values.firstOrNull;
-      if (storage == null) continue;
+      // Неготовый транспорт (нет сети или аккаунта) не читаем: доступ к
+      // моделям и реестрам закрыт для анонимов (например, после выхода), и
+      // каждый такой цикл превращался в отказ сервера.
+      if (storage == null || !storage.isReady) continue;
       idsByStorage.putIfAbsent(storage, () => []).add(id);
     }
     for (var entry in idsByStorage.entries) {

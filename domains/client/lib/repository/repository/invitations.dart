@@ -202,8 +202,8 @@ class InvitationService {
       // копией approved обрабатывалось заново на каждом опросе.
       final localCopy = _repo.getModel<Invitation>(invitation.id);
       if (localCopy != null && localCopy.status != InvitationStatus.pending) {
-        // Только статус дочерним путем: whole-object запись локальным
-        // снапшотом перезаписывала бы копию инбокса целиком.
+        // Только статус дочерним путем: запись локальным снапшотом
+        // перезаписывала бы копию инбокса целиком.
         await _putInvitationStatus('by-user/${me.id}/${invitation.id}', localCopy);
         continue;
       }
@@ -475,8 +475,8 @@ class InvitationService {
     invitation.status = InvitationStatus.accepted;
     await _repo.saveModel(invitation);
     await _putInvitationAtPath('${invitation.id}', invitation);
-    // Статус дочерним путем: whole-object запись может не пройти правила
-    // (approvals с чужими голосами) - статус критичен для идемпотентности.
+    // Статус дочерним путем, вслед за записью слиянием: он критичен для
+    // идемпотентности (повторный accept не создает дубль домена).
     await _putInvitationStatus('${invitation.id}', invitation);
     return invitation;
   }
@@ -502,9 +502,10 @@ class InvitationService {
       await _repo.saveModel(domain);
     }
     await _repo.saveModel(invitation, null, true); // немедленная отправка
-    // Голос и статус пишем по дочерним путям: whole-object запись с чужими
-    // голосами отклоняется правилами RTDB (approvals/$voter проверяет
-    // auth.token.email == voter@a.aa, diff в .validate недоступен).
+    // Голос и статус пишем по дочерним путям: правило approvals/$voter
+    // пропускает только свой ключ и только участника домена, а запись
+    // приглашения целиком (set) стирала бы чужие голоса - .validate не
+    // проверяет null.
     await _putInvitationChild('${invitation.id}/approvals/${voterId ?? _repo.myId!}', approved);
     await _putInvitationStatus('${invitation.id}', invitation);
   }
@@ -583,20 +584,25 @@ class InvitationService {
       return;
     }
     // Приглашения храним в выделенном пути remote storage (не в models/, чтобы
-    // не смешивать с моделями и не требовать прав на запись models)
-    // Правило approvals/$voter (auth.token.email == $voter@a.aa) отклоняет
-    // whole-object запись с чужими голосами (.validate в RTDB не умеет diff).
-    // Пишем только свой голос; кворум хранится в модели домена (проверка на
-    // сервере - последующая задача, см. database.rules.json).
-    final json = invitation.toJson();
+    // не смешивать с моделями и не требовать прав на запись models).
+    // Голоса (approvals) в записываемый JSON не входят. Правило
+    // approvals/$voter пропускает только свой ключ, а .validate в RTDB не
+    // проверяет null: замена записи (set) СТИРАЕТ чужие голоса, о которых
+    // пишущий не знает (после знакомства на сервере оставался только голос
+    // приглашённого). Слияние (update) тут не спасает: вложенный map
+    // заменяется целиком, и свой голос стёр бы чужие. Поэтому запись идёт
+    // слиянием без approvals, а свой голос - дочерним путём сразу после
+    // (как в voteForInvitation); кворум - за серверной частью
+    // (см. database.rules.json).
+    final json = invitation.toJson()..remove('approvals');
     final myId = _repo.myId ?? '';
-    final ownVote = invitation.approvals[myId];
-    if (json['approvals'] is Map) {
-      json['approvals'] = (myId.isNotEmpty && ownVote != null) ? {myId: ownVote} : <String, bool>{};
-    }
+    final ownVote = myId.isEmpty ? null : invitation.approvals[myId];
     for (var storageEntry in _repo.connectedStorages.entries) {
       try {
-        await storageEntry.value.saveRaw('invitations/$path', json);
+        final saved = await storageEntry.value.saveRaw('invitations/$path', json, merge: true);
+        if (saved && ownVote != null && isSafeRemotePathId(myId)) {
+          await storageEntry.value.saveRawChild('invitations/$path/approvals/$myId', ownVote);
+        }
       } catch (e) {
         print('Failed to put invitation to ${storageEntry.key}: $e');
       }

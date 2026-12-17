@@ -17,6 +17,7 @@ on:
 jobs:
   firebase-rules-compat:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -56,6 +57,40 @@ jobs:
             # push to main: compare against the previous commit on main
             python3 tool/check_rules_backward_compatibility.py --base "HEAD~1"
           fi
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.2
+
+      - name: Install dependencies
+        working-directory: ./domains/client
+        run: flutter pub get
+
+      # Правила проверяются и живым SDK (web/chrome против эмуляторов):
+      # REST-матрица не видит поведения клиента - регресс с анонимными
+      # чтениями (после выхода синк опрашивал закрытые реестры) поймал
+      # только e2e. Тяжёлые e2e-джобы на push в main не запускаются, поэтому
+      # эта проверка живёт здесь и обязательна для deploy-rules.
+      - name: RTDB rules with the real client SDK (emulator suites)
+        working-directory: ./domains/client
+        env:
+          CHROME_EXECUTABLE: /usr/bin/google-chrome-stable
+        run: bash tool/run_emulator_tests.sh
+
+      - name: Upload emulator logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rules-emulator-logs
+          # include-hidden-files: пути в скрытом .dart_tool/, v4 без флага
+          # их не берёт.
+          include-hidden-files: true
+          path: |
+            ./domains/client/.dart_tool/firebase_emulator/firebase.log
+            ./domains/client/.dart_tool/firebase_rules_compat/emulator.log
+          if-no-files-found: ignore
 
   deploy-rules:
     runs-on: ubuntu-latest
@@ -338,6 +373,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: e2e-android-logs
+          # include-hidden-files: .dart_tool/ - скрытый каталог, v4 без флага
+          # не берёт из него ни одного файла (в артефакт попадал только QEMU-лог).
+          include-hidden-files: true
           path: |
             /tmp/closers_e2e_emulator.log
             ./domains/client/.dart_tool/firebase_emulator/firebase.log

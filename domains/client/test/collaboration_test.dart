@@ -121,21 +121,42 @@ class FakeRemoteStorage extends RemoteStorage {
   Future<dynamic> getItem({required String id}) async => lastModels[id];
 
   @override
-  Future<bool> saveRaw(String path, Map<String, dynamic> json) async {
-    rawStorage[path] = json;
+  Future<bool> saveRaw(String path, Map<String, dynamic> json, {bool merge = false}) async {
+    // Как в RTDB: merge (update) сливает с существующей записью, set -
+    // заменяет целиком.
+    rawStorage[path] = merge ? {...?rawStorage[path], ...json} : json;
     return true;
   }
 
   @override
   Future<bool> saveRawChild(String path, Object? value) async {
-    // Дочерняя запись (…/<id>/status): как в RTDB, применяем к объекту
-    // по родительскому пути - иначе статус, писанный дочерним путем
-    // (голос/кворум), в фейке терялся.
+    // Дочерняя запись (…/<id>/status, …/<id>/approvals/<voter>): как в RTDB,
+    // применяем значение к объекту по ближайшему существующему
+    // родительскому пути - иначе статус и голоса, писанные дочерним путем,
+    // в фейке терялись.
     final segments = path.split('/');
-    final target = rawStorage[segments.sublist(0, segments.length - 1).join('/')];
-    if (target == null) return false;
-    target[segments.last] = value;
-    return true;
+    for (var depth = segments.length - 1; depth > 0; depth--) {
+      final target = rawStorage[segments.sublist(0, depth).join('/')];
+      if (target == null) continue;
+      Map<dynamic, dynamic> node = target;
+      var resolved = true;
+      for (final key in segments.sublist(depth, segments.length - 1)) {
+        final child = node[key];
+        if (child is Map) {
+          node = child;
+        } else if (child == null) {
+          node[key] = <String, dynamic>{};
+          node = node[key] as Map;
+        } else {
+          resolved = false;
+          break;
+        }
+      }
+      if (!resolved) continue;
+      node[segments.last] = value;
+      return true;
+    }
+    return false;
   }
 
   @override
@@ -656,6 +677,55 @@ void main() {
       expect(domains.length, 1);
       expect(domains.first.id, domain.id);
       expect(me.domainsIds.contains(domain.id), true);
+    });
+
+    test('accepting a domainJoin invitation keeps the creator vote on the server', () async {
+      // RTDB .validate не проверяет null: замена приглашения целиком (set)
+      // стирала чужие голоса, о которых пишущий не знает - после знакомства
+      // на сервере оставался только голос приглашённого. update() с approvals
+      // тоже не годится: вложенный map заменяется целиком. Запись идёт
+      // слиянием без approvals, свой голос - дочерним путём.
+      final localStorage = FakeLocalStorage();
+      final remoteStorage = FakeRemoteStorage();
+      final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
+      Repository.instance = r;
+      final me = User(id: 'me', name: 'me');
+      localStorage.lastModels['me'] = me;
+      final service = InvitationService(r);
+
+      final domain = Domain(originatorId: 'user2', title: 'Знакомство с me');
+      domain.participantsIds.addAll(['me', 'user2']);
+      remoteStorage.lastModels[domain.id] = domain;
+      final invitation = Invitation(
+        originatorId: 'user2',
+        inviteeId: 'me',
+        invitationType: InvitationType.domainJoin,
+        status: InvitationStatus.pending,
+        domainId: domain.id,
+        storageKey: '',
+      );
+      invitation.approve('user2'); // голос создателя
+      final canonicalPath = 'invitations/${invitation.id}';
+      final inboxPath = 'invitations/by-user/me/${invitation.id}';
+      await remoteStorage.saveRaw(canonicalPath, invitation.toJson());
+      await remoteStorage.saveRaw(inboxPath, invitation.toJson());
+
+      await service.acceptAcquaintanceInvitations();
+
+      // Каноническая запись: голос создателя на месте, голос приглашённого
+      // дописан.
+      final canonical = remoteStorage.rawStorage[canonicalPath]!;
+      expect(canonical['approvals'], containsPair('user2', true));
+      expect(canonical['approvals'], containsPair('me', true));
+      // Копия в инбоксе: пишущий уже голосовал (его локальная копия несёт
+      // свой голос) - запись с approvals заменила бы весь map и стёрла бы
+      // голос создателя.
+      final inbox = remoteStorage.rawStorage[inboxPath]!;
+      expect(inbox['approvals'], containsPair('user2', true));
+      expect(inbox['approvals'], containsPair('me', true));
+      // Кворум собран: голос создателя сохранён, голос приглашённого дописан
+      // дочерним путём - статус переведён в approved и скопирован в инбокс.
+      expect(inbox['status'], 'approved');
     });
 
     test('acceptAcquaintanceInvitations syncs domainJoin status to inbox copy (no re-processing)', () async {

@@ -1,11 +1,31 @@
 {
   "rules": {
-    ".read": "now < 1798744695000",  // 2026-12-31
-    ".write": "now < 1798744695000",  // 2026-12-31
+    // ДОСТУП ПО ПУТЯМ (16.12.2026). До 31.12.2026 корневые .read/.write были
+    // открыты («бета-окно» после чистки прод-базы): базу читал кто угодно,
+    // даже без авторизации. Теперь доступ выдают только правила на путях.
+    // Любая запись требует аккаунт приложения (<userId>@a.aa); анонимам
+    // закрыто всё, кроме служебных узлов SDK (.info/connected).
+    //
+    // Модель пользователя пишет только её владелец (профиль, связи и секреты
+    // доступов юзера - только его руками). Остальные модели пока может писать
+    // любой авторизованный: структуру и связи проверяет .validate ниже, а
+    // членство в домене правилами не проверить - нового участника в домен
+    // записывает сам приглашённый после кворума голосов.
+    //
+    // Чтение чужих моделей пока разрешено всем авторизованным: контактам,
+    // доменам и пикерам нужны имена и аватары участников (клиент читает
+    // чужие User-модели). Ужесточение чтения - отдельно, вместе с заменой
+    // этих чтений на проекции внутри домена (todo проекта).
+    ".read": false,
+    ".write": false,
     ".validate": "auth.uid !== null
                   && auth.token.email.endsWith('@a.aa')",
     "registries": {
       "$rid": {
+        // Реестры читают и пишут авторизованные пользователи: клиент читает
+        // голову реестра при сверке, следит за lastIdx и пишет транзакции.
+        ".read": "auth.token.email.endsWith('@a.aa')",
+        ".write": "auth.token.email.endsWith('@a.aa')",
         ".validate": "$rid != null",
         // Голова цепочки транзакций. Инварианты:
         //   1. transactions/$tidx можно записать ТОЛЬКО при
@@ -14,9 +34,6 @@
         //      индекс отвергается) и только вместе с новой транзакцией.
         // Так устаревший клиент (не видевший чужих транзакций) не может
         // записать транзакцию поверх существующей истории.
-        // NB: .write-правила в RTDB складываются по OR с родительскими, а
-        // корневой .write широкий - поэтому ограничение только через
-        // .validate (он обязателен независимо от .write).
         "lastIdx": {
           ".validate": "newData.isNumber() && newData.val() >= 0 && (!data.exists() || newData.val() == data.val() + 1)"
         },
@@ -60,6 +77,16 @@
     },
     "models": {
       "$mid": {
+        ".read": "auth.token.email.endsWith('@a.aa')",
+        // Проверяются и прежний, и новый тип: иначе чужую User-модель можно
+        // перезаписать с другим type (или удалить) и дальше писать в неё
+        // любые поля.
+        ".write": "
+          auth.token.email.endsWith('@a.aa')
+          && (data.child('type').val() != 'User' || $mid + '@a.aa' == auth.token.email)
+          && ((newData.exists() ? newData.child('type').val() : data.child('type').val()) != 'User'
+              || $mid + '@a.aa' == auth.token.email)
+        ",
         // Два класса моделей (бизнес-правило проекта: реестры существуют
         // только у контейнеров User/Domain, поле registryId есть только у
         // них; изменения дочерних моделей фиксируются в реестре родителя).
@@ -175,49 +202,102 @@
         },
         "children": {
           "$chid": {
-          	// !newData.exists(): null-удаление ключа связи (см. parents/$pid).
-          	".validate": "
-          		!newData.exists()
-          		|| (
-          			newData.parent().parent().parent().hasChild($chid)
-            		&& newData.parent().parent().parent().child($chid).hasChild('parents')
-            		&& newData.parent().parent().parent().child($chid).child('parents').hasChild($mid)
-          		)
-          	"
-        	}
+           	// !newData.exists(): null-удаление ключа связи (см. parents/$pid).
+           	".validate": "
+           		!newData.exists()
+           		|| (
+           			newData.parent().parent().parent().hasChild($chid)
+             		&& newData.parent().parent().parent().child($chid).hasChild('parents')
+             		&& newData.parent().parent().parent().child($chid).child('parents').hasChild($mid)
+           		)
+           	"
+         	}
         },
         "domainsIds": {
           "$did": {
-          	// !newData.exists(): null-удаление ключа связи (см. parents/$pid).
-          	".validate": "
-          		!newData.exists()
-          		|| (
-          			newData.parent().parent().parent().hasChild($did)
-            		&& newData.parent().parent().parent().child($did).hasChild('parents')
-            		&& newData.parent().parent().parent().child($did).child('parents').hasChild($mid)
-          		)
-          	"
-        	}
+            // !newData.exists(): null-удаление ключа связи (см. parents/$pid).
+            ".validate": "
+           		!newData.exists()
+           		|| (
+           			newData.parent().parent().parent().hasChild($did)
+             		&& newData.parent().parent().parent().child($did).hasChild('parents')
+             		&& newData.parent().parent().parent().child($did).child('parents').hasChild($mid)
+           		)
+           	"
+          }
         }
       }
     },
+    // Токены пушей: push_tokens/<userId>/<deviceId> {token, platform, provider}.
+    // Пишет и читает только владелец (релей читает через Admin SDK, правила
+    // его не касаются). Чужой токен = подмена канала доставки уведомлений.
+    "push_tokens": {
+      "$uid": {
+        ".read": "$uid + '@a.aa' == auth.token.email",
+        ".write": "$uid + '@a.aa' == auth.token.email",
+        "$dev": {
+          ".validate": "
+            newData.hasChildren(['token', 'provider'])
+            && newData.child('token').isString()
+            && newData.child('provider').isString()
+            && newData.child('token').val().length > 0
+            && newData.child('token').val().length <= 4096
+          "
+        }
+      }
+    },
+    // Грубые правила уведомлений для релея: notification_rules/<userId>
+    // {coarse_rules: [...]}. Пишет и читает только владелец.
+    "notification_rules": {
+      "$uid": {
+        ".read": "$uid + '@a.aa' == auth.token.email",
+        ".write": "$uid + '@a.aa' == auth.token.email",
+        ".validate": "newData.child('coarse_rules').exists()"
+      }
+    },
+    // Push-интерты клиента: push_intents/<uuid> {targetUid, kind, title, body,
+    // data}. Пишет любой авторизованный (интент адресуется другому
+    // пользователю), читает только релей (Admin SDK) - клиентам чтение
+    // закрыто: в интенте тексты уведомлений других людей.
+    "push_intents": {
+      "$id": {
+        ".read": false,
+        ".write": "auth.token.email.endsWith('@a.aa')",
+        ".validate": "
+          newData.hasChildren(['targetUid', 'kind'])
+          && newData.child('targetUid').isString()
+          && newData.child('kind').isString()
+        "
+      }
+    },
     // Приглашения (InvitationService): invitations/<invitationId> для domainJoin
-    // и invitations/by-user/<userId>/<invitationId> для знакомств.
+    // и invitations/by-user/<userId>/<invitationId> для знакомств и входящих
+    // domainJoin.
     //
-    // Голос участника (approvals/<voterId>):
+    // Доступ к каноническому приглашению (invitations/$iid): автор, адресат
+    // и участники домена приглашения (они голосуют и читают приглашение,
+    // чтобы решить). Инбокс by-user/$uid читает и пишет владелец; чужой
+    // пользователь может положить в инбокс только приглашение, автором
+    // которого он состоит сам (validate требует inviteeId == $uid).
+    //
+    // Голос участника (approvals/$voterId):
     //   - ключ голоса обязан совпадать с пользователем, выполняющим запись
     //     (auth.token.email == <voterId>@a.aa), то есть пользователь может
     //     оставить голос только от своего имени;
+    //   - голосовать может только участник домена приглашения (проверка
+    //     в .validate: .write родителя для адресата иначе пропускал бы голос);
     //   - значение голоса - строго boolean.
     //
     // ОГРАНИЧЕНИЯ (см. также firestore/firestore.rules):
-    //   1. RTDB .validate не умеет сравнивать старые и новые данные (нет diff),
-    //      поэтому клиентский протокол записи приглашения "целиком" не позволяет
-    //      применить правило "менять можно только свой ключ approvals" к
-    //      whole-object записи - правило ниже действует для записи ключа
-    //      approvals по дочернему пути (invitations/$iid/approvals/$voter).
-    //      Переход протокола записи на дочерние пути + серверная проверка
-    //      (Cloud Function) - последующая задача.
+    //   1. Подделать или перезаписать чужой голос нельзя (approvals/$voter:
+    //      свой ключ + участие в домене). Но СТЕРЕТЬ чужой голос может любой,
+    //      у кого есть .write на приглашении (автор, адресат, участник
+    //      домена): .validate не проверяется при записи null (в т.ч. при
+    //      whole-object записи без чужих голосов). Адресат может стереть
+    //      голос «против». До серверной проверки клиент пишет приглашения
+    //      слиянием без approvals (update() заменяет вложенный map целиком),
+    //      свой голос - дочерним путём; строгий кворум -
+    //      за серверной частью (Cloud Function).
     //   2. "Добавление нового участника домена только при одобрении всеми
     //      участниками" проверяется на стороне Domain (models/<domainId>):
     //      связать participantsIds модели с конкретным приглашением в правилах
@@ -226,7 +306,20 @@
     "invitations": {
       "by-user": {
         "$uid": {
+          ".read": "$uid + '@a.aa' == auth.token.email",
+          // Доступ к записи инбокса - на уровне $iid: здесь newData видно
+          // поле originatorId приглашения. Владелец пишет в свой инбокс всё
+          // (статусы, удаления); чужой пользователь может положить в инбокс
+          // только приглашение, автором которого состоит он сам (validate
+          // ниже требует inviteeId == $uid).
           "$iid": {
+            ".write": "
+              $uid + '@a.aa' == auth.token.email
+              || (newData.exists()
+                  && newData.child('originatorId').exists()
+                  && newData.child('originatorId').val() + '@a.aa' == auth.token.email
+                  && (!data.exists() || data.child('originatorId').val() == newData.child('originatorId').val()))
+            ",
             ".validate": "
             	newData.hasChildren(['originatorId', 'inviteeId', 'invitationType', 'status'])
             	&& newData.child('inviteeId').val() == $uid
@@ -235,16 +328,44 @@
             		|| newData.child('status').val() == 'declined'
             		|| newData.child('status').val() == 'accepted'
             		|| newData.child('status').val() == 'canceled')
-            ",
-            "approvals": {
-              "$voter": {
-                ".validate": "newData.isBoolean() && auth.token.email == $voter + '@a.aa'"
-              }
-            }
+            "
           }
         }
       },
       "$iid": {
+        ".read": "
+          (data.child('originatorId').exists() && data.child('originatorId').val() + '@a.aa' == auth.token.email)
+          || (data.child('inviteeId').exists() && data.child('inviteeId').val() + '@a.aa' == auth.token.email)
+          || (data.child('domainId').exists() && data.child('domainId').val() != ''
+              && root.child('models').child(data.child('domainId').val()).child('participantsIds').hasChild(auth.token.email.replace('@a.aa', '')))
+        ",
+        // Существующую запись авторизуем по данным, которые уже в базе:
+        // авторизация по newData позволяла бы захватить приглашение, зная
+        // его id (переписать originatorId на себя). Создание - только от
+        // своего имени; автор существующего приглашения неизменен; удаление
+        // - автор, адресат или участник домена.
+        ".write": "
+          (
+            data.exists()
+            && (
+                 (data.child('originatorId').exists() && data.child('originatorId').val() + '@a.aa' == auth.token.email)
+              || (data.child('inviteeId').exists() && data.child('inviteeId').val() + '@a.aa' == auth.token.email)
+              || (data.child('domainId').exists() && data.child('domainId').val() != ''
+                  && root.child('models').child(data.child('domainId').val()).child('participantsIds').hasChild(auth.token.email.replace('@a.aa', '')))
+            )
+            && (
+                 !newData.exists()
+              || !newData.child('originatorId').exists()
+              || data.child('originatorId').val() == newData.child('originatorId').val()
+            )
+          )
+          || (
+               !data.exists()
+            && newData.exists()
+            && newData.child('originatorId').exists()
+            && newData.child('originatorId').val() + '@a.aa' == auth.token.email
+          )
+        ",
         ".validate": "
         	newData.hasChildren(['originatorId', 'inviteeId', 'invitationType', 'status'])
         	&& (newData.child('status').val() == 'pending'
@@ -254,8 +375,24 @@
         		|| newData.child('status').val() == 'canceled')
         ",
         "approvals": {
+          // Ограничение живёт в .validate: .write родителя (адресат
+          // приглашения) иначе пропускал бы и его голос. Голосовать может
+          // только участник домена приглашения (для приглашений без домена
+          // голосов нет). Домен может ещё не доехать до базы: создатель
+          // домена вкладывает свой голос в приглашение сразу после записи
+          // домена (та летит асинхронно), поэтому «домена ещё нет» тоже
+          // пропускаем - чужой ключ всё равно запрещён, эскалации нет.
           "$voter": {
-            ".validate": "newData.isBoolean() && auth.token.email == $voter + '@a.aa'"
+            ".validate": "
+              newData.isBoolean()
+              && auth.token.email == $voter + '@a.aa'
+              && newData.parent().parent().child('domainId').exists()
+              && newData.parent().parent().child('domainId').val() != ''
+              && (
+                !root.child('models').child(newData.parent().parent().child('domainId').val()).exists()
+                || root.child('models').child(newData.parent().parent().child('domainId').val()).child('participantsIds').hasChild($voter)
+              )
+            "
           }
         }
       }

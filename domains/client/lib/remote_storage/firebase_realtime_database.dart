@@ -125,8 +125,20 @@ class FirebaseStorage extends RemoteStorage {
   @visibleForTesting
   set debugConnected(bool? value) => _connected = value;
 
+  /// Поток состояния соединения: подписчик сразу получает текущее значение
+  /// (если SDK уже ответил), затем изменения. Обычный broadcast терял первое
+  /// значение - оно приходит в момент подписки на .info/connected, ещё до
+  /// того, как репозиторий успевает слушать (диагностика на эмуляторе).
   @override
-  Stream<bool> get connection => _connectionController.stream;
+  Stream<bool> get connection => Stream<bool>.multi((controller) {
+    if (_connected != null) controller.add(_connected!);
+    final subscription = _connectionController.stream.listen(
+      controller.add,
+      onError: controller.addError,
+      onDone: controller.close,
+    );
+    controller.onCancel = subscription.cancel;
+  }, isBroadcast: true);
 
   @override
   bool get isConnected => _connected ?? true;
@@ -162,7 +174,13 @@ class FirebaseStorage extends RemoteStorage {
     try {
       await database.update(updates);
     } on FirebaseException catch (e) {
+      // Пути отклонённого батча (только id моделей, без значений): без них
+      // отказ мультипутевой записи в logcat неотличим - какой лист правил
+      // не пустил. Значения не печатаем (могут содержать личные данные).
       print('write error (${e.code}): ${e.message}');
+      print(
+        'rejected batch paths (${updates.length}): ${updates.keys.toList()}',
+      );
       if (e.code == 'permission-denied') {
         // Отказ без авторизованного пользователя - не «нет прав», а «нет
         // аккаунта»: транзакция ждёт регистрации, откат правок недопустим.
@@ -353,9 +371,12 @@ class FirebaseStorage extends RemoteStorage {
       );
       return items;
     }
-    // Чтение - только get(), без подписки на модели: слушатель на пути
+    // Чтение - только get(), никаких подписок на модели: слушатель на пути
     // модели менял бы для SDK момент завершения записи (см. _write -
-    // «путь без слушателя»), а изменения и так приходят через реестры.
+    // «путь без слушателя»), отладочная onChildChanged-подписка на первый id
+    // к тому же утекала (не отменялась, на каждый вызов), а с закрытыми
+    // правилами её отказ (анонимное чтение после выхода) падал
+    // необработанной ошибкой. Изменения и так приходят через реестры.
     for (var id in ids) {
       var item = await getItem(id: id);
       if (item != null) {
@@ -546,7 +567,7 @@ class FirebaseStorage extends RemoteStorage {
             if (value is int) lastIndex = value;
             if (value is String) lastIndex = int.tryParse(value);
             controller.add(RegistryChangeEvent(id, lastIndex));
-          });
+          }, onError: controller.addError);
       subscriptions.add(lastIdxSub);
     }
     controller.onCancel = () {
@@ -558,11 +579,20 @@ class FirebaseStorage extends RemoteStorage {
   }
 
   @override
-  Future<bool> saveRaw(String path, Map<String, dynamic> json) async {
+  Future<bool> saveRaw(
+    String path,
+    Map<String, dynamic> json, {
+    bool merge = false,
+  }) async {
     // Контракт в форме bool: true - сервер подтвердил (push_tokens,
     // приглашения). Без аккаунта не пишем: запрос обречён, а повтора у
-    // raw-записей нет (см. _writeConfirmed).
-    return _writeConfirmed(() => database.child(path).set(json));
+    // raw-записей нет (см. _writeConfirmed). merge - мультипутевая запись
+    // (update): отсутствующие в json ключи остаются на месте.
+    return _writeConfirmed(
+      () => merge
+          ? database.child(path).update(json)
+          : database.child(path).set(json),
+    );
   }
 
   @override

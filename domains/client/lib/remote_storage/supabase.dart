@@ -325,9 +325,23 @@ class SupabaseStorage extends RemoteStorage {
   }
 
   @override
-  Future<bool> saveRaw(String path, Map<String, dynamic> json) async {
+  Future<bool> saveRaw(
+    String path,
+    Map<String, dynamic> json, {
+    bool merge = false,
+  }) async {
     try {
-      await client.from('raw_storage').upsert({'path': path, 'data': json});
+      var data = json;
+      if (merge) {
+        final existing = await client
+            .from('raw_storage')
+            .select('data')
+            .eq('path', path)
+            .maybeSingle();
+        final stored = existing?['data'];
+        if (stored is Map) data = {...stored, ...json};
+      }
+      await client.from('raw_storage').upsert({'path': path, 'data': data});
       return true;
     } catch (e) {
       print('saveRaw error: $e');

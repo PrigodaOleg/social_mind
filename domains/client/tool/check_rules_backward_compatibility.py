@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
-"""Backward-compatibility check for Firebase RTDB rules.
+"""Access-control and backward-compatibility check for Firebase RTDB rules.
 
-Compares the NEW rules (working copy) against the OLD rules (base branch by
-default) by replaying a canonical set of client operations against both rule
-sets in a local RTDB emulator.
+Replays a canonical client scenario against the OLD rules (base branch by
+default) and the NEW rules (working copy) in a local RTDB emulator, with
+several actors (owner, second user, domain participant, stranger, anonymous).
 
-An operation that was allowed by the old rules but is denied by the new rules
-is a backward-compatibility break -> exit code 1.
-An operation that was denied before and is allowed now is reported as a
-"relaxed" warning (not a failure).
+Verdicts per operation:
+  - ``expect`` unset  : backward compatibility - an operation allowed by the
+                        old rules but denied by the new rules is a BREAK.
+  - ``expect='allow'``: the new rules MUST allow it (FAIL otherwise).
+  - ``expect='deny'`` : the new rules MUST deny it (FAIL otherwise). If the
+                        old rules allowed it, the op is reported as an
+                        intentional tightening.
+
+An operation denied before and allowed now is reported as a "relaxed"
+warning (not a failure).
 
 Prerequisites: node/npm with `firebase-tools` installed (`npm i -g firebase-tools`).
 
@@ -35,91 +41,302 @@ CLIENT_DIR = os.path.dirname(HERE)
 DEFAULT_RULES = os.path.join(
     CLIENT_DIR, 'database', 'database.rules.json')
 WORK_DIR = os.path.join(CLIENT_DIR, '.dart_tool', 'firebase_rules_compat')
+# Handle of emulator.log; closed when the emulator stops.
+_emulator_log = None
 
 sys.path.insert(0, HERE)
 from prepare_firebase_rules import sanitize  # noqa: E402
 
 
-# --- Canonical client operations ---------------------------------------------
-# Each op: (name, method, path, body_or_None). Paths are relative to the DB root
-# and mirror what lib/remote_storage/firebase_realtime_database.dart writes/reads.
+# --- Actors ------------------------------------------------------------------
+# Email local part = user id in models (auth.token.email == '<userId>@a.aa').
+#   u1   - owner: her registry, domain and child models the scenario builds on
+#   u2   - second user: invitee, outsider for u1's domain
+#   u4   - participant of u1's domain (votes on invitations)
+#   u3   - stranger: authenticated, unrelated to anything
+#   bad  - authenticated with a foreign email (not an app account)
+#   anon - no token at all
+ACTORS = {
+    'u1': 'u1@a.aa',
+    'u2': 'u2@a.aa',
+    'u4': 'u4@a.aa',
+    'u5': 'u5@a.aa',  # owner of the backward-compatibility chain
+    'u3': 'u3@a.aa',
+    'bad': 'someone@evil.example',
+    'anon': None,
+}
+
+
+def op(name, actor, method, path, body=None, expect=None):
+    return {'name': name, 'actor': actor, 'method': method, 'path': path,
+            'body': body, 'expect': expect}
+
+
+def user_with_registry(uid, reg):
+    """First write of a user model: genesis transaction of her registry."""
+    return {
+        f'models/{uid}': {'id': uid, 'type': 'User', 'name': uid.upper(),
+                          'registryId': reg},
+        f'registries/{reg}/metadata': {'id': reg, 'parentId': uid},
+        f'registries/{reg}/lastIdx': 0,
+        f'registries/{reg}/transactions/0': {
+            'id': f'{reg}-0', 'prevId': '', 'originatorId': uid,
+            'changes': {uid: ''}},
+    }
+
+
+def tx(reg, idx, prev, originator, changes):
+    return {f'registries/{reg}/lastIdx': idx,
+            f'registries/{reg}/transactions/{idx}': {
+                'id': f'{reg}-{idx}', 'prevId': prev,
+                'originatorId': originator, 'changes': changes}}
+
+
+DOMAIN_JOIN = {
+    'originatorId': 'u1', 'inviteeId': 'u2', 'invitationType': 'domainJoin',
+    'status': 'pending', 'role': 'participant', 'domainId': 'd1',
+    'storageKey': '', 'storageInstance': '', 'approvals': {},
+}
+
+# --- Canonical scenario ------------------------------------------------------
+# Paths and payloads mirror what the client writes/reads:
+# lib/remote_storage/firebase_realtime_database.dart (models/registries),
+# lib/repository/repository/invitations.dart, lib/notifications/*.
+# Expected verdicts are the access model of database.rules.json; an ``expect``
+# marks an intentional tightening (or an explicit grant) relative to the old
+# open rules.
 OPERATIONS = [
-    ('read_model', 'GET', 'models/m1', None),
-    ('read_registry_metadata', 'GET', 'registries/r1/metadata', None),
-    ('read_registry_transactions', 'GET', 'registries/r1/transactions', None),
-    ('create_registry', 'PATCH', '',
-     {'registries/r1/metadata': {'id': 'r1', 'parentId': 'p1'}}),
-    ('create_first_model_with_transaction', 'PATCH', '',
-     {'models/m1': {'id': 'm1', 'type': 'User', 'registryId': 'r1'},
-      'registries/r1/lastIdx': 0,
-      'registries/r1/transactions/0': {
-          'id': '0', 'prevId': '', 'originatorId': 'u1',
-          'changes': {'m1': ''}}}),
-    ('append_transaction_and_model', 'PATCH', '',
-     {'models/m2': {'id': 'm2', 'type': 'User', 'registryId': 'r1'},
-      'registries/r1/lastIdx': 1,
-      'registries/r1/transactions/1': {
-          'id': '1', 'prevId': '0', 'originatorId': 'u1',
-          'changes': {'m2': ''}}}),
-    ('link_child_model', 'PATCH', '',
-     {'registries/r1/lastIdx': 2,
-      'registries/r1/transactions/2': {
-          'id': '2', 'prevId': '1', 'originatorId': 'u1',
-          'changes': {'m2': '', 'c1': ''}},
-      # User -> TaskList (как в клиенте: me.linkTo(newList) через children)
-      'models/c1': {'id': 'c1', 'type': 'TaskList',
-                    'parents': {'m2': 'User'}},
-      'models/m2/children/c1': 'TaskList'}),
-    ('update_model_field', 'PATCH', '',
-     {'registries/r1/lastIdx': 3,
-      'registries/r1/transactions/3': {
-          'id': '3', 'prevId': '2', 'originatorId': 'u1',
-          'changes': {'m2': ''}},
-      'models/m2/field1': 'value1'}),
-    # 15.12.2026: домен под пользователем, событие таймлайна в домене и
-    # статус под пользователем (lib/state/timeline/timeline.dart,
-    # life_timeline_screen.dart). До фикса таблицы пар TimelineEvent и
-    # статусы отвергались - они не синхронизировались в проде.
-    ('create_domain_with_registry', 'PATCH', '',
-     {'models/d1': {'id': 'd1', 'type': 'Domain', 'registryId': 'r2',
-                    'parents': {'m2': 'User'}},
-      'models/m2/children/d1': 'Domain',
-      'registries/r2/metadata': {'id': 'r2', 'parentId': 'd1'},
-      'registries/r2/lastIdx': 0,
-      'registries/r2/transactions/0': {
-          'id': '0', 'prevId': '', 'originatorId': 'u1',
-          'changes': {'d1': ''}},
-      'registries/r1/lastIdx': 4,
-      'registries/r1/transactions/4': {
-          'id': '4', 'prevId': '3', 'originatorId': 'u1',
-          'changes': {'m2': ''}}}),
-    ('link_timeline_event_to_domain', 'PATCH', '',
-     {'models/e1': {'id': 'e1', 'type': 'TimelineEvent', 'title': 'Событие',
-                    'originatorId': 'u1', 'parents': {'d1': 'Domain'}},
-      'models/d1/children/e1': 'TimelineEvent',
-      'registries/r2/lastIdx': 1,
-      'registries/r2/transactions/1': {
-          'id': '1', 'prevId': '0', 'originatorId': 'u1',
-          'changes': {'e1': '', 'd1': ''}}}),
-    ('link_state_to_user', 'PATCH', '',
-     {'models/s1': {'id': 's1', 'type': 'FatigueState', 'ownerId': 'm2',
-                    'intensity': 0.5, 'parents': {'m2': 'User'}},
-      'models/m2/children/s1': 'FatigueState',
-      'registries/r1/lastIdx': 5,
-      'registries/r1/transactions/5': {
-          'id': '5', 'prevId': '4', 'originatorId': 'u1',
-          'changes': {'s1': '', 'm2': ''}}}),
+    # --- setup: three users, a domain with a participant, a child model ---
+    op('create_user_u1', 'u1', 'PATCH', '', user_with_registry('u1', 'r1'),
+       'allow'),
+    op('create_user_u2', 'u2', 'PATCH', '', user_with_registry('u2', 'r2'),
+       'allow'),
+    op('create_user_u4', 'u4', 'PATCH', '', user_with_registry('u4', 'r4'),
+       'allow'),
+    op('create_domain_with_registry', 'u1', 'PATCH', '', {
+        'models/d1': {'id': 'd1', 'type': 'Domain', 'title': 'Domain',
+                      'registryId': 'r3', 'parents': {'u1': 'User'},
+                      'participantsIds': {'u1': '', 'u4': ''}},
+        'models/u1/children/d1': 'Domain',
+        'models/u1/domainsIds/d1': '',
+        'registries/r3/metadata': {'id': 'r3', 'parentId': 'd1'},
+        **tx('r3', 0, '', 'u1', {'d1': ''}),
+        **tx('r1', 1, 'r1-0', 'u1', {'u1': ''}),
+    }, 'allow'),
+    op('link_child_tasklist_to_domain', 'u1', 'PATCH', '', {
+        'models/c1': {'id': 'c1', 'type': 'TaskList', 'title': 'List',
+                      'parents': {'d1': 'Domain'}},
+        'models/d1/children/c1': 'TaskList',
+        **tx('r3', 1, 'r3-0', 'u1', {'c1': '', 'd1': ''}),
+    }, 'allow'),
     # Профиль участника домена (MemberProfile) - маскированная копия
-    # User-модели (экспонирование): лежит в кластере домена.
-    ('link_member_profile_to_domain', 'PATCH', '',
-     {'models/p1': {'id': 'p1', 'type': 'MemberProfile', 'userId': 'm2',
-                    'name': 'Имя', 'parents': {'d1': 'Domain'}},
-      'models/d1/children/p1': 'MemberProfile',
-      'registries/r2/lastIdx': 2,
-      'registries/r2/transactions/2': {
-          'id': '2', 'prevId': '1', 'originatorId': 'u1',
-          'changes': {'p1': '', 'd1': ''}}}),
-    ('delete_model', 'PATCH', '', {'models/m2': None}),
+    # User-модели (экспонирование): лежит в кластере домена. Пара
+    # Domain -> MemberProfile в таблице пар (PR #112); до 16.12.2026
+    # записи отвергались и роняли весь батч синка.
+    op('link_member_profile_to_domain', 'u1', 'PATCH', '', {
+        'models/p1': {'id': 'p1', 'type': 'MemberProfile', 'userId': 'u1',
+                      'name': 'Имя', 'parents': {'d1': 'Domain'}},
+        'models/d1/children/p1': 'MemberProfile',
+        **tx('r3', 2, 'r3-1', 'u1', {'p1': '', 'd1': ''}),
+    }, 'allow'),
+    # --- models / registries: reads ---
+    op('read_model_authenticated', 'u3', 'GET', 'models/u1', None, 'allow'),
+    op('read_model_anonymous', 'anon', 'GET', 'models/u1', None, 'deny'),
+    op('read_whole_db_anonymous', 'anon', 'GET', '', None, 'deny'),
+    op('read_whole_db_authenticated', 'u3', 'GET', '', None, 'deny'),
+    op('read_registry_transactions', 'u3', 'GET', 'registries/r3/transactions',
+       None, 'allow'),
+    op('read_registry_last_idx_watch', 'u1', 'GET', 'registries/r3/lastIdx',
+       None, 'allow'),
+    op('read_registry_anonymous', 'anon', 'GET', 'registries/r3/transactions',
+       None, 'deny'),
+    # --- models / registries: writes ---
+    op('write_anonymous', 'anon', 'PATCH', '', {'models/u1/x': 1}, 'deny'),
+    op('write_foreign_email', 'bad', 'PATCH', '', {'models/u1/x': 1},
+       'deny'),
+    op('write_other_user_model', 'u2', 'PATCH', '', {
+        **tx('r1', 2, 'r1-1', 'u1', {'u1': ''}), 'models/u1/hacked': 'x'},
+       'deny'),
+    op('write_own_user_field', 'u1', 'PATCH', '', {
+        **tx('r1', 2, 'r1-1', 'u1', {'u1': ''}),
+        'models/u1/field1': 'value1'}, 'allow'),
+    op('delete_other_user_model', 'u2', 'PATCH', '', {'models/u1': None},
+       'deny'),
+    op('delete_own_child_model', 'u1', 'PATCH', '', {'models/c1': None},
+       'allow'),
+    op('registry_without_auth', 'anon', 'PATCH', '', {
+        'registries/r9/metadata': {'id': 'r9', 'parentId': 'u1'}}, 'deny'),
+    # --- push tokens ---
+    op('push_token_own', 'u1', 'PUT', 'push_tokens/u1/dev1',
+       {'token': 'tok', 'platform': 'android', 'provider': 'gms'}, 'allow'),
+    op('push_token_foreign_write', 'u2', 'PUT', 'push_tokens/u1/dev2',
+       {'token': 'tok', 'platform': 'android', 'provider': 'gms'}, 'deny'),
+    op('push_token_own_read', 'u1', 'GET', 'push_tokens/u1', None, 'allow'),
+    op('push_token_foreign_read', 'u2', 'GET', 'push_tokens/u1', None,
+       'deny'),
+    op('push_token_without_token_field', 'u1', 'PUT', 'push_tokens/u1/dev3',
+       {'platform': 'android'}, 'deny'),
+    # --- notification rules ---
+    op('notification_rules_own', 'u1', 'PUT', 'notification_rules/u1',
+       {'coarse_rules': {'0': {'sourceDomainIds': {'d1': ''},
+                               'minPriority': 'normal',
+                               'action': 'notify'}}}, 'allow'),
+    op('notification_rules_foreign_write', 'u2', 'PUT',
+       'notification_rules/u1', {'coarse_rules': {}}, 'deny'),
+    op('notification_rules_foreign_read', 'u2', 'GET',
+       'notification_rules/u1', None, 'deny'),
+    # --- push intents ---
+    op('push_intent_write', 'u1', 'PUT', 'push_intents/pi1',
+       {'targetUid': 'u2', 'kind': 'task_assigned', 'title': 't',
+        'body': 'b', 'data': {'taskId': 't1'}}, 'allow'),
+    op('push_intent_read_denied', 'u1', 'GET', 'push_intents/pi1', None,
+       'deny'),
+    op('push_intent_without_target', 'u1', 'PUT', 'push_intents/pi2',
+       {'foo': 1}, 'deny'),
+    # --- invitations: canonical invitation, votes, status ---
+    op('invitation_create', 'u1', 'PUT', 'invitations/inv1', DOMAIN_JOIN,
+       'allow'),
+    op('invitation_read_invitee', 'u2', 'GET', 'invitations/inv1', None,
+       'allow'),
+    op('invitation_read_participant', 'u4', 'GET', 'invitations/inv1', None,
+       'allow'),
+    op('invitation_read_stranger', 'u3', 'GET', 'invitations/inv1', None,
+       'deny'),
+    op('invitation_read_anonymous', 'anon', 'GET', 'invitations/inv1', None,
+       'deny'),
+    op('vote_own_key_participant', 'u4', 'PUT',
+       'invitations/inv1/approvals/u4', True, 'allow'),
+    op('vote_forged_key', 'u4', 'PUT', 'invitations/inv1/approvals/u1', True,
+       'deny'),
+    op('vote_non_participant', 'u3', 'PUT', 'invitations/inv1/approvals/u3',
+       True, 'deny'),
+    op('vote_by_invitee_not_participant', 'u2', 'PUT',
+       'invitations/inv1/approvals/u2', True, 'deny'),
+    op('status_by_participant', 'u4', 'PUT', 'invitations/inv1/status',
+       'approved', 'allow'),
+    op('status_by_stranger', 'u3', 'PUT', 'invitations/inv1/status',
+       'declined', 'deny'),
+    op('invitation_invalid_status', 'u1', 'PUT', 'invitations/inv9',
+       {**DOMAIN_JOIN, 'status': 'weird'}, 'deny'),
+    # Создатель домена вкладывает свой голос в приглашение сразу после
+    # записи домена - тот летит асинхронно и может ещё не быть в базе.
+    op('invitation_creator_vote_domain_not_synced', 'u1', 'PUT',
+       'invitations/inv8',
+       {**DOMAIN_JOIN, 'domainId': 'd-unsynced', 'approvals': {'u1': True}},
+       'allow'),
+    op('invitation_forged_vote_domain_not_synced', 'u1', 'PUT',
+       'invitations/inv10',
+       {**DOMAIN_JOIN, 'domainId': 'd-unsynced', 'approvals': {'u4': True}},
+       'deny'),
+    op('invitation_delete_by_invitee', 'u2', 'DELETE', 'invitations/inv1',
+       None, 'allow'),
+    op('invitation_create_2', 'u1', 'PUT', 'invitations/inv2',
+       {**DOMAIN_JOIN, 'inviteeId': 'u3'}, 'allow'),
+    op('invitation_create_3', 'u1', 'PUT', 'invitations/inv3', DOMAIN_JOIN,
+       'allow'),
+    op('vote_own_key_participant_3', 'u4', 'PUT',
+       'invitations/inv3/approvals/u4', True, 'allow'),
+    # --- invitations: inbox copies ---
+    op('inbox_write_by_other_user', 'u2', 'PUT', 'invitations/by-user/u1/inv2',
+       {**DOMAIN_JOIN, 'originatorId': 'u2', 'inviteeId': 'u1', 'domainId': ''},
+       'allow'),
+    op('inbox_read_own', 'u1', 'GET', 'invitations/by-user/u1', None,
+       'allow'),
+    op('inbox_read_foreign', 'u2', 'GET', 'invitations/by-user/u1', None,
+       'deny'),
+    op('inbox_wrong_invitee', 'u1', 'PUT', 'invitations/by-user/u1/inv3',
+       {**DOMAIN_JOIN, 'inviteeId': 'u2'}, 'deny'),
+    op('inbox_forged_author', 'u3', 'PUT', 'invitations/by-user/u1/inv4',
+       DOMAIN_JOIN, 'deny'),
+    op('inbox_status_by_non_author', 'u3', 'PUT',
+       'invitations/by-user/u1/inv2/status', 'accepted', 'deny'),
+    op('inbox_status_by_owner', 'u1', 'PUT',
+       'invitations/by-user/u1/inv2/status', 'accepted', 'allow'),
+    op('inbox_delete_by_non_owner', 'u2', 'DELETE',
+       'invitations/by-user/u1/inv2', None, 'deny'),
+    # --- takeover attempts (review of PR #116) ---
+    # Чужую User-модель нельзя переписать с другим type (иначе открывался бы
+    # доступ к её полям). Попытка - полноценной пачкой (смена type +
+    # продолжение реестра владельца): её может отвергнуть только правило
+    # владельца. Голая запись поля чужой модели отвергается и без него
+    # (.validate: контейнер пишется только с транзакцией реестра), поэтому
+    # такой проверкой правило владельца не доказать. Свою модель владелец
+    # пишет (write_own_user_field), удалить чужую не может
+    # (delete_other_user_model). Жертва - u4: её модель и реестр до этой
+    # операции не трогает ни одна другая, поэтому база к моменту проверки
+    # одинакова при старых и новых правилах, и строка отчёта показывает
+    # именно ужесточение (allowed -> denied).
+    op('retype_other_user_model', 'u2', 'PATCH', '',
+       {**tx('r4', 1, 'r4-0', 'u2', {'u4': ''}),
+        'models/u4/type': 'TaskList'}, 'deny'),
+    # Существующее приглашение авторизуется по данным в базе: посторонний
+    # (u2 - не автор, не адресат и не участник домена inv2), знающий id, не
+    # может переписать автора на себя.
+    op('invitation_takeover_by_stranger', 'u2', 'PUT', 'invitations/inv2',
+       {**DOMAIN_JOIN, 'originatorId': 'u2', 'inviteeId': 'u2'}, 'deny'),
+    op('invitation_reassign_by_invitee', 'u2', 'PUT', 'invitations/inv3',
+       {**DOMAIN_JOIN, 'originatorId': 'u2', 'inviteeId': 'u3'}, 'deny'),
+    # Посторонний (не автор, не адресат, не участник домена) не удаляет.
+    op('invitation_delete_by_stranger', 'u3', 'DELETE', 'invitations/inv3',
+       None, 'deny'),
+    # В чужом инбоксе запись пишет тот, кто назван автором, - и только
+    # создав её; автора существующей записи сменить нельзя (в т.ч. назвав
+    # себя автором).
+    op('inbox_write_naming_another_author', 'u2', 'PUT',
+       'invitations/by-user/u1/inv2',
+       {**DOMAIN_JOIN, 'originatorId': 'u4', 'inviteeId': 'u1'}, 'deny'),
+    op('inbox_author_updates_own_record', 'u2', 'PUT',
+       'invitations/by-user/u1/inv2',
+       {**DOMAIN_JOIN, 'originatorId': 'u2', 'inviteeId': 'u1',
+        'domainId': '', 'status': 'accepted'}, 'allow'),
+    op('inbox_author_is_immutable', 'u4', 'PUT',
+       'invitations/by-user/u1/inv2',
+       {**DOMAIN_JOIN, 'originatorId': 'u4', 'inviteeId': 'u1'}, 'deny'),
+    # ИЗВЕСТНОЕ ОГРАНИЧЕНИЕ RTDB: .validate не проверяется при записи null,
+    # поэтому любой, у кого есть .write на приглашении, может стереть чужой
+    # голос - здесь адресат стирает голос участника. Ожидание allow
+    # фиксирует текущее состояние, чтобы его изменение (серверная
+    # проверка) не прошло незамеченным.
+    op('vote_erasure_known_limitation', 'u2', 'DELETE',
+       'invitations/inv3/approvals/u4', None, 'allow'),
+    # --- backward compatibility: реальные записи клиента без expect ---
+    # Эти операции обязаны остаться разрешёнными при любых изменениях правил
+    # (BREAK, если новые правила их запрещают).
+    op('compat_create_user', 'u5', 'PATCH', '', user_with_registry('u5', 'r5')),
+    op('compat_update_own_field', 'u5', 'PATCH', '', {
+        **tx('r5', 1, 'r5-0', 'u5', {'u5': ''}),
+        'models/u5/field1': 'value1'}),
+    op('compat_link_tasklist_to_user', 'u5', 'PATCH', '', {
+        'models/c5': {'id': 'c5', 'type': 'TaskList', 'title': 'List',
+                      'parents': {'u5': 'User'}},
+        'models/u5/children/c5': 'TaskList',
+        **tx('r5', 2, 'r5-1', 'u5', {'c5': '', 'u5': ''})}),
+    op('compat_create_domain_with_registry', 'u5', 'PATCH', '', {
+        'models/d5': {'id': 'd5', 'type': 'Domain', 'title': 'D',
+                      'registryId': 'r6', 'parents': {'u5': 'User'},
+                      'participantsIds': {'u5': ''}},
+        'models/u5/children/d5': 'Domain',
+        'models/u5/domainsIds/d5': '',
+        'registries/r6/metadata': {'id': 'r6', 'parentId': 'd5'},
+        **tx('r6', 0, '', 'u5', {'d5': ''}),
+        **tx('r5', 3, 'r5-2', 'u5', {'u5': ''})}),
+    op('compat_link_timeline_event_to_domain', 'u5', 'PATCH', '', {
+        'models/e5': {'id': 'e5', 'type': 'TimelineEvent', 'title': 'Event',
+                      'originatorId': 'u5', 'parents': {'d5': 'Domain'}},
+        'models/d5/children/e5': 'TimelineEvent',
+        **tx('r6', 1, 'r6-0', 'u5', {'e5': '', 'd5': ''})}),
+    op('compat_link_state_to_user', 'u5', 'PATCH', '', {
+        'models/s5': {'id': 's5', 'type': 'FatigueState', 'ownerId': 'u5',
+                      'intensity': 0.5, 'parents': {'u5': 'User'}},
+        'models/u5/children/s5': 'FatigueState',
+        **tx('r5', 4, 'r5-3', 'u5', {'s5': '', 'u5': ''})}),
+    op('compat_delete_child_model', 'u5', 'PATCH', '', {'models/c5': None}),
+    op('compat_read_model', 'u3', 'GET', 'models/d5', None),
+    op('compat_read_registry_transactions', 'u3', 'GET',
+       'registries/r6/transactions', None),
+    # NB: .info/connected (service node the client listens to before login)
+    # is not reachable over the emulator REST API; it is covered by the
+    # SDK-level integration test (test/integration/rules_access_emulator_test.dart).
 ]
 
 
@@ -127,10 +344,11 @@ def b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b'=').decode()
 
 
-def forged_token(email: str = 'user@a.aa') -> str:
+def forged_token(email: str) -> str:
     """Unsigned JWT accepted by the RTDB emulator (signature is not checked)."""
     header = {'alg': 'none', 'typ': 'JWT'}
-    payload = {'sub': 'testuser', 'email': email, 'email_verified': True,
+    payload = {'sub': email.split('@')[0], 'email': email,
+               'email_verified': True,
                'iat': int(time.time()), 'exp': int(time.time()) + 3600}
     return f'{b64url(json.dumps(header).encode())}.' \
            f'{b64url(json.dumps(payload).encode())}.'
@@ -161,34 +379,43 @@ def start_emulator(port: int, initial_rules: str) -> subprocess.Popen:
                                  'ui': {'enabled': False}}}, f)
     firebase = os.environ.get('FIREBASE_TOOLS',
                               shutil.which('firebase') or 'firebase')
-    
-    # Создаем копию текущего окружения и добавляем флаг CI, 
-    # чтобы Firebase CLI не задавал интерактивных вопросов в GitHub Actions
+
+    # Флаг CI, чтобы Firebase CLI не задавал интерактивных вопросов
     my_env = os.environ.copy()
     my_env["CI"] = "true"
 
-    # Запускаем процесс, перенаправляя оба потока вывода в PIPE
+    emulator_log = os.path.join(WORK_DIR, 'emulator.log')
+    global _emulator_log
+    log = open(emulator_log, 'w', encoding='utf-8')
+    _emulator_log = log
     proc = subprocess.Popen(
         [firebase, 'emulators:start', '--only', 'database',
          '--project', 'rules-compat-test'],
-        cwd=WORK_DIR, 
-        stdout=subprocess.PIPE, 
-        stderr=subprocess.PIPE,
+        cwd=WORK_DIR,
+        stdout=log,
+        stderr=subprocess.STDOUT,
         env=my_env,
         text=True
     )
-        
-    for _ in range(90):
-        # Проверяем, не завершился ли процесс Firebase с ошибкой
-        if proc.poll() is not None:
-            stdout_output = proc.stdout.read() if proc.stdout else "Нет данных в stdout"
-            error_output = proc.stderr.read() if proc.stderr else "Нет данных в stderr"
-            raise RuntimeError(
-                f"Firebase CLI упал с кодом {proc.returncode}.\n"
-                f"--- STDOUT FIREBASE ---\n{stdout_output}\n"
-                f"--- STDERR FIREBASE ---\n{error_output}\n---------------------------"
-            )
 
+    def stop() -> None:
+        global _emulator_log
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        log.close()
+        _emulator_log = None
+
+    for _ in range(90):
+        if proc.poll() is not None:
+            log.close()
+            _emulator_log = None
+            raise RuntimeError(
+                f'Firebase CLI exited with code {proc.returncode} before the '
+                f'emulator came up (see {emulator_log})')
         try:
             urllib.request.urlopen(
                 f'http://127.0.0.1:{port}/.json?ns=rules-compat-test',
@@ -199,9 +426,9 @@ def start_emulator(port: int, initial_rules: str) -> subprocess.Popen:
             return proc
         except Exception:
             time.sleep(1)
-            
-    proc.terminate()
-    raise RuntimeError('RTDB emulator failed to start')
+
+    stop()
+    raise RuntimeError(f'RTDB emulator failed to start (see {emulator_log})')
 
 
 def put_rules(port: int, rules_src: str) -> None:
@@ -217,20 +444,29 @@ def put_rules(port: int, rules_src: str) -> None:
     urllib.request.urlopen(req, timeout=10).read()
 
 
-def run_operation(port: int, method: str, path: str, body, token: str) -> bool:
-    url = f'http://127.0.0.1:{port}/{path}.json?ns=rules-compat-test&auth={token}'
-    data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(url, data=data, method=method)
+def run_operation(port: int, operation: dict) -> bool:
+    token = forged_token(ACTORS[operation['actor']]) \
+        if ACTORS[operation['actor']] else None
+    auth = f'&auth={token}' if token else ''
+    url = (f'http://127.0.0.1:{port}/{operation["path"]}.json'
+           f'?ns=rules-compat-test{auth}')
+    body = operation['body']
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        if operation['method'] == 'PUT' and not isinstance(body, (dict, list)):
+            data = json.dumps(body).encode()  # scalar / boolean literals
+    req = urllib.request.Request(url, data=data, method=operation['method'])
     try:
         urllib.request.urlopen(req, timeout=10).read()
         return True
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):
             return False
-        raise
+        raise  # 404 = опечатка в пути, а не отказ правил
 
 
-def evaluate_rules(port: int, rules_src: str, token: str):
+def evaluate_rules(port: int, rules_src: str) -> dict:
     put_rules(port, rules_src)
     # fresh database state per rules version
     req = urllib.request.Request(
@@ -238,8 +474,8 @@ def evaluate_rules(port: int, rules_src: str, token: str):
         method='DELETE', headers={'Authorization': 'Bearer owner'})
     urllib.request.urlopen(req, timeout=10).read()
     results = {}
-    for name, method, path, body in OPERATIONS:
-        results[name] = run_operation(port, method, path, body, token)
+    for operation in OPERATIONS:
+        results[operation['name']] = run_operation(port, operation)
     return results
 
 
@@ -261,42 +497,65 @@ def main() -> int:
     else:
         old_src = get_old_rules_from_git(args.base)
     if old_src is None:
-        print('No rules file on the base ref: the rules are new, '
-              'there is nothing to compare against.')
-        print('OK: no backward-compatibility breaks')
-        return 0
+        old_src = new_src
+        print('No rules file on the base ref: only the access expectations '
+              'of the new rules are checked.')
 
     emulator = start_emulator(args.port, old_src)
     try:
-        token = forged_token()
-        old_res = evaluate_rules(args.port, old_src, token)
-        new_res = evaluate_rules(args.port, new_src, token)
+        old_res = evaluate_rules(args.port, old_src)
+        new_res = evaluate_rules(args.port, new_src)
     finally:
         emulator.terminate()
         try:
             emulator.wait(timeout=10)
         except subprocess.TimeoutExpired:
             emulator.kill()
+            emulator.wait()
+        if _emulator_log is not None:
+            _emulator_log.close()
 
-    print(f'{"operation":<38} {"old":<10} {"new":<10} verdict')
-    breaks = relaxed = 0
-    for name, _, _, _ in OPERATIONS:
+    fmt = lambda allowed: 'allowed' if allowed else 'denied'  # noqa: E731
+    print(f'{"operation":<38} {"actor":<6} {"old":<9} {"new":<9} '
+          f'{"expected":<9} verdict')
+    breaks = failures = relaxed = tightened = 0
+    for operation in OPERATIONS:
+        name = operation['name']
         o, n = old_res[name], new_res[name]
-        fmt = lambda r: 'allowed' if r else 'denied'
-        if o and not n:
-            verdict, breaks = 'BREAK', breaks + 1
-        elif n and not o:
-            verdict, relaxed = 'relaxed', relaxed + 1
+        expected = operation['expect']
+        if expected == 'allow':
+            ok = n
+            verdict = 'ok' if ok else 'FAIL (must be allowed)'
+        elif expected == 'deny':
+            ok = not n
+            verdict = 'ok' if ok else 'FAIL (must be denied)'
+            if ok and o:
+                verdict = 'ok (tightened)'
+                tightened += 1
         else:
-            verdict = 'ok'
-        print(f'{name:<38} {fmt(o):<10} {fmt(n):<10} {verdict}')
+            ok = not (o and not n)
+            if not ok:
+                verdict = 'BREAK'
+            elif n and not o:
+                verdict = 'relaxed'
+            else:
+                verdict = 'ok'
+        if verdict == 'BREAK':
+            breaks += 1
+        elif verdict.startswith('FAIL'):
+            failures += 1
+        elif verdict == 'relaxed':
+            relaxed += 1
+        print(f'{name:<38} {operation["actor"]:<6} {fmt(o):<9} {fmt(n):<9} '
+              f'{(expected or "-"):<9} {verdict}')
 
-    if breaks:
-        print(f'\nFAIL: {breaks} backward-compatibility break(s). '
-              'New rules deny operations allowed by the old rules.')
+    if breaks or failures:
+        print(f'\nFAIL: {breaks} backward-compatibility break(s), '
+              f'{failures} access expectation(s) not met.')
         return 1
-    print(f'\nOK: no backward-compatibility breaks'
-          + (f' ({relaxed} operation(s) relaxed)' if relaxed else ''))
+    print(f'\nOK: no backward-compatibility breaks, all access expectations '
+          f'met ({tightened} intentionally tightened'
+          + (f', {relaxed} relaxed' if relaxed else '') + ')')
     return 0
 
 

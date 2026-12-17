@@ -149,4 +149,125 @@ void main() {
       expect(blockFor('User'), contains("== '$type'"), reason: 'User -> $type');
     }
   });
+
+  // Доступ по путям (16.12.2026). До 31.12.2026 корневые .read/.write были
+  // открыты по времени («бета-окно»): после этой даты любая запись и любое
+  // чтение закрывались бы целиком. Доступ выдают только правила на путях;
+  // поведенческие проверки (кто что может) - в
+  // tool/check_rules_backward_compatibility.py на эмуляторе.
+  Map<String, dynamic> sanitizedRules() {
+    final sanitized = runSanitize();
+    expect(sanitized.exitCode, 0, reason: 'sanitize must succeed');
+    return (jsonDecode(File(sanitizedPath).readAsStringSync())
+        as Map<String, dynamic>)['rules'] as Map<String, dynamic>;
+  }
+
+  test('root stays closed: no time-based catch-all access', () {
+    final rules = sanitizedRules();
+    expect(rules['.read'], false, reason: 'root .read must be closed');
+    expect(rules['.write'], false, reason: 'root .write must be closed');
+    expect(rules['.validate'].toString(), contains('auth'),
+        reason: 'every write still requires an app account');
+  });
+
+  test('every rule expression has balanced parentheses', () {
+    // Эмулятор отвергает файл правил целиком из-за одной лишней скобки
+    // (missed ; before statement) - и молча fallback'ит на permissive.
+    // Скобки внутри строковых литералов не считаются.
+    final rules = sanitizedRules();
+    bool balanced(String expression) {
+      var depth = 0;
+      var inString = false;
+      for (final ch in expression.split('')) {
+        if (ch == "'") inString = !inString;
+        if (inString) continue;
+        if (ch == '(') depth++;
+        if (ch == ')') depth--;
+        if (depth < 0) return false;
+      }
+      return depth == 0;
+    }
+
+    void check(Map<String, dynamic> node, String path) {
+      for (final entry in node.entries) {
+        if (entry.key.startsWith('.')) {
+          final value = entry.value;
+          if (value is String) {
+            expect(balanced(value), isTrue,
+                reason: 'unbalanced parentheses in $path/${entry.key}');
+          }
+        } else if (entry.value is Map<String, dynamic>) {
+          check(entry.value as Map<String, dynamic>, '$path/${entry.key}');
+        }
+      }
+    }
+
+    check(rules, '');
+  });
+
+  test('every path the client uses has its own access rule', () {
+    final rules = sanitizedRules();
+    // Чтение и запись моделей/реестров - любой аккаунт приложения (структуру
+    // и связи проверяет .validate); модель пользователя пишет только владелец.
+    for (final node in ['models', 'registries']) {
+      final nodeRules = rules[node] as Map<String, dynamic>;
+      final access =
+          (nodeRules['\$rid'] ?? nodeRules['\$mid']) as Map<String, dynamic>;
+      expect(access['.read'].toString(), contains('auth'),
+          reason: '$node read must depend on auth');
+      expect(access['.write'].toString(), contains('auth'),
+          reason: '$node write must depend on auth');
+    }
+    final userWrite = ((rules['models'] as Map<String, dynamic>)['\$mid']
+        as Map<String, dynamic>)['.write'].toString();
+    expect(userWrite, contains("'User'"));
+    expect(userWrite, contains(r"$mid + '@a.aa' == auth.token.email"),
+        reason: 'a user model is written by its owner only');
+    // И прежний, и новый тип: иначе чужую модель перезаписывают с другим
+    // type (обход правила владельца).
+    expect(userWrite, contains("data.child('type').val() != 'User'"));
+    expect(userWrite, contains("newData.child('type').val()"));
+
+    // push_tokens/<uid>, notification_rules/<uid> - владелец.
+    for (final node in ['push_tokens', 'notification_rules']) {
+      final owner = (rules[node] as Map<String, dynamic>)['\$uid']
+          as Map<String, dynamic>;
+      expect(owner['.read'].toString(), contains(r"$uid + '@a.aa'"),
+          reason: '$node read is owner-only');
+      expect(owner['.write'].toString(), contains(r"$uid + '@a.aa'"),
+          reason: '$node write is owner-only');
+    }
+    // push_intents - пишут авторизованные, читает только релей (Admin SDK).
+    final intents = (rules['push_intents'] as Map<String, dynamic>)['\$id']
+        as Map<String, dynamic>;
+    expect(intents['.read'], false, reason: 'push intents are not for clients');
+    expect(intents['.write'].toString(), contains('auth'));
+    expect(intents['.validate'].toString(), contains('targetUid'));
+
+    // invitations/by-user/<uid> - инбокс читает владелец.
+    final inbox =
+        (rules['invitations'] as Map<String, dynamic>)['by-user']
+            as Map<String, dynamic>;
+    expect((inbox['\$uid'] as Map<String, dynamic>)['.read'].toString(),
+        contains(r"$uid + '@a.aa'"));
+    // invitations/<id> - автор, адресат и участники домена приглашения.
+    final invitation = (rules['invitations'] as Map<String, dynamic>)['\$iid']
+        as Map<String, dynamic>;
+    for (final kind in ['.read', '.write']) {
+      final rule = invitation[kind].toString();
+      expect(rule, contains('originatorId'), reason: kind);
+      expect(rule, contains('inviteeId'), reason: kind);
+      expect(rule, contains('participantsIds'), reason: kind);
+    }
+    // Доступ к существующему приглашению - по данным в базе, а не по newData
+    // (иначе приглашение захватывают, зная id); автор неизменен.
+    expect(invitation['.write'].toString(), contains('data.exists()'));
+    expect(invitation['.write'].toString(),
+        contains("data.child('originatorId').val() == newData.child('originatorId').val()"));
+    // Автор записи в чужом инбоксе неизменен.
+    final inboxRecord = ((rules['invitations'] as Map<String, dynamic>)['by-user']
+            as Map<String, dynamic>)['\$uid'] as Map<String, dynamic>;
+    expect((inboxRecord['\$iid'] as Map<String, dynamic>)['.write'].toString(),
+        contains("data.child('originatorId').val() == newData.child('originatorId').val()"));
+  });
 }

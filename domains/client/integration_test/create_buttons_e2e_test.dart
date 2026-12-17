@@ -65,7 +65,12 @@ AppRouterDelegate buildDelegate(
       args: {}
     ),
     routes: {
-      LoginPage.routeName: LoginPage.new,
+      // На устройстве пуш-инициализация после входа не запускается:
+      // системный диалог POST_NOTIFICATIONS заставляет Android пересоздать
+      // MainActivity - движок с тестовым изолятом погибает (диагностика
+      // e2e-android 16.12: wm_relaunch_activity после GrantPermissionsActivity).
+      LoginPage.routeName: (Repository repo, {Key? key}) =>
+          LoginPage(repo, key: key, onLoggedIn: (_) async {}),
       HomePage.routeName: HomePage.new,
       DomainListPage.routeName: DomainListPage.new,
       DomainContentPage.routeName: DomainContentPage.new,
