@@ -783,7 +783,10 @@ class Repository {
       _registryWatchSubscriptions[storageEntry.value] = storageEntry.value
           .watchRegistries(watchedIds)
           .listen(
-            (event) => onRemoteRegistryChange(event.registryId),
+            (event) => onRemoteRegistryChange(
+              event.registryId,
+              remoteLastIdx: event.lastIndex,
+            ),
             onError: (Object error) {
               print('Registry watch of ${storageEntry.key} failed: $error');
               _dropRegistryWatch(storageEntry.value);
@@ -842,14 +845,28 @@ class Repository {
   /// и кладем в локальное хранилище, после чего уведомляем sync-слушателей
   /// ([_onIncomingModelsStored]) и отдаем бизнес-событие [ModelsChangedEvent]
   /// (без деталей реестров).
-  Future<void> onRemoteRegistryChange(String registryId) async {
+  Future<void> onRemoteRegistryChange(
+    String registryId, {
+    int? remoteLastIdx,
+  }) async {
     if (_remoteStorages.isEmpty) return;
     try {
       final localRegistry = _localStorage.getRegistry(id: registryId, count: 1);
       final lastLocalIndex = localRegistry?.lastTransactionIndex ?? -1;
+      // Читаем транзакции, опережающие локальную голову. Окно - реальный
+      // дельта-прогресс из события подписки: каждая транзакция окна -
+      // отдельный адресный GET (см. readRegistry), константа 50 читала бы
+      // 52 запроса даже при дельте в одну транзакцию.
+      final window = remoteLastIdx == null
+          ? 50
+          : (remoteLastIdx - lastLocalIndex < 1
+              ? 1
+              : (remoteLastIdx - lastLocalIndex > 100
+                  ? 100
+                  : remoteLastIdx - lastLocalIndex));
       // Читаем транзакции, опережающие локальную голову
       final remoteRegistries = await _readRegistriesRoutedCounts([
-        (registryId, 50),
+        (registryId, window),
       ]);
       final remoteRegistry = remoteRegistries[registryId];
       if (remoteRegistry == null) return;
@@ -1949,12 +1966,12 @@ class Repository {
         for (final childId in model.children.keys) {
           if (!visited.contains(childId)) next.add(childId);
         }
-        // Список задач ссылается на задачи list-полем tasks, не связью
-        // children: без обхода поля задачи после сброса реестра не попадают
-        // в новую цепочку и теряются из кластера.
-        if (model is TaskList) {
-          for (final taskId in model.taskIds) {
-            if (taskId.isNotEmpty && !visited.contains(taskId)) next.add(taskId);
+        // Ссылки вне children (list-поля на другие модели): задачи в списке
+        // задач не являются children - без обхода clusterLinkedIds они не
+        // попадают в новую цепочку после сброса реестра.
+        for (final linkedId in model.clusterLinkedIds) {
+          if (linkedId.isNotEmpty && !visited.contains(linkedId)) {
+            next.add(linkedId);
           }
         }
       }

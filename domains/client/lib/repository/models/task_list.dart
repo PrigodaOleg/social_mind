@@ -33,6 +33,11 @@ class TaskList extends Model {
 
   List<String> get taskIds => tasks.keys.toList(growable: false);
 
+  /// Задачи связаны со списком list-полем [tasks], не связью children:
+  /// обход кластера в репозитории ходит по [clusterLinkedIds] обезличенно.
+  @override
+  Set<String> get clusterLinkedIds => taskIds.toSet();
+
   void addTask(Task task) {
     tasks[task.id] = task.type;
     task.parents[id] = type;

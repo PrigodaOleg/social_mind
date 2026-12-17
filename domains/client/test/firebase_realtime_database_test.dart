@@ -835,6 +835,25 @@ void main() {
       );
     });
 
+    test('a window wider than the chain clamps to the first transaction',
+        () async {
+      // Потолок окна readRegistry: count больше длины цепочки читает её
+      // целиком с первого индекса (from не уходит в минус).
+      mockDb.registryMetadata = {'id': 'reg-1', 'parentId': 'p-1'};
+      mockDb.registryLastIdx['reg-1'] = 2;
+      mockDb.registryTransactions = {
+        '0': tx('tr-0'),
+        '1': tx('tr-1'),
+        '2': tx('tr-2'),
+      };
+      final registry = await storage.readRegistry('reg-1', count: 5);
+      expect(registry!.lastTransactionIndex, 2);
+      expect(
+        registry.transactions.values.map((t) => t.id),
+        ['tr-0', 'tr-1', 'tr-2'],
+      );
+    });
+
     test('a registry without lastIdx reads as an empty chain', () async {
       mockDb.registryMetadata = {'id': 'reg-1', 'parentId': 'p-1'};
       final registry = await storage.readRegistry('reg-1');

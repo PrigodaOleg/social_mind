@@ -550,47 +550,33 @@ class FirebaseStorage extends RemoteStorage {
     };
     // Голова реестра - скаляр lastIdx, который транспорт пишет той же
     // мультипутевой записью, что и транзакции. Выводить голову из ключей
-    // limit-запроса нельзя: узел transactions хранится RTDB-массивом
-    // (последовательные целые ключи), ограниченная выборка приходит
-    // позиционно, и ключ ребёнка не обязан равняться индексу транзакции
-    // (прод-инцидент 17.12.2026, POCO: limitToLast(1) вернул ребёнка с
-    // ключом "0" при серверной голове 2 - ложный "ahead" сверки,
-    // деструктивный сброс подтверждённых строк, отказ батча правилами).
-    // Транзакции читаем адресно, по индексам lastIdx-count+1..lastIdx:
-    // путь возвращает ровно ту запись, что стоит под этим индексом.
+    // limit-запроса нельзя: узел transactions хранится RTDB-массивом,
+    // ключи ограниченной выборки - позиции в выборке, а не индексы
+    // транзакций (прод-инцидент 17.12.2026, POCO: limitToLast(1) вернул
+    // ребёнка с ключом "0" при серверной голове 2 - ложный "ahead"
+    // сверки, деструктивный сброс подтверждённых строк, отказ батча
+    // правилами). Поэтому транзакции читаются адресно, по индексам
+    // from..lastIdx: путь возвращает ровно ту запись, что стоит под этим
+    // индексом. «Одного запроса на окно» в RTDB не существует (мультиpath
+    // есть только у записи), так что число GET равно ширине окна, которую
+    // задаёт вызывающий (окно ограничено сверху - см. ниже).
     final lastIdxValue = snapshots[1].value;
     final int? lastIdx = lastIdxValue is int
         ? lastIdxValue
         : lastIdxValue is String ? int.tryParse(lastIdxValue) : null;
     if (lastIdx != null && lastIdx >= 0) {
-      final from = lastIdx - count + 1 < 0 ? 0 : lastIdx - count + 1;
-      if (count <= 3) {
-        // Малые выборки - адресно: путь возвращает ровно ту запись, что
-        // стоит под этим индексом, ключи истинные.
-        final List<DataSnapshot> transactions = await Future.wait([
-          for (var idx = from; idx <= lastIdx; idx++)
-            database.child('registries/$id/transactions/$idx').get()
-        ]);
-        for (var i = 0; i < transactions.length; i++) {
-          final snapshot = transactions[i];
-          if (!snapshot.exists) continue;
-          registry['transactions']['${from + i}'] = snapshot.value;
-        }
-      } else {
-        // Большие выборки - узел целиком одним чтением: у RTDB-массива
-        // позиция ребёнка совпадает с индексом транзакции, ключи истинные.
-        // limit-выборки применять нельзя (см. комментарий выше), а
-        // per-index чтение на count=50 давало бы 52 запроса на каждое
-        // событие подписки.
-        final snapshot =
-            await database.child('registries/$id/transactions').get();
-        if (snapshot.exists) {
-          for (final child in snapshot.children) {
-            final idx = int.tryParse(child.key ?? '');
-            if (idx == null || idx < from) continue;
-            registry['transactions'][child.key!] = child.value;
-          }
-        }
+      // Потолок окна: даже вызов с count на миллион читает не больше ста
+      // последних транзакций - хвост семантики «последние count» сохранён.
+      final window = count < 1 ? 1 : (count > 100 ? 100 : count);
+      final from = lastIdx - window + 1 < 0 ? 0 : lastIdx - window + 1;
+      final List<DataSnapshot> transactions = await Future.wait([
+        for (var idx = from; idx <= lastIdx; idx++)
+          database.child('registries/$id/transactions/$idx').get()
+      ]);
+      for (var i = 0; i < transactions.length; i++) {
+        final snapshot = transactions[i];
+        if (!snapshot.exists) continue;
+        registry['transactions']['${from + i}'] = snapshot.value;
       }
     }
     return Registry.fromJson(registry);
