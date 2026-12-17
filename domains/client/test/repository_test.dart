@@ -2101,6 +2101,81 @@ void main() {
       expect(remote.lastModels.keys, containsAll(['me', 'domain1', 'list1', 'task1']));
       expect(remote.lastModels.containsKey('stranger'), isFalse);
     });
+
+    // Прод-инцидент 17.12.2026 (POCO): задача связана со списком list-полем
+    // tasks и parents задачи, но НЕ в children списка - requeue её не видел,
+    // и после сброса реестра задача выпала из кластера.
+    test('tasks reachable only through TaskList.tasks are re-queued with the cluster', () async {
+      final domain = await seedOfflineDomain();
+      final registry = Registry(parentId: domain.id);
+      registry.addNewTransaction(Transaction.zero('me', 'details', 'creation', [domain.id], 'path'));
+      registry.addNewTransaction(Transaction.zero('me', 'details', 'creation', [domain.id], 'path'));
+      domain.registryId = registry.id!;
+      final taskList = TaskList(id: 'list1', title: 'B');
+      final task = Task(id: 'task1', title: 'T1', originatorId: 'me');
+      // Обе стороны связи домен-список (как в приложении), но задача связана
+      // со списком ТОЛЬКО list-полем tasks и parents задачи - в children
+      // списка её нет, ровно как в прод-инциденте POCO.
+      domain.children[taskList.id] = taskList.type;
+      taskList.parents[domain.id] = domain.type;
+      taskList.tasks[task.id] = task.type;
+      task.parents[taskList.id] = taskList.type;
+      await localStorage.storeItems({'domain1': domain, 'list1': taskList, 'task1': task});
+      await localStorage.storeItem(registry);
+      // Сервер знает только genesis (0), локально подтверждена ещё и 1:
+      // reset + requeue должны донести список И задачу.
+      remote.lastRegistries[registry.id!] = registry.copyWith(transactions: {0: registry.transactions[0]!});
+      r.requestRegistryReconcile();
+      await r.runSyncForTest();
+      expect(remote.lastModels['list1'], isA<TaskList>());
+      expect(remote.lastModels['task1'], isA<Task>());
+    });
+
+    test('a remote registry of another container does not reset the local rows', () async {
+      final domain = await seedOfflineDomain();
+      final registry = await confirmLocally(domain);
+      // Локально подтверждена ещё и 1: головы различаются, и код без
+      // проверки принадлежности уходил бы в деструктивный «ahead» -
+      // на origin/main этот тест красный.
+      registry.addNewTransaction(Transaction.zero('me', 'details', 'creation', [domain.id], 'path'));
+      await localStorage.storeItem(registry);
+      // Битый маршрут / чужой реестр под этим id: принадлежность не та -
+      // сброс невозможен, локальные строки не трогаем, запись не уходит.
+      final foreign = Registry(parentId: 'me');
+      foreign.addNewTransaction(Transaction.zero('me', 'details', 'creation', ['me'], 'path'));
+      remote.lastRegistries[registry.id!] = foreign;
+      r.requestRegistryReconcile();
+      await r.runSyncForTest();
+      expect(remote.reads, [registry.id]);
+      expect(localStorage.registriesMap.containsKey(registry.id), isTrue);
+      expect(localStorage.registriesMap[registry.id]?.lastTransactionIndex, 1);
+      expect(remote.lastModels['domain1'], isNull);
+    });
+
+    test('an echo of our own write is not read back from the server', () async {
+      // Собственная запись бампает lastIdx и возвращает событие подписки:
+      // дельта нулевая, чтение реестра не выполняется вовсе (метаданные +
+      // lastIdx + транзакция экономятся на каждом собственном изменении).
+      final domain = await seedOfflineDomain();
+      final registry = await confirmLocally(domain);
+      remote.lastRegistries[registry.id!] = registry.copyWith();
+      await r.onRemoteRegistryChange(registry.id!, remoteLastIdx: 0);
+      expect(remote.reads, isEmpty);
+    });
+
+    test('a watch event ahead of the local head reads the delta', () async {
+      final domain = await seedOfflineDomain();
+      final registry = await confirmLocally(domain);
+      // Сервер ушёл вперёд на одну транзакцию: дельта читается и доезжает
+      // до локальных строк.
+      final advanced = Registry(id: registry.id!, parentId: domain.id);
+      advanced.addNewTransaction(Transaction.zero('me', 'details', 'creation', [domain.id], 'path'));
+      advanced.addNewTransaction(Transaction.zero('me', 'details', 'creation', [domain.id], 'path'));
+      remote.lastRegistries[registry.id!] = advanced;
+      await r.onRemoteRegistryChange(registry.id!, remoteLastIdx: 1);
+      expect(remote.reads, [registry.id]);
+      expect(localStorage.registriesMap[registry.id]?.lastTransactionIndex, 1);
+    });
   });
 
   // Удаление отвергнуто правилами: локально модель не трогаем, удаление из
@@ -2288,6 +2363,24 @@ class ReconcileRemoteStorage extends MockRemoteStorage {
     reads.add(id);
     if (readError != null) throw readError!;
     return lastRegistries[id]?.copyWith();
+  }
+
+  @override
+  Future<Map<String, Registry>> readRegistries({
+    List<String>? ids,
+    List<(String id, int? count)>? idsCounts,
+    int count = 1,
+  }) async {
+    // Зеркало транспорта: readRegistries маршрутизируется через readRegistry
+    // (там же фиксируются reads - иначе routed-чтения невидимы для тестов).
+    final registries = <String, Registry>{};
+    final requests =
+        idsCounts ?? [for (final id in (ids ?? [])) (id, count)];
+    for (final (id, c) in requests) {
+      final registry = await readRegistry(id, count: c ?? count);
+      if (registry != null) registries[id] = registry;
+    }
+    return registries;
   }
 }
 

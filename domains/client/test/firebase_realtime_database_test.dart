@@ -192,6 +192,7 @@ class MockDatabaseApi {
   Map<String, Object?> getModelValue = {};
   Map<String, Object?> registryTransactions = {};
   Map<String, Object?> registryMetadata = {};
+  Map<String, Object?> registryLastIdx = {};
   PlatformException? updateError;
 
   static const _prefix =
@@ -249,6 +250,34 @@ class MockDatabaseApi {
       final request = args[1]! as pigeon.QueryRequest;
       final path = request.path ?? '';
       log.add({'method': 'queryGet', 'path': path});
+      if (path.startsWith('registries/') && path.endsWith('/lastIdx')) {
+        final value = registryLastIdx[path.split('/')[1]];
+        if (value == null) return <String, Object?>{};
+        return {
+          'snapshot': {
+            'key': 'lastIdx',
+            'value': value,
+            'priority': null,
+            'childKeys': <String>[],
+          }
+        };
+      }
+      final txByIndex =
+          RegExp(r'^registries/([^/]+)/transactions/(\d+)$').firstMatch(path);
+      if (txByIndex != null) {
+        // Адресное чтение транзакции readRegistry: путь возвращает ровно ту
+        // запись, что стоит под этим индексом.
+        final value = registryTransactions[txByIndex.group(2)];
+        if (value == null) return <String, Object?>{};
+        return {
+          'snapshot': {
+            'key': txByIndex.group(2),
+            'value': value,
+            'priority': null,
+            'childKeys': value is Map ? value.keys.toList() : <String>[],
+          }
+        };
+      }
       if (path.startsWith('registries/') && path.endsWith('/transactions')) {
         return {
           'snapshot': {
@@ -259,13 +288,15 @@ class MockDatabaseApi {
           }
         };
       }
-      if (path == 'registries/reg-1/metadata') {
+      if (path.startsWith('registries/') && path.endsWith('/metadata')) {
+        final value = registryMetadata;
+        if (value.isEmpty) return <String, Object?>{};
         return {
           'snapshot': {
             'key': 'metadata',
-            'value': registryMetadata,
+            'value': value,
             'priority': null,
-            'childKeys': registryMetadata.keys.toList(),
+            'childKeys': value.keys.toList(),
           }
         };
       }
@@ -304,6 +335,7 @@ void main() {
     mockDb.getModelValue = {};
     mockDb.registryTransactions = {};
     mockDb.registryMetadata = {};
+    mockDb.registryLastIdx = {};
     mockDb.updateError = null;
     mockAuth.createUserErrorCode = null;
     mockAuth.signInErrorCode = null;
@@ -695,6 +727,13 @@ void main() {
       expect(storage.isReady, isFalse);
       mockAuth.currentUserUid = 'user-1';
       expect(storage.isReady, isTrue);
+      // Чтение реестров разрешено только при ПОДТВЕРЖДЁННОМ соединении
+      // (.info/connected): «неизвестно = готово» (isConnected _connected ?? true)
+      // осталось только для записи, а сверка реестров на неподтверждённом
+      // соединении получила бы отказ, неотличимый от «реестра нет».
+      storage.debugConnected = false;
+      expect(storage.canReadRegistries, isFalse);
+      storage.debugConnected = true;
       expect(storage.canReadRegistries, isTrue);
     });
 
@@ -724,11 +763,8 @@ void main() {
   });
 
   group('FirebaseStorage readRegistry', () {
-    test('reads metadata and last transactions', () async {
-      mockDb.registryMetadata = {'id': 'reg-1', 'parentId': 'p-1'};
-      mockDb.registryTransactions = {
-        '0': {
-          'id': 'tr-0',
+    Map<String, Object?> tx(String id) => {
+          'id': id,
           'prevHash': '',
           'prevId': '',
           'timeStamp': DateTime.now().toIso8601String(),
@@ -737,12 +773,121 @@ void main() {
           'changeType': 'create',
           'changes': <String>['t-1'],
           'path': 'path',
-        }
-      };
+        };
+
+    test('reads metadata and last transactions', () async {
+      mockDb.registryMetadata = {'id': 'reg-1', 'parentId': 'p-1'};
+      mockDb.registryLastIdx['reg-1'] = 0;
+      mockDb.registryTransactions = {'0': tx('tr-0')};
       final registry = await storage.readRegistry('reg-1');
       expect(registry, isNotNull);
       expect(registry!.metadata.id, 'reg-1');
       expect(registry.transactions[0], isA<models.Transaction>());
+    });
+
+    // Прод-инцидент 17.12.2026 (POCO): голова выводилась из ключа ребёнка
+    // limitToLast(1) над transactions-узлом; узел хранится RTDB-массивом,
+    // ограниченная выборка приходит позиционно, и ключ ребёнка ("0") не
+    // обязан равняться индексу последней транзакции (2). Ложный "ahead"
+    // сверки -> деструктивный сброс -> отказ батча правилами -> откат правок.
+    test('head comes from the lastIdx scalar, transactions are read by index',
+        () async {
+      mockDb.registryMetadata = {'id': 'reg-1', 'parentId': 'p-1'};
+      mockDb.registryLastIdx['reg-1'] = 2;
+      mockDb.registryTransactions = {
+        '0': tx('tr-0'),
+        '1': tx('tr-1'),
+        '2': tx('tr-2'),
+      };
+      final registry = await storage.readRegistry('reg-1');
+      expect(registry, isNotNull);
+      expect(registry!.lastTransactionIndex, 2);
+      expect(registry.lastTransaction!.id, 'tr-2');
+      // count = 1 (по умолчанию): читается ровно одна, последняя транзакция.
+      expect(registry.transactions.keys.toList(), [2]);
+      // Чтение обращалось и к lastIdx, и к последней транзакции адресно:
+      // старая реализация ни то, ни другое не делала.
+      final paths = mockDb.log
+          .where((entry) => entry['method'] == 'queryGet')
+          .map((entry) => entry['path'])
+          .toList();
+      expect(paths, containsAll(<String>[
+        'registries/reg-1/lastIdx',
+        'registries/reg-1/transactions/2',
+      ]));
+      expect(paths, isNot(contains('registries/reg-1/transactions')));
+    });
+
+    test('count > 1 loads the trailing transactions by their true indices',
+        () async {
+      mockDb.registryMetadata = {'id': 'reg-1', 'parentId': 'p-1'};
+      mockDb.registryLastIdx['reg-1'] = 2;
+      mockDb.registryTransactions = {
+        '0': tx('tr-0'),
+        '1': tx('tr-1'),
+        '2': tx('tr-2'),
+      };
+      final registry = await storage.readRegistry('reg-1', count: 3);
+      expect(registry!.lastTransactionIndex, 2);
+      expect(
+        registry.transactions.values.map((t) => t.id),
+        ['tr-0', 'tr-1', 'tr-2'],
+      );
+    });
+
+    test('a window wider than the chain clamps to the first transaction',
+        () async {
+      // Потолок окна readRegistry: count больше длины цепочки читает её
+      // целиком с первого индекса (from не уходит в минус).
+      mockDb.registryMetadata = {'id': 'reg-1', 'parentId': 'p-1'};
+      mockDb.registryLastIdx['reg-1'] = 2;
+      mockDb.registryTransactions = {
+        '0': tx('tr-0'),
+        '1': tx('tr-1'),
+        '2': tx('tr-2'),
+      };
+      final registry = await storage.readRegistry('reg-1', count: 5);
+      expect(registry!.lastTransactionIndex, 2);
+      expect(
+        registry.transactions.values.map((t) => t.id),
+        ['tr-0', 'tr-1', 'tr-2'],
+      );
+    });
+
+    test('a registry without lastIdx reads as an empty chain', () async {
+      mockDb.registryMetadata = {'id': 'reg-1', 'parentId': 'p-1'};
+      final registry = await storage.readRegistry('reg-1');
+      expect(registry, isNotNull);
+      expect(registry!.transactions, isEmpty);
+      expect(registry.lastTransactionIndex, isNull);
+    });
+  });
+
+  // Пустые id (list-поля с дефолтом '', подписки с id ?? '') превращались
+  // в чтение УЗЛА /models целиком - путь запрещён правилами, и каждый цикл
+  // отвечал permission-denied (A15, прод 17.12.2026).
+  group('FirebaseStorage empty-id guards', () {
+    test('getItem with an empty id reads nothing, not the /models node',
+        () async {
+      expect(await storage.getItem(id: ''), isNull);
+      final paths = mockDb.log
+          .where((entry) => entry['method'] == 'queryGet')
+          .map((entry) => entry['path'])
+          .toList();
+      expect(paths.where((p) => (p as String).startsWith('models')), isEmpty);
+    });
+
+    test('watchRegistries skips empty ids', () async {
+      final events = <dynamic>[];
+      final sub = storage.watchRegistries(['', 'reg-1']).listen(events.add);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(events, isEmpty);
+      await sub.cancel();
+      final paths = mockDb.log
+          .where((entry) => entry['method'] == 'queryObserve')
+          .map((entry) => entry['path'])
+          .toList();
+      expect(paths, isNot(contains('registries//lastIdx')));
     });
   });
 

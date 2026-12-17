@@ -177,6 +177,67 @@ void main() async {
       expect(result?.transactions, (testItems['test_user_registry_id'] as Registry).transactions);
     });
 
+    test('getRegistry(id:) returns rows of exactly that registry', () async {
+      // Сломанное состояние «поле модели указывает на чужой реестр»:
+      // fork-защита _knownRegistryOf и маршрутизация ищут строки ПО id -
+      // поиск не должен подменяться родительским.
+      final own = Registry(
+        id: 'reg-id-test-1',
+        parentId: 'parent-id-test-1',
+        transactions: {
+          0: Transaction.zero('test_originator_id', 'test_change_details', 'test_change_type', <String>['test_change'], 'test_path')
+        },
+      );
+      final other = Registry(
+        id: 'reg-id-test-2',
+        parentId: 'parent-id-test-1',
+        transactions: {
+          0: Transaction.zero('test_originator_id', 'test_change_details', 'test_change_type', <String>['test_change'], 'test_path')
+        },
+      );
+      await storage.storeItems({'reg-id-test-1': own, 'reg-id-test-2': other});
+      final byId = storage.getRegistry(id: 'reg-id-test-1');
+      expect(byId?.metadata.id, 'reg-id-test-1');
+      expect(byId?.parentId, 'parent-id-test-1');
+      final byId2 = storage.getRegistry(id: 'reg-id-test-2');
+      expect(byId2?.metadata.id, 'reg-id-test-2');
+    });
+
+    test('replaceRegistry rejects a replacement of another container', () async {
+      final own = Registry(
+        id: 'reg-repl-own',
+        parentId: 'parent-repl',
+        transactions: {
+          0: Transaction.zero('test_originator_id', 'test_change_details', 'test_change_type', <String>['test_change'], 'test_path')
+        },
+      );
+      await storage.storeItem(own);
+      // Чужая замена (parentId другого контейнера): подтверждённые строки
+      // не удаляются, чужой реестр под наш parentId не записывается.
+      final foreign = Registry(
+        id: 'reg-repl-foreign',
+        parentId: 'parent-OTHER',
+        transactions: {
+          0: Transaction.zero('test_originator_id', 'test_change_details', 'test_change_type', <String>['test_change'], 'test_path')
+        },
+      );
+      await storage.replaceRegistry(parentId: 'parent-repl', registry: foreign);
+      expect(storage.getRegistry(id: 'reg-repl-own'), isNotNull);
+      final byParent = storage.getRegistry(parentId: 'parent-repl');
+      expect(byParent?.metadata.id, 'reg-repl-own');
+      // Своя замена работает как раньше.
+      final own2 = Registry(
+        id: 'reg-repl-own-2',
+        parentId: 'parent-repl',
+        transactions: {
+          0: Transaction.zero('test_originator_id', 'test_change_details', 'test_change_type', <String>['test_change'], 'test_path')
+        },
+      );
+      await storage.replaceRegistry(parentId: 'parent-repl', registry: own2);
+      expect(storage.getRegistry(id: 'reg-repl-own'), isNull);
+      expect(storage.getRegistry(id: 'reg-repl-own-2'), isNotNull);
+    });
+
     test('Write and read many transactions', () async {
       var registry = Registry(
         id: 'test_user_registry_id',

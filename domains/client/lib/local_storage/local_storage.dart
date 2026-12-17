@@ -87,6 +87,9 @@ abstract class LocalStorage {
 
   Future<void> deleteItem(String id) async {}
 
+  /// [id] задан - строки именно этого реестра (защита от развилок); иначе -
+  /// строки реестра контейнера [parentId]. Последние [count] транзакций по
+  /// убыванию индекса. null - строк нет (в т.ч. реестра с таким id).
   Registry? getRegistry({String? id, String? parentId, int count = 5}) {}
 
   // Gets all items from history queue head with increment of tail index.

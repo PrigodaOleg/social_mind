@@ -388,6 +388,10 @@ class Repository {
   }
 
   void subscribeToSync(String modelId, int? subscriberId) {
+    // Пустой id (list-поля с дефолтом '', подписки с id ?? '') доходит до
+    // транспорта как getItem('') - чтение узла /models целиком,
+    // permission-denied на каждый цикл.
+    if (modelId.isEmpty) return;
     if (subscriberId != null) {
       if (!incomingSyncIds.containsKey(modelId)) incomingSyncIds[modelId] = {};
       incomingSyncIds[modelId]?.add(subscriberId);
@@ -779,7 +783,10 @@ class Repository {
       _registryWatchSubscriptions[storageEntry.value] = storageEntry.value
           .watchRegistries(watchedIds)
           .listen(
-            (event) => onRemoteRegistryChange(event.registryId),
+            (event) => onRemoteRegistryChange(
+              event.registryId,
+              remoteLastIdx: event.lastIndex,
+            ),
             onError: (Object error) {
               print('Registry watch of ${storageEntry.key} failed: $error');
               _dropRegistryWatch(storageEntry.value);
@@ -838,14 +845,33 @@ class Repository {
   /// и кладем в локальное хранилище, после чего уведомляем sync-слушателей
   /// ([_onIncomingModelsStored]) и отдаем бизнес-событие [ModelsChangedEvent]
   /// (без деталей реестров).
-  Future<void> onRemoteRegistryChange(String registryId) async {
+  Future<void> onRemoteRegistryChange(
+    String registryId, {
+    int? remoteLastIdx,
+  }) async {
     if (_remoteStorages.isEmpty) return;
     try {
       final localRegistry = _localStorage.getRegistry(id: registryId, count: 1);
       final lastLocalIndex = localRegistry?.lastTransactionIndex ?? -1;
+      // Эхо собственного письма: событие не опережает локальную голову -
+      // читать нечего, экономим три GET (metadata + lastIdx + транзакция)
+      // на каждое собственное изменение. remoteLastIdx без значения
+      // (событие не распарсилось) - читаем как раньше.
+      if (remoteLastIdx != null && remoteLastIdx <= lastLocalIndex) return;
+      // Читаем транзакции, опережающие локальную голову. Окно - реальный
+      // дельта-прогресс из события подписки: каждая транзакция окна -
+      // отдельный адресный GET (см. readRegistry), константа 50 читала бы
+      // 52 запроса даже при дельте в одну транзакцию.
+      final window = remoteLastIdx == null
+          ? 50
+          : (remoteLastIdx - lastLocalIndex < 1
+              ? 1
+              : (remoteLastIdx - lastLocalIndex > 100
+                  ? 100
+                  : remoteLastIdx - lastLocalIndex));
       // Читаем транзакции, опережающие локальную голову
       final remoteRegistries = await _readRegistriesRoutedCounts([
-        (registryId, 50),
+        (registryId, window),
       ]);
       final remoteRegistry = remoteRegistries[registryId];
       if (remoteRegistry == null) return;
@@ -1078,6 +1104,7 @@ class Repository {
         }
         if (verdict == CollisionVerdict.denied) {
           // Головы равны: удалённый не продвинулся - гонки не было, значит нет прав на запись.
+          print('Sync collision denied: heads equal, no write permission (registries: ${localRegistries.keys.toList()})');
           _rollbackLastTransaction(oldItems, localRegistries);
           _localStorage.clearHistoryQueueHead();
           _accessDeniedCallback(localchanges);
@@ -1336,7 +1363,7 @@ class Repository {
         if (lastRecentIndex < lastOldIndex) {
           // добавляем в recentRegistry цепочку старых транзакций из oldRegistry
           oldRegistry = _localStorage.getRegistry(
-            id: pItem.id,
+            parentId: pItem.id,
             count: lastOldIndex - lastRecentIndex,
           );
           actualTransactionChain = oldRegistry?.transactions ?? {};
@@ -1824,8 +1851,9 @@ class Repository {
   /// хранилищами, различающими «реестра нет» и «чтение не удалось»
   /// ([RemoteStorage.canReadRegistries]): реагировать на ошибку чтения как
   /// на «удаленного нет» значило бы сбросить исправный локальный реестр.
-  /// Ошибка по одному реестру не мешает остальным; сверка - разовая, следующий
-  /// запрос делает логин/реконнект.
+  /// Неготовность транспорта отменяет сверку целиком (исключение
+  /// пробрасывается, [_reconcilePending] живёт до успешной сверки); прочая
+  /// ошибка по одному реестру - skip контейнера, остальные сверяются.
   ///
   /// Диагностика прод-сборки (POCO и A15): после офлайн-логина домен живёт
   /// только в локальном хранилище - не в очереди (память процесса) и без
@@ -1842,11 +1870,6 @@ class Repository {
       if (domain is Domain) containers.add(domain);
     }
     for (final container in containers) {
-      final registryId = container is User
-          ? container.registryId
-          : container is Domain
-              ? container.registryId
-              : '';
       try {
         // Строгое разрешение хранилища: пустой ключ - первое подключённое,
         // непустой неподключённый - пропустить. Чтение «не того» хранилища
@@ -1857,26 +1880,53 @@ class Repository {
                 ? container.storageKey
                 : '';
         final storage = storageKey.isEmpty ? _remoteStorages.values.firstOrNull : _storageByKey(storageKey);
-        if (storage == null || !storage.canReadRegistries) continue;
-        if (registryId.isEmpty) {
+        if (storage == null || !storage.canReadRegistries) {
+          print('Registry reconcile of ${container.id} skipped: transport not ready for registry reads');
+          continue;
+        }
+        // Локальные строки реестра - то, на чём _buildTransactions строит
+        // транзакции; их id и есть рабочий реестр контейнера. Поле
+        // registryId модели могло остаться от прошлой попытки.
+        final local = _localStorage.getRegistry(parentId: container.id, count: 1);
+        final localIndex = local?.lastTransactionIndex;
+        final modelRegistryId = container is Domain
+            ? container.registryId
+            : container is User
+                ? container.registryId
+                : '';
+        final reconcileId = local?.id ?? modelRegistryId;
+        if (reconcileId.isEmpty) {
           // Контейнер ни разу не подтверждён синком (создан офлайн, аккаунт
           // появился позже; либо дожидается первого цикла - дубликаты в
           // очереди схлопываются в одну пачку по id).
           await _requeueCluster(container.id);
           continue;
         }
-        // Реестры ищутся по родителю: локальный registryId модели мог
-        // остаться от прошлой (несинкнутой) попытки.
-        final local = _localStorage.getRegistry(parentId: container.id, count: 1);
-        final localIndex = local?.lastTransactionIndex;
-        final remote = await storage.readRegistry(registryId);
+        final remote = await storage.readRegistry(reconcileId);
         if (remote == null) {
           // Реестра на сервере нет: локальная голова (если есть)
           // «подтверждена» без ответа сервера. Сброс и новая genesis.
           print('Registry of ${container.id} is missing on the server (local ${localIndex ?? -1}): resetting and re-queueing the cluster');
-          _registriesMissingOnServer.add(registryId);
+          _registriesMissingOnServer.add(reconcileId);
           await _localStorage.replaceRegistry(parentId: container.id, registry: null);
           await _requeueCluster(container.id);
+          continue;
+        }
+        // Принадлежность: чужой реестр (metadata.parentId другого контейнера
+        // либо id не совпадает с локальными строками) не даёт права
+        // сравнивать головы и тем более сбрасывать локальные строки.
+        // Чинить поле registryId модели здесь нельзя без сохранения -
+        // просто пропускаем: рабочий реестр у строк, батч получит id из них.
+        if (remote.metadata.parentId != container.id ||
+            (local != null && remote.id != local.id)) {
+          print('Registry of ${container.id} mismatch: checked $reconcileId, local rows ${local?.id}, remote ${remote.id} (parent ${remote.metadata.parentId}) - skipped');
+          continue;
+        }
+        if (remote.transactions.isEmpty) {
+          // lastIdx на сервере есть, а транзакции не прочитались
+          // (неконклюзивное чтение): голова неизвестна - и сброс, и
+          // «принятие» опирались бы на выдуманную голову.
+          print('Registry of ${container.id} has no readable transactions on the server - skipped');
           continue;
         }
         if (localIndex == null) {
@@ -1893,6 +1943,11 @@ class Repository {
         print('Registry of ${container.id} is ahead of the server (local $localIndex, remote $remoteIndex): resetting and re-queueing the cluster');
         await _localStorage.replaceRegistry(parentId: container.id, registry: remote);
         await _requeueCluster(container.id);
+      } on RemoteStorageUnavailable catch (error) {
+        // Ошибка чтения = отмена сверки, не «реестра нет» (canReadRegistries):
+        // пробрасываем - цикл повторит сверку после реконнекта/авторизации.
+        print('Registry reconcile interrupted for ${container.id}: $error');
+        rethrow;
       } catch (error) {
         print('Registry reconcile for ${container.id} skipped: $error');
       }
@@ -1915,6 +1970,14 @@ class Repository {
         if (!pendingDeletion.contains(model.id)) await saveModel(model);
         for (final childId in model.children.keys) {
           if (!visited.contains(childId)) next.add(childId);
+        }
+        // Ссылки вне children (list-поля на другие модели): задачи в списке
+        // задач не являются children - без обхода clusterLinkedIds они не
+        // попадают в новую цепочку после сброса реестра.
+        for (final linkedId in model.clusterLinkedIds) {
+          if (linkedId.isNotEmpty && !visited.contains(linkedId)) {
+            next.add(linkedId);
+          }
         }
       }
       frontier = next;

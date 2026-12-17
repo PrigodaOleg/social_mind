@@ -82,6 +82,13 @@ sealed class Model extends Equatable {
   /// Model ID: Model Type
   Map<String, String> parents;
 
+  /// Ids моделей, на которые эта модель ссылается вне [children]
+  /// (list-поле ссылается на другие модели): они едут в одном кластере
+  /// с контейнером ([Repository._requeueCluster]). Базовый класс - пусто;
+  /// семантика - в наследниках (TaskList.tasks и т.п.), общий код ходит
+  /// по кластеру обезличенно.
+  Set<String> get clusterLinkedIds => const <String>{};
+
   Map<String, dynamic> toJson() => {
         "id": id,
         "title": title,

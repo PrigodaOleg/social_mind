@@ -148,7 +148,7 @@ class FirebaseStorage extends RemoteStorage {
       _ready && FirebaseAuth.instanceFor(app: app).currentUser != null;
 
   @override
-  bool get canReadRegistries => true;
+  bool get canReadRegistries => isReady && _connected == true;
 
   /// Запись вызывает только соединённый и авторизованный клиент. Правила
   /// RTDB требуют auth на любой записи: запрос без аккаунта обречён на
@@ -201,23 +201,33 @@ class FirebaseStorage extends RemoteStorage {
 
   void _listenConnection() {
     _connectionSubscription?.cancel();
-    _connectionSubscription = database
-        .child('.info/connected')
-        .onValue
-        .listen(
-          (event) {
-            final connected = event.snapshot.value == true;
-            if (connected == _connected) return;
-            _connected = connected;
-            print(
-              'FirebaseStorage: ${connected ? 'connected' : 'disconnected'}',
-            );
-            _connectionController.add(connected);
-          },
-          onError: (Object error) {
-            print('FirebaseStorage: .info/connected error: $error');
-          },
-        );
+    // Ошибки преобразования платформенных исключений FlutterFire бросаются
+    // внутри трансформера broadcast-потока и уходят в зону как необработанные,
+    // минуя onError (receiveGuardedBroadcastStream -> convertPlatformException
+    // объявлен Never и бросает внутри обработчика потока). Регистрируем
+    // подписку в guarded-зоне: необработанная ошибка доставки попадает в её
+    // handler и не роняет изолят.
+    runZonedGuarded(() {
+      _connectionSubscription = database
+          .child('.info/connected')
+          .onValue
+          .listen(
+            (event) {
+              final connected = event.snapshot.value == true;
+              if (connected == _connected) return;
+              _connected = connected;
+              print(
+                'FirebaseStorage: ${connected ? 'connected' : 'disconnected'}',
+              );
+              _connectionController.add(connected);
+            },
+            onError: (Object error) {
+              print('FirebaseStorage: .info/connected error: $error');
+            },
+          );
+    }, (error, stack) {
+      print('FirebaseStorage: .info/connected unhandled: $error');
+    });
   }
 
   @override
@@ -344,6 +354,11 @@ class FirebaseStorage extends RemoteStorage {
   @override
   Future<dynamic> getItem({required String id}) async {
     // Get item by ID
+    // Пустой id даёт путь 'models/' - чтение УЗЛА /models, запрещённое
+    // правилами (`.read` есть только на models/$mid): каждый такой вызов -
+    // permission-denied в логе. Пустые id приходят из list-полей с дефолтом
+    // '' и подписок с id ?? ''.
+    if (id.isEmpty) return null;
     if (!_ready) {
       print('FirebaseStorage: not initialized, getItem($id) skipped');
       return;
@@ -356,7 +371,9 @@ class FirebaseStorage extends RemoteStorage {
         return models[json['type']]?.call(normalizeRemoteLists(json));
       }
     } catch (error) {
-      print(error);
+      // Отказ чтения называет id: без него отказ на корне /models в logcat
+      // неотличим. id не является личными данными.
+      print('FirebaseStorage: getItem($id) error: $error');
     }
     return;
   }
@@ -377,7 +394,11 @@ class FirebaseStorage extends RemoteStorage {
     // к тому же утекала (не отменялась, на каждый вызов), а с закрытыми
     // правилами её отказ (анонимное чтение после выхода) падал
     // необработанной ошибкой. Изменения и так приходят через реестры.
-    for (var id in ids) {
+    // Пустые id (list-поля с дефолтом '', подписки с id ?? '') не читаем:
+    // getItem('') обращался бы к узлу /models целиком.
+    final wanted =
+        ids.whereType<String>().where((id) => id.isNotEmpty).toList();
+    for (var id in wanted) {
       var item = await getItem(id: id);
       if (item != null) {
         items.addAll({id: item});
@@ -507,22 +528,57 @@ class FirebaseStorage extends RemoteStorage {
       // эти случаи (ошибка = отмена, null = сброс локальной копии).
       throw const RemoteStorageUnavailable('not-initialized');
     }
-    final ref = database.child('registries/$id/transactions');
-    final takeQuery = ref.limitToLast(count);
-    final metaRef = database.child('registries/$id/metadata');
-    final List<DataSnapshot> snapshots = await Future.wait([
-      takeQuery.get(),
-      metaRef.get(),
-    ]);
-    Map<String, dynamic> registry = {};
-    registry['transactions'] = {};
-    final metaValue = snapshots[1].value;
-    if (metaValue is! Map) return null; // реестра еще нет в удаленном хранилище
-    registry['metadata'] = Map<String, dynamic>.from(metaValue);
-    for (DataSnapshot child in snapshots[0].children) {
-      registry['transactions'][child.key] = child.value;
+    if (!isReady) {
+      // Чтение без соединённого аккаунта отвечает permission-denied, который
+      // нельзя отличить от «реестра нет» - а null здесь запускает
+      // деструктивный сброс локальной копии. Отказ чтения = ошибка.
+      // Подтверждённое соединение для сверки отдельно проверяет
+      // canReadRegistries (isReady плюс _connected == true).
+      throw const RemoteStorageUnavailable('not-authenticated');
     }
-    // registry['transactions'] = snapshots[0].children.map((e) => e.value).toList();
+    final metaRef = database.child('registries/$id/metadata');
+    final lastIdxRef = database.child('registries/$id/lastIdx');
+    final List<DataSnapshot> snapshots = await Future.wait([
+      metaRef.get(),
+      lastIdxRef.get(),
+    ]);
+    final metaValue = snapshots[0].value;
+    if (metaValue is! Map) return null; // реестра еще нет в удаленном хранилище
+    final Map<String, dynamic> registry = {
+      'metadata': Map<String, dynamic>.from(metaValue),
+      'transactions': <String, dynamic>{},
+    };
+    // Голова реестра - скаляр lastIdx, который транспорт пишет той же
+    // мультипутевой записью, что и транзакции. Выводить голову из ключей
+    // limit-запроса нельзя: узел transactions хранится RTDB-массивом,
+    // ключи ограниченной выборки - позиции в выборке, а не индексы
+    // транзакций (прод-инцидент 17.12.2026, POCO: limitToLast(1) вернул
+    // ребёнка с ключом "0" при серверной голове 2 - ложный "ahead"
+    // сверки, деструктивный сброс подтверждённых строк, отказ батча
+    // правилами). Поэтому транзакции читаются адресно, по индексам
+    // from..lastIdx: путь возвращает ровно ту запись, что стоит под этим
+    // индексом. «Одного запроса на окно» в RTDB не существует (мультиpath
+    // есть только у записи), так что число GET равно ширине окна, которую
+    // задаёт вызывающий (окно ограничено сверху - см. ниже).
+    final lastIdxValue = snapshots[1].value;
+    final int? lastIdx = lastIdxValue is int
+        ? lastIdxValue
+        : lastIdxValue is String ? int.tryParse(lastIdxValue) : null;
+    if (lastIdx != null && lastIdx >= 0) {
+      // Потолок окна: даже вызов с count на миллион читает не больше ста
+      // последних транзакций - хвост семантики «последние count» сохранён.
+      final window = count < 1 ? 1 : (count > 100 ? 100 : count);
+      final from = lastIdx - window + 1 < 0 ? 0 : lastIdx - window + 1;
+      final List<DataSnapshot> transactions = await Future.wait([
+        for (var idx = from; idx <= lastIdx; idx++)
+          database.child('registries/$id/transactions/$idx').get()
+      ]);
+      for (var i = 0; i < transactions.length; i++) {
+        final snapshot = transactions[i];
+        if (!snapshot.exists) continue;
+        registry['transactions']['${from + i}'] = snapshot.value;
+      }
+    }
     return Registry.fromJson(registry);
   }
 
@@ -555,21 +611,36 @@ class FirebaseStorage extends RemoteStorage {
       return controller.stream;
     }
     final subscriptions = <StreamSubscription>[];
-    for (final id in ids) {
-      // Подписываемся на метаданные реестра и на lastIdx - минимальный набор путей,
-      // чтобы не спамить подписками на все транзакции
-      final lastIdxSub = database
-          .child('registries/$id/lastIdx')
-          .onValue
-          .listen((event) {
-            final value = event.snapshot.value;
-            int? lastIndex;
-            if (value is int) lastIndex = value;
-            if (value is String) lastIndex = int.tryParse(value);
-            controller.add(RegistryChangeEvent(id, lastIndex));
-          }, onError: controller.addError);
-      subscriptions.add(lastIdxSub);
-    }
+    // Имена реестров - не личные данные; путь отказавшей подписки в logcat
+    // иначе неотличим (SyncTree пишет только у нативных слушателей).
+    print('FirebaseStorage: watchRegistries([${ids.join(",")}])');
+    // Одна зона на весь вызов: ошибки конвертации FlutterFire
+    // (convertPlatformException объявлен Never и бросает внутри трансформера
+    // broadcast-потока, мимо onError) уходят в её handler и маршрутизируются
+    // обычному onError слушателя потока - восстановление подписок реестра в
+    // repository.dart живёт на addError.
+    runZonedGuarded(() {
+      for (final id in ids) {
+        // Пустой id дал бы путь registries//lastIdx - мусор вместо подписки.
+        if (id.isEmpty) continue;
+        // Подписываемся на lastIdx - минимальный набор путей, чтобы не
+        // спамить подписками на все транзакции.
+        subscriptions.add(
+          database
+              .child('registries/$id/lastIdx')
+              .onValue
+              .listen((event) {
+                final value = event.snapshot.value;
+                int? lastIndex;
+                if (value is int) lastIndex = value;
+                if (value is String) lastIndex = int.tryParse(value);
+                controller.add(RegistryChangeEvent(id, lastIndex));
+              }, onError: controller.addError),
+        );
+      }
+    }, (error, stack) {
+      controller.addError(error);
+    });
     controller.onCancel = () {
       for (final sub in subscriptions) {
         sub.cancel();
