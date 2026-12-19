@@ -23,7 +23,10 @@ concurrency:
 jobs:
   warm-gradle-cache:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    # 60 как у джоб dart.yml: первый ран на полностью холодном кеше —
+    # setup ~5-8 мин + 6 попыток cold build + 540 с пауз; далее раны
+    # короткие (hit/restore-keys).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -60,6 +63,11 @@ jobs:
           key: ${{ runner.os }}-gradle-${{ hashFiles('domains/client/android/**/*.gradle', 'domains/client/android/gradle*', 'domains/client/pubspec.lock') }}
           restore-keys: |
             ${{ runner.os }}-gradle-
+          # Частично скачанный кеш — самый ценный артефакт провального
+          # рана: без save-always actions/cache сохраняет только при
+          # успехе джобы, и переживший 429-волну прогрев пропал бы до
+          # завтра (замечание ревью PR #124).
+          save-always: true
 
       # Ретраи — те же, что в dart.yml: волна 429 может пережить короткое
       # окно. Попытка зелёная -> кеш сохранится в post-шаге actions/cache
