@@ -57,6 +57,39 @@ class FakeRepository extends Repository {
   Model? item(String id) => _store.getItem(id: id);
 }
 
+/// Пейнтеры ТЕКУЩЕЙ страницы пейджера.
+///
+/// Соседние страницы PageView остаются смонтированными (allowImplicitScrolling
+/// — свайп без «пустой» половины), и их виджеты попадают во все finder'ы
+/// (docs/ai/10-timeline.md «Тест-гочи»): глобальный подсчёт пейнтеров врёт —
+/// на странице группы в дереве и нити семьи (5 вместо 3), а детект «страницы
+/// группы по трём нитям» срабатывает уже на соседней. Скоупим по положению
+/// бокса в вьюпорте: страница занимает ровно его ширину.
+List<T> pagePainters<T>(WidgetTester tester) {
+  final viewportW =
+      tester.view.physicalSize.width / tester.view.devicePixelRatio;
+  return tester
+      .widgetList<CustomPaint>(find.byWidgetPredicate(
+        (w) => w is CustomPaint && w.painter is T,
+      ))
+      .where((p) {
+        final left = tester.getRect(find.byWidget(p)).left;
+        return left > -0.5 && left < viewportW - 0.5;
+      })
+      .map((p) => p.painter as T)
+      .toList();
+}
+
+/// Виджеты типа [T] на текущей странице пейджера (см. [pagePainters]).
+List<T> pageWidgets<T extends Widget>(WidgetTester tester) {
+  final viewportW =
+      tester.view.physicalSize.width / tester.view.devicePixelRatio;
+  return tester.widgetList<T>(find.byType(T)).where((w) {
+    final left = tester.getRect(find.byWidget(w)).left;
+    return left > -0.5 && left < viewportW - 0.5;
+  }).toList();
+}
+
 void main() {
   test('мок-граф строится и содержит семью, группу и состояния', () {
     final models = buildDemoGraph('me');
@@ -1822,27 +1855,17 @@ void main() {
 
     /// Свайпы влево до страницы «Музыкальная группа» (узнаём её по трём
     /// нитям и связкам общих задач: репетиция на 3 нитях — 2 линии).
+    /// Счёт — только по текущей странице: соседние страницы пейджера
+    /// смонтированы и их пейнтеры попадают в глобальные finder'ы
+    /// (pagePainters), а порядок страниц зависит от активности доменов
+    /// (числа children; экспонирование добавляет копии и меняет его).
     Future<void> openBandPage(WidgetTester tester) async {
-      final threads = find.byWidgetPredicate((w) =>
-          w is CustomPaint && w.painter is ParticipantThreadPainter);
-      CustomPaint? bandLinksPainter() {
-        // Страницу группы узнаём по ТРЁМ нитям (в семье их две): признака
-        // «>= 2 связки» мало - у семьи тоже две («Обед с Аней», «Семейный
-        // ужин»), а порядок страниц доменов зависит от их активности
-        // (числа children): при ничьей первой может встать семья.
-        if (tester.widgetList<CustomPaint>(threads).length < 3) return null;
-        return tester
-            .widgetList<CustomPaint>(find.byWidgetPredicate(
-                (w) => w is CustomPaint && w.painter is ThreadLinksPainter))
-            .cast<CustomPaint?>()
-            .firstWhere(
-              (p) => (p!.painter as ThreadLinksPainter).links.length >= 2,
-              orElse: () => null,
-            );
-      }
+      bool onBand() =>
+          pagePainters<ParticipantThreadPainter>(tester).length >= 3 &&
+          pagePainters<ThreadLinksPainter>(tester)
+              .any((p) => p.links.length >= 2);
       for (var swipe = 0; swipe < 3; swipe++) {
-        final found = bandLinksPainter();
-        if (found != null) return;
+        if (onBand()) return;
         final gesture = await tester.startGesture(const Offset(180, 300));
         for (var i = 0; i < 9; i++) {
           await gesture.moveBy(const Offset(-17, 0));
@@ -1855,7 +1878,7 @@ void main() {
           await tester.pump(const Duration(milliseconds: 100));
         }
       }
-      expect(bandLinksPainter(), isNotNull,
+      expect(onBand(), isTrue,
           reason: 'страница «Музыкальная группа» не открылась за 3 свайпа');
     }
 
@@ -1870,11 +1893,7 @@ void main() {
         start: today.add(const Duration(hours: 19)),
         end: today.add(const Duration(hours: 21, minutes: 30)),
       );
-      final threadPainters = tester
-          .widgetList<CustomPaint>(find.byWidgetPredicate(
-              (w) => w is CustomPaint && w.painter is ParticipantThreadPainter))
-          .map((p) => p.painter as ParticipantThreadPainter)
-          .toList();
+      final threadPainters = pagePainters<ParticipantThreadPainter>(tester);
       expect(threadPainters.length, 3,
           reason: 'в группе «Музыкальная группа» 3 нити');
       // Пилюля общей репетиции (participantIds: Оля, Лёв) — на нити КАЖДОГО
@@ -1888,12 +1907,7 @@ void main() {
         );
       }
       // Связка: тонкие линии на «шеях» пилюль между соседними нитями.
-      final linksPainter = tester
-          .widgetList<CustomPaint>(find.byWidgetPredicate(
-              (w) => w is CustomPaint && w.painter is ThreadLinksPainter))
-          .map((p) => p.painter as ThreadLinksPainter)
-          .toList();
-      final bandLinks = linksPainter
+      final bandLinks = pagePainters<ThreadLinksPainter>(tester)
           .expand((p) => p.links)
           .where((l) => l.toX - l.fromX > 20)
           .toList();
@@ -1913,20 +1927,22 @@ void main() {
       // репетиция. Тапаем по целям по очереди, пока не откроется шторка
       // зоны репетиции (device-фидбек «в группе — согласование со всеми
       // участниками»).
-      final targets = find.byWidgetPredicate(
-        (w) =>
-            w is Positioned &&
-            w.key is ValueKey<String> &&
-            (w.key as ValueKey<String>).value.startsWith('group-conflict-zone-'),
-      );
-      final count = tester.widgetList(targets).length;
+      // Тап-цели — только ТЕКУЩЕЙ страницы: зоны семьи (тоже групповой
+      // страницы) в дереве рядом (pageWidgets).
+      final targets = pageWidgets<Positioned>(tester)
+          .where((w) =>
+              w.key is ValueKey<String> &&
+              (w.key as ValueKey<String>).value
+                  .startsWith('group-conflict-zone-'))
+          .toList();
+      final count = targets.length;
       expect(count, greaterThanOrEqualTo(1),
           reason: 'на странице группы есть тап-цели «!» зон коллизий');
       var openedRehearsalSheet = false;
       for (var i = 0; i < count && !openedRehearsalSheet; i++) {
-        await tester.ensureVisible(targets.at(i));
+        await tester.ensureVisible(find.byWidget(targets[i]));
         await tester.pump(const Duration(seconds: 1));
-        await tester.tap(targets.at(i), warnIfMissed: false);
+        await tester.tap(find.byWidget(targets[i]), warnIfMissed: false);
         await tester.pump(const Duration(milliseconds: 300));
         await tester.pump(const Duration(milliseconds: 300));
         // Ищем ИМЕННО зону Оли (её личное дело ∩ Репетиция): зоны Димы
@@ -1979,11 +1995,8 @@ void main() {
       await pumpView(tester);
       await openBandPage(tester);
 
-      List<ParticipantThreadPainter> painters() => tester
-          .widgetList<CustomPaint>(find.byWidgetPredicate(
-              (w) => w is CustomPaint && w.painter is ParticipantThreadPainter))
-          .map((w) => w.painter as ParticipantThreadPainter)
-          .toList();
+      List<ParticipantThreadPainter> painters() =>
+          pagePainters<ParticipantThreadPainter>(tester);
 
       // Снимок УПАКОВАННОЙ геометрии: top пилюли каждого события
       // (layoutForRange — позиции цепочки упаковщика, а не сетки) + осевые
@@ -2073,18 +2086,9 @@ void main() {
       // Страницу группы узнаём по ТРЁМ нитям (в семье их две) - почему
       // признака «>= 2 связки» мало, см. соседнюю группу.
       bool onBand() =>
-          tester
-                  .widgetList<CustomPaint>(find.byWidgetPredicate((w) =>
-                      w is CustomPaint &&
-                      w.painter is ParticipantThreadPainter))
-                  .length >=
-              3 &&
-          tester
-              .widgetList<CustomPaint>(find.byWidgetPredicate(
-                  (w) => w is CustomPaint && w.painter is ThreadLinksPainter))
-              .where(
-                  (p) => (p.painter as ThreadLinksPainter).links.length >= 2)
-              .isNotEmpty;
+          pagePainters<ParticipantThreadPainter>(tester).length >= 3 &&
+          pagePainters<ThreadLinksPainter>(tester)
+              .any((p) => p.links.length >= 2);
       for (var swipe = 0; swipe < 3; swipe++) {
         if (onBand()) return;
         final gesture = await tester.startGesture(const Offset(180, 300));
@@ -2102,12 +2106,7 @@ void main() {
     }
 
     List<ParticipantThreadPainter> threadPainters(WidgetTester tester) =>
-        tester
-            .widgetList<CustomPaint>(find.byWidgetPredicate(
-                (w) => w is CustomPaint &&
-                    w.painter is ParticipantThreadPainter))
-            .map((p) => p.painter as ParticipantThreadPainter)
-            .toList();
+        pagePainters<ParticipantThreadPainter>(tester);
 
     testWidgets('равные старты (Звонок 15:00 / Сведение 15:00): у каждого '
         'события своя карточка и своя пилюля (range-ключи)', (tester) async {
@@ -2251,14 +2250,11 @@ void main() {
 
     /// Свайпы влево до страницы «Семья» (2 нити): на ней — подсон
     /// «07:30–08:00» после йоги, на котором воспроизводился наезд.
+    /// Счёт — только по текущей странице (pagePainters): нити соседней
+    /// страницы в дереве рядом.
     Future<void> openFamilyPage(WidgetTester tester) async {
-      bool hasFamily() => tester
-              .widgetList<CustomPaint>(find.byWidgetPredicate(
-                  (w) =>
-                      w is CustomPaint &&
-                      w.painter is ParticipantThreadPainter))
-              .length ==
-          2;
+      bool hasFamily() =>
+          pagePainters<ParticipantThreadPainter>(tester).length == 2;
       for (var swipe = 0; swipe < 4; swipe++) {
         if (hasFamily()) return;
         final gesture = await tester.startGesture(const Offset(180, 300));
@@ -2275,11 +2271,8 @@ void main() {
           reason: 'страница «Семья» (2 нити) не открылась за 4 свайпа');
     }
 
-    List<ParticipantThreadPainter> threadPainters(WidgetTester tester) => tester
-        .widgetList<CustomPaint>(find.byWidgetPredicate(
-            (w) => w is CustomPaint && w.painter is ParticipantThreadPainter))
-        .map((p) => p.painter as ParticipantThreadPainter)
-        .toList();
+    List<ParticipantThreadPainter> threadPainters(WidgetTester tester) =>
+        pagePainters<ParticipantThreadPainter>(tester);
 
     testWidgets('пилюля события соседнего дня не рисуется на канве дня',
         (tester) async {
@@ -2394,28 +2387,15 @@ void main() {
     }
 
     /// Свайпы влево до страницы «Музыкальная группа» (по трём нитям и
-    /// связкам общих задач — см. соседнюю группу).
+    /// связкам общих задач — см. соседнюю группу; счёт только по текущей
+    /// странице — pagePainters).
     Future<void> openBandPage(WidgetTester tester) async {
-      final threads = find.byWidgetPredicate((w) =>
-          w is CustomPaint && w.painter is ParticipantThreadPainter);
-      CustomPaint? bandLinksPainter() {
-        // Страницу группы узнаём по ТРЁМ нитям (в семье их две): признака
-        // «>= 2 связки» мало - у семьи тоже две («Обед с Аней», «Семейный
-        // ужин»), а порядок страниц доменов зависит от их активности
-        // (числа children): при ничьей первой может встать семья.
-        if (tester.widgetList<CustomPaint>(threads).length < 3) return null;
-        return tester
-            .widgetList<CustomPaint>(find.byWidgetPredicate(
-                (w) => w is CustomPaint && w.painter is ThreadLinksPainter))
-            .cast<CustomPaint?>()
-            .firstWhere(
-              (p) => (p!.painter as ThreadLinksPainter).links.length >= 2,
-              orElse: () => null,
-            );
-      }
+      bool onBand() =>
+          pagePainters<ParticipantThreadPainter>(tester).length >= 3 &&
+          pagePainters<ThreadLinksPainter>(tester)
+              .any((p) => p.links.length >= 2);
       for (var swipe = 0; swipe < 3; swipe++) {
-        final found = bandLinksPainter();
-        if (found != null) return;
+        if (onBand()) return;
         final gesture = await tester.startGesture(const Offset(180, 300));
         for (var i = 0; i < 9; i++) {
           await gesture.moveBy(const Offset(-17, 0));
@@ -2426,18 +2406,12 @@ void main() {
           await tester.pump(const Duration(milliseconds: 100));
         }
       }
-      expect(bandLinksPainter(), isNotNull,
+      expect(onBand(), isTrue,
           reason: 'страница «Музыкальная группа» не открылась за 3 свайпа');
     }
 
     List<ParticipantThreadPainter> threadPainters(WidgetTester tester) =>
-        tester
-            .widgetList<CustomPaint>(find.byWidgetPredicate(
-                (w) =>
-                    w is CustomPaint &&
-                    w.painter is ParticipantThreadPainter))
-            .map((w) => w.painter as ParticipantThreadPainter)
-            .toList();
+        pagePainters<ParticipantThreadPainter>(tester);
 
     testWidgets('крайняя нить группы — на отступе личной пилюли '
         '(фидбек A15: «крайняя левая линия группы на том же отступе '
@@ -2619,22 +2593,17 @@ group('Полировка 13: групповой Сжатый = личные п�
     await tester.pump(const Duration(seconds: 1));
   }
 
-  /// Свайпы влево до страницы «Музыкальная группа».
+  /// Свайпы влево до страницы «Музыкальная группа». Детект — по ТРЁМ
+  /// нитям ТЕКУЩЕЙ страницы (pagePainters): пейнтер связок есть и у семьи
+  /// («Обед с Аней», «Семейный ужин»), а порядок страниц зависит от
+  /// активности доменов (числа children; после #112 семья первая) —
+  /// детект по факту пейнтера связок останавливался на семье, где ужин
+  /// Димы — СВОЙ (полный, не masked), и ассерты серой пилюли падали.
   Future<void> openBandPage(WidgetTester tester) async {
-    CustomPaint? bandLinksPainter() => tester
-        .widgetList<CustomPaint>(find.byWidgetPredicate(
-            (w) => w is CustomPaint && w.painter is ThreadLinksPainter))
-        .cast<CustomPaint?>()
-        .firstWhere(
-          // Только факт наличия пейнтера: он рисуется на групповой
-          // странице всегда, но в дни без общих задач links пуст
-          // (Пт демо — репетиция «сегодня», links.length < 2).
-          (p) => p != null,
-          orElse: () => null,
-        );
+    bool onBand() =>
+        pagePainters<ParticipantThreadPainter>(tester).length >= 3;
     for (var swipe = 0; swipe < 3; swipe++) {
-      final found = bandLinksPainter();
-      if (found != null) return;
+      if (onBand()) return;
       final gesture = await tester.startGesture(const Offset(180, 300));
       for (var i = 0; i < 9; i++) {
         await gesture.moveBy(const Offset(-17, 0));
@@ -2645,15 +2614,12 @@ group('Полировка 13: групповой Сжатый = личные п�
         await tester.pump(const Duration(milliseconds: 100));
       }
     }
-    expect(bandLinksPainter(), isNotNull,
+    expect(onBand(), isTrue,
         reason: 'страница «Музыкальная группа» не открылась за 3 свайпа');
   }
 
-  List<ParticipantThreadPainter> threadPainters(WidgetTester tester) => tester
-      .widgetList<CustomPaint>(find.byWidgetPredicate(
-          (w) => w is CustomPaint && w.painter is ParticipantThreadPainter))
-      .map((w) => w.painter as ParticipantThreadPainter)
-      .toList();
+  List<ParticipantThreadPainter> threadPainters(WidgetTester tester) =>
+      pagePainters<ParticipantThreadPainter>(tester);
 
   testWidgets('коллизия «серая пилюля ∩ prep» на своей нити рендерится '
       'как в личном: время-истинные пилюли + зона prep-ширины '
@@ -2795,11 +2761,7 @@ group('Полировка 13: групповой Сжатый = личные п�
       CompressOrigin.event,
       breakdownRange,
     );
-    final painters = tester
-        .widgetList<CustomPaint>(find.byWidgetPredicate(
-            (w) => w is CustomPaint && w.painter is ParticipantThreadPainter))
-        .map((p) => p.painter as ParticipantThreadPainter)
-        .toList();
+    final painters = pagePainters<ParticipantThreadPainter>(tester);
     // Нить Оли: у неё «Разбор записи» 18:00–19:30, пересекающийся с общей
     // репетицией 19:00–21:30 (prep 18:20–19:00).
     final olya = painters.firstWhere(
@@ -3021,6 +2983,13 @@ group('Полировка 13: групповой Сжатый = личные п�
     final friday = monday.add(const Duration(days: 4));
     state.debugSetViewedDay(friday);
     await openBandPage(tester);
+    // Дать баллистике свайпов дойти до idle: пока Scrollable isScrolling,
+    // ЖИВАЯ канва тоже под IgnorePointer(ignoring), и фильтр «тапабельного»
+    // ниже отдал бы 0 (гоч: после свайпов 12×500ms pump; тот же порядок,
+    // что в соседнем «+»-тесте, где фильтр доказанно работает).
+    for (var k = 0; k < 12; k++) {
+      await tester.pump(const Duration(milliseconds: 500));
+    }
     final List<({TimeRange range, bool common})> slots = state.debugFreeSlots;
     final common = slots.where((s) => s.common).map((s) => s.range).toList();
     final gray = slots.where((s) => !s.common).map((s) => s.range).toList();
@@ -3041,9 +3010,23 @@ group('Полировка 13: групповой Сжатый = личные п�
     expect(gray, isEmpty, reason: 'у Димы на Пт нет личной свободы вне общих');
     // Рендер: зелёных карточек столько же, сколько общих окон, и границы
     // соседних зелёных не совпадают (нет искусственного разреза).
+    // Считаем только ЖИВУЮ канву: оверлей слайда дня (pageKey 'slide-out')
+    // несёт СВОЙ набор зелёных карточек под IgnorePointer(ignoring) —
+    // слепой widgetList насчитывал 6 вместо 3 (фильтр — как в соседнем
+    // «+»-тесте, где он доказанно отделяет оверлей).
+    bool touchable(Element el) {
+      RenderObject? cur = el.renderObject;
+      while (cur != null) {
+        if (cur is RenderIgnorePointer && cur.ignoring) return false;
+        cur = cur.parent;
+      }
+      return true;
+    }
+
     final commonCards = tester
-        .widgetList(find.byWidgetPredicate(
+        .elementList(find.byWidgetPredicate(
             (w) => w.runtimeType.toString() == '_CommonFreeCard'))
+        .where(touchable)
         .toList();
     expect(commonCards.length, common.length);
   });
@@ -3106,8 +3089,33 @@ group('Полировка 13: групповой Сжатый = личные п�
     }
     expect(find.text('Новая общая задача'), findsNothing,
         reason: 'шторка не закрылась после создания');
-    // Событие на канве: карточка с заголовком.
-    expect(find.text('Совместная прогулка'), findsWidgets);
+    // Событие встало пилюлей в окно на общей карте раскладок канвы.
+    // Text-карточки заголовков показывает ТОЛЬКО панель выбранного
+    // участника («карточки справа — только его»), а создатель в
+    // participants не входит (чипы шторки — только другие участники),
+    // поэтому find.text здесь не годится: на групповой странице без
+    // выделения нет ни одного Text с заголовком события (санити зонда:
+    // «Репетиция группы» = 0 текстов). Длительность по умолчанию — 1 ч,
+    // но допускам любой из вариантов шторки, чтобы не зависеть от
+    // дефолта.
+    final windowStart =
+        monday.add(const Duration(days: 4, hours: 9, minutes: 50));
+    final windowEnd = monday.add(const Duration(days: 4, hours: 11));
+    final pillKeys = (state.debugPillLayouts as Map).keys.toSet();
+    final createdKeys = <String>{
+      for (final d in [
+        const Duration(minutes: 30),
+        const Duration(hours: 1),
+        const Duration(hours: 2),
+        windowEnd.difference(windowStart),
+      ])
+        TimelineCoordinateMapper.keyForRange(
+          CompressOrigin.event,
+          TimeRange(start: windowStart, end: windowStart.add(d)),
+        ),
+    };
+    expect(pillKeys.intersection(createdKeys), isNotEmpty,
+        reason: 'созданное событие не встало пилюлей в окно 09:50–11:00');
   });
 
   testWidgets('Наблюдение 23: групповой Сжатый Чт (репетиция БЕЗ prep) — '
@@ -3228,13 +3236,13 @@ group('Полировка 13: групповой Сжатый = личные п�
         ),
       );
       await tester.pump(const Duration(seconds: 1));
-      // Групповая страница «Музыкальная группа».
+      // Групповая страница «Музыкальная группа» (детект по пейнтерам
+      // ТЕКУЩЕЙ страницы — pagePainters: соседи в дереве рядом; по ТРЁМ
+      // нитям — у страницы семьи их две, и её связки-пейнтеры тоже есть).
       for (var swipe = 0; swipe < 3; swipe++) {
-        final painters = tester
-            .widgetList<CustomPaint>(find.byWidgetPredicate(
-                (w) => w is CustomPaint && w.painter is ParticipantThreadPainter))
-            .toList();
-        if (painters.isNotEmpty) return;
+        if (pagePainters<ParticipantThreadPainter>(tester).length >= 3) {
+          return;
+        }
         final gesture = await tester.startGesture(const Offset(180, 300));
         for (var i = 0; i < 9; i++) {
           await gesture.moveBy(const Offset(-17, 0));
