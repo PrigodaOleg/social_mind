@@ -6,7 +6,6 @@ import 'dart:typed_data';
 
 import 'package:kinnee/local_storage/local_storage.dart';
 import 'package:kinnee/remote_storage/remote_storage.dart';
-import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/widgets.dart';
 import 'package:hashlib/hashlib.dart';
 
@@ -187,8 +186,10 @@ class Repository {
   }
 
   // Коды RemoteStorageUnavailable, после которых очередь будит событие
-  // соединения (нет сети / аккаунта / хранилище не готово); для остальных
-  // репозиторий планирует ретрай сам.
+  // соединения (нет аккаунта / хранилище не готово - личность не доказана);
+  // для остальных репозиторий планирует ретрай сам. `offline` перехватывается
+  // веткой бэкоффа выше (событие соединения на OEM-прошивках может не прийти
+  // вовсе), в множестве остаётся: по смыслу это тоже код «ждёт reconnect».
   static const _wokenByReconnect = {'offline', 'not-authenticated', 'not-initialized'};
 
   /// Будит следующий цикл после неподтверждённой записи, если это не сделает
@@ -2704,6 +2705,10 @@ class Repository {
     if (id == null) {
       _cachedMe = null; // logout
       _setSyncBlocked(null);
+      // Новая сессия (выход/вход другого пользователя) - офлайн-бэкофф
+      // с нуля: первый офлайн-ретрай через 5 с, а не через остаток
+      // счётчика прошлой сессии.
+      _offlineBackoffIdx = 0;
       unawaited(_resetRemoteSessions());
     } else {
       _localStorage.setUserId(id);
