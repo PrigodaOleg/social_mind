@@ -1,0 +1,82 @@
+# Кеш-кипер Gradle: держит свежий main-скоупед кеш ~/.gradle, чтобы PR-ветки
+# стартовали ТЁПЛЫМИ. Проблема: тяжёлые джобы dart.yml не запускаются на push
+# в main (`if: github.event_name != 'push'`), поэтому кеш под ключом main не
+# создаётся никогда; кеши PR-веток скоупятся по своей ветке и новым веткам
+# невидимы. Первая джоба каждой ветки качает всё с Maven с нуля и падает,
+# если попала в волну HTTP 429 (троттлинг GitHub Actions-раннеров; падение
+# e2e-android в PR #123 19.12 — 6 ретраев за ~20 мин не пережили волну).
+# Кеш с default-ветки виден всем веткам: ежедневный прогрев здесь — и
+# холодный старт исчезает как класс. Ключ кеша обязан побайтово совпадать
+# с dart.yml (build/e2e-android), иначе PR-ветки его не найдут.
+name: Gradle cache keeper
+
+on:
+  schedule:
+    # Ежедневно вне топ-часа: 03:17 UTC. Ручной запуск — workflow_dispatch.
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: cache-keeper
+  cancel-in-progress: false
+
+jobs:
+  warm-gradle-cache:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 'Set up JDK 21'
+        uses: 'actions/setup-java@v4'
+        with:
+          distribution: "temurin"
+          java-version: '21'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: тот же, что в dart.yml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
+
+      - name: Install dependencies
+        working-directory: ./domains/client
+        run: flutter pub get
+
+      - name: Generate google-services.json
+        working-directory: ./domains/client
+        # Тело — копия шага build в dart.yml: без firebase_url нативный
+        # FirebaseApp подключается к US-инстансу (см. комментарий там).
+        run: echo '{"project_info":{"project_number":"${{ secrets.CLOSERS_PROJECT_NUMBER }}","project_id":"${{ secrets.CLOSERS_PROJECT_ID }}","storage_bucket":"${{ secrets.CLOSERS_PROJECT_ID }}.appspot.com","firebase_url":"${{ secrets.CLOSERS_DATABASE_URL }}"},"client":[{"client_info":{"mobilesdk_app_id":"${{ secrets.CLOSERS_ANDROID_APP_ID }}","android_client_info":{"package_name":"app.kinnee.mobile"}},"oauth_client":[],"api_key":[{"current_key":"${{ secrets.CLOSERS_ANDROID_API_KEY }}"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],"configuration_version":"1"}' >> android/app/google-services.json
+
+      # ПУТИ и ключ — побайтово как в dart.yml (build и e2e-android).
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('domains/client/android/**/*.gradle', 'domains/client/android/gradle*', 'domains/client/pubspec.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      # Ретраи — те же, что в dart.yml: волна 429 может пережить короткое
+      # окно. Попытка зелёная -> кеш сохранится в post-шаге actions/cache
+      # (если restore был hit по primary key — save пропустится, запись и
+      # так свежая; hit обновляет её LRU-время доступа).
+      - name: Warm up Gradle dependencies
+        working-directory: ./domains/client
+        run: |
+          delays=(30 60 90 120 120 120)
+          for i in "${!delays[@]}"; do
+            n=$((i+1))
+            if flutter build apk --debug; then
+              echo "Gradle dependencies resolved (attempt $n)"
+              exit 0
+            fi
+            echo "::warning::gradle warm-up failed (attempt $n), retrying in ${delays[$i]}s..."
+            sleep "${delays[$i]}"
+          done
+          echo "::error::gradle warm-up failed after ${#delays[@]} attempts"
+          exit 1

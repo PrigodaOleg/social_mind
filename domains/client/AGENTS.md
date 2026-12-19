@@ -23,7 +23,7 @@
 
 - Ветка для PR — от свежего `origin/main` (git fetch + merge-base): иначе в PR уедут чужие коммиты.
 - CI зелёный ≠ «мержится»: branch protection может требовать approving review. Мерж с `--admin` или ожидание ревью — согласуется с пользователем.
-- Тяжёлые Gradle-джобы в CI — прогрев кеша Gradle + кеширование `~/.gradle` (Maven-троттлинг раннеров). Параллельные Gradle-сборки локально запрещены.
+- Тяжёлые Gradle-джобы в CI — прогрев кеша Gradle + кеширование `~/.gradle` (Maven-троттлинг раннеров). Параллельные Gradle-сборки локально запрещены. Кеш скоупится по ветке: на push в main тяжёлые джобы не идут, поэтому свежий main-скоупед кеш держит ежедневный `cache-keeper.yml` (cron + workflow_dispatch, ключ побайтово как в dart.yml) — PR-ветки стартуют тёплыми, холодный старт с волной 429 больше не роняет первые джобы веток (падение e2e-android в PR #123 19.12).
 - HTTP/3 (QUIC) зоны kinnee.app выключен специально (сети РФ блокируют UDP 443) — не включать без проверки из РФ-сетей.
 - TestFlight публикуется осознанно: push в `release/testflight` или dispatch. Cloudflare Pages: проект создаётся шагом `pages project create` (см. deploy-landing.yml).
 - iOS-джобы CI (`build-ios`, `e2e-ios-simulator`) отключены (`if: ${{ false }}`) — GitHub не выдаёт macOS-раннеры. Локально: `flutter test` (+ `test/libisar_macos.dylib`), `tool/run_firebase_emulator_tests.sh`, `make test-auth-e2e-ios`; iOS-сборка — `make ios`. Позже — свой self-hosted раннер (детали — `docs/ai/05-build.md`, «iOS-джобы CI отключены»).

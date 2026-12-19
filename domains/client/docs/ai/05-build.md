@@ -128,6 +128,7 @@
 
 ### Gradle-джобы и Maven-троттлинг
 - Maven Central троттлит GitHub Actions-раннеры (HTTP 429 на kotlin-*.pom). Тяжёлые Gradle-джобы (e2e-android и т.п.) требуют прогрева кеша Gradle (`flutter build apk --debug` с ретраями) и кеширования `~/.gradle` между запусками — шаги «Warm up Gradle dependencies» и «Cache Gradle» в `.github/workflows/dart.yml`.
+- Кеш скоупится по ветке: на push в main тяжёлые джобы не запускаются, поэтому main-скоупед кеша нет, и каждая новая PR-ветка начинает с холодной загрузки — при длинной волне 429 первая джоба ветки падает (e2e-android в PR #123, 19.12: 6 ретраев за ~20 мин волну не пережили). Лечение — `.github/workflows/cache-keeper.yml`: ежедневный cron + workflow_dispatch на main, `flutter build apk --debug` с теми же ретраями, ключ кеша побайтово совпадает с dart.yml (иначе PR-ветки его не найдут). Кеш default-ветки виден всем веткам — холодный старт исчезает. Если ключи расходятся после правки dart.yml — синхронизировать keeper.
 - Параллельные Gradle-сборки локально запрещены — дерутся за `build/`, собирать последовательно.
 
 ### Зависший e2e-шаг (watchdog)
