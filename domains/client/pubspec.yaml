@@ -68,6 +68,7 @@ dependencies:
 
   # repository
   equatable: ^2.0.5
+  connectivity_plus: ^6.1.4
   uuid: ^4.4.0
   hashlib: ^2.3.4
 

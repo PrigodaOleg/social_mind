@@ -136,6 +136,11 @@ abstract class RemoteStorage {  // todo: abstract?
   /// отправит. По умолчанию поток пуст.
   Stream<bool> get connection => const Stream<bool>.empty();
 
+  /// Форсировать переустановку соединения (возврат сети по системному
+  /// сигналу - connectivity/resume). По умолчанию пусто: мокам тестов и
+  /// транспортам без такого API кик не нужен.
+  void goOnline() {}
+
   /// [readRegistry] различает «реестра нет» (null) и «чтение не удалось»
   /// (исключение) - обязательное условие сверки реестров.
   bool get canReadRegistries => false;
