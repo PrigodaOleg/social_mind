@@ -258,6 +258,20 @@ class FirebaseStorage extends RemoteStorage {
     });
   }
 
+  /// Форс реконнекта SDK: системный сигнал говорит «сеть есть», а собственный
+  /// трекер сети SDK (.info/connected) может молчать минутами (ферма 18.12:
+  /// после airplane-off соединение не восстанавливалось 6-10+ минут при
+  /// рабочем Wi-Fi). Дальше всё идёт как обычно: событие .info/connected ->
+  /// repository._onRemoteConnected. Идемпотентно; несколько инстансов на
+  /// одном FirebaseApp безопасны.
+  @override
+  void goOnline() {
+    // Без init `late database` кидает LateInitializationError (см. комментарий
+    // у _ready) - неинициализированному хранилищу кик не нужен.
+    if (!_ready) return;
+    FirebaseDatabase.instanceFor(app: app).goOnline();
+  }
+
   @override
   Future<bool> init(String instance, {String? anonKey}) async {
     // Валидация instance: идентификатор Firebase-проекта (allowlist).

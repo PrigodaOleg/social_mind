@@ -119,6 +119,14 @@ class MockRemoteStorage extends RemoteStorage {
   Map<String, Model> lastModels = {};
   Map<String, Registry> lastRegistries = {};
   Map<String, dynamic> get lastItems => {...lastModels, ...lastRegistries};
+
+  int goOnlineCalls = 0;
+
+  @override
+  void goOnline() {
+    goOnlineCalls++;
+  }
+
   @override
   Future<int> saveItems(
     Map<String, dynamic> items, {
@@ -1404,6 +1412,86 @@ void main() {
     );
   });
 
+  group('Repository network wake', () {
+    test(
+      'event on injected systemWake kicks offline transports and a sync cycle delivers the queue',
+      () async {
+        final localStorage = MockLocalStorage();
+        // Транспорт «спит» (собственный трекер сети SDK не заметил возврат
+        // сети, .info/connected молчит): системный сигнал обязан кикнуть
+        // его goOnline.
+        final remote =
+            UnavailableRemoteStorage()
+              ..connected = false
+              ..unavailable = true;
+        final wake = StreamController<void>();
+        final r = Repository(
+          localStorage: localStorage,
+          remoteStorages: {'rs': remote},
+          systemWake: wake.stream,
+        );
+        await r.init();
+        await r.saveModel(User(id: 'me', name: 'me'), null, false);
+        expect(remote.goOnlineCalls, 0);
+        wake.add(null);
+        await _waitFor(
+          () => remote.goOnlineCalls > 0,
+          because: 'wake kicks the offline transport',
+        );
+        // SDK «переустановил соединение» - буденный wake-ом цикл синка
+        // подтверждает запись сервером.
+        remote
+          ..connected = true
+          ..unavailable = false;
+        wake.add(null);
+        await _waitFor(
+          () => remote.lastModels.containsKey('me'),
+          because: 'wake runs a sync cycle that delivers the queued model',
+          timeout: 9000,
+        );
+        await wake.close();
+      },
+    );
+
+    test('offline deferral retries with backoff 5, then 10', () async {
+      final remote = UnavailableRemoteStorage()..unavailable = true;
+      final r = Repository(
+        localStorage: MockLocalStorage(),
+        remoteStorages: {'rs': remote},
+      );
+      await r.saveModel(User(id: 'me', name: 'me'), null, false);
+      // Первый цикл: saveItems не подтверждён сервером (offline) -> ретрай
+      // через 5 с (бэкофф с начала).
+      await r.runSyncForTest();
+      expect(r.lastOfflineBackoff, 5);
+      // Ретрай-цикл: снова offline -> бэкофф растёт до 10 с.
+      await r.runSyncForTest();
+      expect(r.lastOfflineBackoff, 10);
+    });
+
+    test('a server-confirmed cycle resets the offline backoff', () async {
+      final remote = UnavailableRemoteStorage()..unavailable = true;
+      final r = Repository(
+        localStorage: MockLocalStorage(),
+        remoteStorages: {'rs': remote},
+      );
+      await r.saveModel(User(id: 'me', name: 'me'), null, false);
+      await r.runSyncForTest();
+      await r.runSyncForTest();
+      expect(r.lastOfflineBackoff, 10); // бэкофф рос: 5 -> 10
+      // Цикл подтверждён сервером - счётчик бэкоффа с начала.
+      remote.unavailable = false;
+      await r.runSyncForTest();
+      expect(remote.lastModels.containsKey('me'), true);
+      // Следующий offline-ретрай снова 5, а не 20 (без сброса счётчик
+      // продолжился бы с третьей ступени).
+      remote.unavailable = true;
+      await r.saveModel(User(id: 'me', name: 'me3'), null, false);
+      await r.runSyncForTest();
+      expect(r.lastOfflineBackoff, 5);
+    });
+  });
+
   group('Repository full sync scenario', () {
     // Полный сценарий локальной работы с синхронизацией на реальном IsarStorage:
     // A) базовая синхронизация домена; B) правки во время синхронизации встают
@@ -2327,9 +2415,13 @@ void main() {
   });
 }
 
-Future<void> _waitFor(bool Function() condition, {String because = 'condition'}) async {
+Future<void> _waitFor(
+  bool Function() condition, {
+  String because = 'condition',
+  int timeout = 5000,
+}) async {
   final sw = Stopwatch()..start();
-  while (!condition() && sw.elapsedMilliseconds < 5000) {
+  while (!condition() && sw.elapsedMilliseconds < timeout) {
     await Future<void>.delayed(const Duration(milliseconds: 10));
   }
   expect(condition(), isTrue, reason: 'Timed out waiting: $because');

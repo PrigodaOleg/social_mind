@@ -6,11 +6,13 @@ import 'dart:typed_data';
 
 import 'package:kinnee/local_storage/local_storage.dart';
 import 'package:kinnee/remote_storage/remote_storage.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/widgets.dart';
 import 'package:hashlib/hashlib.dart';
 
 import '../models/models.dart';
 import 'exposition.dart';
+import 'system_connectivity.dart';
 import '../navigation/navigation_stack.dart';
 
 typedef SyncListener = void Function(String id, dynamic syncedItem);
@@ -145,11 +147,31 @@ class Repository {
   Repository({
     LocalStorage? localStorage,
     Map<String, RemoteStorage>? remoteStorages,
+    Stream<void>? systemWake,
   }) : _localStorage = localStorage ?? IsarStorage(),
-
-       _remoteStorages = remoteStorages ?? <String, RemoteStorage>{};
+       _remoteStorages = remoteStorages ?? <String, RemoteStorage>{},
+       _systemWake = systemWake;
 
   bool late = true;
+
+  // Системный сигнал «сеть изменилась» (инъекция для тестов; без инъекции
+  // init() создаёт реальный источник [systemConnectivityChanges] лениво).
+  // Repository живёт весь запуск приложения - подписка не отменяется
+  // никогда, ссылка на неё не хранится.
+  final Stream<void>? _systemWake;
+
+  // Бэкофф офлайн-ретраев: событие .info/connected на OEM-прошивках может
+  // не прийти вовсе (ферма 18.12: 6-10+ минут молчания при рабочей сети),
+  // поэтому после offline-defer цикл ретраится сам, а перед ретраем
+  // незасоединённые транспорты кикаются goOnline. Сброс - в циклах,
+  // подтверждённых сервером (рядом с _setSyncBlocked(null)).
+  static const _offlineBackoff = [5, 10, 20, 40, 60];
+  int _offlineBackoffIdx = 0;
+
+  /// Последний запланированный интервал офлайн-бэкоффа: тестам ждать
+  /// 5-60 с нереально, интервал наблюдается напрямую.
+  @visibleForTesting
+  int? lastOfflineBackoff;
 
   late Timer _sync;
 
@@ -171,13 +193,40 @@ class Repository {
 
   /// Будит следующий цикл после неподтверждённой записи, если это не сделает
   /// событие соединения: сверка после коллизии - один доп. цикл через 5 с,
-  /// серверные ошибки при живом соединении - ретрай через 30 с.
+  /// серверные ошибки при живом соединении - ретрай через 30 с. `offline`
+  /// раньше ждал только событие соединения - на OEM-прошивках оно может не
+  /// прийти (см. [_offlineBackoff]), теперь ретраится сам с бэкоффом.
   void _rescheduleAfter(String code) {
     if (code == 'stale-local-registry') {
       postponeSync();
+    } else if (code == 'offline') {
+      // SDK мог не заметить возврат сети: кик незасоединённых транспортов
+      // перед ретраем, затем бэкофф (5 -> 60 с, кап).
+      _kickOfflineTransports();
+      lastOfflineBackoff =
+          _offlineBackoff[min(_offlineBackoffIdx, _offlineBackoff.length - 1)];
+      postponeSync(lastOfflineBackoff);
+      _offlineBackoffIdx++;
     } else if (!_wokenByReconnect.contains(code)) {
       postponeSync(30);
     }
+  }
+
+  /// goOnline незасоединённым транспортам: системный сигнал говорит «сеть
+  /// есть», а собственный трекер сети SDK может спать (см. [_offlineBackoff]).
+  void _kickOfflineTransports() {
+    for (final storage in _remoteStorages.values) {
+      if (!storage.isConnected) storage.goOnline();
+    }
+  }
+
+  /// Пробуждение по системному сигналу (connectivity/resume): кик
+  /// незасоединённых транспортов, сверка реестров и синхронизация.
+  /// Безопасно до init(): postponeSync - no-op, пока late == true.
+  void wakeRemoteStorages() {
+    _kickOfflineTransports();
+    requestRegistryReconcile();
+    postponeSync();
   }
 
   // # Блокировка синхронизации.
@@ -314,6 +363,41 @@ class Repository {
     _sync = Timer(_delayedSync);
     _sync.start();
     late = false;
+    // Системные сигналы «сеть изменилась»: SDK RTDB на Android может не
+    // заметить возврат сети сам (ферма 18.12: .info/connected молчит
+    // 6-10+ минут при рабочем Wi-Fi). Инжектированный поток (тесты) не
+    // требует платформенных каналов; реальный источник создаётся лениво,
+    // ошибки доставки идут в guarded-зоне (паттерн _listenConnection
+    // FirebaseStorage): в VM-тестах без мок-канала MissingPluginException
+    // печатается и никого не роняет. Repository живёт весь запуск - без
+    // отдельного dispose.
+    _listenSystemWake();
+  }
+
+  StreamSubscription<void>? _listenSystemWake() {
+    final injected = _systemWake;
+    if (injected != null) {
+      return injected.listen(
+        (_) => wakeRemoteStorages(),
+        onError: (Object error) => print('System wake stream failed: $error'),
+        cancelOnError: false,
+      );
+    }
+    try {
+      return runZonedGuarded(
+        () => systemConnectivityChanges().listen(
+          (_) => wakeRemoteStorages(),
+          onError: (Object error) => print('System wake stream failed: $error'),
+          cancelOnError: false,
+        ),
+        (error, stack) {
+          print('System wake unhandled: $error');
+        },
+      );
+    } catch (error) {
+      print('System wake source failed: $error');
+      return null;
+    }
   }
 
   int addSyncListener(
@@ -548,8 +632,12 @@ class Repository {
       outgoingDeletes.remove(item);
     }
     // Удаления подтверждены сервером (транспорт вернулся без исключения):
-    // аккаунт в порядке, блокировка синхронизации снята.
-    if (deletesConfirmed) _setSyncBlocked(null);
+    // аккаунт в порядке, блокировка синхронизации снята, офлайн-бэкофф
+    // отработал - счётчик с начала.
+    if (deletesConfirmed) {
+      _setSyncBlocked(null);
+      _offlineBackoffIdx = 0;
+    }
 
     // Отправляем локальные изменения в удаленное хранилище (реестровый
     // конвейер: транзакции, ребейз, коллизии записи - syncWithRemoteStorage).
@@ -582,8 +670,10 @@ class Repository {
     final confirmed = outgoingSnapshot.isNotEmpty && saved > 0;
     if (confirmed) {
       print('Sync completed: ${outgoingSnapshot.length} models confirmed by the server');
-      // Запись подтверждена сервером: блокировка синхронизации снята.
+      // Запись подтверждена сервером: блокировка синхронизации снята,
+      // офлайн-бэкофф отработал - счётчик с начала.
       _setSyncBlocked(null);
+      _offlineBackoffIdx = 0;
     }
     // Побочные эффекты успешно отправленных СВОИХ моделей (push-интерты):
     // только после успешного syncWithRemoteStorage - интент публикуется тогда

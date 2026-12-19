@@ -209,7 +209,10 @@ class MockDatabaseApi {
       );
     }
 
-    register('goOnline', (_) async => null);
+    register('goOnline', (_) async {
+      log.add({'method': 'goOnline'});
+      return null;
+    });
     register('goOffline', (_) async => null);
     register('setPersistenceEnabled', (_) async => null);
     register('setPersistenceCacheSizeBytes', (_) async => null);
@@ -364,6 +367,20 @@ void main() {
   group('FirebaseStorage init', () {
     test('init sets up database', () async {
       expect(storage.app, app);
+    });
+  });
+
+  group('FirebaseStorage goOnline', () {
+    test('goOnline reaches the platform channel after init', () async {
+      expect(mockDb.log.where((e) => e['method'] == 'goOnline'), isEmpty);
+      storage.goOnline();
+      expect(mockDb.log.where((e) => e['method'] == 'goOnline').length, 1);
+    });
+
+    test('goOnline without init is a silent no-op', () async {
+      final fresh = rs.FirebaseStorage();
+      expect(() => fresh.goOnline(), returnsNormally);
+      expect(mockDb.log.where((e) => e['method'] == 'goOnline'), isEmpty);
     });
   });
 

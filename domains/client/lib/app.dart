@@ -17,6 +17,7 @@ class App extends StatefulWidget {
 class _AppState extends State<App> {
   late final AppRouterDelegate _routerDelegate = _createRouterDelegate();
   DeepLinkHandler? _deepLinks;
+  AppLifecycleListener? _lifecycle;
 
   @override
   void initState() {
@@ -28,6 +29,17 @@ class _AppState extends State<App> {
     } catch (_) {
       _deepLinks = null;
     }
+    // Возврат приложения на передний план: собственный трекер сети SDK RTDB
+    // может не заметить возврат сети (.info/connected молчит минутами на
+    // OEM-прошивках) - кикаем транспорты и будим синхронизацию.
+    // Repository.instance - late static (присваивается в init()): до
+    // готовности репозитория обращение бросает LateInitializationError -
+    // глотаем, сигнал придёт и при следующем resume.
+    _lifecycle = AppLifecycleListener(onResume: () {
+      try {
+        Repository.instance.wakeRemoteStorages();
+      } catch (_) {}
+    });
   }
 
   void _onLink(Uri uri) {
@@ -37,6 +49,7 @@ class _AppState extends State<App> {
   @override
   void dispose() {
     _deepLinks?.dispose();
+    _lifecycle?.dispose();
     super.dispose();
   }
 
