@@ -68,15 +68,23 @@ class FakeRepository extends Repository {
 List<T> pagePainters<T>(WidgetTester tester) {
   final viewportW =
       tester.view.physicalSize.width / tester.view.devicePixelRatio;
+  // Прямоугольник — из renderObject ЭЛЕМЕНТА, не через getRect(byWidget):
+  // константный виджет канонизируется в один инстанс, который на
+  // не-сегодняшнем дне смонтирован несколько раз, и byWidget-файндер
+  // бросил бы StateError «ambiguously found» (замечание ревью PR #123).
+  bool inPage(Element el) {
+    final box = el.renderObject;
+    if (box is! RenderBox || !box.hasSize) return false;
+    final left = box.localToGlobal(Offset.zero).dx;
+    return left > -0.5 && left < viewportW - 0.5;
+  }
+
   return tester
-      .widgetList<CustomPaint>(find.byWidgetPredicate(
+      .elementList(find.byWidgetPredicate(
         (w) => w is CustomPaint && w.painter is T,
       ))
-      .where((p) {
-        final left = tester.getRect(find.byWidget(p)).left;
-        return left > -0.5 && left < viewportW - 0.5;
-      })
-      .map((p) => p.painter as T)
+      .where(inPage)
+      .map((el) => (el.widget as CustomPaint).painter as T)
       .toList();
 }
 
@@ -84,10 +92,18 @@ List<T> pagePainters<T>(WidgetTester tester) {
 List<T> pageWidgets<T extends Widget>(WidgetTester tester) {
   final viewportW =
       tester.view.physicalSize.width / tester.view.devicePixelRatio;
-  return tester.widgetList<T>(find.byType(T)).where((w) {
-    final left = tester.getRect(find.byWidget(w)).left;
+  bool inPage(Element el) {
+    final box = el.renderObject;
+    if (box is! RenderBox || !box.hasSize) return false;
+    final left = box.localToGlobal(Offset.zero).dx;
     return left > -0.5 && left < viewportW - 0.5;
-  }).toList();
+  }
+
+  return tester
+      .elementList(find.byType(T))
+      .where(inPage)
+      .map((el) => el.widget as T)
+      .toList();
 }
 
 void main() {
