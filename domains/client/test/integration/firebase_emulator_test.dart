@@ -369,6 +369,10 @@ void main() {
       repository.myId = 'me';
 
       await signInAs('sync_user');
+      // Каждый экземпляр транспорта доказывает личность сам (гейт
+      // not-authenticated, PR #122): signInAs авторизовал общий storage,
+      // а этот fs под его сессией - унаследованная, записи закрыты.
+      await fs.auth('sync_user', 'secret123');
       final user = User(id: 'sync_user', name: 'sync_user');
       final saved = await repository.syncWithRemoteStorage({user.id: user});
       expect(saved, 1);
@@ -404,6 +408,8 @@ void main() {
       repository.myId = 'me';
 
       await signInAs('sync_user2');
+      // Каждый экземпляр транспорта доказывает личность сам (см. sync_user).
+      await fs.auth('sync_user2', 'secret123');
       var user = User(id: 'sync_user2', name: 'sync_user2');
       await repository.syncWithRemoteStorage({user.id: user});
       user = user.copyWith(name: 'sync_user2_renamed');
