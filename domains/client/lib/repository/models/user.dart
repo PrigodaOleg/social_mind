@@ -12,34 +12,36 @@ class User extends Model {
     lastName,
     description,
     this.storageKey = '',
-  })  : domainsIds = domainsIds ?? <String>[],
-        registryId = registryId ?? '',
-        firstName = firstName ?? '',
-        lastName = lastName ?? '',
-        description = description ?? '',
-        settings = defaultSettings(),
-        secrets = defaultSecrets() {
+  }) : domainsIds = domainsIds ?? <String>[],
+       registryId = registryId ?? '',
+       firstName = firstName ?? '',
+       lastName = lastName ?? '',
+       description = description ?? '',
+       settings = defaultSettings(),
+       secrets = defaultSecrets() {
     this.avatarId = avatarId ?? 'avatarId+$id';
   }
 
   User.fromJson(super.json)
-      : name = json['name'] as String,
-        domainsIds = List<String>.from(json['domainsIds'] is List
+    : name = json['name'] as String,
+      domainsIds = List<String>.from(
+        json['domainsIds'] is List
             ? json['domainsIds']
-            : (json['domainsIds'] as Map?)?.keys ?? []),
-        registryId = (json['registryId'] ?? '') as String,
-        avatarId = (json['avatarId'] ?? '') as String,
-        firstName = (json['firstName'] ?? '') as String,
-        lastName = (json['lastName'] ?? '') as String,
-        description = (json['description'] ?? '') as String,
-        storageKey = (json['storageKey'] ?? '') as String,
-        settings = json['settings'] is Map
-            ? Map<String, dynamic>.from(json['settings'] as Map)
-            : User.defaultSettings(),
-        secrets = json['secrets'] is Map
-            ? Map<String, dynamic>.from(json['secrets'] as Map)
-            : User.defaultSecrets(),
-        super.fromJson();
+            : (json['domainsIds'] as Map?)?.keys ?? [],
+      ),
+      registryId = (json['registryId'] ?? '') as String,
+      avatarId = (json['avatarId'] ?? '') as String,
+      firstName = (json['firstName'] ?? '') as String,
+      lastName = (json['lastName'] ?? '') as String,
+      description = (json['description'] ?? '') as String,
+      storageKey = (json['storageKey'] ?? '') as String,
+      settings = json['settings'] is Map
+          ? Map<String, dynamic>.from(json['settings'] as Map)
+          : User.defaultSettings(),
+      secrets = json['secrets'] is Map
+          ? Map<String, dynamic>.from(json['secrets'] as Map)
+          : User.defaultSecrets(),
+      super.fromJson();
 
   @override
   // ignore: overridden_fields
@@ -66,18 +68,24 @@ class User extends Model {
   // заготовка для нового пользователя - теперь они перезаписываются настройками
   // из локального хранилища (getUserSettings) и выбором на экране логина.
   static Map<String, dynamic> defaultSettings() => {
-        'remote_storages': <String, dynamic>{
-          'FirebaseRealtimeDatabase': <String, dynamic>{
-            'instance': 'closers-cd24f'
-          }
-        }
-      };
+    'remote_storages': <String, dynamic>{
+      'FirebaseRealtimeDatabase': <String, dynamic>{
+        'instance': 'closers-cd24f',
+      },
+      'Appwrite': <String, dynamic>{
+        'instance': 'https://fra.cloud.appwrite.io/v1',
+      },
+      'Supabase': <String, dynamic>{
+        'instance': 'https://jmirnttoepprqrkvxuzk.supabase.co',
+      },
+    },
+  };
 
   static Map<String, dynamic> defaultSecrets() => {
-        'remote_storages': <String, dynamic>{
-          'FirebaseRealtimeDatabase': <String, dynamic>{'hashed_password': null}
-        }
-      };
+    'remote_storages': <String, dynamic>{
+      'FirebaseRealtimeDatabase': <String, dynamic>{'hashed_password': null},
+    },
+  };
 
   // Введенный человеком секрет храним в оперативной памяти до завершения сессии или до экспорта учетных данных во вне.
   // Да, пока выглядит ужасно, нужно полностью отказаться от хранения секрета.
@@ -133,17 +141,19 @@ class User extends Model {
     // Связи переносятся копией из Model.copyWithLinks: без них копия
     // писалась в remote с пустыми parents/children/domainsIds-бэклинками
     // доменов, и связки отвергались/терялись (см. комментарий в TaskList).
-    return copyWithLinks(User(
-      id: id ?? this.id,
-      name: name ?? this.name,
-      registryId: registryId ?? this.registryId,
-      domainsIds: domainsIds ?? this.domainsIds,
-      avatarId: avatarId ?? this.avatarId,
-      firstName: firstName ?? this.firstName,
-      lastName: lastName ?? this.lastName,
-      description: description ?? this.description,
-      storageKey: storageKey ?? this.storageKey,
-    ));
+    return copyWithLinks(
+      User(
+        id: id ?? this.id,
+        name: name ?? this.name,
+        registryId: registryId ?? this.registryId,
+        domainsIds: domainsIds ?? this.domainsIds,
+        avatarId: avatarId ?? this.avatarId,
+        firstName: firstName ?? this.firstName,
+        lastName: lastName ?? this.lastName,
+        description: description ?? this.description,
+        storageKey: storageKey ?? this.storageKey,
+      ),
+    );
   }
 
   List<Map<String, dynamic>> propsList() {

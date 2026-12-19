@@ -270,6 +270,7 @@ class Repository {
     'FirebaseRealtimeDatabase': () => FirebaseStorage(),
     'CloudFirestore': () => CloudFirestoreStorage(),
     'Supabase': () => SupabaseStorage(),
+    'Appwrite': () => AppwriteStorage(),
   };
 
   // # Исходящая очередь: свои изменения, ожидающие отправки в удаленные хранилища.
@@ -1096,7 +1097,9 @@ class Repository {
     // или пока не обнаружим отсутствие прав на запись (пока индексы транзакций меняются при перечитывании).
     do {
       if (isRemoteRegistriesActual == false) {
-        latestRemoteRegistries = await _readRegistriesRouted(localRegistries.keys.toList());
+        latestRemoteRegistries = await _readRegistriesRouted(
+          localRegistries.keys.toList(),
+        );
         final verdict = _classifyCollision(remoteRegistries, latestRemoteRegistries);
         if (verdict == CollisionVerdict.staleLocal) {
           // Удалённый реестр позади локальной базы или отсутствует: локальная
@@ -2137,6 +2140,13 @@ class Repository {
     if (settings == null || _loginSettingsUserId != userId) return;
     await _localStorage.setUserSettings(userId, settings);
     if (secrets != null) await _localStorage.setUserSecrets(userId, secrets);
+  }
+
+  Future<void> saveNewUserLoginSettings() async {
+    final settings = me.settings;
+    final secrets = me.secrets;
+    await _localStorage.setUserSettings(me.id, settings);
+    await _localStorage.setUserSecrets(me.id, secrets);
   }
 
   /// Сбросить несохраненные настройки экрана логина (например, при отмене).

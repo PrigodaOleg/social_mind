@@ -323,6 +323,10 @@ class TestRepository extends Repository {
   @override
   late final knownRemoteStorages = <String, Function()>{
     'FirebaseRealtimeDatabase': () => testStorage,
+    // Дефолтные настройки пользователя (User.defaultSettings) включают
+    // Appwrite и Supabase - в тестах они заглушки (никогда не касаются сети).
+    'Appwrite': () => TrackingRemoteStorage(),
+    'Supabase': () => TrackingRemoteStorage(),
   };
 }
 
@@ -426,6 +430,20 @@ void main() {
         localStorage: localStorage,
         testStorage: tracking,
       );
+
+      await r.initRemoteStorages();
+
+      // Не подключено и не инициализировано - приложение работает локально.
+      expect(r.connectedStorages, isEmpty);
+      expect(tracking.initInstance, null);
+    });
+
+    test('skips storage disabled via enabled=false', () async {
+      final user = User(id: 'me', name: 'me');
+      user.settings = {'remote_storages': {'FirebaseRealtimeDatabase': {'instance': 'closers-cd24f', 'enabled': false}}};
+      final localStorage = ConfigurableLocalStorage()..meUser = user;
+      final tracking = TrackingRemoteStorage();
+      final r = TestRepository(localStorage: localStorage, testStorage: tracking);
 
       await r.initRemoteStorages();
 
@@ -820,6 +838,34 @@ void main() {
       expect(success, false);
     });
 
+    test('login succeeds fully locally when storage is disabled', () async {
+      // Отключенное пользователем хранилище (enabled=false) не подключается:
+      // логин проходит локально, init/auth не вызываются, учетка в удаленном
+      // хранилище не создается.
+      final localStorage = ConfigurableLocalStorage();
+      final tracking = TrackingRemoteStorage();
+      final r = TestRepository(localStorage: localStorage, testStorage: tracking);
+      r.loadUserSettings('user123');
+      for (final storageType in r.knownRemoteStorageTypes) {
+        expect(
+          await r.setLoginRemoteStorageEnabled(
+            'user123',
+            storageType,
+            enabled: false,
+          ),
+          isTrue,
+        );
+      }
+
+      final success = await r.tryLogin('user123', 'mysecret');
+
+      expect(success, true);
+      expect(r.connectedStorages, isEmpty);
+      expect(tracking.initInstance, null);
+      expect(tracking.authLogin, null);
+      expect(tracking.createLogin, null);
+    });
+
     test('auto-creates the account for a locally known user on invalid credentials', () async {
       // Офлайн-созданный пользователь впервые логинится онлайн: auth()
       // отвечает invalid-credential (учетки в удаленном хранилище еще нет),
@@ -875,14 +921,16 @@ void main() {
         testStorage: tracking,
       );
       r.loadUserSettings('user123');
-      expect(
-        await r.setLoginRemoteStorageEnabled(
-          'user123',
-          'FirebaseRealtimeDatabase',
-          enabled: false,
-        ),
-        isTrue,
-      );
+      for (final storageType in r.knownRemoteStorageTypes) {
+        expect(
+          await r.setLoginRemoteStorageEnabled(
+            'user123',
+            storageType,
+            enabled: false,
+          ),
+          isTrue,
+        );
+      }
 
       final success = await r.tryLogin('user123', 'mysecret');
 
