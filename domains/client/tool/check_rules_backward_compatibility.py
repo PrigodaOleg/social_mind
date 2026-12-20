@@ -254,6 +254,26 @@ OPERATIONS = [
        'invitations/by-user/u1/inv2/status', 'accepted', 'allow'),
     op('inbox_delete_by_non_owner', 'u2', 'DELETE',
        'invitations/by-user/u1/inv2', None, 'deny'),
+    # --- invitations: голоса в копии инбокса (дыра #116) ---
+    # Голос в копии инбокса проверяется теми же правилами, что в
+    # канонической записи: без validate автор приглашения клал в чужой
+    # инбокс голос под ЧУЖИМ ключом, и вторая сторона считала кворум
+    # по копии.
+    op('inbox_domain_join_copy_create', 'u1', 'PUT',
+       'invitations/by-user/u2/inv3', DOMAIN_JOIN, 'allow'),
+    op('inbox_vote_own_by_author', 'u1', 'PUT',
+       'invitations/by-user/u2/inv3/approvals/u1', True, 'allow'),
+    op('inbox_vote_forged_key_by_author', 'u1', 'PUT',
+       'invitations/by-user/u2/inv3/approvals/u4', True, 'deny'),
+    op('inbox_vote_forged_key_by_owner', 'u2', 'PUT',
+       'invitations/by-user/u2/inv3/approvals/u4', True, 'deny'),
+    op('inbox_vote_not_boolean', 'u1', 'PUT',
+       'invitations/by-user/u2/inv3/approvals/u1', 'yes', 'deny'),
+    # ИЗВЕСТНОЕ ОГРАНИЧЕНИЕ RTDB (как vote_erasure_known_limitation ниже):
+    # .validate не проверяется при записи null - владелец инбокса стирает
+    # чужой голос в копии. Ожидание allow фиксирует текущее состояние.
+    op('inbox_vote_erasure_known_limitation', 'u2', 'DELETE',
+       'invitations/by-user/u2/inv3/approvals/u1', None, 'allow'),
     # --- takeover attempts (review of PR #116) ---
     # Чужую User-модель нельзя переписать с другим type (иначе открывался бы
     # доступ к её полям). Попытка - полноценной пачкой (смена type +
@@ -276,6 +296,14 @@ OPERATIONS = [
        {**DOMAIN_JOIN, 'originatorId': 'u2', 'inviteeId': 'u2'}, 'deny'),
     op('invitation_reassign_by_invitee', 'u2', 'PUT', 'invitations/inv3',
        {**DOMAIN_JOIN, 'originatorId': 'u2', 'inviteeId': 'u3'}, 'deny'),
+    # Домен и адресат существующего приглашения тоже неизменны (#116): иначе
+    # после голосования его переподвешивают на другой домен или адресата.
+    # PATCH на родительский путь (merge, как пишет клиент): PATCH скалярного
+    # пути REST RTDB не принимает (требует JSON-объект).
+    op('invitation_domain_immutable', 'u1', 'PATCH',
+       'invitations/inv3', {'domainId': 'd-other'}, 'deny'),
+    op('invitation_invitee_immutable', 'u1', 'PATCH',
+       'invitations/inv3', {'inviteeId': 'u3'}, 'deny'),
     # Посторонний (не автор, не адресат, не участник домена) не удаляет.
     op('invitation_delete_by_stranger', 'u3', 'DELETE', 'invitations/inv3',
        None, 'deny'),
@@ -454,8 +482,6 @@ def run_operation(port: int, operation: dict) -> bool:
     data = None
     if body is not None:
         data = json.dumps(body).encode()
-        if operation['method'] == 'PUT' and not isinstance(body, (dict, list)):
-            data = json.dumps(body).encode()  # scalar / boolean literals
     req = urllib.request.Request(url, data=data, method=operation['method'])
     try:
         urllib.request.urlopen(req, timeout=10).read()
