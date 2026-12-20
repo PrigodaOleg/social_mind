@@ -292,6 +292,94 @@ class TrackingRemoteStorage extends RemoteStorage {
   }
 }
 
+/// Транспорт с независимой готовностью для per-storage тестов: отдаёт
+/// [remoteModels] через getItems (со счётчиком и инъекцией отказа), считает
+/// подписки реестров; готовность - по флагу.
+class ReadinessRemoteStorage extends TrackingRemoteStorage {
+  ReadinessRemoteStorage({this.ready = true});
+
+  /// Готовность (соединение + авторизация) - по флагу.
+  bool ready;
+
+  int getItemsCalls = 0;
+  final List<List<String>> getItemsBatches = [];
+  Object? getItemsError;
+
+  int watchCalls = 0;
+  final controllers = <StreamController<RegistryChangeEvent>>[];
+
+  // Реестры для маршрутизированных чтений (onRemoteRegistryChange и ребейз).
+  final remoteRegistries = <String, Registry>{};
+
+  @override
+  bool get isReady => ready;
+
+  @override
+  Future<Map<String, Model>> getItems(List ids) async {
+    getItemsCalls++;
+    getItemsBatches.add(List<String>.from(ids));
+    if (getItemsError != null) throw getItemsError!;
+    return Map.fromEntries(
+      remoteModels.entries
+          .where((e) => ids.contains(e.key))
+          .map((e) => MapEntry(e.key, models[e.value.type]!(e.value.toJson()))),
+    );
+  }
+
+  @override
+  Future<Map<String, Registry>> readRegistries({
+    List<String>? ids,
+    List<(String id, int? count)>? idsCounts,
+    int count = 1,
+  }) async {
+    final requested = idsCounts?.map((r) => r.$1).toList() ?? ids ?? [];
+    return Map.fromEntries(
+      remoteRegistries.entries
+          .where((e) => requested.contains(e.key))
+          .map((e) => MapEntry(e.key, e.value.copyWith())),
+    );
+  }
+
+  @override
+  Stream<RegistryChangeEvent> watchRegistries(List<String> ids) {
+    watchCalls++;
+    final controller = StreamController<RegistryChangeEvent>();
+    controllers.add(controller);
+    return controller.stream;
+  }
+}
+
+/// MockRemoteStorage с независимой готовностью: неготовый транспорт не
+/// подтверждает запись сервером (контракт исходящих не меняется).
+class ReadinessMockStorage extends MockRemoteStorage {
+  ReadinessMockStorage({this.ready = true});
+
+  bool ready;
+
+  @override
+  bool get isReady => ready;
+
+  @override
+  Future<int> saveItems(
+    Map<String, dynamic> items, {
+    Map<String, Map<String, Set<String>>> deletions = const {},
+  }) async {
+    if (!ready) throw const RemoteStorageUnavailable('offline');
+    return super.saveItems(items, deletions: deletions);
+  }
+}
+
+/// Локальное хранилище, отдающее lastModels из getItem: нужно для
+/// маршрутизации чтения по storageKey (MockLocalStorage знает только me).
+class RoutingLocalStorage extends MockLocalStorage {
+  @override
+  dynamic getItem({required String id}) {
+    final item = lastModels[id];
+    if (item != null) return item;
+    return super.getItem(id: id);
+  }
+}
+
 // A minimal LocalStorage that lets tests directly set the "logged in" local user (or none at all).
 class ConfigurableLocalStorage extends LocalStorage {
   User? meUser;
@@ -2025,6 +2113,227 @@ void main() {
       await r.runSyncForTest();
       expect(remote.getItemsCalls, 2);
     });
+  });
+
+  // Готовность по-хранилищно: один неготовый транспорт (нет сети или
+  // аккаунта) раньше глушил входящее чтение целиком, включая готовые
+  // хранилища. Теперь готовое читается сразу; объекты неготового остаются
+  // запрошенными и дочитываются, когда оно станет готовым (пробуждение -
+  // событие соединения, в тесте - прямой вызов цикла).
+  group('Per-storage readiness: reads', () {
+    test(
+      'a ready storage is read while another is not, deferred object is read later',
+      () async {
+        final local = RoutingLocalStorage();
+        final readyS = ReadinessRemoteStorage();
+        final offlineS = ReadinessRemoteStorage(ready: false);
+        final r = Repository(
+          localStorage: local,
+          remoteStorages: {'main': readyS, 'second': offlineS},
+        );
+        // Объекты маршрутизируются по storageKey: u-main живет в 'main',
+        // u-second - в неготовом 'second'.
+        local.lastModels['u-main'] =
+            User(id: 'u-main', name: 'main-old')..storageKey = 'main';
+        local.lastModels['u-second'] =
+            User(id: 'u-second', name: 'second-old')..storageKey = 'second';
+        readyS.remoteModels['u-main'] =
+            User(id: 'u-main', name: 'main-new')..storageKey = 'main';
+        offlineS.remoteModels['u-second'] =
+            User(id: 'u-second', name: 'second-new')..storageKey = 'second';
+
+        final listenerId = r.addSyncListener((id, item) {}, (l, rr) {});
+        r.subscribeToSync('u-main', listenerId);
+        r.subscribeToSync('u-second', listenerId);
+
+        // Цикл при неготовом 'second': 'u-main' читается из готового и
+        // помечается, 'u-second' остается запрошенным, неготовый транспорт
+        // не читается вовсе.
+        await r.runSyncForTest();
+        expect(readyS.getItemsCalls, 2); // пачка входящих + чтение слушателю
+        expect(offlineS.getItemsCalls, 0);
+        expect(
+          readyS.getItemsBatches.any((b) => b.contains('u-second')),
+          isFalse,
+        );
+        expect(r.syncedThisTime.contains('u-main'), isTrue);
+        expect(r.syncedThisTime.contains('u-second'), isFalse);
+        expect((local.lastModels['u-main'] as User?)?.name, 'main-new');
+
+        // 'second' стал готов: объект дочитан и помечен, уже помеченный
+        // 'u-main' повторно не читается.
+        offlineS.ready = true;
+        await r.runSyncForTest();
+        expect(offlineS.getItemsCalls, 2);
+        expect(readyS.getItemsCalls, 2);
+        expect(r.syncedThisTime.contains('u-second'), isTrue);
+        expect((local.lastModels['u-second'] as User?)?.name, 'second-new');
+      },
+    );
+
+    // Отказ готового хранилища при чтении: объект не помечается (иначе он
+    // никогда не дочитался бы) и будет перечитан; отказ не роняет цикл.
+    test(
+      'a read error from a ready storage keeps the object unmarked and re-read',
+      () async {
+        final local = RoutingLocalStorage();
+        final readyS = ReadinessRemoteStorage();
+        final offlineS = ReadinessRemoteStorage(ready: false);
+        readyS.getItemsError = Exception('storage read failed');
+        final r = Repository(
+          localStorage: local,
+          remoteStorages: {'main': readyS, 'second': offlineS},
+        );
+        local.lastModels['u-main'] =
+            User(id: 'u-main', name: 'old')..storageKey = 'main';
+        final listenerId = r.addSyncListener((id, item) {}, (l, rr) {});
+        r.subscribeToSync('u-main', listenerId);
+
+        await r.runSyncForTest();
+        expect(readyS.getItemsCalls, 2); // читалось, но бросило
+        expect(r.syncedThisTime.contains('u-main'), isFalse);
+
+        readyS.getItemsError = null;
+        readyS.remoteModels['u-main'] =
+            User(id: 'u-main', name: 'new')..storageKey = 'main';
+        await r.runSyncForTest();
+        expect(readyS.getItemsCalls, 4); // объект перечитан
+        expect(r.syncedThisTime.contains('u-main'), isTrue);
+        expect((local.lastModels['u-main'] as User?)?.name, 'new');
+      },
+    );
+
+    // Исходящие не меняются: неготовое хранилище не подтверждает запись
+    // сервером - пачка остается в очереди и уезжает, когда транспорт готов.
+    test(
+      'outgoing to a not-ready storage stays queued and is delivered later',
+      () async {
+        final offlineS = ReadinessMockStorage(ready: false);
+        final r = Repository(
+          localStorage: RoutingLocalStorage(),
+          remoteStorages: {'main': MockRemoteStorage(), 'second': offlineS},
+        );
+        final friend = User(id: 'friend', name: 'friend')
+          ..storageKey = 'second';
+        // Постановка в очередь без немедленной синхронизации.
+        await r.saveModel(friend, null, false);
+        expect(r.outgoingChanges, isNotEmpty);
+
+        await r.runSyncForTest();
+        // Запись не подтверждена сервером: в очереди, в хранилище не доехала.
+        expect(r.outgoingChanges, isNotEmpty);
+        expect(offlineS.lastModels.containsKey('friend'), isFalse);
+
+        offlineS.ready = true;
+        await r.runSyncForTest();
+        expect(r.outgoingChanges, isEmpty);
+        expect(offlineS.lastModels.containsKey('friend'), isTrue);
+      },
+    );
+
+    // Недочитанные модели реестрового конвейера остаются запрошенными и
+    // дочитываются ближайшим циклом (раньше помечались синхронизированными
+    // и терялись до следующего события реестра).
+    test(
+      'unread registry-pipeline models are re-queued and read by the next cycle',
+      () async {
+        final local = RoutingLocalStorage();
+        final readyS = ReadinessRemoteStorage();
+        final r = Repository(
+          localStorage: local,
+          remoteStorages: {'main': readyS},
+        );
+        // Локальный реестр без транзакций, удалённый - с одной (u-main).
+        final remoteRegistry = Registry(parentId: 'u-main');
+        remoteRegistry.addNewTransaction(
+          Transaction.zero('other', 'details', 'creation', ['u-main'], 'path'),
+        );
+        readyS.remoteRegistries['r-1'] = remoteRegistry;
+        local.lastRegistries['r-1'] = Registry(parentId: 'u-main');
+        local.lastModels['u-main'] =
+            User(id: 'u-main', name: 'old')..storageKey = 'main';
+        readyS.getItemsError = Exception('storage read failed');
+
+        await r.onRemoteRegistryChange('r-1', remoteLastIdx: 0);
+        // Модель не дочитана: остаётся запрошенной, не помеченной.
+        expect(r.incomingSyncIds.containsKey('u-main'), isTrue);
+        expect(r.syncedThisTime.contains('u-main'), isFalse);
+        expect((local.lastModels['u-main'] as User?)?.name, 'old');
+
+        // Хранилище ответило: ближайший цикл дочитывает и помечает.
+        readyS.getItemsError = null;
+        readyS.remoteModels['u-main'] =
+            User(id: 'u-main', name: 'new')..storageKey = 'main';
+        await r.runSyncForTest();
+        expect(r.syncedThisTime.contains('u-main'), isTrue);
+        expect((local.lastModels['u-main'] as User?)?.name, 'new');
+      },
+    );
+  });
+
+  // Подписки реестров по-хранилищно: один неготовый транспорт раньше
+  // отменял подписки во всех хранилищах - готовые оставались без подписок,
+  // пока не готово неготовое.
+  group('Per-storage readiness: registry watches', () {
+    test('watches are established only on ready storages', () async {
+      final readyS = ReadinessRemoteStorage();
+      final offlineS = ReadinessRemoteStorage(ready: false);
+      final r = Repository(
+        localStorage: MockLocalStorage(),
+        remoteStorages: {'main': readyS, 'second': offlineS},
+      );
+      final me = User(id: 'me', name: 'me')..registryId = 'r-me';
+      r.me = me;
+
+      await r.updateRegistryWatches();
+      expect(readyS.watchCalls, 1);
+      expect(offlineS.watchCalls, 0);
+
+      await r.stopWatchingRegistries();
+      for (final controller in [
+        ...readyS.controllers,
+        ...offlineS.controllers,
+      ]) {
+        await controller.close();
+      }
+    });
+
+    // Хранилище стало готовым - подписка появляется на нём (с полным его
+    // набором реестров), живая подписка готового не пересоздается.
+    test(
+      'a storage that becomes ready subscribes without touching the other',
+      () async {
+        final readyS = ReadinessRemoteStorage();
+        final offlineS = ReadinessRemoteStorage(ready: false);
+        final r = Repository(
+          localStorage: MockLocalStorage(),
+          remoteStorages: {'main': readyS, 'second': offlineS},
+        );
+        final me = User(id: 'me', name: 'me')..registryId = 'r-me';
+        r.me = me;
+
+        await r.updateRegistryWatches();
+        expect(readyS.watchCalls, 1);
+        expect(offlineS.watchCalls, 0);
+
+        offlineS.ready = true;
+        await r.updateRegistryWatches();
+        expect(offlineS.watchCalls, 1); // подписался
+        expect(readyS.watchCalls, 1); // без дубля на первом
+
+        await r.updateRegistryWatches();
+        expect(readyS.watchCalls, 1);
+        expect(offlineS.watchCalls, 1); // и на втором без дубля
+
+        await r.stopWatchingRegistries();
+        for (final controller in [
+          ...readyS.controllers,
+          ...offlineS.controllers,
+        ]) {
+          await controller.close();
+        }
+      },
+    );
   });
 
   // Подписка на реестры после отказа мертва (например, выход: реестры

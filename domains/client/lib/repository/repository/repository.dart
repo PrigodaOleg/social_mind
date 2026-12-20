@@ -76,6 +76,16 @@ class AuthNetworkException implements Exception {
 /// локальная голова подтверждена без ответа сервера.
 enum CollisionVerdict { rebase, denied, staleLocal }
 
+/// Результат входящего чтения из удаленных хранилищ
+/// (Repository._getFromAllRemoteStorages): [items] - прочитанные модели;
+/// [answered] - id, чьи маршрутизированные хранилища ответили (готовы и
+/// прочитаны без исключения; отсутствие объекта - тоже ответ); [failed] -
+/// id готовых хранилищ, чтение которых бросило исключение.
+typedef RemoteRead = ({
+  Map<String, dynamic> items,
+  Set<String> answered,
+  Set<String> failed,
+});
 
 class Timer {
   Timer([this.done, this.periodic]);
@@ -774,28 +784,38 @@ class Repository {
         .toSet()
         .difference(syncedThisTime)
         .toList();
-    // Неготовый транспорт не читается; помечать объекты синхронизированными
-    // тогда нельзя - иначе после появления сети или аккаунта они уже не
-    // будут дочитаны (offline-first: циклы до авторизации).
-    if (idsToSync.isNotEmpty && !_storagesReady) {
-      return;
-    }
-    var syncedModels = await _getFromAllRemoteStorages(idsToSync);
+    // Готовность - по-хранилищно: читаем из каждого готового хранилища, не
+    // дожидаясь остальных (один неготовый транспорт раньше глушил входящее
+    // чтение целиком). Объект помечается синхронизированным, только когда
+    // его хранилище ответило (отсутствие объекта - тоже ответ); объекты
+    // неготовых хранилищ остаются запрошенными и дочитываются, когда
+    // хранилище станет готовым (offline-first: циклы до авторизации).
+    final read = await _getFromAllRemoteStorages(idsToSync);
     // Вот тут, внимание(!), сохраняем приехвашие изменения в локальное хранилище, хотя надо делать слияние
-    await _localStorage.storeItems(syncedModels);
+    await _localStorage.storeItems(read.items);
     // Вызываем для каждого синхронизированного элемента событие для слушателя
     for (final id in idsToSync) {
       _findAndCallListeners(id);
     }
     // Больше не будем синхронизировать эти объекты, если только они не будут изменены локально
     // или не поступят события об их изменении в удаленном хранилище
-    syncedThisTime.addAll(idsToSync);
+    syncedThisTime.addAll(read.answered);
+    // Отказ готового хранилища не должен ждать следующего повода
+    // (изменение или реконнект): один дополнительный цикл перечитает
+    // его объекты. Безопасно до init(): postponeSync - no-op.
+    if (read.failed.isNotEmpty) {
+      postponeSync(30);
+    }
   }
 
   void _findAndCallListeners(String id) async {
     incomingSyncIds[id]?.forEach((subscriberId) async {
-      final remoteItems = await _getFromAllRemoteStorages([id]);
-      Model? model = remoteItems[id]; // тут плохо сделано, на каждый элемент вызывается чтение с сервера. Запросы на чтение нужно накапливать за определенный промежуток времени, а потом батчевать.
+      final read = await _getFromAllRemoteStorages([id]);
+      // Помечаем только когда хранилище объекта ответило (отсутствие
+      // объекта - тоже ответ): неготовое или отказавшее хранилище оставляет
+      // объект запрошенным - он будет дочитан, когда транспорт сможет.
+      if (!read.answered.contains(id)) return;
+      Model? model = read.items[id]; // тут плохо сделано, на каждый элемент вызывается чтение с сервера. Запросы на чтение нужно накапливать за определенный промежуток времени, а потом батчевать.
       model?.sync = SyncStatus.synced;
       syncedThisTime.add(id); // todo: тут ошибка - если в удаленном репозитории такой модели нет, то ее надо либо туда загрузить, либо удалить тут, тихо промолчать нельзя
       // print(model);
@@ -909,7 +929,10 @@ class Repository {
 
   // Подписки на изменения реестров в удаленных хранилищах.
   final _registryWatchSubscriptions = <RemoteStorage, StreamSubscription>{};
-  final Set<String> _watchedRegistryIds = {};
+  // Отслеживаемые id реестров по каждому хранилищу: неготовое хранилище
+  // (нет сети или аккаунта) пропускается и подписывается на ближайшем
+  // updateRegistryWatches() после готовности, не мешая готовым.
+  final _watchedIdsByStorage = <RemoteStorage, Set<String>>{};
 
   // Одновременные вызовы (логин и реконнект почти одновременно)
   // сериализуются цепочкой future: каждый следующий пересчитывает список
@@ -941,32 +964,35 @@ class Repository {
   Future<void> _watchRegistries(Set<String> registryIds) async {
     // Неготовый транспорт (нет сети или аккаунта) не подписываем: реестры
     // закрыты для анонимов правилами доступа, подписка превратилась бы в
-    // отказ. Идём дальше, только когда все хранилища готовы; после
-    // авторизации (authRemoteStorages) или реконнекта подписка
-    // переустанавливается.
-    if (!_storagesReady) return;
-    final newIds = registryIds.difference(_watchedRegistryIds);
-    if (newIds.isEmpty) return;
-    _watchedRegistryIds.addAll(newIds);
-    // Снимок списка до цикла: за время await cancel() подписка другого
-    // хранилища могла отпасть (список тогда уже пуст) - новая подписка
-    // ставилась бы пустой до следующего реконнекта.
-    final watchedIds = _watchedRegistryIds.toList();
+    // отказ. Готовность - по-хранилищно: готовые подписываются сейчас
+    // (один неготовый транспорт раньше отменял подписки во всех), неготовое
+    // - на ближайшем updateRegistryWatches() после готовности; событие
+    // соединения (_onRemoteConnected) и authRemoteStorages его гарантируют.
+    // Дедуп по инстансу: в подключенных бывают две записи на один инстанс.
+    final seen = <RemoteStorage>{};
     for (var storageEntry in _remoteStorages.entries) {
-      // Реестры маршрутизируем по storageKey родителя; для простоты подписываемся
-      // на все новые ID в каждом подключенном хранилище, лишние события отфильтруются
-      // при чтении (реестр не найдется в этом хранилище).
+      final storage = storageEntry.value;
+      if (!storage.isReady || !seen.add(storage)) continue;
+      final watched = _watchedIdsByStorage.putIfAbsent(storage, () => {});
+      final newIds = registryIds.difference(watched);
+      if (newIds.isEmpty) continue;
+      watched.addAll(newIds);
+      // Снимок списка до цикла: за время await cancel() подписка этого
+      // хранилища могла отпасть (onDone чистит его набор) - снимок списка
+      // не зависит от жизни набора в карте.
+      final watchedIds = watched.toList();
       // Прежнюю подписку снимаем до установки новой; сироты не бывает:
       // одновременные вызовы сериализованы ([_watchChain]), затереть
       // подписку без отмены никто не успеет.
-      final previous = _registryWatchSubscriptions.remove(storageEntry.value);
+      final previous = _registryWatchSubscriptions.remove(storage);
       await previous?.cancel();
       // Отказ подписки (анонимное чтение после выхода - реестры закрыты
       // правилами доступа) не должен уходить необработанной ошибкой.
       // Подписка после отказа мертва: снимаем её и забываем список
-      // отслеживаемых реестров, чтобы следующий updateRegistryWatches()
-      // (после авторизации или реконнекта) переустановил её.
-      _registryWatchSubscriptions[storageEntry.value] = storageEntry.value
+      // отслеживаемых реестров ЭТОГО хранилища (живые подписки прочих не
+      // пересоздаются), чтобы следующий updateRegistryWatches() (после
+      // авторизации или реконнекта) переустановил её.
+      _registryWatchSubscriptions[storage] = storage
           .watchRegistries(watchedIds)
           .listen(
             (event) => onRemoteRegistryChange(
@@ -975,16 +1001,16 @@ class Repository {
             ),
             onError: (Object error) {
               print('Registry watch of ${storageEntry.key} failed: $error');
-              _dropRegistryWatch(storageEntry.value);
+              _dropRegistryWatch(storage);
             },
-            onDone: () => _dropRegistryWatch(storageEntry.value),
+            onDone: () => _dropRegistryWatch(storage),
           );
     }
   }
 
   void _dropRegistryWatch(RemoteStorage storage) {
     unawaited(_registryWatchSubscriptions.remove(storage)?.cancel());
-    _watchedRegistryIds.clear();
+    _watchedIdsByStorage.remove(storage);
   }
 
   Future<void> _stopWatchingRegistries() async {
@@ -995,7 +1021,7 @@ class Repository {
       await sub.cancel();
     }
     _registryWatchSubscriptions.clear();
-    _watchedRegistryIds.clear();
+    _watchedIdsByStorage.clear();
     // Карта маршрутизации реестров накапливается и переживает пользователей:
     // после выхода забываем её целиком вместе с подписками.
     _registryStorageKeys.clear();
@@ -1081,11 +1107,25 @@ class Repository {
           .toSet()
           .toList();
       if (changedModelIds.isNotEmpty) {
-        final remoteModels = await _fetchModelsForRegistry(changedModelIds);
+        final read = await _fetchModelsForRegistry(changedModelIds);
+        final remoteModels = read.items.cast<String, Model>();
         // Ребейзим с локальными копиями, если они изменены локально
-        await _localStorage.storeItems(remoteModels);
-        // sync-слушатели и пометка "синхронизировано в этой сессии".
-        _onIncomingModelsStored(changedModelIds, remoteModels);
+        await _localStorage.storeItems(read.items);
+        // sync-слушатели и пометка "синхронизировано в этой сессии":
+        // только ответившие хранилища (см. [_getFromAllRemoteStorages]).
+        _onIncomingModelsStored(read.answered.toList(), remoteModels);
+        // Недиализированные модели (неготовое хранилище или его отказ)
+        // остаются запрошенными: следующий цикл синка их дочитает.
+        for (final id in changedModelIds) {
+          if (id.isNotEmpty && !read.answered.contains(id)) {
+            incomingSyncIds.putIfAbsent(id, () => {});
+          }
+        }
+        if (read.failed.isNotEmpty) {
+          // Отказ готового хранилища не ждёт внешнего пробуждения
+          // (чужого изменения или реконнекта): ретрай по расписанию.
+          postponeSync(30);
+        }
         // Бизнес-событие "изменились модели": контейнер резолвим из parentId
         // реестра - наружу registryId не выходит.
         final containerId = remoteRegistry.parentId ?? '';
@@ -1122,14 +1162,15 @@ class Repository {
   }
 
   // Дочитываем изменившиеся модели по ID с маршрутизацией по хранилищам
-  // (транспорт для входящего конвейера реестров и для [_getRemoteChanges]).
-  Future<Map<String, Model>> _fetchModelsForRegistry(List<String> ids) async {
-    final items = await _getFromAllRemoteStorages(ids);
-    return items.cast<String, Model>();
+  // (входящий конвейер реестров и база ребейза [_getRemoteChanges]).
+  // Готовность и отказ - по-хранилищно (см. [_getFromAllRemoteStorages]).
+  Future<RemoteRead> _fetchModelsForRegistry(List<String> ids) {
+    return _getFromAllRemoteStorages(ids);
   }
 
   // После сохранения приехавших моделей: помечаем их синхронизированными в этой
   // сессии и уведомляем sync-слушателей, подписанных на конкретные ID.
+  // [modelIds] - только ответившие (см. [_getFromAllRemoteStorages]).
   void _onIncomingModelsStored(
     List<String> modelIds,
     Map<String, Model> models,
@@ -1558,7 +1599,15 @@ class Repository {
         (transaction) => allModels.addAll(transaction.changes),
       );
     }
-    return await _fetchModelsForRegistry(allModels.toList());
+    final read = await _fetchModelsForRegistry(allModels.toList());
+    if (read.failed.isNotEmpty) {
+      // База ребейза неполна: писать поверх неё нельзя (затерли бы чужие
+      // изменения моделей, чьи хранилища не ответили). Отказ трактуется как
+      // неподтвержденная запись - пачка остается в очереди (исходящий
+      // контракт не менялся; раньше чтение здесь падало сырым исключением).
+      throw const RemoteStorageUnavailable('remote-changes-read-failed');
+    }
+    return read.items.cast<String, Model>();
   }
 
   // Создаем новые транзакции для каждого реестра в [registries].
@@ -2085,6 +2134,15 @@ class Repository {
   @visibleForTesting
   bool get reconcilePendingForTest => _reconcilePending;
 
+  /// Готовые к работе хранилища (соединение + авторизация), дедуп по
+  /// инстансу: в подключенных бывают две записи на один инстанс.
+  Iterable<RemoteStorage> get _readyStorages =>
+      _remoteStorages.values.toSet().where((storage) => storage.isReady);
+
+  /// Все хранилища готовы. После разделения чтения и подписок по хранилищам
+  /// остаётся только предохранителем сверки реестров: она обязана отличать
+  /// «реестра нет» от «читать не удалось», частичная готовность дала бы
+  /// ложные «реестра нет» и деструктивные сбросы локальных реестров.
   bool get _storagesReady => _remoteStorages.isNotEmpty && _remoteStorages.values.every((storage) => storage.isReady);
 
   /// Реестры, которые последняя сверка (`_reconcileRegistries`) признала
@@ -2911,18 +2969,25 @@ class Repository {
   // # Транспорт: маршрутизация моделей по подключенным удаленным хранилищам.
 
   // Читаем модели из тех удаленных хранилищ, к которым они относятся
-  // (маршрутизация по storageKey родителя модели).
-  Future<Map<String, dynamic>> _getFromAllRemoteStorages(List ids) async {
+  // (маршрутизация по storageKey родителя). Готовность - по-хранилищно:
+  // неготовое хранилище (нет сети или аккаунта) пропускает свои объекты,
+  // не мешая готовым; отказ чтения одного хранилища не роняет чтение других.
+  // Объект считается отвеченным (см. [RemoteRead]), только когда его
+  // хранилище вернуло батч - помечать его синхронизированным вправе лишь
+  // тогда.
+  Future<RemoteRead> _getFromAllRemoteStorages(List ids) async {
     Map<String, dynamic> items = {};
+    final answered = <String>{};
+    final failed = <String>{};
     // Группируем ID по хранилищам и читаем батчами
     final idsByStorage = <RemoteStorage, List<String>>{};
     for (final id in ids) {
       final localItem = _localStorage.getItem(id: id as String);
       // Модель с известным storageKey читаем из его хранилища, иначе (обратная
-      // совместимость) - из первого подключенного.
+      // совместимость) - из первого готового.
       final storage =
           (localItem != null ? _storageForModel(localItem) : null) ??
-          _remoteStorages.values.firstOrNull;
+          _readyStorages.firstOrNull;
       // Неготовый транспорт (нет сети или аккаунта) не читаем: доступ к
       // моделям и реестрам закрыт для анонимов (например, после выхода), и
       // каждый такой цикл превращался в отказ сервера.
@@ -2930,9 +2995,17 @@ class Repository {
       idsByStorage.putIfAbsent(storage, () => []).add(id);
     }
     for (var entry in idsByStorage.entries) {
-      items.addAll(await entry.key.getItems(entry.value));
+      try {
+        items.addAll(await entry.key.getItems(entry.value));
+        answered.addAll(entry.value);
+      } catch (error) {
+        // Отказ одного хранилища: его объекты остаются запрошенными и будут
+        // перечитаны следующим циклом, чтение остальных продолжается.
+        print('GetItems from remote storage failed: $error');
+        failed.addAll(entry.value);
+      }
     }
-    return items;
+    return (items: items, answered: answered, failed: failed);
   }
 
   // Tombstones для транспорта: удалённые ключи map-полей (unlink/removeTask)
