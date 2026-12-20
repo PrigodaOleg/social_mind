@@ -20,7 +20,8 @@
 #   EMULATOR_PORT_OFFSET    прибавляется ко ВСЕМ портам — параллельные сеансы
 #                           на одной машине (например, EMULATOR_PORT_OFFSET=20)
 #   EMULATOR_DIR            каталог харнесса (.dart_tool/firebase_emulator;
-#                           по умолчанию к имени добавляется -<OFFSET>, чтобы
+#                           при offset к имени добавляется суффикс -<OFFSET>
+#                           ВСЕГДА, и для своего EMULATOR_DIR тоже, чтобы
 #                           параллельные сеансы не переписывали firebase.json
 #                           друг друга)
 #
@@ -185,9 +186,9 @@ wait_for_own_emulator() {
       tail -20 "$EMULATOR_DIR/firebase.log" >&2 || true
       return 1
     fi
-    if curl -s -o /dev/null "http://$EMULATOR_REST_HOST:$EMULATOR_HUB_PORT/emulators" 2>/dev/null \
-       && curl -s -o /dev/null "http://$EMULATOR_REST_HOST:$EMULATOR_DB_PORT/.json?ns=$EMULATOR_PROJECT" 2>/dev/null \
-       && { [ -z "$want_auth" ] || curl -s -o /dev/null "http://$EMULATOR_REST_HOST:$EMULATOR_AUTH_PORT/" 2>/dev/null; }; then
+    if curl -s --connect-timeout 1 -o /dev/null "http://$EMULATOR_REST_HOST:$EMULATOR_HUB_PORT/emulators" 2>/dev/null \
+       && curl -s --connect-timeout 1 -o /dev/null "http://$EMULATOR_REST_HOST:$EMULATOR_DB_PORT/.json?ns=$EMULATOR_PROJECT" 2>/dev/null \
+       && { [ -z "$want_auth" ] || curl -s --connect-timeout 1 -o /dev/null "http://$EMULATOR_REST_HOST:$EMULATOR_AUTH_PORT/" 2>/dev/null; }; then
       return 0
     fi
     sleep 1
