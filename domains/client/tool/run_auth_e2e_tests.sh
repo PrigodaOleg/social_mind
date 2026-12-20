@@ -478,7 +478,7 @@ collect_android_e2e_diagnostics() {
 
 run_android_tests() {
   boot_android_emulator
-  trap 'shutdown_android_emulator; kill "$FIREBASE_PID" 2>/dev/null || true' EXIT
+  trap 'shutdown_android_emulator; stop_own_emulator' EXIT
 
   local extra=()
   [ "$DEBUG" -eq 1 ] && extra+=(--verbose)
@@ -601,7 +601,7 @@ run_android_tests() {
 
 run_android_interactive() {
   boot_android_emulator
-  trap 'shutdown_android_emulator; kill "$FIREBASE_PID" 2>/dev/null || true' EXIT
+  trap 'shutdown_android_emulator; stop_own_emulator' EXIT
 
   # Run the app on the emulator pointing at the LOCAL EMULATORS (not
   # production Firebase) so a human tester can drive the login flows manually.
