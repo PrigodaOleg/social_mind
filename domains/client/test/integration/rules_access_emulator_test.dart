@@ -285,4 +285,91 @@ void main() {
     await signInAs('rules-owner');
     expect(await storage.readRawPrefix('invitations/by-user/rules-owner'), hasLength(1));
   });
+
+  test('inbox copy votes follow the canonical key rules', () async {
+    // Дыра #116: у копии приглашения в инбоксе не было правила на голоса -
+    // автор приглашения мог положить в инбокс адресата голос под ЧУЖИМ
+    // ключом, и вторая сторона считала кворум по копии. Свой ключ нужен
+    // самому автору: он вкладывает свой голос сразу при создании копии.
+    await signInAs('rules-stranger');
+    final invitation = <String, dynamic>{
+      'originatorId': 'rules-stranger',
+      'inviteeId': 'rules-owner',
+      'invitationType': 'domainJoin',
+      'status': 'pending',
+      'role': 'participant',
+      'domainId': 'rules-domain',
+      'storageKey': '',
+      'storageInstance': '',
+      'approvals': <String, bool>{},
+    };
+    expect(
+      await storage.saveRaw(
+          'invitations/by-user/rules-owner/inv-inbox-vote', invitation),
+      isTrue,
+    );
+    // Свой голос автору - можно...
+    expect(
+      await storage.saveRawChild(
+        'invitations/by-user/rules-owner/inv-inbox-vote/approvals/rules-stranger',
+        true,
+      ),
+      isTrue,
+    );
+    // ...под чужим ключом - нельзя (и владельцу инбокса тоже).
+    expect(
+      await storage.saveRawChild(
+        'invitations/by-user/rules-owner/inv-inbox-vote/approvals/rules-owner',
+        true,
+      ),
+      isFalse,
+    );
+    await signInAs('rules-owner');
+    expect(
+      await storage.saveRawChild(
+        'invitations/by-user/rules-owner/inv-inbox-vote/approvals/rules-stranger',
+        true,
+      ),
+      isFalse,
+    );
+  });
+
+  test('invitation domain and invitee are immutable after creation', () async {
+    // Дыра #116: .write существующей записи проверял только автора - после
+    // голосования автор (адресат, участник домена) мог переподвесить
+    // приглашение на другой домен или адресата.
+    await signInAs('rules-owner');
+    final invitation = <String, dynamic>{
+      'originatorId': 'rules-owner',
+      'inviteeId': 'rules-stranger',
+      'invitationType': 'domainJoin',
+      'status': 'pending',
+      'role': 'participant',
+      'domainId': 'rules-domain',
+      'storageKey': '',
+      'storageInstance': '',
+      'approvals': <String, bool>{},
+    };
+    expect(
+      await storage.saveRaw('invitations/inv-immutable', invitation),
+      isTrue,
+    );
+    // Сменить домен или адресата автор не может...
+    expect(
+      await storage.saveRaw(
+          'invitations/inv-immutable', {...invitation, 'domainId': 'other-domain'}),
+      isFalse,
+    );
+    expect(
+      await storage.saveRaw('invitations/inv-immutable',
+          {...invitation, 'inviteeId': 'rules-outsider'}),
+      isFalse,
+    );
+    // ...а статус - как раньше.
+    expect(
+      await storage.saveRaw(
+          'invitations/inv-immutable', {...invitation, 'status': 'approved'}),
+      isTrue,
+    );
+  });
 }
