@@ -530,8 +530,16 @@ class Repository {
   Future<void> _delayedSync() async {
     await _syncMutex();
     final int myRun = _syncRunId;
+    final Future<void> cycle = _doDelayedSync(myRun);
+    // Ошибки «зомби» (цикл пережил watchdog) не теряются: без слушателя они
+    // стали бы необработанными и убили бы зону.
+    unawaited(
+      cycle.catchError((Object e) {
+        print('Sync: stale cycle finished with error: $e');
+      }),
+    );
     try {
-      await _doDelayedSync(myRun).timeout(
+      await cycle.timeout(
         syncCycleWatchdog,
         onTimeout: () {
           throw const RemoteStorageUnavailable('watchdog');
@@ -664,6 +672,13 @@ class Repository {
         outgoingDeletes.remove(item);
       }
       _accessDeniedCallback(deletesById);
+    }
+    // Зомби-цикл: подтверждением удалений (очередь, локальные строки,
+    // блокировка) владеет новый цикл; повторного _accessDeniedCallback
+    // за зомби не допускаем.
+    if (runId != _syncRunId) {
+      print('Sync: stale cycle aborted after deletions');
+      return;
     }
     // Если все прошло успешно, то вызываем событие, по которому произойдет удаление такого объекта.
     // Из очереди убираем только отправленные удаления.
@@ -1270,6 +1285,12 @@ class Repository {
       }
       if (isRemoteRegistriesActual == false) {
         latestRemoteRegistries = await _readRegistriesRouted(localRegistries.keys.toList());
+        // Зомби-цикл: rollback-пути ниже (denied/mergeConflict) чистят голову
+        // истории - вправе делать это только владеющий мьютексом цикл.
+        if (myRun != null && myRun != _syncRunId) {
+          print('Sync: stale cycle aborted after collision re-read');
+          return 0;
+        }
         final verdict = _classifyCollision(remoteRegistries, latestRemoteRegistries);
         if (verdict == CollisionVerdict.staleLocal) {
           // Удалённый реестр позади локальной базы или отсутствует: локальная
