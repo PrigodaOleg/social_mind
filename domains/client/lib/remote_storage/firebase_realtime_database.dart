@@ -173,6 +173,24 @@ class FirebaseStorage extends RemoteStorage {
   @override
   bool get canReadRegistries => isReady && _connected == true;
 
+  /// Таймаут one-shot операции транспорта (чтения get() и подтверждаемой
+  /// записи update/set). Гейт isReady - флаг момента проверки; сама операция
+  /// привязывается к соединению на момент выполнения, и в окне замены сокета
+  /// после реконнекта Future может не завершиться никогда (диагностика
+  /// шага 14, iOS-симулятор: цикл синка молча завис на чтении сверки, и
+  /// мьютекс синка молча держал все последующие циклы). Нет ответа за
+  /// таймаут = операция не подтверждена: чтение - отказ, запись - «не
+  /// подтверждена сервером»; репозиторий откладывает цикл и повторяет по
+  /// собственному расписанию (30 с), не дожидаясь SDK.
+  static const _opTimeout = Duration(seconds: 30);
+
+  /// [RemoteStorageUnavailable] с кодом 'unavailable': ретрай по расписанию
+  /// репозитория, а не «неизвестная ошибка».
+  Future<T> _withTimeout<T>(Future<T> future, String what) =>
+      future.timeout(_opTimeout, onTimeout: () {
+        throw RemoteStorageUnavailable('unavailable', '$what timeout');
+      });
+
   /// Запись вызывает только соединённый и авторизованный клиент. Правила
   /// RTDB требуют auth на любой записи: запрос без аккаунта обречён на
   /// permission-denied, а он для репозитория выглядит как «нет прав»
@@ -197,7 +215,7 @@ class FirebaseStorage extends RemoteStorage {
   /// ответ SDK ошибкой типизирован здесь.
   Future<void> _write(Map<String, Object?> updates) async {
     try {
-      await database.update(updates);
+      await _withTimeout(database.update(updates), 'write');
     } on FirebaseException catch (e) {
       // Пути отклонённого батча (только id моделей, без значений): без них
       // отказ мультипутевой записи в logcat неотличим - какой лист правил
@@ -221,6 +239,10 @@ class FirebaseStorage extends RemoteStorage {
       // Сеть/сервер/токен: запись не подтверждена, транзакция остаётся
       // в очереди до следующего цикла.
       throw RemoteStorageUnavailable(e.code, e.message);
+    } on RemoteStorageUnavailable {
+      // Таймаут записи - не «unknown»: репозиторий различает коды
+      // (ретрай 30 с, ждущие reconnect-коды). Пробрасываем как есть.
+      rethrow;
     } catch (e) {
       print('Unknown Firebase Error: $e');
       throw RemoteStorageUnavailable('unknown', e.toString());
@@ -419,7 +441,8 @@ class FirebaseStorage extends RemoteStorage {
       return;
     }
     try {
-      final snapshot = await database.child('models/$id').get();
+      final snapshot =
+          await _withTimeout(database.child('models/$id').get(), 'model read');
       if (snapshot.exists) {
         var json = Map<String, dynamic>.from(snapshot.value as Map);
         if (!json.containsKey('type')) return;
@@ -593,10 +616,13 @@ class FirebaseStorage extends RemoteStorage {
     }
     final metaRef = database.child('registries/$id/metadata');
     final lastIdxRef = database.child('registries/$id/lastIdx');
-    final List<DataSnapshot> snapshots = await Future.wait([
-      metaRef.get(),
-      lastIdxRef.get(),
-    ]);
+    final List<DataSnapshot> snapshots = await _withTimeout(
+      Future.wait([
+        metaRef.get(),
+        lastIdxRef.get(),
+      ]),
+      'registry head read',
+    );
     final metaValue = snapshots[0].value;
     if (metaValue is! Map) return null; // реестра еще нет в удаленном хранилище
     final Map<String, dynamic> registry = {
@@ -624,10 +650,13 @@ class FirebaseStorage extends RemoteStorage {
       // последних транзакций - хвост семантики «последние count» сохранён.
       final window = count < 1 ? 1 : (count > 100 ? 100 : count);
       final from = lastIdx - window + 1 < 0 ? 0 : lastIdx - window + 1;
-      final List<DataSnapshot> transactions = await Future.wait([
-        for (var idx = from; idx <= lastIdx; idx++)
-          database.child('registries/$id/transactions/$idx').get()
-      ]);
+      final List<DataSnapshot> transactions = await _withTimeout(
+        Future.wait([
+          for (var idx = from; idx <= lastIdx; idx++)
+            database.child('registries/$id/transactions/$idx').get()
+        ]),
+        'registry transactions read',
+      );
       for (var i = 0; i < transactions.length; i++) {
         final snapshot = transactions[i];
         if (!snapshot.exists) continue;
@@ -743,7 +772,7 @@ class FirebaseStorage extends RemoteStorage {
           _ready ? 'not-authenticated' : 'not-initialized',
         );
       }
-      await write();
+      await _withTimeout(write(), 'raw write');
       return true;
     } on RemoteStorageUnavailable catch (e) {
       print('FirebaseStorage: write deferred (${e.code})');

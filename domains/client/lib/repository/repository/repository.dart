@@ -223,11 +223,13 @@ class Repository {
 
   /// Пробуждение по системному сигналу (connectivity/resume): кик
   /// незасоединённых транспортов, сверка реестров и синхронизация.
+  /// Сеть вернулась - не ждём унаследованный офлайн-бэкофф: 5 с (обычный
+  /// дебаунс), кику goOnline нужно время на реконнект SDK.
   /// Безопасно до init(): postponeSync - no-op, пока late == true.
   void wakeRemoteStorages() {
     _kickOfflineTransports();
     requestRegistryReconcile();
-    postponeSync();
+    postponeSync(5);
   }
 
   // # Блокировка синхронизации.
@@ -496,10 +498,29 @@ class Repository {
   // Мьютекс синхронизации: исключает параллельный запуск _delayedSync из
   // debounce-таймера и из immediate-вызовов saveModel/saveModels.
   bool _syncInProgress = false;
+
+  /// Генерационный токен цикла: увеличивается при каждом захвате мьютекса.
+  /// Цикл, переживший свой слот (watchdog прервал зависший await, а «зомби»
+  /// потом всё же завершился), видит по нему, что очередью и головой истории
+  /// владеет уже другой цикл, и выходит, не трогая состояние (см.
+  /// [_doDelayedSync] и [syncWithRemoteStorage]).
+  int _syncRunId = 0;
+
+  /// Watchdog цикла синка. Транспортные операции имеют собственные таймауты,
+  /// но зависнуть цикл может и в других точках; держатель мьютекса без
+  /// watchdog молча блокировал бы все последующие циклы до конца сессии
+  /// (шаг 14, iOS-симулятор: ни deferred, ни completed в логе 90+ с).
+  /// По истечении цикл прерывается как неподтверждённый ('watchdog'):
+  /// пачка остаётся в очереди, ретрай через 30 с; поздно завершившийся
+  /// «зомби»-цикл выходит по [_syncRunId].
+  @visibleForTesting
+  Duration syncCycleWatchdog = const Duration(seconds: 120);
+
   Future<void> _syncMutex() async {
     while (_syncInProgress) {
       await Future.delayed(const Duration(milliseconds: 20));
     }
+    _syncRunId++;
     _syncInProgress = true;
   }
 
@@ -508,8 +529,27 @@ class Repository {
 
   Future<void> _delayedSync() async {
     await _syncMutex();
+    final int myRun = _syncRunId;
+    final Future<void> cycle = _doDelayedSync(myRun);
+    // Ошибки «зомби» (цикл пережил watchdog) не теряются: без слушателя они
+    // стали бы необработанными и убили бы зону.
+    unawaited(
+      cycle.catchError((Object e) {
+        print('Sync: stale cycle finished with error: $e');
+      }),
+    );
     try {
-      await _doDelayedSync();
+      await cycle.timeout(
+        syncCycleWatchdog,
+        onTimeout: () {
+          throw const RemoteStorageUnavailable('watchdog');
+        },
+      );
+    } on RemoteStorageUnavailable catch (e) {
+      print('Sync failed: $e');
+      // Цикл прерван, пачка не подтверждена сервером - будим следующий цикл
+      // по расписанию кода ('watchdog' и прочие серверные коды - 30 с).
+      _rescheduleAfter(e.code);
     } catch (e) {
       // Ошибка синхронизации не должна убивать подписку таймера
       // (Timer.listen использует cancelOnError: true) - иначе sync умирает
@@ -518,17 +558,21 @@ class Repository {
       // изменения остаются в очередях и будут отправлены в следующем цикле.
       print('Sync failed: $e');
     } finally {
-      _syncInProgress = false;
-      // Очередь опустела без подтверждения (откат по отказу правил) -
-      // блокировки больше нет: иначе следующая такая же глушится дедупом
-      // и баннер в этой сессии не появится.
-      if (outgoingChanges.isEmpty && outgoingDeletes.isEmpty) {
-        _setSyncBlocked(null);
+      // Генерационный токен: если цикл уже сменился, поздний finally зомби
+      // не имеет права отпустить ЧУЖОЙ мьютекс и глушить блокировку.
+      if (myRun == _syncRunId) {
+        _syncInProgress = false;
+        // Очередь опустела без подтверждения (откат по отказу правил) -
+        // блокировки больше нет: иначе следующая такая же глушится дедупом
+        // и баннер в этой сессии не появится.
+        if (outgoingChanges.isEmpty && outgoingDeletes.isEmpty) {
+          _setSyncBlocked(null);
+        }
       }
     }
   }
 
-  Future<void> _doDelayedSync() async {
+  Future<void> _doDelayedSync(int runId) async {
     // Свежий взгляд 08.12.2024.
     // Этот метод совершает синхронизацию локальных и удаленных объектов. Конкретно должны обрабатываться следующие сценарии:
     // 1. Локально создан новый объект и его нужно просто загрузить в удаленное хранилище.
@@ -583,7 +627,13 @@ class Repository {
     // от «реестра нет».
     if (_reconcilePending && _storagesReady) {
       try {
-        await _reconcileRegistries();
+        await _reconcileRegistries(runId);
+        // Зомби-цикл (пережил watchdog): сверкой и очередью владеет уже
+        // новый цикл - выходим, не сбрасывая _reconcilePending.
+        if (runId != _syncRunId) {
+          print('Sync: stale cycle aborted after registry reconcile');
+          return;
+        }
         _reconcilePending = false;
       } catch (error) {
         // Пользователь ещё не читается из хранилища (гонка первого старта) -
@@ -623,6 +673,13 @@ class Repository {
       }
       _accessDeniedCallback(deletesById);
     }
+    // Зомби-цикл: подтверждением удалений (очередь, локальные строки,
+    // блокировка) владеет новый цикл; повторного _accessDeniedCallback
+    // за зомби не допускаем.
+    if (runId != _syncRunId) {
+      print('Sync: stale cycle aborted after deletions');
+      return;
+    }
     // Если все прошло успешно, то вызываем событие, по которому произойдет удаление такого объекта.
     // Из очереди убираем только отправленные удаления.
     bool deletesConfirmed = false;
@@ -649,11 +706,17 @@ class Repository {
     // очистка "пока очередь не пуста" вычищала бы их молча, и изменения
     // терялись, так и не долетев до удаленного хранилища (см. тест
     // 'Full sync scenario' в test/repository_test.dart).
+    // Зомби-цикл: не строим пачку записи - очередью владеет новый цикл.
+    if (runId != _syncRunId) {
+      print('Sync: stale cycle aborted before write');
+      return;
+    }
     final outgoingSnapshot = outgoingChanges.toList();
     int saved = 0;
     try {
       saved = await syncWithRemoteStorage(
         Map.fromEntries(outgoingSnapshot.map((item) => MapEntry(item.id, item))),
+        runId: runId,
       );
     } on RemoteStorageUnavailable catch (e) {
       // Транспорт не подтвердил запись сервером. Очередь и голова истории
@@ -664,6 +727,12 @@ class Repository {
       print('Sync deferred (${e.code}): ${outgoingSnapshot.length} models stay queued');
       _rescheduleAfter(e.code);
       _reportSyncBlock(e.code);
+      return;
+    }
+    // Зомби-цикл: подтверждением пачки (очередь, голова истории, слушатели)
+    // владеет новый цикл.
+    if (runId != _syncRunId) {
+      print('Sync: stale cycle aborted after write');
       return;
     }
     // 0 - отказ по правам или неразрешимый конфликт: правки уже откачены
@@ -1154,7 +1223,13 @@ class Repository {
   // операции (маршрутизация записи/чтения моделей) - соседние приватные
   // методы. Автор транзакций - локальный пользователь.
   @visibleForTesting
-  Future<int> syncWithRemoteStorage(Map<String, Model> localItems) async {
+  Future<int> syncWithRemoteStorage(
+    Map<String, Model> localItems, {
+    int? runId,
+  }) async {
+    // Генерационный токен (см. [_syncRunId]): только цикл под мьютексом
+    // передаёт свой runId - прямой вызов (тесты, коллаборация) без проверок.
+    final int? myRun = runId;
     final String? originatorId = _syncOriginatorId;
 
     // Так как мы начинаем собирать новую транзакцию,
@@ -1185,9 +1260,37 @@ class Repository {
 
     // Будем пробовать создавать транзакции много раз, пока не отправим их удачно,
     // или пока не обнаружим отсутствие прав на запись (пока индексы транзакций меняются при перечитывании).
+    // Лимит кругов: нормальная коллизия разрешается за 1-2 круга (перечитали,
+    // классифицировали, ребейз, записали). Если головы не сходятся N кругов
+    // подряд - конвейер не сходится вовсе (что-то системно отвергает каждую
+    // форму записи): без лимита круги шли бы вечно, синк навсегда висел бы
+    // на мьютексе. Выход через 'stale-local-registry': сверка реестров
+    // сбросит локальные головы на серверные, следующий цикл начнёт с чистой
+    // базы (см. [_classifyCollision] - уже бывало «навсегда»).
+    const maxCollisionCircles = 3;
+    var circles = 0;
     do {
+      if (++circles > maxCollisionCircles) {
+        print(
+          'Sync collision: no convergence in $circles circles, deferring to registry reconcile',
+        );
+        requestRegistryReconcile();
+        throw const RemoteStorageUnavailable('stale-local-registry');
+      }
+      if (myRun != null && myRun != _syncRunId) {
+        // Зомби-цикл: перечитывать удалённые головы и строить транзакции
+        // вправе только владеющий мьютексом цикл.
+        print('Sync: stale cycle aborted in collision pipeline');
+        return 0;
+      }
       if (isRemoteRegistriesActual == false) {
         latestRemoteRegistries = await _readRegistriesRouted(localRegistries.keys.toList());
+        // Зомби-цикл: rollback-пути ниже (denied/mergeConflict) чистят голову
+        // истории - вправе делать это только владеющий мьютексом цикл.
+        if (myRun != null && myRun != _syncRunId) {
+          print('Sync: stale cycle aborted after collision re-read');
+          return 0;
+        }
         final verdict = _classifyCollision(remoteRegistries, latestRemoteRegistries);
         if (verdict == CollisionVerdict.staleLocal) {
           // Удалённый реестр позади локальной базы или отсутствует: локальная
@@ -1262,6 +1365,13 @@ class Repository {
               remoteUpdates,
             ),
           );
+        if (myRun != null && myRun != _syncRunId) {
+          // Зомби-цикл: запись могла уйти на сервер, но очередью, головой
+          // истории и кешем владеет новый цикл - локальные подтверждающие
+          // мутации за зомби не делаем (новый цикл решит по своим головам).
+          print('Sync: stale cycle aborted after transport write');
+          return 0;
+        }
         // Залилось
         localRegistries = remoteRegistries;
         if (localUpdates.isNotEmpty) {
@@ -1889,7 +1999,11 @@ class Repository {
         if (_authInFlight == 0) await _authenticatePendingStorages();
         await updateRegistryWatches();
         requestRegistryReconcile();
-        postponeSync();
+        // SDK подтвердил соединение - не наследуем офлайн-бэкофф (20-60 с)
+        // в отсчёте дебаунса: после реконнекта цикл нужен быстро (5 с -
+        // обычный дебаунс), иначе доставка офлайн-правок тянется минуты
+        // (шаг 14, фон-раунд Android: +73/+77 с из-за унаследованного капа).
+        postponeSync(5);
         for (final listener in _remoteReadyListeners.toList()) {
           listener();
         }
@@ -1968,7 +2082,7 @@ class Repository {
   /// правилом domainsIds/$did (домен обязан быть в той же пачке) - вечный
   /// permission-denied. Поэтому PUT в очередь требуется и контейнерам,
   /// которые ни разу не были подтверждены синком.
-  Future<void> _reconcileRegistries() async {
+  Future<void> _reconcileRegistries([int? runId]) async {
     // Отметки действуют одну сверку: каждая начинается с чистого листа.
     _registriesMissingOnServer.clear();
     final containers = <Model>[me];
@@ -2010,6 +2124,12 @@ class Repository {
           continue;
         }
         final remote = await storage.readRegistry(reconcileId);
+        // Зомби-цикл: сбрасывать локальные строки и ставить кластер в
+        // очередь вправе только владеющий мьютексом цикл.
+        if (runId != null && runId != _syncRunId) {
+          print('Sync: stale cycle aborted during registry reconcile');
+          return;
+        }
         if (remote == null) {
           // Реестра на сервере нет: локальная голова (если есть)
           // «подтверждена» без ответа сервера. Сброс и новая genesis.
