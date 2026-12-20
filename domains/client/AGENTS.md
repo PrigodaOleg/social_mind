@@ -94,13 +94,20 @@
 - QR-payload знакомства: `https://prigodaoleg.github.io/social_mind/join.html?d=<base64url(json)>`
   без padding; json `{type:'acquaintance', userId, name, storageKey, storageInstance}`
   (instance для прода closers-cd24f). Payload можно вводить руками в TextField
-  «Данные QR-кода» — парсер принимает и https-URL, и `kinnee://join?d=`.
+  «Данные QR-кода» — парсер принимает и https-URL, и `kinnee://join?d=`, и голый
+  payload без URL-обертки (ровно его кладет в `/invitations?d=` диплинк-маппинг;
+  до 20.12.2026 голая форма отвергалась — диплинк показывал «QR-код не распознан»).
 - domainJoin-приглашение живёт в ДВУХ копиях: каноническая `invitations/<id>` (туда пишут
   статус/голоса `acceptDomainInvitation` и `voteForInvitation`) и копия в инбоксе
   `invitations/by-user/<uid>/<id>` (её читает «Принять входящие знакомства»). Статус
   обязан дублироваться в инбокс (`_syncInboxStatus`), иначе копия остаётся pending и
   каждый тап обрабатывает приглашение заново (prod: POCO, 6 domainJoin). Guard
   идемпотентности — ЛЮБОЙ не-pending статус: после кворума статус `approved`, не `accepted`.
+- domainJoin при знакомстве уходит партнёру ТОЛЬКО для реально нового домена
+  (`createMutualDomain` возвращает `(domain:, created:)`; ферма 20.12.2026: дедуп-путь
+  при повторном принятии слал дубликат pending domainJoin `1638dbf8` в уже знакомый
+  домен `1309a8e1`). Нельзя вернуть `createMutualDomain` к простому `Domain` и нельзя
+  слать domainJoin без проверки `created`.
 - Легаси-приглашения старого клиента лежат без поля `id`: `readRawPrefix` подставляет
   id из ключа узла (`withRemoteChildId`), иначе accept писал статус в пустой путь
   (`Rejected unsafe invitation path`) и слал дубли domainJoin.

@@ -166,6 +166,32 @@ void main() {
     });
   });
 
+  group('TaskListBloc: TaskCompletionRequested', () {
+    test('задача без названия завершается (молчаливый guard, ферма A4)', () async {
+      final models = buildGraph('me');
+      final nameless = Task(id: 'task-2', title: '', originatorId: 'me');
+      (models[2] as TaskList).addTask(nameless);
+      // Задача лежит в хранилище отдельно от списка (addTask только
+      // линкует: tasks map + parents) - сеем её как самостоятельную модель.
+      models.add(nameless);
+      final repo = FakeRepository.withModels(models, 'me');
+      final bloc = TaskListBloc(repository: repo, parentId: 'list-1')
+        ..add(const TaskListStateInitRequested());
+      await bloc.stream.firstWhere((s) => s.list != null);
+
+      final task = bloc.state.tasks['task-2']!;
+      expect(task.title, isEmpty);
+      // До фикса молчаливый guard по пустому title делал тап no-op.
+      bloc.add(TaskCompletionRequested(task: task, isComplited: true));
+      await bloc.stream.firstWhere((s) => s.tasks['task-2']?.isCompleted == true);
+
+      final saved = repo.item('task-2') as Task;
+      expect(saved.isCompleted, isTrue);
+      expect(saved.completedAt, isNotNull);
+      await bloc.close();
+    });
+  });
+
   group('шторка деталей задачи из списка задач', () {
     testWidgets('выбор исполнителя сохраняет задачу', (tester) async {
       final repo = FakeRepository.withModels(buildGraph('me'), 'me');

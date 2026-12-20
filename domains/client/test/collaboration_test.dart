@@ -307,6 +307,10 @@ void main() {
       expect(parsedScheme, isNotNull);
       expect(parsedScheme!.userId, r.me.id);
       expect(parsedScheme.name, r.me.name);
+      // Голый payload (форма deeplink-маршрута /invitations?d=) тоже
+      final parsedBare = InvitationService.parseAcquaintanceQr(d);
+      expect(parsedBare, isNotNull);
+      expect(parsedBare!.userId, r.me.id);
     });
 
     test('parseAcquaintanceQr rejects invalid payloads', () {
@@ -331,6 +335,34 @@ void main() {
       // Неверный тип внутри payload
       expect(InvitationService.parseAcquaintanceQr(buildQrUrl({'type': 'domainJoin', 'invitationId': 'x'})), isNull);
       expect(InvitationService.parseDomainInvitationQr(buildQrUrl({'type': 'acquaintance', 'userId': 'u'})), isNull);
+    });
+
+    test('bare payload without URL wrapper parses (deeplink d, ферма A1)', () {
+      // Ровно эту форму кладет в маршрут диплинк-маппинг:
+      // kinnee://join?d=<payload> -> /invitations?d=<payload>, аргумент d
+      // страницы - сам payload без URL. До фикса отвергался как «не URL».
+      String bare(Map<String, dynamic> json) =>
+          base64Url.encode(utf8.encode(jsonEncode(json))).replaceAll('=', '');
+      final d = bare({
+        'type': 'acquaintance',
+        'userId': 'u1',
+        'name': 'N',
+        'storageKey': '',
+        'storageInstance': '',
+      });
+      final parsed = InvitationService.parseAcquaintanceQr(d);
+      expect(parsed, isNotNull);
+      expect(parsed!.userId, 'u1');
+      expect(parsed.name, 'N');
+      final dj = bare({
+        'type': 'domainJoin',
+        'invitationId': 'inv9',
+        'storageKey': 'rs',
+        'storageInstance': '',
+      });
+      final parsedJoin = InvitationService.parseDomainInvitationQr(dj);
+      expect(parsedJoin, isNotNull);
+      expect(parsedJoin!.invitationId, 'inv9');
     });
 
     test('sendAcquaintanceInvitation writes to by-user path and adds contact', () async {
@@ -432,9 +464,11 @@ void main() {
       localStorage.lastModels[existing.id] = existing;
       final service = InvitationService(r);
 
-      final domain = await service.createMutualDomain(otherUserId: 'user2', otherUserName: 'Знакомство с User Два');
+      final (:domain, :created) = await service.createMutualDomain(otherUserId: 'user2', otherUserName: 'Знакомство с User Два');
 
-      // Дедуп: новый домен не создан
+      // Дедуп: новый домен не создан (created: false - партнеру не уходит
+      // повторный domainJoin, см. тест A5 ниже)
+      expect(created, isFalse);
       expect(domain.id, existing.id);
       expect(localStorage.lastModels.values.whereType<Domain>().length, 1);
       // ...но контакт создан: раньше ранний return шел ДО _addContact
@@ -619,8 +653,10 @@ void main() {
       localStorage.lastModels['me'] = me;
       final service = InvitationService(r);
 
-      final domain = await service.createMutualDomain(otherUserId: 'user2', otherUserName: 'Знакомство с Олег ');
+      final (:domain, :created) = await service.createMutualDomain(otherUserId: 'user2', otherUserName: 'Знакомство с Олег ');
 
+      // Новый домен (created: true) - партнер получает domainJoin
+      expect(created, isTrue);
       // Новые домены несут реальный ключ хранилища - не пустую строку
       expect(domain.storageKey, 'rs');
       // Имя без хвостового пробела
@@ -642,9 +678,53 @@ void main() {
       localStorage.lastModels[existing.id] = existing;
       me.domainsIds.add(existing.id);
 
-      final domain = await service.createMutualDomain(otherUserId: 'user2', otherUserName: 'Знакомство с me');
+      final (:domain, :created) = await service.createMutualDomain(otherUserId: 'user2', otherUserName: 'Знакомство с me');
 
+      expect(created, isFalse);
       expect(domain.id, existing.id);
+    });
+
+    test('re-accept of known acquaintance does not duplicate domainJoin (ферма A5)', () async {
+      final localStorage = FakeLocalStorage();
+      final remoteStorage = FakeRemoteStorage();
+      final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
+      Repository.instance = r;
+      final me = User(id: 'me', name: 'me', storageKey: 'rs');
+      localStorage.lastModels['me'] = me;
+      remoteStorage.lastModels['user2'] = User(id: 'user2', name: 'User Два');
+      final service = InvitationService(r);
+
+      // Пара уже знакома: домен на двоих существует с первого знакомства
+      final existing = Domain(originatorId: 'me', title: 'Знакомство с User Два', storageKey: 'rs');
+      existing.participantsIds.addAll(['me', 'user2']);
+      existing.link(from: me);
+      me.link(to: existing);
+      me.domainsIds.add(existing.id);
+      localStorage.lastModels[existing.id] = existing;
+
+      // Повторное знакомство того же партнера (id3 из офлайн-сценария
+      // фермы): локальной копии нет - приглашение идет по полному
+      // accept-пути, createMutualDomain уходит в дедуп
+      final incoming = Invitation(
+        originatorId: 'user2',
+        inviteeId: 'me',
+        invitationType: InvitationType.acquaintance,
+        title: 'Знакомство с User Два',
+      );
+      await remoteStorage.saveRaw('invitations/by-user/me/${incoming.id}', incoming.toJson());
+
+      final domains = await service.acceptAcquaintanceInvitations();
+
+      // Дедуп: второго домена нет, вернулся существующий
+      expect(domains.length, 1);
+      expect(domains.first.id, existing.id);
+      // Дедупнутый домен НЕ порождает партнеру domainJoin: он уже в этом
+      // домене. До фикса уходил дубликат pending domainJoin (1638dbf8 в
+      // домен 1309a8e1), обрабатывавшийся заново на каждом опросе.
+      final joins = remoteStorage.rawStorage.keys
+          .where((k) => k.startsWith('invitations/by-user/user2/'))
+          .toList();
+      expect(joins, isEmpty);
     });
 
     test('acceptAcquaintanceInvitations with empty me.storageKey joins legacy domainJoin', () async {

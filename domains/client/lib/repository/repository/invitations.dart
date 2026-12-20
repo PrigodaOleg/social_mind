@@ -55,12 +55,16 @@ String _buildInvitationUrl(Map<String, dynamic> payload) {
 
 /// Разобрать QR-данные приглашения (общая часть для знакомства и домена).
 ///
-/// Принимаются ровно две формы (с одинаковым параметром `d`):
+/// Принимаются три формы (с одинаковым payload в параметре `d`):
 /// - https-URL лендинга [acquaintanceLinkBaseUrl]: scheme https, host и path
 ///   должны точно совпадать с лендингом;
 /// - кастомная схема приложения: `kinnee://join?d=<payload>` (host 'join',
 ///   путь пустой или '/') - такую ссылку отдает лендинг и доставляют
-///   app_links/in-app сканер.
+///   app_links/in-app сканер;
+/// - сам payload (base64url без URL-обертки): ровно его передает на страницу
+///   приглашений deeplink-маршрут - mapInvitationLinkToRouterUri
+///   (lib/ui/deep_links.dart) извлекает `d` и ведет на
+///   `/invitations?d=<payload>`.
 /// Все прочие данные (в т.ч. legacy raw JSON) отклоняются.
 /// Возвращает декодированный JSON-payload из параметра `d` или null.
 Map<String, dynamic>? _parseInvitationUrl(String qrData) {
@@ -81,7 +85,11 @@ Map<String, dynamic>? _parseInvitationUrl(String qrData) {
     if (uri.path.isNotEmpty && uri.path != '/') return null;
     d = uri.queryParameters['d'];
   } else {
-    return null;
+    // Голый payload без URL-обертки (см. док-комментарий): раньше
+    // отвергался как «не URL», и диплинк знакомства показывал
+    // «QR-код не распознан» (ферма A1). Legacy raw JSON и мусор
+    // не проходят: base64Url.normalize/decode падает.
+    return _decodeQrPayload(qrData.trim());
   }
   if (d == null || d.isEmpty) return null;
   return _decodeQrPayload(d);
@@ -208,8 +216,10 @@ class InvitationService {
         continue;
       }
       if (invitation.invitationType == InvitationType.acquaintance) {
-        // Создаем домен на двоих
-        final domain = await createMutualDomain(otherUserId: invitation.originatorId, otherUserName: invitation.title);
+        // Создаем домен на двоих (дедуп повторного/встречного знакомства
+        // возвращает существующий домен с created: false)
+        final (:domain, :created) =
+            await createMutualDomain(otherUserId: invitation.originatorId, otherUserName: invitation.title);
         // Отмечаем приглашение принятым
         invitation.status = InvitationStatus.accepted;
         await _repo.saveModel(invitation);
@@ -221,11 +231,17 @@ class InvitationService {
         // Отправляем новому знакомому приглашение в домен (по пути by-user):
         // он примет его через [acceptDomainInvitation] и подключится к
         // хранилищу домена. Голос создателя уже учтен в [invitation.approve].
-        try {
-          final joinInvitation = await createDomainInvitation(domain: domain, inviteeId: invitation.originatorId);
-          await _putInvitationAtPath('by-user/${invitation.originatorId}/${joinInvitation.id}', joinInvitation);
-        } catch (e) {
-          print('Failed to send domain join invitation to ${invitation.originatorId}: $e');
+        // Только для реально нового домена: участник существующего и так
+        // в нем состоит, а повторная отправка при дедупе порождала в его
+        // инбоксе дубликат pending domainJoin (ферма A5), который
+        // обрабатывался заново на каждом опросе.
+        if (created) {
+          try {
+            final joinInvitation = await createDomainInvitation(domain: domain, inviteeId: invitation.originatorId);
+            await _putInvitationAtPath('by-user/${invitation.originatorId}/${joinInvitation.id}', joinInvitation);
+          } catch (e) {
+            print('Failed to send domain join invitation to ${invitation.originatorId}: $e');
+          }
         }
       } else if (invitation.invitationType == InvitationType.domainJoin) {
         // Присоединяемся к домену инициатора знакомства
@@ -286,7 +302,14 @@ class InvitationService {
   }
 
   /// Создание общего домена на двоих (при знакомстве).
-  Future<Domain> createMutualDomain({required String otherUserId, required String otherUserName}) async {
+  ///
+  /// Возвращает домен и признак [created]: true - домен создан сейчас,
+  /// false - найден существующий (повторное принятие, встречное знакомство).
+  /// Вызвавший шлет партнеру domainJoin только при created: повторная
+  /// отправка при дедупе клала в инбокс партнера дубликат pending
+  /// domainJoin в уже знакомый домен (ферма A5: POCO получил 1638dbf8
+  /// в домен 1309a8e1).
+  Future<({Domain domain, bool created})> createMutualDomain({required String otherUserId, required String otherUserName}) async {
     final me = _repo.me;
     // Идемпотентность встречных знакомств: обе стороны сканируют QR друг
     // друга, каждая обрабатывает входящее знакомство и создает СВОЙ домен -
@@ -302,7 +325,7 @@ class InvitationService {
         // _addContact, и повторное принятие (дедуп домена) оставляло экран
         // «Контакты» пустым (prod: P20, домен есть - контакта нет).
         await _addContact(me.id, otherUserId, contactName: _contactName(otherUserName));
-        return existing;
+        return (domain: existing, created: false);
       }
     }
     final domain = Domain(
@@ -327,7 +350,7 @@ class InvitationService {
     // приглашения («Знакомство с Ольга» -> «Ольга»).
     await _addContact(me.id, otherUserId, contactName: _contactName(otherUserName));
     _repo.updateRegistryWatches();
-    return domain;
+    return (domain: domain, created: true);
   }
 
   /// Имя контакта из title приглашения: срезаем префикс-заглушку
