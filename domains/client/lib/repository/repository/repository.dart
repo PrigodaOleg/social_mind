@@ -911,9 +911,34 @@ class Repository {
   final _registryWatchSubscriptions = <RemoteStorage, StreamSubscription>{};
   final Set<String> _watchedRegistryIds = {};
 
+  // Одновременные вызовы (логин и реконнект почти одновременно)
+  // сериализуются цепочкой future: каждый следующий пересчитывает список
+  // новых реестров и снимок прежних подписок уже ПОСЛЕ завершения
+  // предыдущего. Без цепи оба вызова снимают прежнюю подписку (карта
+  // пуста) и оба ждут свой await; присваивание второго затирает подписку
+  // первого без отмены - живой слушатель остается вне карты:
+  // stopWatchingRegistries его не снимает, _dropRegistryWatch не видит
+  // (подписка-сирота).
+  Future<void> _watchChain = Future<void>.value();
+
   /// Подписаться на изменения реестров [registryIds] в соответствующих хранилищах.
   /// Входящие события обрабатываются через [onRemoteRegistryChange].
-  Future<void> watchRegistries(Set<String> registryIds) async {
+  Future<void> watchRegistries(Set<String> registryIds) =>
+      _enqueueRegistryWatch(() => _watchRegistries(registryIds));
+
+  Future<void> stopWatchingRegistries() =>
+      _enqueueRegistryWatch(_stopWatchingRegistries);
+
+  // Работа ставится в конец цепи; ошибка одного шага цепь не рвет -
+  // следующий вызов стартует, а ошибка уходит своему вызвавшему (как
+  // раньше: все вызовы ждут возвращаемое future).
+  Future<void> _enqueueRegistryWatch(Future<void> Function() job) {
+    final run = _watchChain.then((_) => job());
+    _watchChain = run.then((_) {}, onError: (Object _) {});
+    return run;
+  }
+
+  Future<void> _watchRegistries(Set<String> registryIds) async {
     // Неготовый транспорт (нет сети или аккаунта) не подписываем: реестры
     // закрыты для анонимов правилами доступа, подписка превратилась бы в
     // отказ. Идём дальше, только когда все хранилища готовы; после
@@ -924,15 +949,16 @@ class Repository {
     if (newIds.isEmpty) return;
     _watchedRegistryIds.addAll(newIds);
     // Снимок списка до цикла: за время await cancel() подписка другого
-    // хранилища могла отказаться (список тогда уже пуст) - новая подписка
+    // хранилища могла отпасть (список тогда уже пуст) - новая подписка
     // ставилась бы пустой до следующего реконнекта.
     final watchedIds = _watchedRegistryIds.toList();
     for (var storageEntry in _remoteStorages.entries) {
       // Реестры маршрутизируем по storageKey родителя; для простоты подписываемся
       // на все новые ID в каждом подключенном хранилище, лишние события отфильтруются
       // при чтении (реестр не найдется в этом хранилище).
-      // Прежнюю подписку убираем из карты до await: параллельный вызов не
-      // оставит её сиротой.
+      // Прежнюю подписку снимаем до установки новой; сироты не бывает:
+      // одновременные вызовы сериализованы ([_watchChain]), затереть
+      // подписку без отмены никто не успеет.
       final previous = _registryWatchSubscriptions.remove(storageEntry.value);
       await previous?.cancel();
       // Отказ подписки (анонимное чтение после выхода - реестры закрыты
@@ -961,7 +987,7 @@ class Repository {
     _watchedRegistryIds.clear();
   }
 
-  Future<void> stopWatchingRegistries() async {
+  Future<void> _stopWatchingRegistries() async {
     // Снимок: onDone во время await cancel() мутирует карту через
     // _dropRegistryWatch - итерация по живым values кидает CME, а метод
     // обязателен на пути выхода (myId = null).

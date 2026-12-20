@@ -2060,6 +2060,74 @@ void main() {
         await controller.close();
       }
     });
+
+    // Гонка одновременных вызовов (логин и реконнект почти одновременно):
+    // без сериализации оба снимали прежнюю подписку (карта пуста) и оба
+    // ждали свой await; присваивание второго затирало подписку первого без
+    // отмены - живой слушатель оставался вне карты: stopWatchingRegistries
+    // его не снимал, _dropRegistryWatch не видел.
+    test('two racing watchRegistries calls leave no orphan subscription',
+        () async {
+      final remote = FailingWatchRemoteStorage();
+      final r = SpyRegistryRepository(
+        localStorage: MockLocalStorage(),
+        remoteStorages: {'rs': remote},
+      );
+
+      // Оба вызова стартуют без ожидания между ними.
+      final futureA = r.watchRegistries({'a'});
+      final futureB = r.watchRegistries({'b'});
+      await Future.wait([futureA, futureB]);
+
+      // Событие до остановки доходит до обработки - шпион работает.
+      remote.controllers.last.add(RegistryChangeEvent('b', 1));
+      await Future<void>.delayed(Duration.zero);
+      expect(r.processedRegistryIds, ['b']);
+
+      await r.stopWatchingRegistries();
+      // Ни одного живого слушателя: подписка-сирота (на main - подписка A)
+      // осталась бы слушать вне карты.
+      for (final controller in remote.controllers) {
+        expect(controller.hasListener, isFalse);
+      }
+      // События после остановки не обрабатываются.
+      remote.controllers.first.add(RegistryChangeEvent('a', 2));
+      await Future<void>.delayed(Duration.zero);
+      expect(r.processedRegistryIds, ['b']);
+
+      for (final controller in remote.controllers) {
+        await controller.close();
+      }
+    });
+
+    // Без гонки подписка по-прежнему одна на хранилище: новая установка
+    // снимает прежнюю, дубликатов нет.
+    test('sequential updates keep a single subscription per storage',
+        () async {
+      final remote = FailingWatchRemoteStorage();
+      final r = SpyRegistryRepository(
+        localStorage: MockLocalStorage(),
+        remoteStorages: {'rs': remote},
+      );
+
+      await r.watchRegistries({'a'});
+      expect(remote.watchCalls, 1);
+      // Новые реестры - переустановка той же единственной подписки.
+      await r.watchRegistries({'b'});
+      expect(remote.watchCalls, 2);
+      // Новых реестров нет - дубликата нет.
+      await r.watchRegistries({'a', 'b'});
+      expect(remote.watchCalls, 2);
+
+      await r.stopWatchingRegistries();
+      for (final controller in remote.controllers) {
+        expect(controller.hasListener, isFalse);
+      }
+
+      for (final controller in remote.controllers) {
+        await controller.close();
+      }
+    });
   });
 
   // Локальный реестр «впереди» удалённого или реестра нет на сервере; или
@@ -2499,6 +2567,23 @@ class FailingWatchRemoteStorage extends TrackingRemoteStorage {
     final controller = StreamController<RegistryChangeEvent>();
     controllers.add(controller);
     return controller.stream;
+  }
+}
+
+/// Репозиторий-шпион: записывает вызовы [Repository.onRemoteRegistryChange] -
+/// тест проверяет, что события после остановки подписок не обрабатываются.
+class SpyRegistryRepository extends Repository {
+  SpyRegistryRepository({super.localStorage, super.remoteStorages});
+
+  final processedRegistryIds = <String>[];
+
+  @override
+  Future<void> onRemoteRegistryChange(
+    String registryId, {
+    int? remoteLastIdx,
+  }) async {
+    processedRegistryIds.add(registryId);
+    await super.onRemoteRegistryChange(registryId, remoteLastIdx: remoteLastIdx);
   }
 }
 
