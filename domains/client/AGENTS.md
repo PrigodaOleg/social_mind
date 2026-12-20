@@ -205,7 +205,8 @@
   `EMULATOR_DIR` при offset получает суффикс (`firebase_emulator-20`), иначе
   параллельные сеансы переписывали firebase.json друг друга. Web-раннеры
   (`run_emulator_tests.sh`/`run_firebase_emulator_tests.sh`) не верят rc=0:
-  без маркера «All tests passed!» сьют считается непрогнанным (гонка общей
+  без маркера «…tests passed» (VM: «All tests passed!», chrome: «🎉 N tests
+  passed.») сьют считается непрогнанным (гонка общей
   `build/native_assets` параллельных flutter test «глотает» сьют молча).
   Тесты читают
   проект/порты/хост из dart-define `EMULATOR_*` с теми же

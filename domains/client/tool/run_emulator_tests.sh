@@ -69,10 +69,11 @@ for test_file in \
     --dart-define=RUN_EMULATOR_TESTS=true $(emulator_dart_defines) --timeout 120s 2>&1 | tee "$log"; then
     # rc=0 бывает и у НЕ прогнавшегося сьюта: параллельный flutter test в том
     # же чекауте гонится за общей build/native_assets и молча «глотает» сьют.
-    # Успех = маркер в выводе; нет маркера — сьют не прогнался, падаем, иначе
-    # параллельный сеанс «зелёный» при фактическом пропуске.
-    if ! grep -q "All tests passed!" "$log"; then
-      echo "ERROR: flutter test отдал rc=0, но 'All tests passed!' в выводе нет — сьют не прогнался (лог: $log)" >&2
+    # Успех = маркер «…tests passed» в выводе (на VM это «All tests passed!»,
+    # на chrome — «🎉 N tests passed.»); нет маркера — сьют не прогнался,
+    # падаем, иначе параллельный сеанс «зелёный» при фактическом пропуске.
+    if ! grep -q "tests passed" "$log"; then
+      echo "ERROR: flutter test отдал rc=0, но 'tests passed' в выводе нет — сьют не прогнался (лог: $log)" >&2
       rc=1
     fi
   else
