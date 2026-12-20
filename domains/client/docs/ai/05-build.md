@@ -96,7 +96,10 @@
 - Запуск эмуляторов: `firebase emulators:start --only auth,database --project closers-test` (порты по умолчанию: Auth — 9099, RTDB — 9000).
 - Интеграционные тесты против эмуляторов лежат в `test/integration/` (`firebase_emulator_test.dart`, `collaboration_emulator_test.dart`); запускаются только на web-платформе и пропускаются без `--dart-define=RUN_EMULATOR_TESTS=true`.
 - Полный запуск (сsanitize правил RTDB, старт эмуляторов, заливка правил, тесты): `make test-emulator` или `tool/run_firebase_emulator_tests.sh`.
-- Тесты подключаются к эмулятору через `useAuthEmulator('localhost', 9099)` и `useDatabaseEmulator('localhost', 9000)`.
+- Тесты подключаются к эмулятору через `useAuthEmulator(emulatorHost, authPort)` и `useDatabaseEmulator(emulatorHost, dbPort)` — константы из dart-define `EMULATOR_*` (умолчания — порты по умолчанию харнесса).
+- Порты и проект эмуляторов настраиваются окружением через `tool/emulator_env.sh` (его source'ят харнесс-скрипты): `EMULATOR_PROJECT`, `EMULATOR_AUTH_PORT`, `EMULATOR_DB_PORT`, `EMULATOR_HUB_PORT`, `EMULATOR_FUNCTIONS_PORT`, `EMULATOR_LOGGING_PORT` (порт logging-эмулятора CLI — без него два одновременных CLI крашатся на bind захардкоженного 4500), `EMULATOR_HOST` (хост из тестов), `EMULATOR_REST_HOST` (хост для curl/REST); `EMULATOR_PORT_OFFSET=N` прибавляется ко всем портам — так расходятся параллельные сеансы на одной машине (каталог харнесса `EMULATOR_DIR` при этом получает суффикс `-N`, чтобы сеансы не переписывали firebase.json друг друга).
+- Скрипты ждут СВОЙ эмулятор (`wait_for_own_emulator` в `tool/emulator_env.sh`): если процесс эмулятора умер или не ответил за таймаут, прогон падает сразу — без заливки правил, чистки базы и запуска тестов (иначе при занятых портах правила уезжали в чужой эмулятор, а его база стиралась). Перед стартом своего firebase порты проверяются на занятость (`assert_emulator_ports_free`): занятые порты — падение сразу с подсказкой про `EMULATOR_PORT_OFFSET`.
+- Эмуляторы для тестов гасятся только по PID своего процесса (trap `kill`); `pkill -f` запрещён — он убивает эмуляторы других сеансов.
 
 ### Supabase (локальный стек)
 

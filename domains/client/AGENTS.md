@@ -189,6 +189,28 @@
   перед действиями актёра `Repository.instance` указывает на его репозиторий
   (`Model.linkTo` сохраняет через синглтон). Trap скрипта гасит только свой
   эмулятор (PID) — `pkill -f` убивал бы эмуляторы других сеансов.
+- Порты и namespace эмуляторов — `tool/emulator_env.sh` (его source'ят все
+  харнесс-скрипты): умолчания closers-test/9099/9000/4400/5001, переопределяются
+  `EMULATOR_PROJECT`/`EMULATOR_AUTH_PORT`/`EMULATOR_DB_PORT`/`EMULATOR_HUB_PORT`/
+  `EMULATOR_FUNCTIONS_PORT`/`EMULATOR_LOGGING_PORT` (порт logging-эмулятора CLI,
+  4500 — без него два одновременных CLI крашатся на bind 4500)/`EMULATOR_HOST`
+  (хост из тестов)/`EMULATOR_REST_HOST`
+  (хост для curl); `EMULATOR_PORT_OFFSET=N` сдвигает все порты для параллельных
+  сеансов. Скрипты ждут СВОЙ эмулятор (`wait_for_own_emulator`): процесс умер или
+  таймаут — выход 1 без правил, чистки базы и тестов (иначе при занятых портах
+  харнесс «успешно» подхватывал чужой эмулятор, заливал в него правила и стирал
+  его базу). Перед стартом своего firebase порты проверяются на занятость
+  (`assert_emulator_ports_free`): чужой эмулятор на наших портах — падение сразу
+  с подсказкой про `EMULATOR_PORT_OFFSET`, а не «подхватывание». Каталог харнесса
+  `EMULATOR_DIR` при offset получает суффикс (`firebase_emulator-20`), иначе
+  параллельные сеансы переписывали firebase.json друг друга. Web-раннеры
+  (`run_emulator_tests.sh`/`run_firebase_emulator_tests.sh`) не верят rc=0:
+  без маркера «…tests passed» (VM: «All tests passed!», chrome: «🎉 N tests
+  passed.») сьют считается непрогнанным (гонка общей
+  `build/native_assets` параллельных flutter test «глотает» сьют молча).
+  Тесты читают
+  проект/порты/хост из dart-define `EMULATOR_*` с теми же
+  умолчаниями (старый `E2E_EMULATOR_HOST` → `EMULATOR_HOST`).
 - Подписка реестров после отказа мертва: `onError`/`onDone` снимают её и
   сбрасывают список отслеживаемых реестров ЭТОГО хранилища
   (`_watchedIdsByStorage` — карта «хранилище → множество id»; живые подписки

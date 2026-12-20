@@ -33,21 +33,23 @@ import 'package:kinnee/remote_storage/remote_storage.dart';
 import 'package:kinnee/repository/models/models.dart';
 import 'package:kinnee/repository/repository/repository.dart';
 
-const project = 'closers-test';
-const authPort = 9099;
-const dbPort = 9000;
+// Проект, порты и хост эмуляторов задаёт харнесс (tool/emulator_env.sh →
+// emulator_dart_defines); умолчания равны значениям по умолчанию харнесса.
+const project = String.fromEnvironment('EMULATOR_PROJECT', defaultValue: 'closers-test');
+const authPort = int.fromEnvironment('EMULATOR_AUTH_PORT', defaultValue: 9099);
+const dbPort = int.fromEnvironment('EMULATOR_DB_PORT', defaultValue: 9000);
 
 // 10.0.2.2 is the Android-emulator alias for the host loopback, where the
 // Firebase emulators listen; from the iOS simulator "localhost" is the
 // host.
 // ФИЗИЧЕСКОЕ android-устройство (tool/run_device_tests.sh) не знает алиаса
 // 10.0.2.2 — скрипт пробрасывает порты эмуляторов через `adb reverse` и
-// передаёт хост через --dart-define=E2E_EMULATOR_HOST=127.0.0.1
+// передаёт хост через --dart-define=EMULATOR_HOST=127.0.0.1
 // (adb reverse + loopback; "localhost" нельзя — его подменяет
 // automaticHostMapping, см. setUpAll).
 // (String.fromEnvironment вычисляется при КОМПИЛЯЦИИ приложения на
 // устройстве — dart-define до него доходит, в отличие от iOS host-харнесса.)
-const emulatorHostDefine = String.fromEnvironment('E2E_EMULATOR_HOST');
+const emulatorHostDefine = String.fromEnvironment('EMULATOR_HOST');
 final String emulatorHost = emulatorHostDefine.isNotEmpty
     ? emulatorHostDefine
     : (Platform.isAndroid ? '10.0.2.2' : 'localhost');

@@ -31,18 +31,19 @@
 #      иначе — последовательно на всех подключённых.
 #   3. Поднимает Firebase-эмуляторы (auth + database), если ещё не запущены:
 #      переиспользуем логику tool/run_auth_e2e_tests.sh — тот же набор правил
-#      (python3 tool/prepare_firebase_rules.py), тот же firebase.json, тот же
-#      project 'closers-test' и порты (auth 9099, database 9000, hub 4400).
-#      Если эмуляторы УЖЕ подняты (hub 4400 отвечает) — не трогаем их.
+#      (python3 tool/prepare_firebase_rules.py), тот же firebase.json, те же
+#      project 'closers-test' и порты (tool/emulator_env.sh: EMULATOR_*,
+#      EMULATOR_PORT_OFFSET — для параллельных сеансов).
+#      Если эмуляторы УЖЕ подняты (hub отвечает) — не трогаем их.
 #      Запущенные нами эмуляторы останавливаются через trap EXIT.
 #   4. Для каждого устройства:
 #      - `adb reverse` пробрасывает порты эмуляторов на устройство (физическое
 #        устройство, в отличие от эмулятора, НЕ имеет алиаса 10.0.2.2 —
-#        поэтому тест получает хост 'localhost' через
-#        --dart-define=E2E_EMULATOR_HOST, см. integration_test/auth_e2e_test.dart);
+#        поэтому тест получает хост 127.0.0.1 через
+#        --dart-define=EMULATOR_HOST, см. integration_test/auth_e2e_test.dart);
 #      - ОДИН запуск ОБЕИХ e2e-сьютов через объединённый entrypoint
 #        integration_test/device_farm_e2e_test.dart (--dart-define=
-#        RUN_EMULATOR_TESTS=true --dart-define=E2E_EMULATOR_HOST=...,
+#        RUN_EMULATOR_TESTS=true --dart-define=EMULATOR_HOST=...,
 #        --timeout 300s). Один инсталл на устройство: на iOS reinstall
 #        сбрасывает доверие developer-профиля, поэтому вторая установка
 #        между сьютами недопустима; pm clear больше не нужен —
@@ -218,70 +219,50 @@ ios_wake_by_launch() {
 
 # ----------------------------------------------- Firebase-эмуляторы ---------
 # Та же конфигурация, что в run_auth_e2e_tests.sh / run_emulator_tests.sh.
+source "$(dirname "$0")/emulator_env.sh"
+
 RULES_SRC=database/database.rules.json
-EMULATOR_DIR=.dart_tool/firebase_emulator
-PROJECT=closers-test
-AUTH_PORT=9099
-DB_PORT=9000
-HUB_PORT=4400
 
 EMULATORS_OWNED=0   # 1 — эмуляторы подняты этим скриптом (останавливаем в trap)
 
 emulators_up() {
-  curl -s -o /dev/null "http://127.0.0.1:$HUB_PORT/emulators" 2>/dev/null
+  curl -s -o /dev/null "http://$EMULATOR_REST_HOST:$EMULATOR_HUB_PORT/emulators" 2>/dev/null
 }
 
 if emulators_up; then
-  echo "== Firebase emulators already running (hub :$HUB_PORT) — reusing =="
+  echo "== Firebase emulators already running (hub :$EMULATOR_HUB_PORT) — reusing =="
 else
-  echo "== Starting Firebase emulators (auth:$AUTH_PORT, database:$DB_PORT) =="
+  echo "== Starting Firebase emulators (auth:$EMULATOR_AUTH_PORT, database:$EMULATOR_DB_PORT) =="
   mkdir -p "$EMULATOR_DIR"
   python3 tool/prepare_firebase_rules.py "$RULES_SRC" "$EMULATOR_DIR/rules.json"
+  # Занятые порты = чужой эмулятор: падаем сразу, не подхватываем (см. функцию).
+  assert_emulator_ports_free || exit 1
   # host: 0.0.0.0 — на ФИЗИЧЕСКОМ iPhone «localhost» хоста недостижим; телефон
-  # стучится на IP Mac'а в общей Wi-Fi-сети (E2E_EMULATOR_HOST). android идёт
-  # через adb reverse на 127.0.0.1 — ему привязка к 0.0.0.0 тоже не мешает.
+  # стучится на IP Mac'а в общей Wi-Fi-сети (EMULATOR_HOST define). android
+  # идёт через adb reverse на 127.0.0.1 — ему привязка к 0.0.0.0 тоже не мешает.
   # ВАЖНО: host надо задавать КАЖДОМУ эмулятору — глобальный ключ
   # "emulators.host" firebase-tools игнорирует (15.x). Без этого эмуляторы
   # слушают только 127.0.0.1 и физический iPhone не достучится.
-  cat > "$EMULATOR_DIR/firebase.json" <<EOF
-{
-  "database": {
-    "rules": "rules.json"
-  },
-  "emulators": {
-    "auth": { "port": $AUTH_PORT, "host": "0.0.0.0" },
-    "database": { "port": $DB_PORT, "host": "0.0.0.0" },
-    "hub": { "port": $HUB_PORT },
-    "ui": { "enabled": false }
-  }
-}
-EOF
-  (cd "$EMULATOR_DIR" && firebase emulators:start --only auth,database --project "$PROJECT" &> firebase.log &)
+  emulator_firebase_json 0.0.0.0 > "$EMULATOR_DIR/firebase.json"
+  # exec: под-оболочка превращается в процесс firebase - его PID известен, и
+  # trap гасит только СВОИ эмуляторы (pkill по строке запуска убивал бы
+  # эмуляторы других сеансов на этой машине).
+  (cd "$EMULATOR_DIR" && exec firebase emulators:start --only auth,database --project "$EMULATOR_PROJECT" &> firebase.log) &
+  FIREBASE_PID=$!
   EMULATORS_OWNED=1
-  trap 'pkill -f "firebase emulators:start" 2>/dev/null || true; pkill -f "firebase-database-emulator" 2>/dev/null || true' EXIT
+  trap 'stop_own_emulator' EXIT
 
-  for i in $(seq 1 90); do
-    # Готовность ОБАИХ эмуляторов: database отвечает и auth принимает
-    # соединения (auth поднимается последним; без этой проверки android-тесты
-    # стартуют раньше и падают "Failed to connect to 127.0.0.1:9099").
-    if emulators_up &&
-       curl -s -o /dev/null "http://127.0.0.1:$DB_PORT/.info/connected.json?ns=$PROJECT" 2>/dev/null &&
-       curl -s -o /dev/null "http://127.0.0.1:$AUTH_PORT/" 2>/dev/null; then
-      break
-    fi
-    if [ "$i" -eq 90 ]; then
-      echo "ERROR: emulators did not start" >&2
-      tail -20 "$EMULATOR_DIR/firebase.log" >&2
-      exit 1
-    fi
-    sleep 1
-  done
+  # Свой эмулятор, не чужой: процесс умер или не ответил за таймаут - выход
+  # без правил и тестов. Готовность ОБАИХ эмуляторов: database отвечает и
+  # auth принимает соединения (auth поднимается последним; без этой проверки
+  # android-тесты стартуют раньше и падают "Failed to connect to 127.0.0.1:...").
+  wait_for_own_emulator "$FIREBASE_PID" 90 auth || exit 1
 fi
 
 echo "== Applying production rules to the running emulator =="
 for i in $(seq 1 10); do
   if curl -s -X PUT -H "Authorization: Bearer owner" \
-    "http://127.0.0.1:$DB_PORT/.settings/rules.json?ns=$PROJECT" \
+    "http://$EMULATOR_REST_HOST:$EMULATOR_DB_PORT/.settings/rules.json?ns=$EMULATOR_PROJECT" \
     -d @"$EMULATOR_DIR/rules.json" | grep -q ok; then
     echo "rules applied"
     break
@@ -324,11 +305,11 @@ for serial in "${TARGETS[@]}"; do
   android_wake "$serial"
 
   # Пробрасываем порты эмуляторов на устройство. Физическое устройство не
-  # имеет алиаса 10.0.2.2; тест с define E2E_EMULATOR_HOST=127.0.0.1 ходит
+  # имеет алиаса 10.0.2.2; тест с define EMULATOR_HOST=127.0.0.1 ходит
   # через reverse-прокси на хост.
   "$ADB" -s "$serial" reverse --remove-all >/dev/null 2>&1 || true
-  "$ADB" -s "$serial" reverse "tcp:$AUTH_PORT" "tcp:$AUTH_PORT"
-  "$ADB" -s "$serial" reverse "tcp:$DB_PORT" "tcp:$DB_PORT"
+  "$ADB" -s "$serial" reverse "tcp:$EMULATOR_AUTH_PORT" "tcp:$EMULATOR_AUTH_PORT"
+  "$ADB" -s "$serial" reverse "tcp:$EMULATOR_DB_PORT" "tcp:$EMULATOR_DB_PORT"
 
   # ОБА сьюта одним процессом = ОДНА установка приложения на устройство
   # (инсталл между сьютами на iOS сбросил бы доверие developer-профиля;
@@ -340,7 +321,7 @@ for serial in "${TARGETS[@]}"; do
   flutter test integration_test/device_farm_e2e_test.dart \
     -d "$serial" \
     --dart-define=RUN_EMULATOR_TESTS=true \
-    --dart-define=E2E_EMULATOR_HOST="$EMULATOR_HOST" \
+    $(emulator_dart_defines) \
     --timeout "$TEST_TIMEOUT" \
     ${extra_filter[@]+"${extra_filter[@]}"} || rc=$?
 
@@ -397,17 +378,19 @@ if [ -n "$IOS_DEVICE_ID" ]; then
   # Один инсталл на оба сьюта: reinstall на iOS сбрасывает доверие
   # developer-профиля (личный Apple ID) — запускать обе сьюты можно ТОЛЬКО
   # из одного процесса (integration_test/device_farm_e2e_test.dart).
+  # Хост для теста — LAN IP (не локальный EMULATOR_HOST=127.0.0.1).
+  ios_defines="$(EMULATOR_HOST="$IOS_EMULATOR_HOST"; emulator_dart_defines)"
   ios_rc=0
   echo "== [ios] Running merged device-farm e2e (create_buttons + auth) =="
   flutter test integration_test/device_farm_e2e_test.dart \
     -d "$IOS_DEVICE_ID" \
     --dart-define=RUN_EMULATOR_TESTS=true \
-    --dart-define=E2E_EMULATOR_HOST="$IOS_EMULATOR_HOST" \
-    --dart-define=CLOSERS_PROJECT_ID="$PROJECT" \
+    $ios_defines \
+    --dart-define=CLOSERS_PROJECT_ID="$EMULATOR_PROJECT" \
     --dart-define=CLOSERS_PROJECT_NUMBER=1 \
     --dart-define=CLOSERS_IOS_API_KEY=test-api-key \
     --dart-define=CLOSERS_IOS_APP_ID=1:1:ios:1 \
-    --dart-define=CLOSERS_DATABASE_URL="http://$IOS_EMULATOR_HOST:$DB_PORT/?ns=$PROJECT" \
+    --dart-define=CLOSERS_DATABASE_URL="http://$IOS_EMULATOR_HOST:$EMULATOR_DB_PORT/?ns=$EMULATOR_PROJECT" \
     --timeout "$TEST_TIMEOUT" \
     ${extra_filter[@]+"${extra_filter[@]}"} || ios_rc=$?
 

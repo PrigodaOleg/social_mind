@@ -28,9 +28,12 @@ import 'package:flutter_web_plugins/flutter_web_plugins.dart';
 import 'package:kinnee/remote_storage/remote_storage.dart';
 import 'package:kinnee/repository/models/models.dart';
 
-const project = 'closers-test';
-const authPort = 9099;
-const dbPort = 9000;
+// Проект, порты и хост эмуляторов задаёт харнесс (tool/emulator_env.sh →
+// emulator_dart_defines); умолчания равны значениям по умолчанию харнесса.
+const project = String.fromEnvironment('EMULATOR_PROJECT', defaultValue: 'closers-test');
+const authPort = int.fromEnvironment('EMULATOR_AUTH_PORT', defaultValue: 9099);
+const dbPort = int.fromEnvironment('EMULATOR_DB_PORT', defaultValue: 9000);
+const emulatorHost = String.fromEnvironment('EMULATOR_HOST', defaultValue: 'localhost');
 
 Future<FirebaseApp> _initApp(String name) async {
   return Firebase.initializeApp(
@@ -40,7 +43,7 @@ Future<FirebaseApp> _initApp(String name) async {
       appId: '1:1:web:rules',
       messagingSenderId: '1',
       projectId: project,
-      databaseURL: 'http://localhost:$dbPort/?ns=$project',
+      databaseURL: 'http://$emulatorHost:$dbPort/?ns=$project',
     ),
   );
 }
@@ -88,9 +91,9 @@ void main() {
           .timeout(const Duration(seconds: 30));
     }
     auth = fb_auth.FirebaseAuth.instanceFor(app: app);
-    auth.useAuthEmulator('localhost', authPort);
+    auth.useAuthEmulator(emulatorHost, authPort);
     db = fb_db.FirebaseDatabase.instanceFor(app: app);
-    db.useDatabaseEmulator('localhost', dbPort);
+    db.useDatabaseEmulator(emulatorHost, dbPort);
     storage = FirebaseStorage();
     await storage.init(app.name);
     // Базу между сьютами чистит харнесс (tool/run_emulator_tests.sh - REST

@@ -12,7 +12,8 @@
 # Wi-Fi TLS-пару, см. AGENTS/docs: adb-YY210621002776-...._adb-tls-connect).
 #
 # Что делает скрипт (зеркало tool/run_device_tests.sh):
-#   1. Поднимает Firebase-эмуляторы (auth:9099, db:9000, ns closers-test),
+#   1. Поднимает Firebase-эмуляторы (tool/emulator_env.sh: по умолчанию
+#      auth:9099, db:9000, ns closers-test; настраивается через EMULATOR_*),
 #      если ещё не запущены (та же схема, что в run_device_tests.sh).
 #   2. adb reverse портов эмуляторов на ОБА устройства.
 #   3. Заранее выдаёт разрешение CAMERA на сканере (иначе mobile_scanner
@@ -109,38 +110,35 @@ echo "== Initiator (QR on screen): $INITIATOR_SERIAL =="
 echo "== Scanner  (camera):        $SCANNER_SERIAL =="
 
 # ----------------------------------------------- Firebase-эмуляторы ---------
+source "$(dirname "$0")/emulator_env.sh"
+
 RULES_SRC=database/database.rules.json
-EMULATOR_DIR=.dart_tool/firebase_emulator
-PROJECT=closers-test
-AUTH_PORT=9099
-DB_PORT=9000
-HUB_PORT=4400
 
 EMULATORS_OWNED=0
 emulators_up() {
-  curl -s -o /dev/null "http://127.0.0.1:$HUB_PORT/emulators" 2>/dev/null
+  curl -s -o /dev/null "http://$EMULATOR_REST_HOST:$EMULATOR_HUB_PORT/emulators" 2>/dev/null
 }
 
 if emulators_up; then
   echo "== Firebase emulators already running =="
 else
-  echo "== Starting Firebase emulators (auth:$AUTH_PORT db:$DB_PORT, project $PROJECT) =="
+  echo "== Starting Firebase emulators (auth:$EMULATOR_AUTH_PORT db:$EMULATOR_DB_PORT, project $EMULATOR_PROJECT) =="
   mkdir -p "$EMULATOR_DIR"
   python3 tool/prepare_firebase_rules.py "$RULES_SRC" "$EMULATOR_DIR/rules.json"
-  (
-    cd "$EMULATOR_DIR"
-    firebase emulators:start --only auth,database --project "$PROJECT" \
-      >emulator.log 2>&1 &
-  )
+  # Занятые порты = чужой эмулятор: падаем сразу, не подхватываем (см. функцию).
+  assert_emulator_ports_free || exit 1
+  # Свой конфиг портов: без него эмуляторы взяли бы умолчания firebase-tools,
+  # а не значения из окружения (EMULATOR_PORT_OFFSET параллельных сеансов).
+  emulator_firebase_json > "$EMULATOR_DIR/firebase.json"
+  # exec: под-оболочка превращается в процесс firebase - его PID известен, и
+  # cleanup гасит только СВОИ эмуляторы (pkill по строке запуска убивал бы
+  # эмуляторы других сеансов на этой машине).
+  (cd "$EMULATOR_DIR" && exec firebase emulators:start --only auth,database --project "$EMULATOR_PROJECT" &> firebase.log) &
+  FIREBASE_PID=$!
   EMULATORS_OWNED=1
-  for i in $(seq 1 60); do
-    if curl -s -o /dev/null "http://127.0.0.1:$HUB_PORT/emulators" 2>/dev/null; then break; fi
-    sleep 1
-  done
-  if ! emulators_up; then
-    echo "ERROR: firebase emulators failed to start (see $EMULATOR_DIR/emulator.log)" >&2
-    exit 1
-  fi
+  # Свой эмулятор, не чужой: процесс умер или не ответил за таймаут - выход
+  # без правил и тестов.
+  wait_for_own_emulator "$FIREBASE_PID" 60 || exit 1
 fi
 
 cleanup() {
@@ -157,14 +155,14 @@ cleanup() {
   fi
   if [ "$EMULATORS_OWNED" -eq 1 ]; then
     echo "== Stopping firebase emulators =="
-    pkill -f 'firebase emulators' >/dev/null 2>&1 || true
+    stop_own_emulator
   fi
 }
 trap cleanup EXIT
 
 # Применяем правила БД (после старта эмулятора).
 curl -s -X PUT -H "Authorization: Bearer owner" \
-  "http://127.0.0.1:$DB_PORT/.settings/rules.json?ns=$PROJECT" \
+  "http://$EMULATOR_REST_HOST:$EMULATOR_DB_PORT/.settings/rules.json?ns=$EMULATOR_PROJECT" \
   -d @"$EMULATOR_DIR/rules.json" >/dev/null
 
 # --------------------------------------------------- подготовка устройств ---
@@ -187,13 +185,17 @@ for serial in "$INITIATOR_SERIAL" "$SCANNER_SERIAL"; do
   "$ADB" -s "$serial" shell input keyevent KEYCODE_WAKEUP || true
   "$ADB" -s "$serial" shell input keyevent 82 || true
   "$ADB" -s "$serial" reverse --remove-all >/dev/null 2>&1 || true
-  "$ADB" -s "$serial" reverse "tcp:$AUTH_PORT" "tcp:$AUTH_PORT"
-  "$ADB" -s "$serial" reverse "tcp:$DB_PORT" "tcp:$DB_PORT"
+  "$ADB" -s "$serial" reverse "tcp:$EMULATOR_AUTH_PORT" "tcp:$EMULATOR_AUTH_PORT"
+  "$ADB" -s "$serial" reverse "tcp:$EMULATOR_DB_PORT" "tcp:$EMULATOR_DB_PORT"
 done
 # Max brightness только на инициативном экране (QR должен читаться камерой).
 "$ADB" -s "$INITIATOR_SERIAL" shell settings put system screen_brightness 255 || true
 
 # ------------------------------------------------------------- запуск -------
+# Физическим устройствам нужен явный хост: adb reverse пробрасывает порты
+# на loopback, а "localhost" нативный SDK подменяет на 10.0.2.2 (алиас
+# ЭМУЛЯТОРА, на физическом устройстве недостижим; automaticHostMapping в
+# тесте выключен).
 EMULATOR_HOST=127.0.0.1
 RUN_ID="$(date +%s)"
 TEST_TIMEOUT="${FLUTTER_TEST_TIMEOUT:-900s}"
@@ -209,7 +211,7 @@ run_role() {
   flutter test "$entrypoint" \
     -d "$serial" \
     --dart-define=E2E_RUN_ID="$RUN_ID" \
-    --dart-define=E2E_EMULATOR_HOST="$EMULATOR_HOST" \
+    $(emulator_dart_defines) \
     --timeout "$TEST_TIMEOUT" >"$log" 2>&1
 }
 
