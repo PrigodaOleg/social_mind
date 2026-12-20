@@ -31,5 +31,7 @@
 | [#128](https://github.com/PrigodaOleg/social_mind/issues/128) | Правила доступа RTDB — доступ по путям | implemented | 17.12.2026 | PR #116 (`ec62c59`) | — |
 | [#129](https://github.com/PrigodaOleg/social_mind/issues/129) | Эволюция схемы данных: Isar — единственная точка истины | accepted | 16.12.2026 | частично (аддитивные поля, фабрика типов) | шаги 9, 10 |
 | [#130](https://github.com/PrigodaOleg/social_mind/issues/130) | Экспонирование: маскированные копии в общих доменах | implemented | 16.12.2026 | PR #112 (`1280c7d`) | третий контур (AI-Mask) — RFC #127 |
+| [#137](https://github.com/PrigodaOleg/social_mind/issues/137) | State Engine — психофизиологические состояния и адаптивное планирование | draft | 20.12.2026 | — | чекин/статусы — рядом с шагами 15–18; планировщик — шаг 20 (фундамент — #127) |
+| [#138](https://github.com/PrigodaOleg/social_mind/issues/138) | Reasoning & Execution Engine — IBIS-граф аргументации и execution loop | draft | 20.12.2026 | — | этап 1 — после шагов 8–10; AI-часть — трек 16–20 |
 
 Кандидаты на ретроспективный RFC (по мере надобности): local-first как основа архитектуры; синк с подтверждением сервера и сверкой реестров (PR #111, PR #119).
