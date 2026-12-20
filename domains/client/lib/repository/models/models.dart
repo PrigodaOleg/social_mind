@@ -17,6 +17,7 @@ part 'timeline_event.dart';
 part 'registry.dart';
 part 'invitation.dart';
 part 'member_profile.dart';
+part 'hierarchy.dart';
 // part 'models.g.dart';
 enum Location {
   local,
