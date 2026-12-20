@@ -33,7 +33,7 @@
 // Run (ONE install, both suites):
 //   flutter test integration_test/device_farm_e2e_test.dart -d <device> \
 //     --dart-define=RUN_EMULATOR_TESTS=true \
-//     --dart-define=E2E_EMULATOR_HOST=<host> --timeout 900s
+//     --dart-define=EMULATOR_HOST=<host> --timeout 900s
 // (create_buttons ignores the defines harmlessly; RUN_EMULATOR_TESTS is not a
 // guard in either suite — tests are registered unconditionally, see
 // auth_e2e_test.dart for why.)

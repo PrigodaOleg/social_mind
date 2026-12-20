@@ -35,12 +35,14 @@ import 'package:kinnee/ui/pages/invitation.dart';
 // её относительным путем.
 import '../test/testing/memory_local_storage.dart';
 
-const project = 'closers-test';
-const authPort = 9099;
-const dbPort = 9000;
+// Проект, порты и хост эмуляторов задаёт харнесс (tool/emulator_env.sh →
+// emulator_dart_defines); умолчания равны значениям по умолчанию харнесса.
+const project = String.fromEnvironment('EMULATOR_PROJECT', defaultValue: 'closers-test');
+const authPort = int.fromEnvironment('EMULATOR_AUTH_PORT', defaultValue: 9099);
+const dbPort = int.fromEnvironment('EMULATOR_DB_PORT', defaultValue: 9000);
 
 const runIdDefine = String.fromEnvironment('E2E_RUN_ID');
-const emulatorHostDefine = String.fromEnvironment('E2E_EMULATOR_HOST');
+const emulatorHostDefine = String.fromEnvironment('EMULATOR_HOST');
 
 final String emulatorHost = emulatorHostDefine.isNotEmpty
     ? emulatorHostDefine

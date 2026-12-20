@@ -43,7 +43,7 @@ Future<FirebaseApp> _initApp(String name) async {
       appId: '1:1:web:1',
       messagingSenderId: '1',
       projectId: project,
-      databaseURL: 'http://localhost:$dbPort/?ns=$project',
+      databaseURL: 'http://$emulatorHost:$dbPort/?ns=$project',
     ),
   );
 }
@@ -71,7 +71,7 @@ void main() {
     // Repository.tryLogin / initRemoteStorages resolve it.
     app = await _initApp(defaultInstance);
     auth = fb_auth.FirebaseAuth.instanceFor(app: app);
-    await auth.useAuthEmulator('localhost', authPort);
+    await auth.useAuthEmulator(emulatorHost, authPort);
     fsProbe = FirebaseStorage();
     await fsProbe.init(defaultInstance);
   });
@@ -86,6 +86,7 @@ void main() {
       app: () => app,
       auth: () => auth,
       probe: () => fsProbe,
+      emulatorHost: emulatorHost,
     ),
     registerTest: test,
   );

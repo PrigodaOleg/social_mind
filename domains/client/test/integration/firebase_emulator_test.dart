@@ -32,9 +32,12 @@ import 'package:kinnee/remote_storage/remote_storage.dart';
 import 'package:kinnee/repository/models/models.dart';
 import 'package:kinnee/repository/repository/repository.dart';
 
-const project = 'closers-test';
-const authPort = 9099;
-const dbPort = 9000;
+// Проект, порты и хост эмуляторов задаёт харнесс (tool/emulator_env.sh →
+// emulator_dart_defines); умолчания равны значениям по умолчанию харнесса.
+const project = String.fromEnvironment('EMULATOR_PROJECT', defaultValue: 'closers-test');
+const authPort = int.fromEnvironment('EMULATOR_AUTH_PORT', defaultValue: 9099);
+const dbPort = int.fromEnvironment('EMULATOR_DB_PORT', defaultValue: 9000);
+const emulatorHost = String.fromEnvironment('EMULATOR_HOST', defaultValue: 'localhost');
 
 // Minimal in-memory LocalStorage sufficient for Repository.syncWithRemoteStorage.
 class MemoryLocalStorage extends LocalStorage {
@@ -126,7 +129,7 @@ Future<FirebaseApp> _initApp(String name) async {
       appId: '1:1:web:1',
       messagingSenderId: '1',
       projectId: project,
-      databaseURL: 'http://localhost:$dbPort/?ns=$project',
+      databaseURL: 'http://$emulatorHost:$dbPort/?ns=$project',
     ),
   );
 }
@@ -165,9 +168,9 @@ void main() {
   setUpAll(() async {
     app = await _initApp('integration-test');
     fb_auth.FirebaseAuth.instanceFor(app: app)
-        .useAuthEmulator('localhost', authPort);
+        .useAuthEmulator(emulatorHost, authPort);
     db = fb_db.FirebaseDatabase.instanceFor(app: app);
-    db.useDatabaseEmulator('localhost', dbPort);
+    db.useDatabaseEmulator(emulatorHost, dbPort);
     storage = FirebaseStorage();
     await storage.init(app.name);
     // Clean the database from previous runs (requires an authenticated user).

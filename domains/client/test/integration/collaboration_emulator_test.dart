@@ -27,9 +27,12 @@ import 'package:kinnee/local_storage/local_storage.dart';
 import 'package:kinnee/remote_storage/remote_storage.dart';
 import 'package:kinnee/repository/repository.dart';
 
-const project = 'closers-test';
-const authPort = 9099;
-const dbPort = 9000;
+// Проект, порты и хост эмуляторов задаёт харнесс (tool/emulator_env.sh →
+// emulator_dart_defines); умолчания равны значениям по умолчанию харнесса.
+const project = String.fromEnvironment('EMULATOR_PROJECT', defaultValue: 'closers-test');
+const authPort = int.fromEnvironment('EMULATOR_AUTH_PORT', defaultValue: 9099);
+const dbPort = int.fromEnvironment('EMULATOR_DB_PORT', defaultValue: 9000);
+const emulatorHost = String.fromEnvironment('EMULATOR_HOST', defaultValue: 'localhost');
 
 // Minimal in-memory LocalStorage sufficient for Repository.syncWithRemoteStorage.
 // Same as in firebase_emulator_test.dart.
@@ -128,7 +131,7 @@ Future<FirebaseApp> _initApp(String name) async {
       appId: '1:1:web:1',
       messagingSenderId: '1',
       projectId: project,
-      databaseURL: 'http://localhost:$dbPort/?ns=$project',
+      databaseURL: 'http://$emulatorHost:$dbPort/?ns=$project',
     ),
   );
 }
@@ -158,9 +161,9 @@ void main() {
   setUpAll(() async {
     app = await _initApp('collaboration-test');
     auth = fb_auth.FirebaseAuth.instanceFor(app: app);
-    auth.useAuthEmulator('localhost', authPort);
+    auth.useAuthEmulator(emulatorHost, authPort);
     db = fb_db.FirebaseDatabase.instanceFor(app: app);
-    db.useDatabaseEmulator('localhost', dbPort);
+    db.useDatabaseEmulator(emulatorHost, dbPort);
     // Clean the database from previous runs (requires an authenticated user).
     try {
       await auth.createUserWithEmailAndPassword(
@@ -196,9 +199,9 @@ void main() {
     final deviceApp = await _initApp('collab-$userId');
     deviceApps.add(deviceApp);
     fb_auth.FirebaseAuth.instanceFor(app: deviceApp)
-        .useAuthEmulator('localhost', authPort);
+        .useAuthEmulator(emulatorHost, authPort);
     fb_db.FirebaseDatabase.instanceFor(app: deviceApp)
-        .useDatabaseEmulator('localhost', dbPort);
+        .useDatabaseEmulator(emulatorHost, dbPort);
     final localStorage = MemoryLocalStorage();
     final fs = FirebaseStorage();
     await fs.init(deviceApp.name);

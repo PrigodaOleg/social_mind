@@ -92,11 +92,9 @@ ANDROID_SYSTEM_IMAGE="${ANDROID_SYSTEM_IMAGE:-system-images;android-34;google_ap
 ANDROID_DEVICE_PROFILE="${ANDROID_DEVICE_PROFILE:-pixel_5}"
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-600}"
 
+source "$(dirname "$0")/emulator_env.sh"
+
 RULES_SRC=database/database.rules.json
-EMULATOR_DIR=.dart_tool/firebase_emulator
-PROJECT=closers-test
-AUTH_PORT=9099
-DB_PORT=9000
 
 # INCLUDE_PUSH_RELAY=1 - подключить push-relay (domains/push-relay/functions)
 # к этим же эмуляторам: полный цикл "действие в приложении -> интент ->
@@ -122,7 +120,7 @@ if [ "${INCLUDE_PUSH_RELAY:-0}" = "1" ] && [ -d "$RELAY_DIR" ]; then
     }
   ],
 '
-  EMULATOR_FUNCTIONS_CFG=$'\n    "functions": { "port": 5001 },'
+  EMULATOR_FUNCTIONS_CFG="\"functions\": { \"port\": $EMULATOR_FUNCTIONS_PORT },"
   PUSH_RELAY_FLAGS=",functions"
 fi
 
@@ -130,41 +128,29 @@ fi
 mkdir -p "$EMULATOR_DIR"
 python3 tool/prepare_firebase_rules.py "$RULES_SRC" "$EMULATOR_DIR/rules.json"
 
-cat > "$EMULATOR_DIR/firebase.json" <<EOF
-{
-${FUNCTIONS_JSON}  "database": {
-    "rules": "rules.json"
-  },
-  "emulators": {
-    "auth": { "port": $AUTH_PORT },
-    "database": { "port": $DB_PORT },${EMULATOR_FUNCTIONS_CFG}
-    "hub": { "port": 4400 },
-    "ui": { "enabled": false }
-  }
-}
-EOF
+emulator_firebase_json "" "$FUNCTIONS_JSON" "$EMULATOR_FUNCTIONS_CFG" > "$EMULATOR_DIR/firebase.json"
 
-echo "== Starting Firebase emulators (auth:$AUTH_PORT, database:$DB_PORT) =="
-(cd "$EMULATOR_DIR" && firebase emulators:start --only auth,database${PUSH_RELAY_FLAGS} --project "$PROJECT" &> firebase.log &)
-trap 'pkill -f "firebase emulators:start" 2>/dev/null || true; pkill -f "firebase-database-emulator" 2>/dev/null || true' EXIT
+echo "== Starting Firebase emulators (auth:$EMULATOR_AUTH_PORT, database:$EMULATOR_DB_PORT) =="
+# Занятые порты = чужой эмулятор: падаем сразу, не подхватываем (см. функцию).
+# С релеем пушей стартует и functions-эмулятор - проверяем и его порт.
+assert_emulator_ports_free || exit 1
+[ -z "$PUSH_RELAY_FLAGS" ] || assert_emulator_ports_free functions || exit 1
+# exec: под-оболочка превращается в процесс firebase - его PID известен, и
+# trap гасит только СВОИ эмуляторы (pkill по строке запуска убивал бы
+# эмуляторы других сеансов на этой машине).
+(cd "$EMULATOR_DIR" && exec firebase emulators:start --only auth,database${PUSH_RELAY_FLAGS} --project "$EMULATOR_PROJECT" &> firebase.log) &
+FIREBASE_PID=$!
+trap 'stop_own_emulator' EXIT
 
-for i in $(seq 1 90); do
-  if curl -s -o /dev/null "http://127.0.0.1:4400/emulators" 2>/dev/null &&
-     curl -s -o /dev/null "http://127.0.0.1:$DB_PORT/.info/connected.json?ns=$PROJECT" 2>/dev/null; then
-    break
-  fi
-  if [ "$i" -eq 90 ]; then
-    echo "ERROR: emulators did not start" >&2
-    tail -20 "$EMULATOR_DIR/firebase.log" >&2
-    exit 1
-  fi
-  sleep 1
-done
+# Свой эмулятор, не чужой: процесс умер или не ответил за таймаут - выход
+# без правил и тестов (.info/* недоступен по REST эмулятора - ждём ответа
+# самой базы).
+wait_for_own_emulator "$FIREBASE_PID" 90 || exit 1
 
 echo "== Applying production rules to the running emulator =="
 for i in $(seq 1 10); do
   if curl -s -X PUT -H "Authorization: Bearer owner" \
-    "http://127.0.0.1:$DB_PORT/.settings/rules.json?ns=$PROJECT" \
+    "http://$EMULATOR_REST_HOST:$EMULATOR_DB_PORT/.settings/rules.json?ns=$EMULATOR_PROJECT" \
     -d @"$EMULATOR_DIR/rules.json" | grep -q ok; then
     echo "rules applied"
     break
@@ -182,6 +168,7 @@ run_web_tests() {
   [ "$DEBUG" -eq 1 ] && extra+=(--verbose)
   flutter test --platform chrome test/e2e/auth_e2e_test.dart \
     --dart-define=RUN_EMULATOR_TESTS=true \
+    $(emulator_dart_defines) \
     --timeout 180s "${extra[@]}"
 }
 
@@ -197,16 +184,16 @@ run_web_interactive() {
   echo "============================================================"
   echo " Interactive mode (web app against Firebase emulators):"
   echo "   app:       http://localhost:8080/"
-  echo "   emulators: auth :$AUTH_PORT, database :$DB_PORT (project $PROJECT)"
+  echo "   emulators: auth :$EMULATOR_AUTH_PORT, database :$EMULATOR_DB_PORT (project $EMULATOR_PROJECT)"
   echo "   Quit the app with 'q', then Ctrl-C here to stop emulators."
   echo "============================================================"
   local defines=(
     --dart-define=RUN_EMULATOR_TESTS=true
-    --dart-define=CLOSERS_PROJECT_ID=$PROJECT
+    --dart-define=CLOSERS_PROJECT_ID=$EMULATOR_PROJECT
     --dart-define=CLOSERS_WEB_API_KEY=test-api-key
     --dart-define=CLOSERS_WEB_APP_ID=1:1:web:1
     --dart-define=CLOSERS_PROJECT_NUMBER=1
-    --dart-define=CLOSERS_DATABASE_URL=http://localhost:$DB_PORT/?ns=$PROJECT
+    --dart-define=CLOSERS_DATABASE_URL=http://localhost:$EMULATOR_DB_PORT/?ns=$EMULATOR_PROJECT
     --dart-define=CLOSERS_WEB_MEASUREMENT_ID=
   )
   if [ "$DEBUG" -eq 1 ]; then
@@ -273,11 +260,11 @@ shutdown_ios_device() {
 ios_emulator_defines() {
   printf '%s\n' \
     --dart-define=RUN_EMULATOR_TESTS=true \
-    --dart-define=CLOSERS_PROJECT_ID=$PROJECT \
+    --dart-define=CLOSERS_PROJECT_ID=$EMULATOR_PROJECT \
     --dart-define=CLOSERS_PROJECT_NUMBER=1 \
     --dart-define=CLOSERS_IOS_API_KEY=test-api-key \
     --dart-define=CLOSERS_IOS_APP_ID=1:1:ios:1 \
-    --dart-define=CLOSERS_DATABASE_URL=http://localhost:$DB_PORT/?ns=$PROJECT
+    --dart-define=CLOSERS_DATABASE_URL=http://localhost:$EMULATOR_DB_PORT/?ns=$EMULATOR_PROJECT
 }
 
 run_ios_tests() {
@@ -306,7 +293,8 @@ run_ios_tests() {
     --target=integration_test/auth_e2e_test.dart \
     -d "$udid" \
     --debug \
-    --dart-define=RUN_EMULATOR_TESTS=true ${extra[@]+"${extra[@]}"} || rc=$?
+    --dart-define=RUN_EMULATOR_TESTS=true \
+    $(emulator_dart_defines) ${extra[@]+"${extra[@]}"} || rc=$?
   sleep 2
   kill "$log_pid" 2>/dev/null || true
   if [ "$rc" -ne 0 ]; then
@@ -331,7 +319,7 @@ run_ios_interactive() {
   echo "============================================================"
   echo " Interactive mode (iOS simulator against Firebase emulators):"
   echo "   device:    $IOS_DEVICE ($udid)"
-  echo "   emulators: auth :$AUTH_PORT, database :$DB_PORT (project $PROJECT)"
+  echo "   emulators: auth :$EMULATOR_AUTH_PORT, database :$EMULATOR_DB_PORT (project $EMULATOR_PROJECT)"
   echo "   Quit the app with 'q', then Ctrl-C here to stop emulators."
   echo "============================================================"
   if [ "$DEBUG" -eq 1 ]; then
@@ -490,7 +478,7 @@ collect_android_e2e_diagnostics() {
 
 run_android_tests() {
   boot_android_emulator
-  trap 'shutdown_android_emulator; pkill -f "firebase emulators:start" 2>/dev/null || true; pkill -f "firebase-database-emulator" 2>/dev/null || true' EXIT
+  trap 'shutdown_android_emulator; kill "$FIREBASE_PID" 2>/dev/null || true' EXIT
 
   local extra=()
   [ "$DEBUG" -eq 1 ] && extra+=(--verbose)
@@ -546,11 +534,16 @@ run_android_tests() {
     set +e
     # Пайплайн в фоновой подкомандной оболочке: wait вернёт код именно
     # flutter test (PIPESTATUS[0]; 124 - убит timeout'ом), а не tee.
+    # Хост эмуляторов с AVD: 10.0.2.2 (алиас хоста; automaticHostMapping в
+    # тесте выключен — см. integration_test/auth_e2e_test.dart).
+    local defines
+    defines="$(EMULATOR_HOST=10.0.2.2; emulator_dart_defines)"
     (
       timeout 900 flutter test integration_test/device_farm_e2e_test.dart \
         -d "$ANDROID_SERIAL" \
         --reporter expanded \
         --dart-define=RUN_EMULATOR_TESTS=true \
+        $defines \
         --timeout 300s ${extra[@]+"${extra[@]}"} 2>&1 | tee "$log"
       exit "${PIPESTATUS[0]}"
     ) &
@@ -608,7 +601,7 @@ run_android_tests() {
 
 run_android_interactive() {
   boot_android_emulator
-  trap 'shutdown_android_emulator; pkill -f "firebase emulators:start" 2>/dev/null || true; pkill -f "firebase-database-emulator" 2>/dev/null || true' EXIT
+  trap 'shutdown_android_emulator; kill "$FIREBASE_PID" 2>/dev/null || true' EXIT
 
   # Run the app on the emulator pointing at the LOCAL EMULATORS (not
   # production Firebase) so a human tester can drive the login flows manually.
@@ -618,17 +611,17 @@ run_android_interactive() {
   echo "============================================================"
   echo " Interactive mode (android emulator against Firebase emulators):"
   echo "   device:    $ANDROID_SERIAL (AVD $AVD_NAME)"
-  echo "   emulators: auth :$AUTH_PORT, database :$DB_PORT (project $PROJECT)"
+  echo "   emulators: auth :$EMULATOR_AUTH_PORT, database :$EMULATOR_DB_PORT (project $EMULATOR_PROJECT)"
   echo "   The app reaches them via 10.0.2.2 (host loopback alias)."
   echo "   Quit the app with 'q', then the emulator and emulators stop."
   echo "============================================================"
   local defines=(
     --dart-define=RUN_EMULATOR_TESTS=true
-    --dart-define=CLOSERS_PROJECT_ID=$PROJECT
+    --dart-define=CLOSERS_PROJECT_ID=$EMULATOR_PROJECT
     --dart-define=CLOSERS_ANDROID_API_KEY=test-api-key
     --dart-define=CLOSERS_ANDROID_APP_ID=1:1:android:1
     --dart-define=CLOSERS_PROJECT_NUMBER=1
-    --dart-define=CLOSERS_DATABASE_URL=http://10.0.2.2:$DB_PORT/?ns=$PROJECT
+    --dart-define=CLOSERS_DATABASE_URL=http://10.0.2.2:$EMULATOR_DB_PORT/?ns=$EMULATOR_PROJECT
   )
   if [ "$DEBUG" -eq 1 ]; then
     flutter run -d "$ANDROID_SERIAL" ${defines[@]} --verbose

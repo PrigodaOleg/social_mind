@@ -28,9 +28,12 @@ import 'package:kinnee/remote_storage/remote_storage.dart';
 import 'package:kinnee/repository/models/models.dart';
 import 'package:kinnee/repository/repository/repository.dart';
 
-const project = 'closers-test';
-const authPort = 9099;
-const dbPort = 9000;
+// Проект, порты и хост эмуляторов задаёт харнесс (tool/emulator_env.sh →
+// emulator_dart_defines); умолчания равны значениям по умолчанию харнесса.
+const project = String.fromEnvironment('EMULATOR_PROJECT', defaultValue: 'closers-test');
+const authPort = int.fromEnvironment('EMULATOR_AUTH_PORT', defaultValue: 9099);
+const dbPort = int.fromEnvironment('EMULATOR_DB_PORT', defaultValue: 9000);
+const emulatorHost = String.fromEnvironment('EMULATOR_HOST', defaultValue: 'localhost');
 
 // The default instance name used by User.settings
 // ('remote_storages.FirebaseRealtimeDatabase.instance') — Repository.tryLogin
