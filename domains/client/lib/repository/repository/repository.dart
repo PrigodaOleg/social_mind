@@ -1121,6 +1121,11 @@ class Repository {
             incomingSyncIds.putIfAbsent(id, () => {});
           }
         }
+        if (read.failed.isNotEmpty) {
+          // Отказ готового хранилища не ждёт внешнего пробуждения
+          // (чужого изменения или реконнекта): ретрай по расписанию.
+          postponeSync(30);
+        }
         // Бизнес-событие "изменились модели": контейнер резолвим из parentId
         // реестра - наружу registryId не выходит.
         final containerId = remoteRegistry.parentId ?? '';

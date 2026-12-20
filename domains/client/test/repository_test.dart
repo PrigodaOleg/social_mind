@@ -308,6 +308,9 @@ class ReadinessRemoteStorage extends TrackingRemoteStorage {
   int watchCalls = 0;
   final controllers = <StreamController<RegistryChangeEvent>>[];
 
+  // Реестры для маршрутизированных чтений (onRemoteRegistryChange и ребейз).
+  final remoteRegistries = <String, Registry>{};
+
   @override
   bool get isReady => ready;
 
@@ -320,6 +323,20 @@ class ReadinessRemoteStorage extends TrackingRemoteStorage {
       remoteModels.entries
           .where((e) => ids.contains(e.key))
           .map((e) => MapEntry(e.key, models[e.value.type]!(e.value.toJson()))),
+    );
+  }
+
+  @override
+  Future<Map<String, Registry>> readRegistries({
+    List<String>? ids,
+    List<(String id, int? count)>? idsCounts,
+    int count = 1,
+  }) async {
+    final requested = idsCounts?.map((r) => r.$1).toList() ?? ids ?? [];
+    return Map.fromEntries(
+      remoteRegistries.entries
+          .where((e) => requested.contains(e.key))
+          .map((e) => MapEntry(e.key, e.value.copyWith())),
     );
   }
 
@@ -2211,6 +2228,45 @@ void main() {
         await r.runSyncForTest();
         expect(r.outgoingChanges, isEmpty);
         expect(offlineS.lastModels.containsKey('friend'), isTrue);
+      },
+    );
+
+    // Недочитанные модели реестрового конвейера остаются запрошенными и
+    // дочитываются ближайшим циклом (раньше помечались синхронизированными
+    // и терялись до следующего события реестра).
+    test(
+      'unread registry-pipeline models are re-queued and read by the next cycle',
+      () async {
+        final local = RoutingLocalStorage();
+        final readyS = ReadinessRemoteStorage();
+        final r = Repository(
+          localStorage: local,
+          remoteStorages: {'main': readyS},
+        );
+        // Локальный реестр без транзакций, удалённый - с одной (u-main).
+        final remoteRegistry = Registry(parentId: 'u-main');
+        remoteRegistry.addNewTransaction(
+          Transaction.zero('other', 'details', 'creation', ['u-main'], 'path'),
+        );
+        readyS.remoteRegistries['r-1'] = remoteRegistry;
+        local.lastRegistries['r-1'] = Registry(parentId: 'u-main');
+        local.lastModels['u-main'] =
+            User(id: 'u-main', name: 'old')..storageKey = 'main';
+        readyS.getItemsError = Exception('storage read failed');
+
+        await r.onRemoteRegistryChange('r-1', remoteLastIdx: 0);
+        // Модель не дочитана: остаётся запрошенной, не помеченной.
+        expect(r.incomingSyncIds.containsKey('u-main'), isTrue);
+        expect(r.syncedThisTime.contains('u-main'), isFalse);
+        expect((local.lastModels['u-main'] as User?)?.name, 'old');
+
+        // Хранилище ответило: ближайший цикл дочитывает и помечает.
+        readyS.getItemsError = null;
+        readyS.remoteModels['u-main'] =
+            User(id: 'u-main', name: 'new')..storageKey = 'main';
+        await r.runSyncForTest();
+        expect(r.syncedThisTime.contains('u-main'), isTrue);
+        expect((local.lastModels['u-main'] as User?)?.name, 'new');
       },
     );
   });
