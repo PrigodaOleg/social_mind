@@ -136,7 +136,10 @@ class TaskListBloc extends Bloc<TaskEvent, TaskListState> {
   Future<void> _onComplete(
       TaskCompletionRequested event, Emitter<TaskListState> emit) async {
     final list = state.list;
-    if (list == null || event.task.title.isEmpty) return;
+    // Пустое название - не повод отказывать в завершении: молчаливый guard
+    // делал чекбокс тихим no-op для безымянной задачи (ферма A4: тап по
+    // чекбоксу не давал ни статуса, ни ошибки).
+    if (list == null) return;
     final task = event.task.copyWith(
         isCompleted: event.isComplited,
         completedAt: event.isComplited ? DateTime.now() : null);

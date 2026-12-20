@@ -159,6 +159,42 @@ void main() {
       expect(invitations.first.invitationType, InvitationType.acquaintance);
     });
 
+    testWidgets('bare payload d (deeplink route form) shows confirm dialog', (tester) async {
+      final storage = FakeLocalStorage();
+      final repo = Repository(localStorage: storage);
+      repo.knownRemoteStorages.clear();
+
+      final me = User(id: 'me', name: 'me');
+      storage.storedModels['me'] = me;
+      repo.myId = 'me';
+
+      // Ровно эту форму доставляет диплинк kinnee://join?d=<payload>:
+      // mapInvitationLinkToRouterUri ведет на /invitations?d=<payload>,
+      // и страница получает сам payload без URL-обертки. До фикса здесь
+      // был snackbar «QR code is not recognized» (ферма A1).
+      final d = _encodePayload({
+        'type': 'acquaintance',
+        'userId': 'initiator1',
+        'name': 'Alice',
+        'storageKey': '',
+        'storageInstance': '',
+      });
+
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: InvitationPage(repo, d: d),
+      ));
+      await tester.pump();
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Add acquaintance?'), findsOneWidget);
+      expect(find.text('Send an acquaintance invitation to Alice?'), findsOneWidget);
+      // Snackbar ошибки не показан
+      expect(find.text('QR code is not recognized'), findsNothing);
+    });
+
     testWidgets('domain join d shows confirm dialog; confirm dispatches scan', (tester) async {
       final storage = FakeLocalStorage();
       final repo = Repository(localStorage: storage);

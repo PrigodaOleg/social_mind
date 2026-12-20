@@ -297,7 +297,7 @@ void main() {
       await bloc.close();
     });
 
-    test('TaskCompletionRequested ignores empty-title task', () async {
+    test('TaskCompletionRequested completes empty-title task (A4: guard removed)', () async {
       final empty = Task(id: 'empty', title: '', originatorId: me.id);
       await repo.saveModel(empty);
       list.addTask(empty);
@@ -308,9 +308,11 @@ void main() {
       await expectLater(bloc.stream, emits(isA<TaskListState>()));
 
       bloc.add(TaskCompletionRequested(task: empty, isComplited: true));
-      // no state change; storage not updated
-      await Future.delayed(Duration.zero);
-      expect(bloc.state.tasks['empty']!.isCompleted, isFalse);
+      await expectLater(bloc.stream, emits(isA<TaskListState>()));
+      expect(bloc.state.tasks['empty']!.isCompleted, isTrue);
+      // persisted to local storage
+      final stored = repo.getModel<Task>('empty');
+      expect(stored!.isCompleted, isTrue);
       await bloc.close();
     });
 
