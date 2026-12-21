@@ -37,9 +37,10 @@ class DomainListView extends StatelessWidget {
     return BlocProvider<DomainListBloc>.value(
       value: context.read<DomainListBloc>(),
       // Метки «не подтверждено» по событиям очереди синка - без опросов
-      // (docs/ai/11-ui-background-work.md).
+      // (docs/ai/11-ui-background-work.md). Репозиторий - синглтон:
+      // экземпляр берётся глобально (замечание ревью шага 15).
       child: SyncPendingWatcher(
-        repository: b.repository,
+        repository: Repository.instance,
         builder: (context, pendingIds) =>
             BlocBuilder<DomainListBloc, DomainListState>(
           builder: (context, state) {

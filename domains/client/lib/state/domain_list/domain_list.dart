@@ -21,11 +21,6 @@ class DomainListBloc extends Bloc<DomainListEvent, DomainListState> {
   }
 
   final Repository _repo;
-
-  /// Репозиторий фичи: UI-обёрткам (SyncPendingWatcher) нужен тот же
-  /// экземпляр, что и бизнес-логике.
-  Repository get repository => _repo;
-
   late final int listenerId;
   
   @override
