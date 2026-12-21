@@ -80,7 +80,7 @@ String encodeNotificationPayload(NotificationPayload payload) {
 /// `RemoteMessage.data`): релей кладёт туда kind/modelId/domainId/actorId
 /// интента, тексты - title/body. Поля интента не переименовываются и не
 /// двигаются (обратная совместимость с релеем и правилами RTDB). Значения
-/// в карте читаются как строки (`RemoteMessage.data` - Map<String, dynamic>).
+/// в карте читаются как строки (`RemoteMessage.data` — `Map<String, dynamic>`).
 NotificationPayload payloadFromPushData(Map<String, dynamic> data) {
   return NotificationPayload(
     type: data['kind']?.toString() ?? '',
