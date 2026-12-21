@@ -85,7 +85,7 @@ class TaskListTile extends StatelessWidget {
               // onEditingComplete: () => onTitleEditingComplete?.call(),
             )
           ),
-          if (pending)
+          if (pending && (pendingTooltip?.isNotEmpty ?? false))
             Tooltip(
               message: pendingTooltip ?? '',
               child: Padding(

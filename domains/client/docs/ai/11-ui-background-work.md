@@ -82,7 +82,7 @@
 
 ## Тесты
 
-- Unit (`test/repository_test.dart`, группа `Sync activity and pending changes`):
+- Unit (`test/repository_test.dart`, группа `Sync activity and pending changes signal`):
   переходы сигнала, «один раз на серию» (повторный deferred с тем же кодом
   не уведомляет), таймаут = `error('watchdog')`, откат = `error('rollback')`,
   счётчик растёт при правках и падает при подтверждении/откате.

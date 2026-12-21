@@ -154,7 +154,7 @@ class _DomainCard extends StatelessWidget {
                   ),
                 ),
               ),
-              if (pending)
+              if (pending && (pendingTooltip?.isNotEmpty ?? false))
                 Padding(
                   padding: const EdgeInsets.only(right: 4),
                   child: Tooltip(

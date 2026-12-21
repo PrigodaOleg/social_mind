@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:kinnee/repository/models/models.dart';
 import 'package:kinnee/repository/repository.dart';
 import 'package:kinnee/ui/widgets/sync_pending_watcher.dart';
 import 'package:kinnee/ui/widgets/task_list_tile.dart';
