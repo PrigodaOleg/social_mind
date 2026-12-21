@@ -32,8 +32,8 @@ class SaveUserCredentialsPage extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              'user: ${user.name.isEmpty ? user.id : user.name}\n'
-              'date created: ${DateTime.now()}',
+              '${l.saveCredentialsUserValue(user.name.isEmpty ? user.id : user.name)}\n'
+              '${l.saveCredentialsDateCreated(DateTime.now())}',
               style: TextStyle(color: palette.textSecondary, fontSize: 13),
             ),
             const SizedBox(height: 20),
@@ -44,10 +44,10 @@ class SaveUserCredentialsPage extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 FilledButton(
-                  child: const Text('Save user id?'),
+                  child: Text(l.loginSaveCredentialsTitle),
                   onPressed: () async {
                     bool result = false;
-                    final String text = '^\n\nClosee user credentials:\nuser name: ${user.name}\ndate created: ${DateTime.now()}';
+                    final String text = '^\n\n${l.saveCredentialsShareText(user.name, DateTime.now())}';
                     final String telegramUrl = 'tg://msg?text=${Uri.encodeComponent(user.id)}';
                     final String webTelegramUrl = 'https://t.me/share/url?url=${Uri.encodeComponent(user.id)}&text=${Uri.encodeComponent(text)}';
                     if (await canLaunchUrl(Uri.parse(telegramUrl))) {

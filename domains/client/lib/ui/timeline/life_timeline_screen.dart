@@ -5600,19 +5600,21 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                     width: double.infinity,
                     child: TextButton(
                       onPressed: () {
-                        setState(() {
-                          ref.asSchedulable.notificationPolicy =
-                              NotificationPolicy(
-                            mode: mode,
-                            allowedDomainIds:
-                                current?.allowedDomainIds ?? const <String>{},
-                            allowedUserIds:
-                                current?.allowedUserIds ?? const <String>{},
-                            allowUrgentBreakthrough:
-                                current?.allowUrgentBreakthrough ?? true,
-                            digestOnFinish: current?.digestOnFinish ?? true,
-                          );
-                        });
+                        ref.asSchedulable.notificationPolicy =
+                            NotificationPolicy(
+                          mode: mode,
+                          allowedDomainIds:
+                              current?.allowedDomainIds ?? const <String>{},
+                          allowedUserIds:
+                              current?.allowedUserIds ?? const <String>{},
+                          allowUrgentBreakthrough:
+                              current?.allowUrgentBreakthrough ?? true,
+                          digestOnFinish: current?.digestOnFinish ?? true,
+                        );
+                        // Штатный путь статусных правок (_persistStateMutation):
+                        // saveModels + TimelineInit. Без него правка живёт
+                        // только в кэше графа до перезапуска и теряется.
+                        _persistStateMutation(ref.model);
                         Navigator.of(sheetContext).pop();
                       },
                       style: TextButton.styleFrom(

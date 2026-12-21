@@ -221,6 +221,24 @@ abstract class AppLocalizations {
   /// **'Сохранить ID пользователя?'**
   String get loginSaveCredentialsTitle;
 
+  /// No description provided for @saveCredentialsUserValue.
+  ///
+  /// In ru, this message translates to:
+  /// **'пользователь: {name}'**
+  String saveCredentialsUserValue(String name);
+
+  /// No description provided for @saveCredentialsDateCreated.
+  ///
+  /// In ru, this message translates to:
+  /// **'создан: {date}'**
+  String saveCredentialsDateCreated(DateTime date);
+
+  /// No description provided for @saveCredentialsShareText.
+  ///
+  /// In ru, this message translates to:
+  /// **'Данные пользователя Kinnee:\nимя пользователя: {name}\nсоздан: {date}'**
+  String saveCredentialsShareText(String name, DateTime date);
+
   /// No description provided for @unknownPageText.
   ///
   /// In ru, this message translates to:

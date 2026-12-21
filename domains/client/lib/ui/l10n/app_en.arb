@@ -5,9 +5,9 @@
     "taskListsPageName": "Task lists",
     "taskListDefaultName": "New task list",
     "userProfilePageName": "Profile",
-    "domainListPageName": "Closee groups",
+    "domainListPageName": "Domains",
     "boardExit": "Sign out",
-    "domainListEmpty": "Nobody here yet. Tap + to add a closee group",
+    "domainListEmpty": "Nobody here yet. Tap + to add a domain",
     "taskListsEmpty": "No task lists yet. Tap + to create one",
     "addTaskHint": "Add new task",
     "loginHelloLabel": "Hi there",
@@ -20,6 +20,35 @@
     "loginNewUserButtonText": "New user",
     "loginBlankUserButtonText": "Blank user",
     "loginSaveCredentialsTitle": "Save user id?",
+    "saveCredentialsUserValue": "user: {name}",
+    "@saveCredentialsUserValue": {
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "saveCredentialsDateCreated": "date created: {date}",
+    "@saveCredentialsDateCreated": {
+        "placeholders": {
+            "date": {
+                "type": "DateTime",
+                "format": "yMd"
+            }
+        }
+    },
+    "saveCredentialsShareText": "Kinnee user credentials:\nuser name: {name}\ndate created: {date}",
+    "@saveCredentialsShareText": {
+        "placeholders": {
+            "name": {
+                "type": "String"
+            },
+            "date": {
+                "type": "DateTime",
+                "format": "yMd"
+            }
+        }
+    },
     "unknownPageText": "The requested page does not exist",
     "unknownPageTitle": "Unknown page",
     "contactListPageName": "Contacts",

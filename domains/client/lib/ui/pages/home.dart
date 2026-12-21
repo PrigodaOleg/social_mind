@@ -177,7 +177,10 @@ class HomeView extends StatelessWidget {
             destructive: true,
             onTap: () {
               repository.myId = null;
-              n.pushNamed(LoginPage.routeName);
+              // Замена всего стека на Login: без removeUntil в стеке копятся
+              // дубли Home после «выйти → войти», и кнопка «назад» возвращает
+              // в Home вышедшего пользователя.
+              n.pushNamedAndRemoveUntil(LoginPage.routeName, (route) => false);
             },
           ),
         ],
