@@ -36,8 +36,13 @@ class DomainListView extends StatelessWidget {
     final b = BlocProvider.of<DomainListBloc>(context);
     return BlocProvider<DomainListBloc>.value(
       value: context.read<DomainListBloc>(),
-      child: BlocBuilder<DomainListBloc, DomainListState>(
-        builder: (context, state) {
+      // Метки «не подтверждено» по событиям очереди синка - без опросов
+      // (docs/ai/11-ui-background-work.md).
+      child: SyncPendingWatcher(
+        repository: b.repository,
+        builder: (context, pendingIds) =>
+            BlocBuilder<DomainListBloc, DomainListState>(
+          builder: (context, state) {
           final domains = state.domains.values.toList();
           return Scaffold(
             appBar: AppBar(
@@ -72,6 +77,8 @@ class DomainListView extends StatelessWidget {
                       final domain = domains[index];
                       return _DomainCard(
                         title: domain.title,
+                        pending: pendingIds.contains(domain.id),
+                        pendingTooltip: l.taskNotConfirmedTooltip,
                         onTap: () => n.pushNamed(
                           '${DomainContentPage.routeName}/${domain.id}',
                           arguments: {'id': domain.id},
@@ -80,7 +87,9 @@ class DomainListView extends StatelessWidget {
                     },
                   ),
           );
-        })
+          },
+        ),
+      ),
     );
   }
 }
@@ -90,10 +99,17 @@ class _DomainCard extends StatelessWidget {
   const _DomainCard({
     required this.title,
     required this.onTap,
+    this.pending = false,
+    this.pendingTooltip,
   });
 
   final String title;
   final VoidCallback onTap;
+
+  /// Правка домена ещё не подтверждена сервером: тихая метка-часы
+  /// (docs/ai/11-ui-background-work.md).
+  final bool pending;
+  final String? pendingTooltip;
 
   @override
   Widget build(BuildContext context) {
@@ -138,6 +154,18 @@ class _DomainCard extends StatelessWidget {
                   ),
                 ),
               ),
+              if (pending)
+                Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: Tooltip(
+                    message: pendingTooltip ?? '',
+                    child: Icon(
+                      Icons.history,
+                      size: 14,
+                      color: palette.textSecondary,
+                    ),
+                  ),
+                ),
               Icon(
                 Icons.chevron_right,
                 size: 20,

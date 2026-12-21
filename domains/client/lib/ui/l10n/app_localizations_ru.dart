@@ -384,4 +384,20 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get syncBlockedDismiss => 'Скрыть';
+
+  @override
+  String get syncActivitySyncing => 'Синхронизация…';
+
+  @override
+  String get syncActivityOffline =>
+      'Нет сети — изменения сохранены на устройстве';
+
+  @override
+  String get syncActivityDeferred => 'Синхронизация отложена';
+
+  @override
+  String get syncActivityError => 'Ошибка синхронизации';
+
+  @override
+  String get taskNotConfirmedTooltip => 'Правка ещё не подтверждена сервером';
 }

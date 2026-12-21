@@ -1999,6 +1999,136 @@ void main() {
     });
   });
 
+  // Активность синка и счётчик неподтверждённых правок: сигналы для
+  // амбиентного индикатора (docs/ai/11-ui-background-work.md). Цикл
+  // сообщается как есть: syncing при работе, deferred при отложенном
+  // ретрае, error при таймауте и откате - уведомление только при изменении.
+  group('Sync activity and pending changes signal', () {
+    late UnavailableRemoteStorage remote;
+    late Repository r;
+    late List<SyncActivity> events;
+
+    setUp(() {
+      remote = UnavailableRemoteStorage()..unavailable = false;
+      r = Repository(
+        localStorage: MockLocalStorage(),
+        remoteStorages: {'rs': remote},
+      );
+      events = <SyncActivity>[];
+      r.addSyncActivityListener(events.add);
+    });
+
+    test('an idle cycle does not flicker the activity', () async {
+      // Очередь пуста - циклу нечего сообщать.
+      await r.runSyncForTest();
+      expect(events, isEmpty);
+      expect(r.syncActivity, const SyncActivity.idle());
+    });
+
+    test('deferral is reported once per cycle and resolved by a confirmed one', () async {
+      remote.unavailable = true;
+      remote.code = 'offline';
+      await r.saveModel(User(id: 'me', name: 'me'), null, false);
+      await r.runSyncForTest();
+      expect(events, [
+        const SyncActivity.syncing(),
+        const SyncActivity.deferred('offline'),
+      ]);
+      expect(r.pendingChangesCount, 1);
+
+      // Ретрай с тем же кодом: syncing и deferred повторяются как смены
+      // состояния, но никогда двумя одинаковыми событиями подряд.
+      await r.runSyncForTest();
+      expect(events, [
+        const SyncActivity.syncing(),
+        const SyncActivity.deferred('offline'),
+        const SyncActivity.syncing(),
+        const SyncActivity.deferred('offline'),
+      ]);
+
+      // Подтверждённый цикл возвращает idle и обнуляет счётчик.
+      remote.unavailable = false;
+      await r.runSyncForTest();
+      expect(events.last, const SyncActivity.idle());
+      expect(r.pendingChangesCount, 0);
+    });
+
+    test('a watchdog timeout is an error, not a deferral', () async {
+      // Запись висит - цикл прерывается watchdog'ом (#126): исход
+      // неизвестен, и это error, а не deferred.
+      final rr = Repository(
+        localStorage: MockLocalStorage(),
+        remoteStorages: {'rs': HangingRemoteStorage()},
+      );
+      final cycleEvents = <SyncActivity>[];
+      rr.addSyncActivityListener(cycleEvents.add);
+      rr.syncCycleWatchdog = const Duration(milliseconds: 50);
+
+      await rr.saveModel(User(id: 'me', name: 'me'), null, false);
+      await rr.runSyncForTest();
+      expect(cycleEvents, [
+        const SyncActivity.syncing(),
+        const SyncActivity.error('watchdog'),
+      ]);
+      // Пачка осталась в очереди - следующий цикл повторит её.
+      expect(rr.pendingChangesCount, 1);
+    });
+
+    test('a denied batch is reported as error(rollback)', () async {
+      final rr = Repository(
+        localStorage: MockLocalStorage(),
+        remoteStorages: {'rs': DenyingRemoteStorage()..deny = true},
+      );
+      final cycleEvents = <SyncActivity>[];
+      rr.addSyncActivityListener(cycleEvents.add);
+
+      await rr.saveModel(User(id: 'me', name: 'me'), null, false);
+      await rr.runSyncForTest();
+      expect(
+        cycleEvents.where((e) => e.phase == SyncActivityPhase.error),
+        [const SyncActivity.error('rollback')],
+      );
+      // Правки откачены: очередь пуста, счётчик сообщил ноль. error не
+      // гасится при опустошении очереди - исход «правка откатилась»
+      // остаётся видимым до следующей активности.
+      expect(rr.syncActivity, const SyncActivity.error('rollback'));
+      expect(rr.pendingChangesCount, 0);
+      expect(rr.outgoingChanges, isEmpty);
+    });
+
+    test('pending changes counter tracks save, confirm and delete', () async {
+      final counts = <int>[];
+      r.addPendingChangesListener(counts.add);
+      expect(r.pendingChangesCount, 0);
+      expect(r.pendingChangeIds, isEmpty);
+
+      await r.saveModel(User(id: 'a', name: 'a'), null, false);
+      expect(r.pendingChangesCount, 1);
+      expect(counts, [1]);
+
+      await r.saveModel(User(id: 'b', name: 'b'), null, false);
+      expect(counts, [1, 2]);
+
+      // Повторная правка той же модели: в очереди две строки, но id один -
+      // метка «не подтверждено» не дублируется.
+      await r.saveModel(User(id: 'a', name: 'a2'), null, false);
+      expect(r.pendingChangesCount, 3);
+      expect(r.pendingChangeIds, {'a', 'b'});
+
+      // Подтверждение сервером опустошает очередь.
+      remote.unavailable = false;
+      await r.runSyncForTest();
+      expect(r.pendingChangesCount, 0);
+      expect(counts, [1, 2, 3, 0]);
+
+      // Очередь удалений считается тем же счётчиком.
+      r.deleteModel(User(id: 'a', name: 'a'));
+      expect(r.pendingChangesCount, 1);
+      expect(counts, [1, 2, 3, 0, 1]);
+      expect(r.pendingChangeIds, {'a'});
+    });
+  });
+
   // Первый логин офлайн: createUserAndAuth упал, пароль уже сохранен. Без
   // повтора при возврате сети пользователь оставался без аккаунта до
   // перезапуска, а таймер синхронизации одноразовый - очередь сама не ехала.
@@ -2827,6 +2957,18 @@ class UnavailableRemoteStorage extends MockRemoteStorage {
   Future<int> deleteItems(Map<String, dynamic> items) async {
     if (unavailable) throw RemoteStorageUnavailable(code);
     return super.deleteItems(items);
+  }
+}
+
+/// Транспорт, запись которого не отвечает: для теста watchdog-таймаута.
+class HangingRemoteStorage extends MockRemoteStorage {
+  @override
+  Future<int> saveItems(
+    Map<String, dynamic> items, {
+    Map<String, Map<String, Set<String>>> deletions = const {},
+  }) async {
+    await Completer<int>().future;
+    return items.length;
   }
 }
 

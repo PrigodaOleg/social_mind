@@ -14,7 +14,9 @@ class TaskListTile extends StatelessWidget {
     this.onDetails,
     this.detailsTooltip,
     this.executorName,
-    this.backgroundColor
+    this.backgroundColor,
+    this.pending = false,
+    this.pendingTooltip,
   });
 
   final String title;
@@ -29,6 +31,11 @@ class TaskListTile extends StatelessWidget {
   final String? detailsTooltip;
   final String? executorName;
   final Color? backgroundColor;
+
+  /// Правка ещё не подтверждена сервером (стоит в очереди синка):
+  /// тихая метка-часы. Отказ уходит видимым откатом (docs/ai/11-ui-background-work.md).
+  final bool pending;
+  final String? pendingTooltip;
 
   bool get _hasExecutor => executorName != null && executorName!.isNotEmpty;
 
@@ -78,6 +85,18 @@ class TaskListTile extends StatelessWidget {
               // onEditingComplete: () => onTitleEditingComplete?.call(),
             )
           ),
+          if (pending)
+            Tooltip(
+              message: pendingTooltip ?? '',
+              child: Padding(
+                padding: const EdgeInsets.only(right: 2),
+                child: Icon(
+                  Icons.history,
+                  size: 14,
+                  color: Theme.of(context).colorScheme.outline,
+                ),
+              ),
+            ),
           if (onDetails != null)
             IconButton(
               tooltip: detailsTooltip,

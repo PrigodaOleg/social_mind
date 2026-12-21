@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:kinnee/state/task_list/task_list.dart';
 import 'package:kinnee/repository/repository.dart';
 import 'package:kinnee/ui/widgets/task_details_sheet.dart';
+import 'package:kinnee/ui/widgets/sync_pending_watcher.dart';
 import 'package:kinnee/ui/widgets/task_list_tile.dart';
 import 'package:kinnee/ui/theme/app_theme.dart';
 import '../l10n/app_localizations.dart';
@@ -32,8 +33,13 @@ class TaskListView extends StatelessWidget {
     final l = AppLocalizations.of(context);
     final palette = TimelinePalette.of(Theme.of(context).brightness);
     final bloc = context.read<TaskListBloc>();
-    return BlocBuilder<TaskListBloc, TaskListState>(
-      builder: (context, state) {
+    // Метки «не подтверждено» по событиям очереди синка - без опросов
+    // (docs/ai/11-ui-background-work.md).
+    return SyncPendingWatcher(
+      repository: bloc.repository,
+      builder: (context, pendingIds) =>
+          BlocBuilder<TaskListBloc, TaskListState>(
+        builder: (context, state) {
         final list = state.list;
         final tasks = state.orderedTasks;
         return Scaffold(
@@ -105,6 +111,8 @@ class TaskListView extends StatelessWidget {
                       value: task.isCompleted,
                       executorName: bloc.userName(task.executorId),
                       backgroundColor: palette.card,
+                      pending: pendingIds.contains(task.id),
+                      pendingTooltip: l.taskNotConfirmedTooltip,
                       onValueChanged: (value) =>
                           bloc.add(TaskCompletionRequested(
                               task: task, isComplited: value)),
@@ -124,7 +132,8 @@ class TaskListView extends StatelessWidget {
             child: const Icon(Icons.add_task),
           ),
         );
-      },
+        },
+      ),
     );
   }
 

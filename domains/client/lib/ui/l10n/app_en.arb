@@ -136,5 +136,10 @@
     "pushTaskCompletedNoActor": "Task completed",
     "syncBlockedAuthTitle": "Changes are not syncing",
     "syncBlockedAuthBody": "Saved on this device only: sign-in to the remote storage failed. Sign out and sign in again with the correct secret.",
-    "syncBlockedDismiss": "Dismiss"
+    "syncBlockedDismiss": "Dismiss",
+    "syncActivitySyncing": "Syncing…",
+    "syncActivityOffline": "Offline — changes are saved on this device",
+    "syncActivityDeferred": "Sync deferred",
+    "syncActivityError": "Sync error",
+    "taskNotConfirmedTooltip": "Change not confirmed by the server yet"
 }
