@@ -28,6 +28,58 @@ typedef ModelsChangedListener = void Function(ModelsChangedEvent event);
 /// или null, когда блокировка снята.
 typedef SyncBlockedListener = void Function(String? code);
 
+/// Фаза фоновой сетевой работы синхронизации.
+enum SyncActivityPhase { idle, syncing, deferred, error }
+
+/// Состояние фоновой работы синхронизации — сигнал для амбиентного
+/// индикатора UI (принципы — docs/ai/11-ui-background-work.md). Репозиторий
+/// уведомляет слушателей только при смене состояния (см.
+/// [Repository.addSyncActivityListener]): повторный цикл с той же причиной
+/// не спамит, а syncing всегда разрешается в исход (см. [_delayedSync]).
+class SyncActivity {
+  const SyncActivity.idle()
+      : phase = SyncActivityPhase.idle,
+        code = null;
+
+  /// Цикл синхронизации пошёл: есть исходящая очередь или отложенная сверка
+  /// реестров.
+  const SyncActivity.syncing()
+      : phase = SyncActivityPhase.syncing,
+        code = null;
+
+  /// Цикл отложен транспортом с кодом [code] (нет сети, недоступен сервер,
+  /// реестры расходятся): правки остаются в очереди, ретрай по расписанию
+  /// репозитория.
+  const SyncActivity.deferred(this.code) : phase = SyncActivityPhase.deferred;
+
+  /// Цикл не смог завершить работу: watchdog-таймаут ('watchdog') или откат
+  /// пачки по отказу правил ('rollback'). Данные сохранены локально.
+  const SyncActivity.error(this.code) : phase = SyncActivityPhase.error;
+
+  final SyncActivityPhase phase;
+
+  /// Код причины транспорта для deferred/error; в UI не показывается
+  /// как есть - маппится на строки словаря.
+  final String? code;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SyncActivity && other.phase == phase && other.code == code;
+
+  @override
+  int get hashCode => Object.hash(phase, code);
+
+  @override
+  String toString() => 'SyncActivity(${phase.name}, $code)';
+}
+
+/// Слушатель активности синхронизации.
+typedef SyncActivityListener = void Function(SyncActivity activity);
+
+/// Слушатель счётчика неподтверждённых правок: размер исходящей очереди
+/// (правки + удаления), ждущей подтверждения сервером.
+typedef PendingChangesListener = void Function(int count);
+
 /// Абстрактное бизнес-событие "изменились модели" для бизнес-слоя.
 ///
 /// Не содержит деталей реестров: ни registryId, ни Transaction, ни changeType -
@@ -296,6 +348,103 @@ class Repository {
     }
   }
 
+  // # Активность синхронизации и счётчик неподтверждённых правок.
+  //
+  // Фоновая сетевая работа наблюдаема (принципы UI фоновой работы —
+  // docs/ai/11-ui-background-work.md): индикатор в UI рисует только то, что
+  // репозиторий уже знает. Слушатель узнаёт о смене состояния один раз при
+  // переходе (образец — [_setSyncBlocked]): повторный цикл с той же причиной
+  // не спамит. Ошибки слушателей не роняют цикл синхронизации.
+
+  final _syncActivityListeners = <int, SyncActivityListener>{};
+  int _syncActivityListenersCounter = 0;
+  SyncActivity _syncActivity = const SyncActivity.idle();
+
+  /// Текущее состояние фоновой работы синхронизации.
+  SyncActivity get syncActivity => _syncActivity;
+
+  int addSyncActivityListener(SyncActivityListener listener) {
+    _syncActivityListeners[_syncActivityListenersCounter] = listener;
+    return _syncActivityListenersCounter++;
+  }
+
+  void removeSyncActivityListener(int id) {
+    _syncActivityListeners.remove(id);
+  }
+
+  /// Уведомляет только об изменении состояния.
+  void _setSyncActivity(SyncActivity activity) {
+    if (activity == _syncActivity) return;
+    _syncActivity = activity;
+    for (final listener in _syncActivityListeners.values.toList()) {
+      try {
+        listener(activity);
+      } catch (e) {
+        // Слушатель - это UI: его ошибка не должна ронять цикл синхронизации.
+        print('Sync activity listener failed: $e');
+      }
+    }
+  }
+
+  /// Тестам индикатора: не гонять реальные циклы синка ради перехода
+  /// состояния (см. [_setSyncActivity] - уведомление только при изменении).
+  @visibleForTesting
+  void setSyncActivityForTest(SyncActivity activity) =>
+      _setSyncActivity(activity);
+
+  /// Цикл начался: syncing сообщается, только если есть работа (исходящая
+  /// очередь или отложенная сверка реестров) - пустой дебаунс-цикл не
+  /// мигает индикатором. Без удалённых хранилищ syncing не ставится вовсе:
+  /// синить некуда, и syncing вечно висел бы над непустой очередью -
+  /// правки видны метками, индикатор молчит.
+  void _reportSyncing() {
+    if (_remoteStorages.isEmpty) return;
+    if (outgoingChanges.isEmpty &&
+        outgoingDeletes.isEmpty &&
+        !_reconcilePending) {
+      return;
+    }
+    _setSyncActivity(const SyncActivity.syncing());
+  }
+
+  final _pendingChangesListeners = <int, PendingChangesListener>{};
+  int _pendingChangesListenersCounter = 0;
+  int _lastPendingChangesCount = 0;
+
+  /// Сколько правок и удалений ждут подтверждения сервером.
+  int get pendingChangesCount =>
+      outgoingChanges.length + outgoingDeletes.length;
+
+  /// id моделей, чьи правки или удаления стоят в очереди, - метки
+  /// «не подтверждено» на элементах UI.
+  Set<String> get pendingChangeIds => {
+        for (final item in outgoingChanges) (item as Model).id,
+        for (final item in outgoingDeletes) (item as Model).id,
+      };
+
+  int addPendingChangesListener(PendingChangesListener listener) {
+    _pendingChangesListeners[_pendingChangesListenersCounter] = listener;
+    return _pendingChangesListenersCounter++;
+  }
+
+  void removePendingChangesListener(int id) {
+    _pendingChangesListeners.remove(id);
+  }
+
+  /// Уведомляет только при изменении размера очереди.
+  void _notifyPendingChanges() {
+    final count = pendingChangesCount;
+    if (count == _lastPendingChangesCount) return;
+    _lastPendingChangesCount = count;
+    for (final listener in _pendingChangesListeners.values.toList()) {
+      try {
+        listener(count);
+      } catch (e) {
+        print('Pending changes listener failed: $e');
+      }
+    }
+  }
+
   /// Все подключённые хранилища сообщают о соединении с сервером.
   bool get _remotesConnected =>
       _remoteStorages.isNotEmpty &&
@@ -540,6 +689,9 @@ class Repository {
   Future<void> _delayedSync() async {
     await _syncMutex();
     final int myRun = _syncRunId;
+    // Наблюдаемость фоновой работы (docs/ai/11-ui-background-work.md):
+    // syncing - только когда циклу есть что делать.
+    _reportSyncing();
     final Future<void> cycle = _doDelayedSync(myRun);
     // Ошибки «зомби» (цикл пережил watchdog) не теряются: без слушателя они
     // стали бы необработанными и убили бы зону.
@@ -557,6 +709,16 @@ class Repository {
       );
     } on RemoteStorageUnavailable catch (e) {
       print('Sync failed: $e');
+      if (myRun == _syncRunId) {
+        // Watchdog - это таймаут, а не deferred: цикл прерван принудительно
+        // и его исход неизвестен. Прочие коды отсюда (например
+        // stale-local-registry) - обычное ожидание ретрая.
+        _setSyncActivity(
+          e.code == 'watchdog'
+              ? const SyncActivity.error('watchdog')
+              : SyncActivity.deferred(e.code),
+        );
+      }
       // Цикл прерван, пачка не подтверждена сервером - будим следующий цикл
       // по расписанию кода ('watchdog' и прочие серверные коды - 30 с).
       _rescheduleAfter(e.code);
@@ -567,6 +729,9 @@ class Repository {
       // удаленное хранилище. Логируем и продолжаем: незасинхронизированные
       // изменения остаются в очередях и будут отправлены в следующем цикле.
       print('Sync failed: $e');
+      if (myRun == _syncRunId) {
+        _setSyncActivity(const SyncActivity.error('error'));
+      }
     } finally {
       // Генерационный токен: если цикл уже сменился, поздний finally зомби
       // не имеет права отпустить ЧУЖОЙ мьютекс и глушить блокировку.
@@ -577,6 +742,21 @@ class Repository {
         // и баннер в этой сессии не появится.
         if (outgoingChanges.isEmpty && outgoingDeletes.isEmpty) {
           _setSyncBlocked(null);
+          // Синить нечего: syncing и deferred гасятся (правок нет - нечего
+          // ждать от сети); error('rollback') остаётся видимым исходом
+          // «правка откатилась» до следующей активности - тихих процессов
+          // нет, но и потери данных не маскируются.
+          if (_syncActivity.phase == SyncActivityPhase.deferred ||
+              _syncActivity.phase == SyncActivityPhase.syncing) {
+            _setSyncActivity(const SyncActivity.idle());
+          }
+        }
+        _notifyPendingChanges();
+        // syncing без исхода (пустой цикл, зомби-выход) гасится в idle;
+        // deferred и error при непустой очереди живут до исхода следующего
+        // цикла - индикатор не застревает.
+        if (_syncActivity.phase == SyncActivityPhase.syncing) {
+          _setSyncActivity(const SyncActivity.idle());
         }
       }
     }
@@ -671,6 +851,9 @@ class Repository {
       // удаление и правки ждут следующего цикла - его будит событие
       // соединения (см. [_onRemoteConnected]) или новое изменение.
       print('Sync deferred (${e.code}): ${deletesSnapshot.length} deletions stay queued');
+      if (runId == _syncRunId) {
+        _setSyncActivity(SyncActivity.deferred(e.code));
+      }
       _rescheduleAfter(e.code);
       _reportSyncBlock(e.code);
       return;
@@ -682,6 +865,11 @@ class Repository {
         outgoingDeletes.remove(item);
       }
       _accessDeniedCallback(deletesById);
+      if (runId == _syncRunId) {
+        // Удаление откачено (локально модель осталась) - честный исход цикла.
+        _setSyncActivity(const SyncActivity.error('rollback'));
+        _notifyPendingChanges();
+      }
     }
     // Зомби-цикл: подтверждением удалений (очередь, локальные строки,
     // блокировка) владеет новый цикл; повторного _accessDeniedCallback
@@ -705,6 +893,7 @@ class Repository {
     if (deletesConfirmed) {
       _setSyncBlocked(null);
       _offlineBackoffIdx = 0;
+      _notifyPendingChanges();
     }
 
     // Отправляем локальные изменения в удаленное хранилище (реестровый
@@ -735,6 +924,9 @@ class Repository {
       // или новое изменение. Раньше транспорт «проглатывал» сетевые ошибки
       // и возвращал число, пачка считалась залитой и терялась.
       print('Sync deferred (${e.code}): ${outgoingSnapshot.length} models stay queued');
+      if (runId == _syncRunId) {
+        _setSyncActivity(SyncActivity.deferred(e.code));
+      }
       _rescheduleAfter(e.code);
       _reportSyncBlock(e.code);
       return;
@@ -748,12 +940,20 @@ class Repository {
     // 0 - отказ по правам или неразрешимый конфликт: правки уже откачены
     // внутри syncWithRemoteStorage, подтверждения сервером не было.
     final confirmed = outgoingSnapshot.isNotEmpty && saved > 0;
+    if (!confirmed && outgoingSnapshot.isNotEmpty && runId == _syncRunId) {
+      // Пачка откачена (права, неразрешимый конфликт) - индикатор показывает
+      // исход цикла, слушатели счётчика видят опустевшую очередь.
+      _setSyncActivity(const SyncActivity.error('rollback'));
+    }
     if (confirmed) {
       print('Sync completed: ${outgoingSnapshot.length} models confirmed by the server');
       // Запись подтверждена сервером: блокировка синхронизации снята,
       // офлайн-бэкофф отработал - счётчик с начала.
       _setSyncBlocked(null);
       _offlineBackoffIdx = 0;
+      if (runId == _syncRunId) {
+        _setSyncActivity(const SyncActivity.idle());
+      }
     }
     // Побочные эффекты успешно отправленных СВОИХ моделей (push-интерты):
     // только после успешного syncWithRemoteStorage - интент публикуется тогда
@@ -778,6 +978,7 @@ class Repository {
     for (final item in outgoingSnapshot) {
       outgoingChanges.remove(item);
     }
+    _notifyPendingChanges();
 
     // Актуализируем элементы, на синхронизацию которых поступил запрос от слушателей
     var idsToSync = incomingSyncIds.keys
@@ -2672,6 +2873,7 @@ class Repository {
     _adoptMeIfMine(model);
     subscribeToSync(model.id, subscriberId);
     outgoingChanges.addLast(model);
+    _notifyPendingChanges();
     _notifyExposition([model]);
     if (immediate) {
       // Немедленная отправка не должна блокировать UI (local-first): будим
@@ -2726,6 +2928,7 @@ class Repository {
     }
     subscribeToSyncAll(modelsMap.keys.toList(), subscriberId);
     outgoingChanges.addAll(models);
+    _notifyPendingChanges();
     _notifyExposition(models);
     if (immediate) {
       // Немедленная отправка не должна блокировать UI (local-first): будим
@@ -2749,6 +2952,7 @@ class Repository {
     // удаления: синк удалил бы модель и тут же перезаписал её.
     outgoingChanges.removeWhere((item) => item is Model && item.id == model.id);
     outgoingDeletes.addLast(model);
+    _notifyPendingChanges();
     _notifyExpositionDeleted(model);
     postponeSync();
   }
@@ -2909,6 +3113,9 @@ class Repository {
     if (id == null) {
       _cachedMe = null; // logout
       _setSyncBlocked(null);
+      // Новая сессия: старая активность синка (deferred/error) к новому
+      // пользователю не переносится.
+      _setSyncActivity(const SyncActivity.idle());
       // Новая сессия (выход/вход другого пользователя) - офлайн-бэкофф
       // с нуля: первый офлайн-ретрай через 5 с, а не через остаток
       // счётчика прошлой сессии.

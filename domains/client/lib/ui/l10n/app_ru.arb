@@ -164,5 +164,10 @@
     "pushTaskCompletedNoActor": "Задача выполнена",
     "syncBlockedAuthTitle": "Изменения не синхронизируются",
     "syncBlockedAuthBody": "Сохранены только на этом устройстве: не удалось войти в удалённое хранилище. Выйдите и войдите снова с верным секретом.",
-    "syncBlockedDismiss": "Скрыть"
+    "syncBlockedDismiss": "Скрыть",
+    "syncActivitySyncing": "Синхронизация…",
+    "syncActivityOffline": "Нет сети — изменения сохранены на устройстве",
+    "syncActivityDeferred": "Синхронизация отложена",
+    "syncActivityError": "Ошибка синхронизации",
+    "taskNotConfirmedTooltip": "Правка ещё не подтверждена сервером"
 }

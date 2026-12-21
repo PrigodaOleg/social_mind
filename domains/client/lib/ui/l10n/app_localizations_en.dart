@@ -384,4 +384,21 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get syncBlockedDismiss => 'Dismiss';
+
+  @override
+  String get syncActivitySyncing => 'Syncing…';
+
+  @override
+  String get syncActivityOffline =>
+      'Offline — changes are saved on this device';
+
+  @override
+  String get syncActivityDeferred => 'Sync deferred';
+
+  @override
+  String get syncActivityError => 'Sync error';
+
+  @override
+  String get taskNotConfirmedTooltip =>
+      'Change not confirmed by the server yet';
 }

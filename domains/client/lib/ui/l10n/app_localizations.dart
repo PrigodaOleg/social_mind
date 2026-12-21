@@ -796,6 +796,36 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'Скрыть'**
   String get syncBlockedDismiss;
+
+  /// No description provided for @syncActivitySyncing.
+  ///
+  /// In ru, this message translates to:
+  /// **'Синхронизация…'**
+  String get syncActivitySyncing;
+
+  /// No description provided for @syncActivityOffline.
+  ///
+  /// In ru, this message translates to:
+  /// **'Нет сети — изменения сохранены на устройстве'**
+  String get syncActivityOffline;
+
+  /// No description provided for @syncActivityDeferred.
+  ///
+  /// In ru, this message translates to:
+  /// **'Синхронизация отложена'**
+  String get syncActivityDeferred;
+
+  /// No description provided for @syncActivityError.
+  ///
+  /// In ru, this message translates to:
+  /// **'Ошибка синхронизации'**
+  String get syncActivityError;
+
+  /// No description provided for @taskNotConfirmedTooltip.
+  ///
+  /// In ru, this message translates to:
+  /// **'Правка ещё не подтверждена сервером'**
+  String get taskNotConfirmedTooltip;
 }
 
 class _AppLocalizationsDelegate
