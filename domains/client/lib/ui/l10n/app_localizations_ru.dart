@@ -38,6 +38,27 @@ class AppLocalizationsRu extends AppLocalizations {
       'Пока никого. Нажмите +, чтобы добавить близких';
 
   @override
+  String get renameDomain => 'Переименовать';
+
+  @override
+  String get newDomainDialogTitle => 'Новый домен';
+
+  @override
+  String get domainName => 'Название';
+
+  @override
+  String get domainNameRequired => 'Введите название';
+
+  @override
+  String get domainMembersTitle => 'Участники';
+
+  @override
+  String get domainMemberYou => 'Вы';
+
+  @override
+  String get domainMemberUnknown => '…';
+
+  @override
   String get taskListsEmpty =>
       'Списков задач пока нет. Нажмите +, чтобы создать';
 

@@ -37,6 +37,27 @@ class AppLocalizationsEn extends AppLocalizations {
   String get domainListEmpty => 'Nobody here yet. Tap + to add a domain';
 
   @override
+  String get renameDomain => 'Rename';
+
+  @override
+  String get newDomainDialogTitle => 'New domain';
+
+  @override
+  String get domainName => 'Name';
+
+  @override
+  String get domainNameRequired => 'Enter a name';
+
+  @override
+  String get domainMembersTitle => 'Members';
+
+  @override
+  String get domainMemberYou => 'You';
+
+  @override
+  String get domainMemberUnknown => '…';
+
+  @override
   String get taskListsEmpty => 'No task lists yet. Tap + to create one';
 
   @override

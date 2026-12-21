@@ -50,10 +50,14 @@ class DomainListView extends StatelessWidget {
               title: Text(l.domainListPageName),
             ),
             floatingActionButton: FloatingActionButton(
-              onPressed: () {
-                b.add(
-                  const DomainCreationRequested('New domain')
+              onPressed: () async {
+                // Имя задаётся при создании (P0-5), не захардкожено.
+                final name = await showDomainNameDialog(
+                  context,
+                  title: l.newDomainDialogTitle,
                 );
+                if (name == null || name.trim().isEmpty) return;
+                b.add(DomainCreationRequested(name));
               },
               child: const Icon(Icons.add),
             ),
@@ -84,6 +88,20 @@ class DomainListView extends StatelessWidget {
                           '${DomainContentPage.routeName}/${domain.id}',
                           arguments: {'id': domain.id},
                         ),
+                        // Переименование — под меню карточки (P0-4),
+                        // не кнопкой на тайле.
+                        onRename: () async {
+                          final name = await showDomainNameDialog(
+                            context,
+                            title: l.renameDomain,
+                            initial: domain.title,
+                          );
+                          if (name == null || name.trim().isEmpty) return;
+                          b.add(DomainChangingRequested(
+                            domain: domain,
+                            title: name,
+                          ));
+                        },
                       );
                     },
                   ),
@@ -102,10 +120,14 @@ class _DomainCard extends StatelessWidget {
     required this.onTap,
     this.pending = false,
     this.pendingTooltip,
+    this.onRename,
   });
 
   final String title;
   final VoidCallback onTap;
+
+  /// Переименование домена (меню карточки); null - меню не рисуется.
+  final Future<void> Function()? onRename;
 
   /// Правка домена ещё не подтверждена сервером: тихая метка-часы
   /// (docs/ai/11-ui-background-work.md).
@@ -114,6 +136,7 @@ class _DomainCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
     final palette = TimelinePalette.of(Theme.of(context).brightness);
     return Material(
       color: palette.card,
@@ -166,6 +189,22 @@ class _DomainCard extends StatelessWidget {
                       color: palette.textSecondary,
                     ),
                   ),
+                ),
+              if (onRename != null)
+                PopupMenuButton<String>(
+                  padding: EdgeInsets.zero,
+                  icon: Icon(
+                    Icons.more_vert,
+                    size: 18,
+                    color: palette.textSecondary,
+                  ),
+                  onSelected: (value) {
+                    if (value == 'rename') onRename!();
+                  },
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                        value: 'rename', child: Text(l.renameDomain)),
+                  ],
                 ),
               Icon(
                 Icons.chevron_right,
