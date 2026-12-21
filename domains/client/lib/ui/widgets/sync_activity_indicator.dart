@@ -7,31 +7,39 @@ import 'package:kinnee/repository/repository.dart';
 import '../l10n/app_localizations.dart';
 
 /// Амбиентный индикатор сетевой работы (принципы —
-/// docs/ai/11-ui-background-work.md): маленькая капсула поверх экранов,
-/// рисует только то, что репозиторий сообщает о фоне. Никаких опросов сети
-/// и догадок: единственный источник — события [Repository.syncActivity].
+/// docs/ai/11-ui-background-work.md): маленькая неприметная иконка поверх
+/// экранов, рисует только то, что репозиторий сообщает о фоне. Никаких
+/// опросов сети и догадок: единственный источник — события
+/// [Repository.syncActivity].
 ///
-/// Идущая синхронизация показывается с задержкой [delayedShow], чтобы
-/// быстрые операции не мерцали; deferred и error — устойчивые состояния,
-/// показываются сразу и держатся до idle. Скрытый индикатор не
-/// перехватывает касания.
+/// В свёрнутом виде — только иконка состояния (белый стиль приложения, без
+/// рамки и цвета фона); по тапу раскрывается в облако с пояснением,
+/// повторный тап сворачивает. Идущая синхронизация показывается с задержкой
+/// [delayedShow], чтобы быстрые операции не мерцали; deferred и error —
+/// устойчивые состояния, показываются сразу и держатся до idle. Скрытый
+/// индикатор не перехватывает касания.
 class SyncActivityIndicator extends StatefulWidget {
   const SyncActivityIndicator({super.key, required this.repository});
 
   final Repository repository;
 
-  /// Задержка первого показа «Синхронизация…» — единственный таймер этого
-  /// индикатора (согласован в дизайне шага 15).
+  /// Задержка первого показа иконки синхронизации — единственный таймер
+  /// этого индикатора (согласован в дизайне шага 15).
   static const delayedShow = Duration(milliseconds: 500);
 
   @override
   State<SyncActivityIndicator> createState() => _SyncActivityIndicatorState();
 }
 
-class _SyncActivityIndicatorState extends State<SyncActivityIndicator> {
+class _SyncActivityIndicatorState extends State<SyncActivityIndicator>
+    with SingleTickerProviderStateMixin {
   late int _activitySubscription;
   late SyncActivity _activity;
   bool _shown = false;
+
+  /// Тапом раскрытое облако живёт до сворачивания пользователем или до
+  /// idle: ретраи фона его не мигают.
+  bool _expanded = false;
   async.Timer? _delayTimer;
 
   @override
@@ -67,6 +75,7 @@ class _SyncActivityIndicatorState extends State<SyncActivityIndicator> {
         _delayTimer?.cancel();
         _delayTimer = null;
         _shown = false;
+        _expanded = false;
       case SyncActivityPhase.syncing:
         // Уже показан (после deferred/error) - не мигаем между циклами;
         // иначе ждём delayedShow: быстрые операции остаются невидимыми.
@@ -87,29 +96,37 @@ class _SyncActivityIndicatorState extends State<SyncActivityIndicator> {
     }
   }
 
-  (IconData, String) _content(AppLocalizations l) {
+  /// Иконка состояния, цвет и текст пояснения (для облака и семантики).
+  /// Коды транспортов пользователю не показываются: маппинг на строки
+  /// словаря (offline - устойчивое «нет сети»).
+  (IconData, Color, String) _content(AppLocalizations l, ColorScheme scheme) {
     switch (_activity.phase) {
       case SyncActivityPhase.syncing:
-        return (Icons.sync, l.syncActivitySyncing);
+        return (Icons.sync, scheme.primary, l.syncActivitySyncing);
       case SyncActivityPhase.deferred:
-        // Коды транспорта пользователю не показываются: маппинг на строки
-        // словаря (offline - устойчивый «нет сети»).
         return _activity.code == 'offline'
-            ? (Icons.cloud_off, l.syncActivityOffline)
-            : (Icons.sync_problem, l.syncActivityDeferred);
+            ? (
+                Icons.cloud_off,
+                scheme.onSurfaceVariant,
+                l.syncActivityOffline,
+              )
+            : (Icons.sync_problem, scheme.primary, l.syncActivityDeferred);
       case SyncActivityPhase.error:
-        return (Icons.error_outline, l.syncActivityError);
+        return (Icons.error_outline, scheme.error, l.syncActivityError);
       case SyncActivityPhase.idle:
-        return (Icons.sync, '');
+        return (Icons.sync, scheme.primary, '');
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final (icon, label) = _content(AppLocalizations.of(context));
+    final (icon, iconColor, label) = _content(
+      AppLocalizations.of(context),
+      scheme,
+    );
     return IgnorePointer(
-      // Скрытая капсула не перекрывает касания элементам под ней.
+      // Скрытая иконка не перекрывает касания элементам под ней.
       ignoring: !_shown,
       child: AnimatedOpacity(
         opacity: _shown ? 1 : 0,
@@ -120,30 +137,51 @@ class _SyncActivityIndicatorState extends State<SyncActivityIndicator> {
             alignment: Alignment.topCenter,
             child: !_shown
                 ? const SizedBox.shrink()
-                : Material(
-                    color: scheme.surface,
-                    elevation: 2,
-                    shape: StadiumBorder(
-                      side: BorderSide(color: scheme.outline),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(icon, size: 16, color: scheme.primary),
-                          const SizedBox(width: 6),
-                          Text(
-                            label,
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: scheme.onSurface,
-                            ),
-                          ),
-                        ],
+                : Semantics(
+                    // Свёрнутая иконка объявляется текстом состояния.
+                    button: true,
+                    label: _expanded ? null : label,
+                    child: Material(
+                      // Белый стиль приложения: мягкая тень вместо рамки.
+                      color: scheme.surface,
+                      elevation: 2,
+                      shadowColor: scheme.shadow.withValues(alpha: 0.25),
+                      shape: const StadiumBorder(),
+                      child: GestureDetector(
+                        onTap: () => setState(() => _expanded = !_expanded),
+                        child: AnimatedSize(
+                          alignment: Alignment.topCenter,
+                          duration: const Duration(milliseconds: 150),
+                          child: _expanded
+                              ? Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 6,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(icon, size: 16, color: iconColor),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        label,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: scheme.onSurface,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                )
+                              : Padding(
+                                  padding: const EdgeInsets.all(7),
+                                  child: Icon(
+                                    icon,
+                                    size: 16,
+                                    color: iconColor,
+                                  ),
+                                ),
+                        ),
                       ),
                     ),
                   ),
