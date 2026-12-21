@@ -1,6 +1,8 @@
-// Contact list page: shows the contacts of the current user's contact list,
-// allows adding, editing and deleting them.
+// Contact list page: shows the contacts of the current user's contact list.
+// Contacts are created only through the acquaintance flow (QR/payload) and
+// can be edited (alias) or deleted from the contact dialog.
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:kinnee/repository/repository.dart';
 import 'package:kinnee/state/state.dart';
@@ -37,7 +39,6 @@ class ContactListView extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = TimelinePalette.of(Theme.of(context).brightness);
     final l = AppLocalizations.of(context);
-    final b = BlocProvider.of<ContactListBloc>(context);
 
     return Scaffold(
       appBar: AppBar(
@@ -49,7 +50,7 @@ class ContactListView extends StatelessWidget {
             return const Center(child: CircularProgressIndicator());
           }
           final contacts = state.contacts.values.toList()
-            ..sort((a, b) => a.name.compareTo(b.name));
+            ..sort((a, b) => a.displayName.compareTo(b.displayName));
           if (contacts.isEmpty) {
             return Center(
               child: Text(
@@ -74,7 +75,7 @@ class ContactListView extends StatelessWidget {
                 ),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(14),
-                  onTap: () => _showEditDialog(context, contact),
+                  onTap: () => _showContactDialog(context, contact),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
                         horizontal: 12, vertical: 10),
@@ -100,7 +101,7 @@ class ContactListView extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                contact.name,
+                                contact.displayName,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
@@ -122,19 +123,6 @@ class ContactListView extends StatelessWidget {
                             ],
                           ),
                         ),
-                        IconButton(
-                          icon: const Icon(Icons.delete_outline),
-                          tooltip: l.contactListDelete,
-                          color: palette.textSecondary,
-                          onPressed: () async {
-                            final confirmed =
-                                await _confirmDelete(context, contact);
-                            if (confirmed) {
-                              b.add(ContactListContactDeleted(
-                                  contactId: contact.id));
-                            }
-                          },
-                        ),
                       ],
                     ),
                   ),
@@ -146,7 +134,10 @@ class ContactListView extends StatelessWidget {
       ),
       floatingActionButton: FloatingActionButton(
         tooltip: l.contactListAdd,
-        onPressed: () => _showAddDialog(context),
+        // Контакты создаются только через знакомство (QR/payload):
+        // ручного ввода UUID нет.
+        onPressed: () => Navigator.of(context)
+            .pushNamed(InvitationPage.routeName),
         child: const Icon(Icons.person_add),
       ),
     );
@@ -159,7 +150,7 @@ class ContactListView extends StatelessWidget {
             title: Text(AppLocalizations.of(dialogContext).contactListDelete),
             content: Text(
               AppLocalizations.of(dialogContext)
-                  .contactListDeleteConfirm(contact.name),
+                  .contactListDeleteConfirm(contact.displayName),
             ),
             actions: [
               TextButton(
@@ -177,90 +168,90 @@ class ContactListView extends StatelessWidget {
         false;
   }
 
-  Future<void> _showAddDialog(BuildContext context) async {
+  /// Диалог контакта: read-only userId с копированием, правка псевдонима
+  /// и удаление (редкое действие — не на тайле).
+  Future<void> _showContactDialog(
+    BuildContext context,
+    Contact contact,
+  ) async {
     final b = BlocProvider.of<ContactListBloc>(context);
-    final result = await _showContactFormDialog(context);
-    if (result != null && context.mounted) {
-      b.add(ContactListContactCreated(
-        name: result.$1,
-        userId: result.$2,
-      ));
-    }
-  }
+    final l = AppLocalizations.of(context);
+    final aliasController = TextEditingController(text: contact.alias ?? '');
 
-  Future<void> _showEditDialog(BuildContext context, Contact contact) async {
-    final b = BlocProvider.of<ContactListBloc>(context);
-    final result = await _showContactFormDialog(
-      context,
-      initialName: contact.name,
-      initialUserId: contact.userId,
-    );
-    if (result != null && context.mounted) {
-      b.add(ContactListContactEdited(
-        contactId: contact.id,
-        name: result.$1,
-      ));
-    }
-  }
-
-  /// Returns (name, userId) or null if cancelled.
-  Future<(String, String)?> _showContactFormDialog(
-    BuildContext context, {
-    String initialName = '',
-    String initialUserId = '',
-  }) async {
-    final nameController = TextEditingController(text: initialName);
-    final userIdController = TextEditingController(text: initialUserId);
-    final formKey = GlobalKey<FormState>();
-
-    return await showDialog<(String, String)>(
+    await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: Text(
-          initialName.isEmpty
-              ? AppLocalizations.of(dialogContext).contactListAdd
-              : AppLocalizations.of(dialogContext).contactListEdit,
-        ),
-        content: Form(
-          key: formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextFormField(
-                controller: nameController,
-                decoration: InputDecoration(
-                  labelText: AppLocalizations.of(dialogContext).contactListNameLabel,
+        title: Text(contact.displayName, maxLines: 2),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // userId — идентификатор модели, неизменяем: только показать
+            // и скопировать, редактирование запрещено.
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    contact.userId,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color:
+                          Theme.of(dialogContext).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
                 ),
-                validator: (value) => (value == null || value.trim().isEmpty)
-                    ? AppLocalizations.of(dialogContext).contactListNameRequired
-                    : null,
-              ),
-              TextFormField(
-                controller: userIdController,
-                decoration: InputDecoration(
-                  labelText: AppLocalizations.of(dialogContext).contactListUserIdLabel,
+                IconButton(
+                  icon: const Icon(Icons.copy, size: 18),
+                  tooltip: l.contactListCopyId,
+                  onPressed: () async {
+                    await Clipboard.setData(
+                        ClipboardData(text: contact.userId));
+                    if (dialogContext.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text(l.contactListCopied)),
+                      );
+                    }
+                  },
                 ),
-                validator: (value) => (value == null || value.trim().isEmpty)
-                    ? AppLocalizations.of(dialogContext).contactListUserIdRequired
-                    : null,
+              ],
+            ),
+            TextFormField(
+              controller: aliasController,
+              // Единственное поле правки: псевдоним. Пустое значение =
+              // показывать имя носителя (placeholder показывает текущее
+              // отображаемое имя).
+              decoration: InputDecoration(
+                labelText: l.contactListAliasLabel,
+                hintText: contact.displayName,
               ),
-            ],
-          ),
+            ),
+          ],
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
+            onPressed: () async {
+              Navigator.of(dialogContext).pop();
+              final confirmed = await _confirmDelete(context, contact);
+              if (confirmed && context.mounted) {
+                b.add(ContactListContactDeleted(contactId: contact.id));
+              }
+            },
             child: Text(
-                MaterialLocalizations.of(dialogContext).cancelButtonLabel),
+              AppLocalizations.of(dialogContext).contactListDelete,
+              style: TextStyle(
+                color: Theme.of(dialogContext).colorScheme.error,
+              ),
+            ),
           ),
           TextButton(
             onPressed: () {
-              if (formKey.currentState?.validate() ?? false) {
-                Navigator.of(dialogContext).pop((
-                  nameController.text.trim(),
-                  userIdController.text.trim(),
-                ));
-              }
+              b.add(ContactListContactEdited(
+                contactId: contact.id,
+                alias: aliasController.text.trim(),
+              ));
+              Navigator.of(dialogContext).pop();
             },
             child:
                 Text(MaterialLocalizations.of(dialogContext).okButtonLabel),

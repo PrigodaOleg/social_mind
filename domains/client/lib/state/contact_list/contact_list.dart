@@ -13,7 +13,6 @@ class ContactListBloc extends Bloc<ContactListEvent, ContactListState> {
       : _repo = repository,
         super(const ContactListState()) {
     on<ContactListInitRequested>(_onInit);
-    on<ContactListContactCreated>(_onContactCreated);
     on<ContactListContactEdited>(_onContactEdited);
     on<ContactListContactDeleted>(_onContactDeleted);
     on<ContactListContactsSynced>(_onContactsSynced);
@@ -72,28 +71,10 @@ class ContactListBloc extends Bloc<ContactListEvent, ContactListState> {
     ));
   }
 
-  /// Creates a new contact and links it to the user's contact list
-  /// (the linkTo mechanism saves both models to local and remote DBs).
-  Future<void> _onContactCreated(
-    ContactListContactCreated event,
-    Emitter<ContactListState> emit,
-  ) async {
-    final contactList = state.contactList;
-    if (contactList == null) return;
-
-    final contact = Contact(
-      userId: event.userId,
-      name: event.name,
-    );
-    await contactList.linkTo(contact, listenerId);
-
-    emit(state.copyWith(
-      contactList: () => contactList,
-      contacts: () => {...state.contacts, contact.id: contact},
-    ));
-  }
-
-  /// Edits the name of an existing contact and saves it.
+  /// Edits the alias of an existing contact and saves it. The contact's
+  /// userId and carrier-provided name are never touched: the alias is the
+  /// only field the owner of the contact list may edit (an empty alias
+  /// clears it, so the carrier's name is shown again).
   Future<void> _onContactEdited(
     ContactListContactEdited event,
     Emitter<ContactListState> emit,
@@ -101,7 +82,7 @@ class ContactListBloc extends Bloc<ContactListEvent, ContactListState> {
     final contact = state.contacts[event.contactId];
     if (contact == null) return;
 
-    final updated = contact.copyWith(name: event.name);
+    final updated = contact.copyWith(alias: event.alias);
     await _repo.saveModel(updated, listenerId);
 
     emit(state.copyWith(
@@ -183,30 +164,20 @@ final class ContactListInitRequested extends ContactListEvent {
   const ContactListInitRequested();
 }
 
-final class ContactListContactCreated extends ContactListEvent {
-  const ContactListContactCreated({
-    required this.name,
-    required this.userId,
-  });
-
-  final String name;
-  final String userId;
-
-  @override
-  List<Object?> get props => [name, userId];
-}
-
 final class ContactListContactEdited extends ContactListEvent {
   const ContactListContactEdited({
     required this.contactId,
-    required this.name,
+    required this.alias,
   });
 
   final String contactId;
-  final String name;
+
+  /// Новый псевдоним контакта; пустая строка сбрасывает псевдоним
+  /// (снова показывается имя носителя). userId не редактируется никогда.
+  final String alias;
 
   @override
-  List<Object?> get props => [contactId, name];
+  List<Object?> get props => [contactId, alias];
 }
 
 final class ContactListContactDeleted extends ContactListEvent {

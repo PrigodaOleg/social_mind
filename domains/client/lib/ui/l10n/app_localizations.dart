@@ -251,12 +251,6 @@ abstract class AppLocalizations {
   /// **'Добавить контакт'**
   String get contactListAdd;
 
-  /// No description provided for @contactListEdit.
-  ///
-  /// In ru, this message translates to:
-  /// **'Редактировать контакт'**
-  String get contactListEdit;
-
   /// No description provided for @contactListDelete.
   ///
   /// In ru, this message translates to:
@@ -269,29 +263,23 @@ abstract class AppLocalizations {
   /// **'Удалить контакт \"{name}\"?'**
   String contactListDeleteConfirm(Object name);
 
-  /// No description provided for @contactListNameLabel.
+  /// No description provided for @contactListAliasLabel.
   ///
   /// In ru, this message translates to:
-  /// **'Имя'**
-  String get contactListNameLabel;
+  /// **'Псевдоним'**
+  String get contactListAliasLabel;
 
-  /// No description provided for @contactListNameRequired.
+  /// No description provided for @contactListCopyId.
   ///
   /// In ru, this message translates to:
-  /// **'Укажите имя'**
-  String get contactListNameRequired;
+  /// **'Копировать ID'**
+  String get contactListCopyId;
 
-  /// No description provided for @contactListUserIdLabel.
+  /// No description provided for @contactListCopied.
   ///
   /// In ru, this message translates to:
-  /// **'ID пользователя'**
-  String get contactListUserIdLabel;
-
-  /// No description provided for @contactListUserIdRequired.
-  ///
-  /// In ru, this message translates to:
-  /// **'Укажите ID пользователя'**
-  String get contactListUserIdRequired;
+  /// **'Скопировано'**
+  String get contactListCopied;
 
   /// No description provided for @contactPickerTitle.
   ///

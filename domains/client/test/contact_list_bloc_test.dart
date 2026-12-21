@@ -157,45 +157,61 @@ void main() {
       await bloc.close();
     });
 
-    test('create adds a contact and links it to the contact list', () async {
+    /// Создаёт контакт в хранилище напрямую (контакты рождаются только
+    /// через знакомство; bloc создания не выполняет) и прогоняет init.
+    Future<Contact> seedContact(
+      Repository repo,
+      ContactListBloc bloc,
+      User me, {
+      String id = 'c-1',
+      String userId = 'u-2',
+      String name = 'Bob',
+      String? alias,
+    }) async {
+      final contact = Contact(id: id, userId: userId, name: name, alias: alias);
+      final list = ContactList(
+        id: 'cl-1',
+        originatorId: me.id,
+        contactList: [id],
+      );
+      await me.linkTo(list);
+      await repo.saveModel(contact);
+      await pump(bloc, const ContactListInitRequested());
+      return contact;
+    }
+
+    test('edit sets the alias and keeps the carrier name', () async {
       final me = User(id: 'me', name: 'Me');
       final repo = await makeRepo(me: me);
       final bloc = ContactListBloc(repository: repo);
-      await pump(bloc, const ContactListInitRequested());
+      final contact =
+          await seedContact(repo, bloc, me, userId: 'u-9', name: 'Alice');
+      final id = contact.id;
 
-      await pump(
-        bloc,
-        const ContactListContactCreated(name: 'Alice', userId: 'u-9'),
-      );
+      await pump(bloc, ContactListContactEdited(contactId: id, alias: 'Alicia'));
 
-      expect(bloc.state.contacts.length, 1);
-      final contact = bloc.state.contacts.values.single;
-      expect(contact.name, 'Alice');
-      expect(contact.userId, 'u-9');
-      // The contact is tracked in the contact list.
-      expect(bloc.state.contactList!.contactList, contains(contact.id));
-      // The contact is saved to local storage.
-      final stored = await repo.getModelNow<Contact>(contact.id);
-      expect(stored, isNotNull);
+      // Правится только псевдоним: имя носителя и userId не трогаются.
+      expect(bloc.state.contacts[id]!.alias, 'Alicia');
+      expect(bloc.state.contacts[id]!.name, 'Alice');
+      expect(bloc.state.contacts[id]!.userId, 'u-9');
+      final stored = await repo.getModelNow<Contact>(id);
+      expect(stored!.alias, 'Alicia');
+      expect(stored.name, 'Alice');
       await bloc.close();
     });
 
-    test('edit renames an existing contact and saves it', () async {
+    test('edit with empty alias clears it', () async {
       final me = User(id: 'me', name: 'Me');
       final repo = await makeRepo(me: me);
       final bloc = ContactListBloc(repository: repo);
-      await pump(bloc, const ContactListInitRequested());
-      await pump(
-        bloc,
-        const ContactListContactCreated(name: 'Alice', userId: 'u-9'),
-      );
-      final id = bloc.state.contacts.keys.single;
+      final contact = await seedContact(repo, bloc, me, alias: 'Alicia');
+      final id = contact.id;
 
-      await pump(bloc, ContactListContactEdited(contactId: id, name: 'Alicia'));
+      await pump(bloc, ContactListContactEdited(contactId: id, alias: ''));
 
-      expect(bloc.state.contacts[id]!.name, 'Alicia');
+      expect(bloc.state.contacts[id]!.alias, isNull);
       final stored = await repo.getModelNow<Contact>(id);
-      expect(stored!.name, 'Alicia');
+      expect(stored!.alias, isNull);
       await bloc.close();
     });
 
@@ -203,12 +219,8 @@ void main() {
       final me = User(id: 'me', name: 'Me');
       final repo = await makeRepo(me: me);
       final bloc = ContactListBloc(repository: repo);
-      await pump(bloc, const ContactListInitRequested());
-      await pump(
-        bloc,
-        const ContactListContactCreated(name: 'Alice', userId: 'u-9'),
-      );
-      final id = bloc.state.contacts.keys.single;
+      final contact = await seedContact(repo, bloc, me);
+      final id = contact.id;
 
       await pump(bloc, ContactListContactDeleted(contactId: id));
 

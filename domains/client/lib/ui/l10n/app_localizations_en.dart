@@ -88,9 +88,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get contactListAdd => 'Add contact';
 
   @override
-  String get contactListEdit => 'Edit contact';
-
-  @override
   String get contactListDelete => 'Delete';
 
   @override
@@ -99,16 +96,13 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get contactListNameLabel => 'Name';
+  String get contactListAliasLabel => 'Alias';
 
   @override
-  String get contactListNameRequired => 'Name is required';
+  String get contactListCopyId => 'Copy ID';
 
   @override
-  String get contactListUserIdLabel => 'User ID';
-
-  @override
-  String get contactListUserIdRequired => 'User ID is required';
+  String get contactListCopied => 'Copied';
 
   @override
   String get contactPickerTitle => 'Choose contacts';
