@@ -32,6 +32,7 @@
 | [#129](https://github.com/PrigodaOleg/social_mind/issues/129) | Эволюция схемы данных: Isar — единственная точка истины | accepted | 16.12.2026 | частично (аддитивные поля, фабрика типов) | шаги 9, 10 |
 | [#130](https://github.com/PrigodaOleg/social_mind/issues/130) | Экспонирование: маскированные копии в общих доменах | implemented | 16.12.2026 | PR #112 (`1280c7d`) | третий контур (AI-Mask) — RFC #127 |
 | [#137](https://github.com/PrigodaOleg/social_mind/issues/137) | State Engine — психофизиологические состояния и адаптивное планирование | draft | 20.12.2026 | — | чекин/статусы — рядом с шагами 15–18; планировщик — шаг 20 (фундамент — #127) |
-| [#138](https://github.com/PrigodaOleg/social_mind/issues/138) | Reasoning & Execution Engine — IBIS-граф аргументации и execution loop | draft | 20.12.2026 | — | этап 1 — после шагов 8–10; AI-часть — трек 16–20 |
+| [#138](https://github.com/PrigodaOleg/social_mind/issues/138) | Reasoning & Execution Engine — Inference DAG, TMS и execution loop | draft | 20.12.2026 | — | этап 1 — после шагов 8–10; TMS — на движок резолверов; AI-парсер — шаг 18 |
+| [#144](https://github.com/PrigodaOleg/social_mind/issues/144) | Cognitive Protocol & TRIZ — роли мыследеятельности и противоречия поверх #138 | draft | 21.12.2026 | — | строго после #137/#138; AI-фасилитатор — шаг 18; сессии сборки — шаг 20 |
 
 Кандидаты на ретроспективный RFC (по мере надобности): local-first как основа архитектуры; синк с подтверждением сервера и сверкой реестров (PR #111, PR #119).
