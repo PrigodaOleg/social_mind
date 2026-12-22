@@ -29,6 +29,13 @@ class _AppState extends State<App> {
     } catch (_) {
       _deepLinks = null;
     }
+    // Тап по уведомлению: маршрут строится как deeplink и проходит через
+    // штатный роутер - setNewRoutePath сам откладывает цель до готовности
+    // репозитория и входа (_pendingLink), холодный старт тапа не теряется
+    // (тот же механизм, что у join-ссылок).
+    PushNotificationService.onNotificationTap = (Uri routeUri) {
+      unawaited(_routerDelegate.setNewRoutePath(routeUri));
+    };
     // Возврат приложения на передний план: собственный трекер сети SDK RTDB
     // может не заметить возврат сети (.info/connected молчит минутами на
     // OEM-прошивках) - кикаем транспорты и будим синхронизацию.
