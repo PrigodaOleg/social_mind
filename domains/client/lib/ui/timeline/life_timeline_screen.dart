@@ -22,6 +22,7 @@ import 'package:kinnee/timeline/notification_router.dart';
 import 'package:kinnee/timeline/schedule_engine.dart';
 import 'package:kinnee/timeline/week_strip.dart';
 import 'package:kinnee/ui/ui.dart';
+import '../navigation.dart';
 import 'timeline_painters.dart';
 
 const double _defaultPxPerHour = 76;
@@ -639,6 +640,99 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     );
   }
 
+  /// Шапка таймлайна. С шага 32 (каркас) системный «назад», шеврон и упор
+  /// от края - «история назад»: шеврон в каркасе живёт на обеих платформах,
+  /// активен при наличии куда (в начале истории каркаса «назад» выходит из
+  /// приложения - D3), рядом - «вперёд» при непустой ветке (D10). Вне каркаса
+  /// (страница под обычным MaterialApp, изолированные тесты) - как раньше:
+  /// шеврон только на iOS (на Android системный back есть всегда), обычный
+  /// pop страницы.
+  PreferredSizeWidget _timelineAppBar(
+    BuildContext context,
+    TimelinePalette palette,
+  ) {
+    final nav = Navigator.of(context);
+    final appNav = nav is AppNavigatorState ? nav : null;
+    if (appNav != null && appNav.historyListenable != null) {
+      return _LiveHistoryAppBar(
+        builder: (context) => _buildAppBar(context, palette, appNav),
+      );
+    }
+    final isIos = Theme.of(context).platform == TargetPlatform.iOS;
+    return _buildAppBar(context, palette, null, legacyIosBack: isIos);
+  }
+
+  AppBar _buildAppBar(
+    BuildContext context,
+    TimelinePalette palette,
+    AppNavigatorState? history, {
+    bool legacyIosBack = false,
+  }) {
+    final canBack = history?.canHistoryBack ?? false;
+    final canForward = history?.canHistoryForward ?? false;
+    final showBack = history != null || legacyIosBack;
+    return AppBar(
+      backgroundColor: palette.background,
+      surfaceTintColor: Colors.transparent,
+      scrolledUnderElevation: 0,
+      elevation: 0,
+      automaticallyImplyLeading: false,
+      leadingWidth: showBack ? (canForward ? 96 : 48) : null,
+      leading: showBack
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (history != null)
+                  IconButton(
+                    // История назад; в начале истории - неактивен (выход
+                    // из приложения в каркасе делает только системный back).
+                    onPressed: canBack ? history.historyBack : null,
+                    icon: Icon(
+                      Icons.arrow_back_ios_new,
+                      size: 20,
+                      color: canBack
+                          ? palette.textPrimary
+                          : palette.textSecondary,
+                    ),
+                  )
+                else
+                  IconButton(
+                    onPressed: () => Navigator.of(context).maybePop(),
+                    icon: Icon(
+                      Icons.arrow_back_ios_new,
+                      size: 20,
+                      color: palette.textPrimary,
+                    ),
+                  ),
+                if (canForward)
+                  IconButton(
+                    onPressed: history!.historyForward,
+                    icon: Icon(
+                      Icons.arrow_forward_ios,
+                      size: 20,
+                      color: palette.textPrimary,
+                    ),
+                  ),
+              ],
+            )
+          : null,
+      title: Text(
+        _dayTitle(_viewedDay, isToday: _isToday(_viewedDay)),
+        style: TextStyle(
+          color: palette.textPrimary,
+          fontWeight: FontWeight.w600,
+          fontSize: 15,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+    );
+  }
+
+  bool _isToday(DateTime day) =>
+      day.year == DateTime.now().year &&
+      day.month == DateTime.now().month &&
+      day.day == DateTime.now().day;
+
   Widget _buildView(BuildContext context) {
     // Граф ещё не приехал из bloc'а (первый кадр): рисуем пустой каркас.
     // _applyGraph перестроит канву, когда bloc отдаст модели.
@@ -662,42 +756,12 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     final palette = TimelinePalette.of(brightness);
 
     final viewedDay = _viewedDay;
-    final isToday = viewedDay.year == DateTime.now().year &&
-        viewedDay.month == DateTime.now().month &&
-        viewedDay.day == DateTime.now().day;
 
     return Scaffold(
       backgroundColor: palette.background,
-      // Верх: только дата рассматриваемого дня (Minimal Top Header).
-      appBar: AppBar(
-        backgroundColor: palette.background,
-        surfaceTintColor: Colors.transparent,
-        scrolledUnderElevation: 0,
-        elevation: 0,
-        automaticallyImplyLeading: false,
-        // iOS: системного back нет (канва забирает краевой свайп) — шеврон
-        // обязателен, иначе с таймлайна не выйти. Android: системный back
-        // есть всегда (кнопки или жест от края) — шапка остаётся чистой.
-        leading: Theme.of(context).platform == TargetPlatform.iOS
-            ? IconButton(
-                onPressed: () => Navigator.of(context).maybePop(),
-                icon: Icon(
-                  Icons.arrow_back_ios_new,
-                  size: 20,
-                  color: palette.textPrimary,
-                ),
-              )
-            : null,
-        title: Text(
-          _dayTitle(viewedDay, isToday: isToday),
-          style: TextStyle(
-            color: palette.textPrimary,
-            fontWeight: FontWeight.w600,
-            fontSize: 15,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-        ),
-      ),
+      // Верх: дата рассматриваемого дня (Minimal Top Header) + история
+      // переходов (шеврон/«вперёд»).
+      appBar: _timelineAppBar(context, palette),
       body: _weekMode
           // Недельный вид без дока: нижний системный отступ (бар кнопок
           // Android / home-indicator iOS) резервируем SafeArea — иначе канва
@@ -8302,11 +8366,30 @@ class _BottomControlDockState extends State<_BottomControlDock> {
   }
 }
 
+/// Шапка таймлайна с живой историей переходов: активность шеврона и наличие
+/// «вперёд» зависят от веток истории — перерисовка при её изменении.
+class _LiveHistoryAppBar extends StatelessWidget implements PreferredSizeWidget {
+  const _LiveHistoryAppBar({required this.builder});
+
+  final AppBar Function(BuildContext context) builder;
+
+  @override
+  Size get preferredSize => const Size.fromHeight(kToolbarHeight);
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: Router.of(context).routerDelegate as Listenable,
+      builder: (context, _) => builder(context),
+    );
+  }
+}
+
 /// День недельного скраббера в доке: «Пн 30» + до 5 микро-точек событий.
 /// Активный день выделен; тап смотрит этот день.
 /// Упор влево на странице «Лично» (крайней левой пейджера «Лично + домены»)
 /// = жест «назад»: тянешь за левую границу — резинка (BouncingScrollPhysics
-/// в [_TabSnapPhysics]), отпустил за порогом — Navigator.maybePop. Левая
+/// в [_TabSnapPhysics]), отпустил за порогом — история назад. Левая
 /// граница достижима только на странице 0, отдельная проверка страницы не
 /// нужна. Решение о возврате — на отпускании пальца по последнему упору:
 /// drag→ballistic не шлёт ScrollEndNotification, уведомления годятся только
@@ -8368,8 +8451,14 @@ class _LeftPullBackState extends State<_LeftPullBack> {
 
   void _onPointerUp(PointerUpEvent e) {
     _pointers = math.max(0, _pointers - 1);
-    if (_pointers == 0 && _pull >= _threshold) {
-      Navigator.of(context).maybePop();
+    if (_pointers != 0 || _pull < _threshold) return;
+    final nav = Navigator.of(context);
+    // Каркас (шаг 32): упор = история назад, только когда есть куда.
+    // Вне каркаса - прежний pop страницы.
+    if (nav is AppNavigatorState) {
+      if (nav.canHistoryBack) nav.historyBack();
+    } else {
+      nav.maybePop();
     }
   }
 

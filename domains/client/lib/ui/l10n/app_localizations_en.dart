@@ -16,6 +16,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get homePageName => 'Home';
 
   @override
+  String get navTabTimeline => 'Schedule';
+
+  @override
+  String get navTabDashboard => 'Summary';
+
+  @override
+  String get navTabMore => 'More';
+
+  @override
   String get userProfilePageName => 'Profile';
 
   @override

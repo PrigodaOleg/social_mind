@@ -526,7 +526,7 @@ Isar НЕ мигрирует старые БД: `Isar.open` падает (`no su
 - Удалённое хранилище → `lib/remote_storage/` (интерфейс `remote_storage.dart`, реализация `firebase_realtime_database.dart`).
 - Бизнес-логика (BLoC) → `lib/state/<feature>/<feature>.dart`, регистрируется в `lib/state/state.dart`.
 - Экраны → `lib/ui/pages/`, общие виджеты → `lib/ui/widgets/`, экспорт — в `lib/ui/ui.dart`.
-- Роутинг/маршруты → добавлять страницу в таблицу `routes` в `lib/app.dart`.
+- Роутинг/маршруты → добавлять страницу в таблицу `routes` в `lib/app.dart`. Каркас (нижний бар вкладок, реестр `NavTabs`) — `lib/ui/app_shell.dart`; история переходов с веткой «вперёд» (курсор, метки вкладок, `openExternalEntry`, выход) — `lib/ui/navigation.dart`, принцип — `docs/ai/04-navigation.md` («Каркас и история переходов»).
 - Локализация → строки в `lib/ui/l10n/app_en.arb` и `app_ru.arb`.
 - **Никаких хардкодов видимых пользователю строк поверх локали** (fallback-заголовки
   уведомлений, имена Android-каналов, действия): только ARB + `flutter gen-l10n`.

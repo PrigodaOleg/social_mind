@@ -107,6 +107,24 @@ abstract class AppLocalizations {
   /// **'Доска'**
   String get homePageName;
 
+  /// No description provided for @navTabTimeline.
+  ///
+  /// In ru, this message translates to:
+  /// **'Расписание'**
+  String get navTabTimeline;
+
+  /// No description provided for @navTabDashboard.
+  ///
+  /// In ru, this message translates to:
+  /// **'Сводка'**
+  String get navTabDashboard;
+
+  /// No description provided for @navTabMore.
+  ///
+  /// In ru, this message translates to:
+  /// **'Ещё'**
+  String get navTabMore;
+
   /// No description provided for @userProfilePageName.
   ///
   /// In ru, this message translates to:

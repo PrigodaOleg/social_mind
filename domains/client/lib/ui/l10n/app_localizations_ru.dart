@@ -16,6 +16,15 @@ class AppLocalizationsRu extends AppLocalizations {
   String get homePageName => 'Доска';
 
   @override
+  String get navTabTimeline => 'Расписание';
+
+  @override
+  String get navTabDashboard => 'Сводка';
+
+  @override
+  String get navTabMore => 'Ещё';
+
+  @override
   String get userProfilePageName => 'Профиль пользователя';
 
   @override
