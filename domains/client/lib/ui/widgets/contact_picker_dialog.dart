@@ -50,7 +50,7 @@ class _ContactPickerDialogState extends State<ContactPickerDialog> {
   Widget build(BuildContext context) {
     final l = _l10n(context);
     final contacts = widget.contacts.values.toList()
-      ..sort((a, b) => a.name.compareTo(b.name));
+      ..sort((a, b) => a.displayName.compareTo(b.displayName));
 
     return AlertDialog(
       title: Text(l.contactPickerTitle),
@@ -69,7 +69,7 @@ child: Text(AppLocalizations.of(context).contactListEmpty, textAlign: TextAlign.
                   if (widget.multiSelect) {
                     return CheckboxListTile(
                       value: _selected.contains(contact.id),
-                      title: Text(contact.name),
+                      title: Text(contact.displayName),
                       subtitle: contact.userId.isEmpty ? null : Text(contact.userId),
                       onChanged: (checked) => setState(() {
                         checked == true
@@ -80,7 +80,7 @@ child: Text(AppLocalizations.of(context).contactListEmpty, textAlign: TextAlign.
                   }
                   return ListTile(
                     leading: const Icon(Icons.person),
-                    title: Text(contact.name),
+                    title: Text(contact.displayName),
                     subtitle:
                         contact.userId.isEmpty ? null : Text(contact.userId),
                     onTap: () => Navigator.of(context).pop(contact),

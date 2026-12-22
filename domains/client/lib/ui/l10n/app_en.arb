@@ -54,7 +54,6 @@
     "contactListPageName": "Contacts",
     "contactListEmpty": "No contacts yet",
     "contactListAdd": "Add contact",
-    "contactListEdit": "Edit contact",
     "contactListDelete": "Delete",
     "contactListDeleteConfirm": "Delete contact \"{name}\"?",
     "@contactListDeleteConfirm": {
@@ -64,10 +63,9 @@
             }
         }
     },
-    "contactListNameLabel": "Name",
-    "contactListNameRequired": "Name is required",
-    "contactListUserIdLabel": "User ID",
-    "contactListUserIdRequired": "User ID is required",
+    "contactListAliasLabel": "Alias",
+    "contactListCopyId": "Copy ID",
+    "contactListCopied": "Copied",
     "contactPickerTitle": "Choose contacts",
     "taskListViewAll": "All tasks",
     "taskListViewActiveOnly": "Active tasks",

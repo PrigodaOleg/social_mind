@@ -154,4 +154,85 @@ void main() {
       expect(restored.notificationPolicy?.allowUrgentBreakthrough, false);
     });
   });
+
+  group('Contact', () {
+    test('toJson/fromJson round-trip keeps the alias', () {
+      final contact = Contact(
+        id: 'contact-1',
+        userId: 'user-2',
+        name: 'Bob',
+        alias: 'Bobby',
+      );
+
+      final restored = Contact.fromJson(contact.toJson());
+
+      expect(restored.alias, 'Bobby');
+      expect(restored.name, 'Bob');
+      expect(restored.userId, 'user-2');
+    });
+
+    test('alias is optional and empty alias means absent', () {
+      // Отсутствие поля — норма (JSON-протокол аддитивен, старые записи).
+      final withoutAlias = Contact.fromJson(
+        Contact(userId: 'user-2', name: 'Bob').toJson(),
+      );
+      expect(withoutAlias.alias, isNull);
+
+      // Пустой псевдоним не пишется в JSON и читается как отсутствие.
+      final empty = Contact.fromJson(
+        {'id': 'contact-1', 'userId': 'user-2', 'name': 'Bob', 'alias': ''},
+      );
+      expect(empty.alias, isNull);
+      expect(empty.toJson().containsKey('alias'), isFalse);
+    });
+
+    test('copyWith without arguments keeps the alias', () {
+      final contact = Contact(
+        id: 'contact-1',
+        userId: 'user-2',
+        name: 'Bob',
+        alias: 'Bobby',
+      );
+
+      final copy = contact.copyWith();
+
+      expect(copy.alias, 'Bobby');
+      expect(copy.name, 'Bob');
+      expect(copy.userId, 'user-2');
+    });
+
+    test('copyWith changes only the alias', () {
+      final contact = Contact(
+        id: 'contact-1',
+        userId: 'user-2',
+        name: 'Bob',
+        alias: 'Bobby',
+      );
+
+      final updated = contact.copyWith(alias: 'Bobik');
+
+      expect(updated.alias, 'Bobik');
+      expect(updated.name, 'Bob');
+      expect(updated.userId, 'user-2');
+      expect(updated.id, 'contact-1');
+    });
+
+    test('copyWith with empty alias clears it', () {
+      final contact =
+          Contact(id: 'contact-1', userId: 'user-2', name: 'Bob', alias: 'Bobik');
+
+      final cleared = contact.copyWith(alias: '');
+
+      expect(cleared.alias, isNull);
+      expect(cleared.displayName, 'Bob');
+    });
+
+    test('displayName prefers the alias, falls back to the name', () {
+      expect(
+        Contact(userId: 'user-2', name: 'Bob', alias: 'Bobby').displayName,
+        'Bobby',
+      );
+      expect(Contact(userId: 'user-2', name: 'Bob').displayName, 'Bob');
+    });
+  });
 }

@@ -111,9 +111,6 @@ class AppLocalizationsRu extends AppLocalizations {
   String get contactListAdd => 'Добавить контакт';
 
   @override
-  String get contactListEdit => 'Редактировать контакт';
-
-  @override
   String get contactListDelete => 'Удалить';
 
   @override
@@ -122,16 +119,13 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String get contactListNameLabel => 'Имя';
+  String get contactListAliasLabel => 'Псевдоним';
 
   @override
-  String get contactListNameRequired => 'Укажите имя';
+  String get contactListCopyId => 'Копировать ID';
 
   @override
-  String get contactListUserIdLabel => 'ID пользователя';
-
-  @override
-  String get contactListUserIdRequired => 'Укажите ID пользователя';
+  String get contactListCopied => 'Скопировано';
 
   @override
   String get contactPickerTitle => 'Выберите контакты';
