@@ -91,6 +91,32 @@ Future<void> passSplash(WidgetTester tester) async {
   await tester.pump();
 }
 
+// Шаг 25: FAB-создание домена диалоговое, и тайл появляется на emit bloc'а
+// ДО завершения Isar-записи (`DomainListBloc._onCreation` эммитит раньше
+// `await me.linkTo`; путь персистентности не менялся - это local-first).
+// За созданием в сценарии A2 сразу следует teardown виджета и «рестарт»:
+// завершение записи нужно ждать явно, иначе домен теряется и сценарий
+// восстановления стека падает ('Found 0 widgets "New domain"').
+Future<void> waitForDomainsStored(Repository repo, {required int count}) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 10));
+  while (DateTime.now().isBefore(deadline)) {
+    final ids = repo.me.domainsIds;
+    if (ids.length >= count) {
+      var allStored = true;
+      for (final id in ids) {
+        if (repo.getModel<Domain>(id) == null) {
+          allStored = false;
+          break;
+        }
+      }
+      if (allStored) return;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+  }
+  fail('Domains were not persisted to Isar within 10s '
+      '(me.domainsIds=${repo.me.domainsIds})');
+}
+
 // Deletes the Isar database files (db + lock/tmp) from the app's documents
 // directory - the directory IsarStorage opens its default instance in
 // (lib/local_storage/isar/isar_storage.dart). userId and every model live
@@ -248,13 +274,22 @@ void main() {
     await tester.tap(find.byIcon(Icons.add));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+    // Шаг 25: имя домена вводится в диалоге (domain_name_dialog). Без
+    // ввода домен не создаётся (раньше FAB создавал 'New domain' сразу,
+    // и expect ниже ловил заголовок открытого диалога вместо тайла).
+    await tester.enterText(find.byType(TextFormField), 'New domain');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
     expect(
       find.text('New domain'),
       findsOneWidget,
-      reason: 'Domain creation button (Icons.add) must add a visible '
+      reason: 'Domain creation dialog must add a visible '
           'domain tile (Bug 2: lib/state/domain_list/domain_list.dart '
           '_onCreation may throw before emit)',
     );
+    // Домен обязан доехать до Isar до teardown'а: тайл рисуется на emit,
+    // запись завершается позже (см. waitForDomainsStored).
+    await waitForDomainsStored(repo, count: 1);
 
     // ---------------------------------------------------------------- B ----
     // Scenario B: restart with the restored nav stack (the user's actual
@@ -285,6 +320,10 @@ void main() {
 
     await passSplash(tester);
 
+    // Список доменов - bloc-driven: после восстановления стека ждём первую
+    // эмиссию bloc'а (splash в passSplash фиксированными пампами, не settle).
+    await tester.pumpAndSettle();
+
     // Landed directly on the restored page (DomainListPage: navStack was
     // [home, domains] after scenario A2) - NOT back on LoginPage/HomePage.
     expect(find.text('New domain'), findsOneWidget);
@@ -294,6 +333,10 @@ void main() {
     await tester.tap(find.byIcon(Icons.add));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+    // Шаг 25: имя домена вводится в диалоге (domain_name_dialog).
+    await tester.enterText(find.byType(TextFormField), 'New domain');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
     expect(find.text('New domain'), findsNWidgets(2));
 
     // Back: domains -> Home, then to the overview page: the list created

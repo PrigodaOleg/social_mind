@@ -15,6 +15,27 @@ import 'package:kinnee/remote_storage/remote_storage.dart' as rs;
 import 'package:kinnee/repository/repository.dart' as repo;
 import 'package:kinnee/repository/models/models.dart' as models;
 
+/// Модель только для теста: list-поле, о котором транспорт не знает.
+/// `Model` - sealed, поэтому наследуемся от конкретной модели.
+// ignore: must_be_immutable
+class _TaggedContact extends models.Contact {
+  static const typeId = '_TaggedContact';
+  static const jsonListPaths = ['tags'];
+
+  _TaggedContact.fromJson(super.json)
+      : tags = List<String>.from(json['tags'] ?? []),
+        super.fromJson();
+
+  @override
+  // ignore: overridden_fields
+  final String type = typeId;
+
+  List<String> tags;
+
+  @override
+  Map<String, dynamic> toJson() => super.toJson()..addAll({'tags': tags});
+}
+
 // --- Firebase core mocks ----------------------------------------------------
 
 class MockFirebaseCoreHostApi implements TestFirebaseCoreHostApi {
@@ -503,6 +524,24 @@ void main() {
       expect(item, isNull);
     });
 
+    test('reads a new list field declared by the model alone - no transport edit',
+        () async {
+      // Модель с list-полем, о котором транспорт не знает: путь объявлен
+      // только у класса (ModelFactory.jsonListPaths).
+      storage.models[_TaggedContact.typeId] = models.ModelFactory(
+        _TaggedContact.fromJson,
+        _TaggedContact.jsonListPaths,
+      );
+      mockDb.getModelValue['models/tagged-1'] = {
+        'type': _TaggedContact.typeId,
+        'id': 'tagged-1',
+        'userId': 'u1',
+        'tags': {'a': '', 'b': ''},
+      };
+      final item = await storage.getItem(id: 'tagged-1');
+      expect((item as _TaggedContact).tags, ['a', 'b']);
+    });
+
     test('returns null when nothing exists', () async {
       final item = await storage.getItem(id: 'nope');
       expect(item, isNull);
@@ -827,6 +866,18 @@ void main() {
       expect(registry.transactions[0], isA<models.Transaction>());
     });
 
+    // Транспорт пишет changes словарём {id: ''} (правила читают его по
+    // ключу): readRegistry нормализует до строгого Transaction.fromJson.
+    test('changes stored as a dict reads as a list', () async {
+      mockDb.registryMetadata = {'id': 'reg-1', 'parentId': 'p-1'};
+      mockDb.registryLastIdx['reg-1'] = 0;
+      mockDb.registryTransactions = {
+        '0': tx('tr-0')..['changes'] = {'t-1': ''},
+      };
+      final registry = await storage.readRegistry('reg-1');
+      expect(registry!.transactions[0]!.changes, ['t-1']);
+    });
+
     // Прод-инцидент 17.12.2026 (POCO): голова выводилась из ключа ребёнка
     // limitToLast(1) над transactions-узлом; узел хранится RTDB-массивом,
     // ограниченная выборка приходит позиционно, и ключ ребёнка ("0") не
@@ -933,24 +984,31 @@ void main() {
     });
   });
 
-  // Ревью PR #109: специфика RTDB (списки-словари) живет в транспорте, а не в
-  // fromJson моделей. prod 14.12: задача с participantIds-словарем роняла
-  // чтение модели («_Map is not a subtype of Iterable<dynamic>»).
+  // Списки-словари RTDB нормализует транспорт (ревью PR #109), а какие пути -
+  // списки, ему говорит фабрика модели (ModelFactory.jsonListPaths): перечня
+  // имён полей в транспорте нет. Полнота деклараций по всем типам -
+  // test/model_json_shape_test.dart.
   group('normalizeRemoteLists', () {
-    test('sparse list maps become key lists for every declared list field', () {
-      final json = <String, dynamic>{
-        for (final field in rs.rtdbListFields) field: {'a': '', 'b': true},
-      };
-      final normalized = rs.normalizeRemoteLists(json);
-      for (final field in rs.rtdbListFields) {
-        expect(normalized[field], ['a', 'b'], reason: field);
-      }
+    test('marker maps become key lists on the declared paths', () {
+      final normalized = rs.normalizeRemoteLists({
+        'participantsIds': {'a': '', 'b': true},
+        'observersIds': {'c': null},
+      }, ['participantsIds', 'observersIds']);
+      expect(normalized['participantsIds'], ['a', 'b']);
+      expect(normalized['observersIds'], ['c']);
     });
 
-    test('nested notificationPolicy lists are normalized too', () {
+    test('nested paths are normalized through dotted paths', () {
       final normalized = rs.normalizeRemoteLists({
-        'notificationPolicy': {'allowedDomainIds': {'d1': ''}, 'allowedUserIds': {'u1': ''}, 'mute': true},
-      });
+        'notificationPolicy': {
+          'allowedDomainIds': {'d1': ''},
+          'allowedUserIds': {'u1': ''},
+          'mute': true,
+        },
+      }, [
+        'notificationPolicy.allowedDomainIds',
+        'notificationPolicy.allowedUserIds',
+      ]);
       final policy = normalized['notificationPolicy'] as Map<String, dynamic>;
       expect(policy['allowedDomainIds'], ['d1']);
       expect(policy['allowedUserIds'], ['u1']);
@@ -966,51 +1024,96 @@ void main() {
           'allowedDomainIds': {'0': 'd1', '2': 'd3'},
         },
         'participantIds': {'0': 'u1', '1': 'u2'},
-      });
+      }, [
+        'notificationPolicy.allowedDomainIds',
+        'participantIds',
+      ]);
       final policy = normalized['notificationPolicy'] as Map<String, dynamic>;
       expect(policy['allowedDomainIds'], ['d1', 'd3']);
       expect(normalized['participantIds'], ['u1', 'u2']);
     });
 
     test('a map with mixed numeric and non-numeric keys is a real dictionary, not a list', () {
-      final source = <String, dynamic>{'participantIds': {'0': 'u1', 'x': 'u2'}};
-      final normalized = rs.normalizeRemoteLists(source);
+      final source = <String, dynamic>{
+        'participantIds': {'0': 'u1', 'x': 'u2'},
+      };
+      final normalized = rs.normalizeRemoteLists(source, ['participantIds']);
       expect(normalized['participantIds'], {'0': 'u1', 'x': 'u2'});
     });
 
-    test('arrays and non-list maps are untouched', () {
+    test('undeclared paths, arrays and real maps are untouched', () {
+      // contactList - list-поле другой модели: для этого типа путь не объявлен.
+      // approvals - настоящий словарь: путь не объявлен, значения не трогаются.
       final normalized = rs.normalizeRemoteLists({
         'participantsIds': ['x'],
+        'contactList': {'k1': ''},
         'children': {'id1': 'TaskList'},
         'parents': {'id2': 'User'},
         'approvals': {'voter': true},
         'models': {'id3': 'Task'},
-      });
+      }, ['participantsIds']);
       expect(normalized['participantsIds'], ['x']);
+      expect(normalized['contactList'], {'k1': ''});
       expect(normalized['children'], {'id1': 'TaskList'});
       expect(normalized['parents'], {'id2': 'User'});
       expect(normalized['approvals'], {'voter': true});
       expect(normalized['models'], {'id3': 'Task'});
     });
 
+    test('paths missing from the json are skipped', () {
+      final source = <String, dynamic>{'id': 'x', 'participantIds': ['u1']};
+      final normalized = rs.normalizeRemoteLists(source, [
+        'observersIds',
+        'notificationPolicy.allowedUserIds',
+        'participantIds',
+      ]);
+      expect(identical(normalized, source), isTrue);
+    });
+
     test('models deserialize from an RTDB-shaped json (the prod failure)', () {
+      final factories = rs.FirebaseStorage().models;
       final taskJson = models.Task(title: 'T', originatorId: 'u1', participantIds: ['u1', 'u2']).toJson()
         ..['participantIds'] = {'u1': '', 'u2': ''};
-      final task = models.Task.fromJson(rs.normalizeRemoteLists(taskJson));
+      final task = factories['Task']!(
+        rs.normalizeRemoteLists(taskJson, factories['Task']!.jsonListPaths),
+      ) as models.Task;
       expect(task.participantIds, ['u1', 'u2']);
 
       final domainJson = models.Domain(originatorId: 'u1').toJson()
         ..['participantsIds'] = {'u1': '', 'u2': ''}
         ..['observersIds'] = {'u3': ''};
-      final domain = models.Domain.fromJson(rs.normalizeRemoteLists(domainJson));
+      final domain = factories['Domain']!(
+        rs.normalizeRemoteLists(domainJson, factories['Domain']!.jsonListPaths),
+      ) as models.Domain;
       expect(domain.participantsIds, ['u1', 'u2']);
       expect(domain.observersIds, ['u3']);
     });
 
+    test('registry transactions: changes comes as a dict and parses strictly', () {
+      final json = models.Transaction.zero('u1', '', 'update', ['m1', 'm2'], '')
+          .toJson()
+        ..['changes'] = {'m1': '', 'm2': ''};
+      final restored = models.Transaction.fromJson(
+        rs.normalizeRemoteLists(json, models.Transaction.jsonListPaths),
+      );
+      expect(restored.changes, ['m1', 'm2']);
+    });
+
     test('input json is not mutated', () {
-      final source = <String, dynamic>{'participantIds': {'u1': ''}};
-      rs.normalizeRemoteLists(source);
+      final source = <String, dynamic>{
+        'participantIds': {'u1': ''},
+        'notificationPolicy': {
+          'allowedDomainIds': {'d1': ''},
+        },
+      };
+      rs.normalizeRemoteLists(source, [
+        'participantIds',
+        'notificationPolicy.allowedDomainIds',
+      ]);
       expect(source['participantIds'], {'u1': ''});
+      expect(source['notificationPolicy'], {
+        'allowedDomainIds': {'d1': ''},
+      });
     });
   });
 }

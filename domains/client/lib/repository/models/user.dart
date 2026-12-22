@@ -24,9 +24,7 @@ class User extends Model {
 
   User.fromJson(super.json)
       : name = json['name'] as String,
-        domainsIds = List<String>.from(json['domainsIds'] is List
-            ? json['domainsIds']
-            : (json['domainsIds'] as Map?)?.keys ?? []),
+        domainsIds = List<String>.from(json['domainsIds'] ?? []),
         registryId = (json['registryId'] ?? '') as String,
         avatarId = (json['avatarId'] ?? '') as String,
         firstName = (json['firstName'] ?? '') as String,
@@ -44,6 +42,10 @@ class User extends Model {
   @override
   // ignore: overridden_fields
   final String type = "User";
+
+  /// List-пути формы JSON (см. [ModelFactory.jsonListPaths]).
+  static const jsonListPaths = ['domainsIds'];
+
   final String name;
   List<String> domainsIds;
 

@@ -104,9 +104,18 @@ class DomainListBloc extends Bloc<DomainListEvent, DomainListState> {
     DomainChangingRequested event,
     Emitter<DomainListState> emit,
   ) async {
-    Domain domainToChange = event.domain;
-    domainToChange = domainToChange.copyWith(title: (listenerId).toString());
-    emit(state.copyWith(domains: () => state.domains..addAll({domainToChange.id: domainToChange})));
+    // Пустое/пробельное имя не сохраняем: валидация живёт в диалоге,
+    // здесь - страховка от программных вызовов.
+    final title = event.title.trim();
+    if (title.isEmpty) return;
+    // Зеркало TaskListBloc._onTitleChanged: правим КОПИЮ домена (не
+    // экземпляр из хранилища - он может уже стоять в очереди синка) и
+    // сохраняем обычным путём - переименование доезжает до партнёра
+    // через синк. Явный emit обязателен: sync-слушатель срабатывает
+    // только на приход моделей с remote, локальное сохранение его не будит.
+    final changed = event.domain.copyWith(title: title);
+    await _repo.saveModel(changed, listenerId);
+    emit(state.copyWith(domains: () => state.domains..addAll({changed.id: changed})));
   }
 }
 
@@ -145,9 +154,11 @@ final class DomainCreationRequested extends DomainListEvent {
 
 final class DomainChangingRequested extends DomainListEvent {
   const DomainChangingRequested({
-    required this.domain
+    required this.domain,
+    required this.title,
   });
   final Domain domain;
+  final String title;
 }
 
 final class DomainDeletionRequested extends DomainListEvent {

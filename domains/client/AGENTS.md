@@ -69,6 +69,7 @@
 - Стиль: `flutter_test`, `group('...', () { test('...', () async {...}); });`.
 - Новый тест — файл `test/<name>_test.dart`, импорт кода через `package:kinnee/...`.
 - Widget-тесты с кириллическими подписями: в `flutter test` текст набран квадратным тестовым шрифтом (глиф = 1em), поэтому на ширине телефона подписи переполняют `Row`/`DropdownButton` (`RenderFlex overflowed` — тест падает ещё до expect-ов), хотя на устройстве помещаются. Рабочая пара: ширина экрана 800 + `tester.platformDispatcher.textScaleFactorTestValue = 0.75` (пример — `test/login_sheet_keyboard_test.dart`).
+- Widget-тесты навигации (`AppRouterDelegate` + `MaterialApp.router`, пример — `test/notification_tap_test.dart`): после `setNewRoutePath`/`replaceNavigationStack`/`pushNamed` нужен `tester.pumpAndSettle()` — один `pump()` дерево Navigator'а не обновляет (страничные переходы в нескольких кадрах). Делегат хранит в `navStack` КОРНЕВОЙ маршрут (`'/tasklist'`), а id из вложенного пути (`'/tasklist/<id>'`) живёт в `args['id']` — assert'ы по `navStack.last.path` писать на корень. Синтетические страницы — лямбды-конструкторы вида `(Repository r, {String? id}) => Text('page:$id')`, репозиторий — на стабе `LocalStorage` (в интерфейсе без дефолта только `getImage` — его перекрыть).
 
 ### Знакомства и контакты (грабли прод-RTDB)
 
@@ -115,11 +116,12 @@
   (`Rejected unsafe invitation path`) и слал дубли domainJoin.
 - Дедуп в `createMutualDomain` должен проходить через `_addContact`: ранний `return
   existing` ДО контакта оставлял экран «Контакты» пустым при повторном принятии.
-- Списки RTDB с «дырками» приходят словарём `{id: ''}`: `fromJson` каждого list-поля
-  обязан принимать и Map (в firebase-хранилище `_normalizeRemoteLists` покрывает не
-  всё — например `participantIds` у `Schedulable`). Симптом — `type '_Map<Object?,
-  Object?>' is not a subtype of type 'Iterable<dynamic>'` из `getItem`, модель молча
-  не читается.
+- Списки RTDB приходят словарём `{id: ''}` (вложенные после удалений — с числовыми
+  ключами): транспорт нормализует их ДО `fromJson` по декларации моделей
+  (`ModelFactory.jsonListPaths`), `fromJson` принимает только списки. Забытая
+  декларация роняет `test/model_json_shape_test.dart` (фикстура на каждый тип
+  фабрики), а не прод. Симптом пропуска — `type '_Map<Object?, Object?>' is not a
+  subtype of type 'Iterable<dynamic>'` из `getItem`, модель молча не читается.
 - `No domain found for Invitation <id>` в логах — нормальный шум: модель Invitation
   без родителя-домена не маршрутизируется в remote как модель (статусы идут через
   `invitations/*`). Проверять инбокс — по `by-user/<uid>/<id>/status` в RTDB.
@@ -443,8 +445,9 @@
 - Отладка отклонённых батчей: `saveItems error (permission-denied)` не говорит, какой путь
   отвергнут; временный зонд в `FirebaseStorage.saveItems` (состав `items` и дамп
   `updates`) показывает виновника за один прогон.
-- Статус расшарен в домены из `ContextStateNode.sharedDomainIds` (list-поле → есть в
-  `rtdbListFields`); профиль и «Занят» — во все общие домены, где я участник.
+- Статус расшарен в домены из `ContextStateNode.sharedDomainIds` (list-поле → объявлено
+  в `ContextStateNode.jsonListPaths`); профиль и «Занят» — во все общие домены, где я
+  участник.
 - Новый тип модели в `Domain.children` = пара в таблице правил RTDB + сценарий в
   `tool/check_rules_backward_compatibility.py` (для `MemberProfile` сделано).
 - Тестовый сид (`test/testing/demo_graph.dart`) строит граф теми же копиями
@@ -534,11 +537,18 @@ Isar НЕ мигрирует старые БД: `Isar.open` падает (`no su
   старые id каналов/пакетов/deeplink). В коде старый идентификатор допустим только
   там, где без него не работает очистка legacy (например, удаление старого канала
   уведомлений), без пояснений со старым именем.
-- **Специфика хранилища не просачивается в модели**: `fromJson` моделей agnostic
-  к транспорту. Всё, что специфично для RTDB (списки-словари `{id: ''}`, подстановка
-  `id` из ключа узла), живет в `lib/remote_storage/firebase_realtime_database.dart`
-  (`normalizeRemoteLists`, `withRemoteChildId`). Новое list-поле модели добавить
-  и в `rtdbListFields` (вложенные — в `rtdbNestedListFields`).
+- **Специфика хранилища не просачивается в модели, а транспорт не знает имён полей
+  моделей**: `fromJson` принимает только списки; всё, что специфично для RTDB
+  (списки-словари `{id: ''}`, подстановка `id` из ключа узла), живет в
+  `lib/remote_storage/firebase_realtime_database.dart` (`normalizeRemoteLists`,
+  `withRemoteChildId`). **Какие пути JSON — списки, объявляет слой моделей**:
+  `static const jsonListPaths` у класса модели (вложенные — через `.`, примесь
+  вносит своё, наследники берут у базового класса), фабрика
+  `ModelFactory(fromJson, jsonListPaths)` (`RemoteStorage.models`) отдаёт перечень
+  транспорту; для реестра — `Transaction.jsonListPaths`. Новое list-поле: объявить
+  у модели; новый тип — фабрика + фикстура в `test/model_json_shape_test.dart`
+  (сверяет декларацию с `toJson()` фикстуры). Перечня имён полей в транспорте
+  быть не должно.
 - **Общая логика не зашивает типы моделей и цепочки родителей**: поиск предка -
   `Repository.ancestorIdOf<T>` / `findAncestor<T>` (любая глубина вложенности);
   семантика событий по типу модели - через реестр интерпретаторов

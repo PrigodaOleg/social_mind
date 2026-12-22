@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/notifications/notification_navigation.dart';
+import 'package:kinnee/notifications/notification_payload.dart';
 import 'package:kinnee/notifications/push_provider.dart';
 import 'package:kinnee/notifications/providers/gms_push_provider.dart';
 import 'package:kinnee/notifications/providers/rustore_push_provider.dart';
@@ -58,7 +60,7 @@ class PushNotificationService {
     );
     await _localNotifications.initialize(
       settings: initSettings,
-      onDidReceiveNotificationResponse: (_) {},
+      onDidReceiveNotificationResponse: handleNotificationTap,
     );
 
     // Разрешение на уведомления на Android 13+ (POST_NOTIFICATIONS)
@@ -109,6 +111,42 @@ class PushNotificationService {
   /// пустым заголовком).
   static String titleOrApp(String? title) =>
       (title == null || title.isEmpty) ? strings.applicationTitle : title;
+
+  /// Маршрутизатор тапов по уведомлениям: App подключает делегата навигации
+  /// (app.dart, при создании роутера). null - тап только открывает
+  /// приложение (роутер ещё не подключен).
+  static void Function(Uri routeUri)? onNotificationTap;
+
+  /// Payload-строка для локального уведомления из data-карты доставленного
+  /// пуша (см. payloadFromPushData); null, если события в пуше нет.
+  static String? encodePushDataPayload(Map<String, dynamic> data) {
+    final payload = payloadFromPushData(data);
+    if (payload.type.isEmpty && payload.modelId.isEmpty) return null;
+    return encodeNotificationPayload(payload);
+  }
+
+  /// Обработчик тапа по локальному уведомлению. Один на все инициализации
+  /// плагина - форграунд (initLocalNotifications) и фоновая изоляция
+  /// (showPushFromBackground). Некликабельные случаи (нет маршрутизатора,
+  /// мусорный/чужой payload, не готов репозиторий) не роняют тап -
+  /// приложение просто открывается.
+  static void handleNotificationTap(NotificationResponse response) {
+    final navigate = onNotificationTap;
+    if (navigate == null) return;
+    final uri = resolveNotificationTapRoute(
+      response.payload,
+      // Обратный поиск списка задач (Task -> TaskList, любая глубина) по
+      // локальному хранилищу - local-first, модель обычно уже на устройстве.
+      // Repository.instance не присвоен (ранний тап, фоновая изоляция) -
+      // lookup бросит LateInitializationError, resolve вернёт fallback.
+      taskListLookup: (taskId) {
+        final repository = Repository.instance;
+        final task = repository.getModel<Task>(taskId, null);
+        return task == null ? null : repository.ancestorIdOf<TaskList>(task);
+      },
+    );
+    if (uri != null) navigate(uri);
+  }
 
   /// id канала событий Android (имя канала - локализованное, см. [_androidChannel]).
   static const channelId = 'kinnee_events';
@@ -200,6 +238,10 @@ class PushNotificationService {
   }
 
   void _handlePushMessage(PushMessage message) {
+    // Payload тапа: поля события из data-карты пуша (kind/modelId/domainId/
+    // actorId интента релея; формат интента не изменился). Для пуша без
+    // события - null, тап по такому уведомлению просто открывает приложение.
+    final payload = encodePushDataPayload(message.data);
     if (message.title != null || message.body != null) {
       // Notification-пуш при открытом приложении:
       //   - iOS/macOS: баннер показывает сам firebase_messaging через
@@ -215,6 +257,7 @@ class PushNotificationService {
         _showLocalNotification(
           title: titleOrApp(message.title ?? message.data['title']),
           body: message.body ?? message.data['body'] ?? '',
+          payload: payload,
         );
       }
       return;
@@ -228,6 +271,7 @@ class PushNotificationService {
     _showLocalNotification(
       title: titleOrApp(message.data['title']),
       body: message.data['body'] ?? '',
+      payload: payload,
     );
   }
 
@@ -261,12 +305,13 @@ class PushNotificationService {
     return saved;
   }
 
-  Future<void> _showLocalNotification({required String title, required String body}) async {
+  Future<void> _showLocalNotification({required String title, required String body, String? payload}) async {
     await _localNotifications.show(
       id: DateTime.now().millisecondsSinceEpoch.remainder(100000),
       title: title,
       body: body,
       notificationDetails: _notificationDetails,
+      payload: payload,
     );
   }
 
@@ -276,8 +321,11 @@ class PushNotificationService {
   /// инициализирован - создаем и инициализируем свой инстанс. Без этого
   /// data-only пуш при свернутом приложении молча теряется (диагностика
   /// 13.12: POCO, приложение в фоне - в шторке пусто, FCM доставлен).
+  ///
+  /// [payload] - данные события для тапа (см. encodePushDataPayload): тап
+  /// обрабатывает основной изолят через [handleNotificationTap].
   @pragma('vm:entry-point')
-  static Future<void> showPushFromBackground({String? title, String? body}) async {
+  static Future<void> showPushFromBackground({String? title, String? body, String? payload}) async {
     final plugin = FlutterLocalNotificationsPlugin();
     const initSettings = InitializationSettings(
       android: AndroidInitializationSettings('@mipmap/ic_launcher'),
@@ -286,7 +334,7 @@ class PushNotificationService {
     );
     await plugin.initialize(
       settings: initSettings,
-      onDidReceiveNotificationResponse: (_) {},
+      onDidReceiveNotificationResponse: handleNotificationTap,
     );
     await plugin.show(
       id: DateTime.now().millisecondsSinceEpoch.remainder(100000),
@@ -295,6 +343,7 @@ class PushNotificationService {
       title: titleOrApp(title),
       body: body,
       notificationDetails: _notificationDetails,
+      payload: payload,
     );
   }
 

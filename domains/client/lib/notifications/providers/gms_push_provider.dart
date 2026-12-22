@@ -15,6 +15,10 @@ Future<void> gmsMessagingBackgroundHandler(RemoteMessage message) async {
   await PushNotificationService.showPushFromBackground(
     title: message.data['title'] as String? ?? message.notification?.title,
     body: message.data['body'] ?? message.notification?.body ?? '',
+    // Данные события для тапа (kind/modelId/domainId/actorId интента релея):
+    // тап по показанному из фоновой изоляции уведомлению обрабатывает
+    // основной изолят (см. PushNotificationService.handleNotificationTap).
+    payload: PushNotificationService.encodePushDataPayload(message.data),
   );
 }
 

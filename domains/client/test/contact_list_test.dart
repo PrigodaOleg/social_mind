@@ -87,14 +87,18 @@ void main() {
         expect(restored.description, '');
       });
 
-      test('fromJson accepts map-shaped contactList (Firebase format)', () {
-        final restored = ContactList.fromJson({
-          'id': 'cl-1',
-          'originatorId': 'user-1',
-          'contactList': {'contact-a': true, 'contact-b': true},
-        });
-
-        expect(restored.contactList, ['contact-a', 'contact-b']);
+      test("fromJson takes contactList only as a list: the dict form is the transport's job", () {
+        // Словарь-форма {id: ''} - специфика хранения, модели её не знают
+        // (ревью #109): до fromJson её приводит транспорт по декларации
+        // ContactList.jsonListPaths (test/model_json_shape_test.dart).
+        expect(
+          () => ContactList.fromJson({
+            'id': 'cl-1',
+            'originatorId': 'user-1',
+            'contactList': {'contact-a': true, 'contact-b': true},
+          }),
+          throwsA(isA<TypeError>()),
+        );
       });
     });
 
