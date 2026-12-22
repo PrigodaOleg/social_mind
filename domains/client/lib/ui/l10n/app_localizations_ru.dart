@@ -75,6 +75,27 @@ class AppLocalizationsRu extends AppLocalizations {
   String get loginSaveCredentialsTitle => 'Сохранить ID пользователя?';
 
   @override
+  String saveCredentialsUserValue(String name) {
+    return 'пользователь: $name';
+  }
+
+  @override
+  String saveCredentialsDateCreated(DateTime date) {
+    final intl.DateFormat dateDateFormat = intl.DateFormat.yMd(localeName);
+    final String dateString = dateDateFormat.format(date);
+
+    return 'создан: $dateString';
+  }
+
+  @override
+  String saveCredentialsShareText(String name, DateTime date) {
+    final intl.DateFormat dateDateFormat = intl.DateFormat.yMd(localeName);
+    final String dateString = dateDateFormat.format(date);
+
+    return 'Данные пользователя Kinnee:\nимя пользователя: $name\nсоздан: $dateString';
+  }
+
+  @override
   String get unknownPageText => 'Запрошенная страница не существует';
 
   @override

@@ -79,5 +79,79 @@ void main() {
       final task = Task(originatorId: 'u1');
       expect(task.executorId, '');
     });
+    test('copyWith без аргументов сохраняет capability-поля', () {
+      final task = Task(
+        title: 'T',
+        originatorId: 'u1',
+        timeRange: TimeRange(
+            start: DateTime(2026, 12, 22, 10),
+            end: DateTime(2026, 12, 22, 11)),
+        prepBuffer: const TimeBuffer(duration: Duration(minutes: 20)),
+        recoveryDuration: const Duration(minutes: 15),
+        participantIds: ['u2'],
+        geoPoint: const GeoPoint(lat: 55.75, lng: 37.62, label: 'Дом'),
+        geoRadiusMeters: 250,
+      );
+      final copy = task.copyWith();
+      // Дефолты конструктора (Duration.zero, 500) не должны затирать
+      // значения: copyWith обязан переносить capability-поля примесей.
+      expect(copy.prepBuffer?.duration, const Duration(minutes: 20));
+      expect(copy.recoveryDuration, const Duration(minutes: 15));
+      expect(copy.geoPoint, const GeoPoint(lat: 55.75, lng: 37.62));
+      expect(copy.geoRadiusMeters, 250);
+      expect(copy.participantIds, ['u2']);
+      expect(copy.timeRange, task.timeRange);
+    });
+    test('copyWith меняет только своё поле', () {
+      final task = Task(
+        title: 'T',
+        originatorId: 'u1',
+        prepBuffer: const TimeBuffer(duration: Duration(minutes: 20)),
+        recoveryDuration: const Duration(minutes: 15),
+        geoPoint: const GeoPoint(lat: 55.75, lng: 37.62),
+        geoRadiusMeters: 250,
+      );
+      final copy = task.copyWith(title: 'Другое');
+      expect(copy.title, 'Другое');
+      expect(copy.prepBuffer?.duration, task.prepBuffer!.duration);
+      expect(copy.recoveryDuration, task.recoveryDuration);
+      expect(copy.geoPoint, task.geoPoint);
+      expect(copy.geoRadiusMeters, task.geoRadiusMeters);
+      expect(copy.isCompleted, task.isCompleted);
+    });
+    test('JSON round-trip не меняется после copyWith', () {
+      // Завершение чекбоксом (copyWith(isCompleted: true)) не должно
+      // стирать prep-буфер и гео ни в модели, ни в сохранённом JSON.
+      final task = Task(
+        title: 'T',
+        originatorId: 'u1',
+        prepBuffer: const TimeBuffer(duration: Duration(minutes: 20)),
+        recoveryDuration: const Duration(minutes: 15),
+        geoPoint: const GeoPoint(lat: 55.75, lng: 37.62),
+        geoRadiusMeters: 250,
+      );
+      final restored = Task.fromJson(task.copyWith(isCompleted: true).toJson());
+      expect(restored.isCompleted, true);
+      expect(restored.prepBuffer?.duration, const Duration(minutes: 20));
+      expect(restored.recoveryDuration, const Duration(minutes: 15));
+      expect(restored.geoPoint, const GeoPoint(lat: 55.75, lng: 37.62));
+      expect(restored.geoRadiusMeters, 250);
+    });
+    test('notificationPolicy переживает toJson/fromJson', () {
+      // Правка политики в шторке слота сохраняется штатным путём
+      // (saveModels + TimelineInit) - JSON должен переносить её без потерь.
+      // notificationPolicy - мутабельное поле примеси Schedulable, в
+      // конструкторе Task его нет: присваивается каскадом, как в шторке.
+      final task = Task(title: 'T', originatorId: 'u1')
+        ..notificationPolicy = const NotificationPolicy(
+          mode: NotificationMode.criticalOnly,
+          allowedDomainIds: {'d1'},
+          allowUrgentBreakthrough: false,
+        );
+      final restored = Task.fromJson(task.toJson());
+      expect(restored.notificationPolicy, task.notificationPolicy);
+      expect(restored.notificationPolicy?.mode, NotificationMode.criticalOnly);
+      expect(restored.notificationPolicy?.allowUrgentBreakthrough, false);
+    });
   });
 }

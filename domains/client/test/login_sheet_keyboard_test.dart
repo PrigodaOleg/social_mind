@@ -81,7 +81,10 @@ void main() {
     (
       button: 'Пустой пользователь',
       keyboard: false,
-      labels: ['Save user id?'],
+      // Задача 27: хардкод кнопки 'Save user id?' переведён в ARB, в
+      // ru-локали текст кнопки совпал с заголовком шторки - оба виджета
+      // теперь с этим текстом, поиск ограничен снизу (.last в getRect).
+      labels: ['Сохранить ID пользователя?'],
     ),
     (
       button: 'Существующий пользователь',
@@ -107,7 +110,10 @@ void main() {
 
       final visibleBottom = sheet.keyboard ? keyboardTop : screenH;
       for (final label in sheet.labels) {
-        final labelRect = tester.getRect(inSheet(label));
+        // .last: у шторки может быть два виджета с одним текстом (заголовок
+        // и кнопка «Сохранить ID пользователя?»); нижний - ближе к краю
+        // клавиатуры/экрана, для геометрии он важнее.
+        final labelRect = tester.getRect(inSheet(label).last);
         expect(
           labelRect.bottom,
           lessThanOrEqualTo(visibleBottom),

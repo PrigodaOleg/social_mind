@@ -74,7 +74,11 @@ class Task extends Model with Schedulable, GeoTagged {
     DateTime? dueAt,
     DateTime? completedAt,
     TimeRange? timeRange,
+    TimeBuffer? prepBuffer,
+    Duration? recoveryDuration,
     List<String>? participantIds,
+    GeoPoint? geoPoint,
+    double? geoRadiusMeters,
   }) {
     // Связи переносятся копией из родительского Model.copyWithLinks:
     // маршрутизация синхронизации (Repository._getParent -> кластер домена)
@@ -82,6 +86,11 @@ class Task extends Model with Schedulable, GeoTagged {
     // юзера, а не домена - вторая сторона никогда не видела завершение
     // задачи (e2e acquaintance). copyWith используется продуктом
     // (TaskListBloc._onComplete), поэтому чинится здесь, а не в месте вызова.
+    //
+    // Capability-поля примесей (prepBuffer/recoveryDuration/geo*) переносить
+    // обязательно: у конструктора есть дефолты (Duration.zero, 500), и копия
+    // без явного переноса молча затирала бы prep-буфер и гео задачи при
+    // завершении чекбоксом или правке в шторке.
     return copyWithLinks(Task(
       id: id ?? this.id,
       title: title ?? this.title,
@@ -93,7 +102,11 @@ class Task extends Model with Schedulable, GeoTagged {
       dueAt: dueAt ?? this.dueAt,
       completedAt: completedAt ?? this.completedAt,
       timeRange: timeRange ?? this.timeRange,
+      prepBuffer: prepBuffer ?? this.prepBuffer,
+      recoveryDuration: recoveryDuration ?? this.recoveryDuration,
       participantIds: participantIds ?? this.participantIds,
+      geoPoint: geoPoint ?? this.geoPoint,
+      geoRadiusMeters: geoRadiusMeters ?? this.geoRadiusMeters,
     ))
       ..sourceId = sourceId
       ..copyExpiresAt = copyExpiresAt;

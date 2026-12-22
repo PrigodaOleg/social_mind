@@ -20,6 +20,35 @@
     "loginNewUserButtonText": "Новый пользователь",
     "loginBlankUserButtonText": "Пустой пользователь",
     "loginSaveCredentialsTitle": "Сохранить ID пользователя?",
+    "saveCredentialsUserValue": "пользователь: {name}",
+    "@saveCredentialsUserValue": {
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "saveCredentialsDateCreated": "создан: {date}",
+    "@saveCredentialsDateCreated": {
+        "placeholders": {
+            "date": {
+                "type": "DateTime",
+                "format": "yMd"
+            }
+        }
+    },
+    "saveCredentialsShareText": "Данные пользователя Kinnee:\nимя пользователя: {name}\nсоздан: {date}",
+    "@saveCredentialsShareText": {
+        "placeholders": {
+            "name": {
+                "type": "String"
+            },
+            "date": {
+                "type": "DateTime",
+                "format": "yMd"
+            }
+        }
+    },
     "unknownPageText": "Запрошенная страница не существует",
     "unknownPageTitle": "Неизвестная страница",
     "contactListPageName": "Контакты",

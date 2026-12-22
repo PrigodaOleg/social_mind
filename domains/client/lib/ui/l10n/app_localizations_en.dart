@@ -28,13 +28,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get taskListDefaultName => 'New task list';
 
   @override
-  String get domainListPageName => 'Closee groups';
+  String get domainListPageName => 'Domains';
 
   @override
   String get boardExit => 'Sign out';
 
   @override
-  String get domainListEmpty => 'Nobody here yet. Tap + to add a closee group';
+  String get domainListEmpty => 'Nobody here yet. Tap + to add a domain';
 
   @override
   String get taskListsEmpty => 'No task lists yet. Tap + to create one';
@@ -71,6 +71,27 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get loginSaveCredentialsTitle => 'Save user id?';
+
+  @override
+  String saveCredentialsUserValue(String name) {
+    return 'user: $name';
+  }
+
+  @override
+  String saveCredentialsDateCreated(DateTime date) {
+    final intl.DateFormat dateDateFormat = intl.DateFormat.yMd(localeName);
+    final String dateString = dateDateFormat.format(date);
+
+    return 'date created: $dateString';
+  }
+
+  @override
+  String saveCredentialsShareText(String name, DateTime date) {
+    final intl.DateFormat dateDateFormat = intl.DateFormat.yMd(localeName);
+    final String dateString = dateDateFormat.format(date);
+
+    return 'Kinnee user credentials:\nuser name: $name\ndate created: $dateString';
+  }
 
   @override
   String get unknownPageText => 'The requested page does not exist';
