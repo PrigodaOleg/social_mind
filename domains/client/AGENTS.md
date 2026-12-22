@@ -295,7 +295,7 @@
   `saveRaw`/`saveRawChild` (push_tokens, приглашения) без авторизованного
   пользователя не пишут и возвращают `false` (у raw-записей нет очереди с
   повтором); офлайн с аккаунтом — как раньше, очередь SDK. Контракт
-  реализован в `FirebaseStorage`; `CloudFirestoreStorage`/`SupabaseStorage` —
+  реализован в `FirebaseStorage` и `AppwriteStorage`; `CloudFirestoreStorage`/`SupabaseStorage` —
   todo.
   Completion SDK — не подтверждение: без сети `database.update()` висит, а
   после включения сети SDK выталкивает отложенную запись без авторизации —

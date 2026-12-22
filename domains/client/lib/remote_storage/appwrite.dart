@@ -241,6 +241,11 @@ class AppwriteStorage extends RemoteStorage {
   /// поэтому rowId - md5-хеш от них (детерминированный => идемпотентный upsert).
   String _rowIdForKey(String key) => md5sum(key);
 
+  /// Отсутствие объекта: у Appwrite это и HTTP 404, и тип row_not_found
+  /// (встречается с code: 0 у самостоятельных развертываний).
+  bool _isNotFound(AppwriteException e) =>
+      e.code == 404 || e.type == 'row_not_found';
+
   /// Сопоставление ошибок Appwrite на отказ доступа (аналог RLS-отказа
   /// в SupabaseStorage и permission-denied в FirebaseStorage).
   bool _isAccessDenied(AppwriteException e) {
@@ -385,6 +390,11 @@ class AppwriteStorage extends RemoteStorage {
         account.updatePassword(password: newPassword, oldPassword: oldPassword),
         'password change',
       );
+      // Сессия после переавторизации со старым паролем доказана этим же
+      // процессом: фиксируем личность, как в auth().
+      _authenticated = true;
+      _authLogin = login;
+      _notifyConnectionState();
       return true;
     } on AppwriteException catch (e) {
       if (e.type == 'user_invalid_credentials' ||
@@ -449,7 +459,7 @@ class AppwriteStorage extends RemoteStorage {
       // модель пропускается, не ошибка транспорта.
       return models[json['type']]?.call(json);
     } on AppwriteException catch (e) {
-      if (e.code == 404) return null; // модели нет - нормальный ответ
+      if (_isNotFound(e)) return null; // модели нет - нормальный ответ
       // «Не удалось прочитать» не маскируется под «нет»: sync отличит отказ
       // транспорта от удаления и перечитает объект следующим циклом.
       throw RemoteStorageUnavailable(_codeOf(e), 'getItem($id) failed');
@@ -568,7 +578,7 @@ class AppwriteStorage extends RemoteStorage {
       );
       remoteIdx = _toInt(head.data['last_idx']) ?? -1;
     } on AppwriteException catch (e) {
-      if (e.code != 404) rethrow;
+      if (!_isNotFound(e)) rethrow;
     }
     if (remoteIdx >= lastTransactionIndex) {
       // Удаленная голова ушла вперед - коллизия.
@@ -624,7 +634,7 @@ class AppwriteStorage extends RemoteStorage {
         } on AppwriteException catch (e) {
           // Уже удалена другим устройством/попыткой - цель удаления
           // достигнута, пачка не падает.
-          if (e.code != 404) rethrow;
+          if (!_isNotFound(e)) rethrow;
         }
       }
     } catch (error) {
@@ -652,7 +662,7 @@ class AppwriteStorage extends RemoteStorage {
         'registry head read',
       );
     } on AppwriteException catch (e) {
-      if (e.code == 404) return null; // реестра еще нет в удаленном хранилище
+      if (_isNotFound(e)) return null; // реестра еще нет в удаленном хранилище
       throw RemoteStorageUnavailable(_codeOf(e), 'readRegistry($id) failed');
     } on RemoteStorageUnavailable {
       rethrow;
@@ -831,7 +841,9 @@ class AppwriteStorage extends RemoteStorage {
     }
     try {
       final segments = path.split('/').where((s) => s.isNotEmpty).toList();
-      if (segments.isEmpty) return false;
+      // Raw-пути всегда «запись/.../лист»: односегментный путь не имеет
+      // записи-предка и листа одновременно.
+      if (segments.length < 2) return false;
       // Запись листа в нативной форме RTDB-пути: ищем БЛИЖАЙШИЙ
       // существующий префикс пути (запись raw_storage) и досетиваем
       // оставшиеся сегменты внутри его JSON. 'invitations/<id>/approvals/

@@ -74,9 +74,6 @@ class User extends Model {
           },
           'Appwrite': <String, dynamic>{
             'instance': 'https://fra.cloud.appwrite.io/v1'
-          },
-          'Supabase': <String, dynamic>{
-            'instance': 'https://jmirnttoepprqrkvxuzk.supabase.co'
           }
         }
       };

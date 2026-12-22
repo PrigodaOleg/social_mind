@@ -1015,7 +1015,14 @@ void main() {
         testStorage: tracking,
       );
       r.loadUserSettings('user123');
-      for (final storageType in r.knownRemoteStorageTypes) {
+      // Выключаем то, что есть в настройках (дефолт содержит не все известные
+      // типы; несконфигурированный toggle отвечает false - и не нужен).
+      final configuredTypes =
+          (r.loginSettings!.getDeep('remote_storages') as Map)
+              .keys
+              .cast<String>()
+              .toList();
+      for (final storageType in configuredTypes) {
         expect(
           await r.setLoginRemoteStorageEnabled(
             'user123',
