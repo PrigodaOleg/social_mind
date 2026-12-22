@@ -33,6 +33,15 @@ class Domain extends Model {
   @override
   // ignore: overridden_fields
   final String type = "Domain";
+
+  /// List-пути формы JSON (см. [ModelFactory.jsonListPaths]): поля-списки
+  /// этой модели. Новое list-поле объявляется здесь - транспорт о полях
+  /// моделей не знает.
+  static const jsonListPaths = [
+    'participantsIds',
+    'observersIds',
+    ...kNotificationPolicyListPaths,
+  ];
   final bool isPersonal;
   final String originatorId;
   /// Участники ДОМЕНА - id User-моделей людей, входящих в домен (вместе с

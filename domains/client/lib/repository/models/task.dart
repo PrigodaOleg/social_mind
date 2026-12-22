@@ -44,6 +44,9 @@ class Task extends Model with Schedulable, GeoTagged {
   // ignore: overridden_fields
   final String type = "Task";
 
+  /// List-пути формы JSON (см. [ModelFactory.jsonListPaths]): вносит примесь.
+  static const jsonListPaths = Schedulable.jsonListPaths;
+
   /// Whether the `todo` is completed.
   ///
   /// Defaults to `false`.

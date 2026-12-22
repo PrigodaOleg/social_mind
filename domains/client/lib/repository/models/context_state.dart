@@ -202,6 +202,14 @@ enum NotificationMode {
   muteAll,
 }
 
+/// List-пути политики оповещений в JSON её владельца ([Domain],
+/// [Schedulable]): хранилище со словарь-формой списков нормализует их по
+/// этому перечню ([ModelFactory.jsonListPaths]).
+const kNotificationPolicyListPaths = [
+  'notificationPolicy.allowedDomainIds',
+  'notificationPolicy.allowedUserIds',
+];
+
 class NotificationPolicy {
   const NotificationPolicy({
     this.mode = NotificationMode.allowAll,
@@ -284,6 +292,13 @@ class NotificationPolicy {
 /// `timeRange == null` - нода в бэклоге (например, нераспределённая `Task`
 /// внутри `TaskList`); на канве рисуется только `timeRange != null`.
 mixin Schedulable on Model {
+  /// List-пути формы JSON, вносимые примесью (см. [ModelFactory.jsonListPaths]):
+  /// класс-владелец берёт их в свой `jsonListPaths`.
+  static const jsonListPaths = [
+    'participantIds',
+    ...kNotificationPolicyListPaths,
+  ];
+
   /// null - элемент находится в бэклоге.
   TimeRange? timeRange;
 
@@ -412,6 +427,10 @@ mixin GeoTagged on Model {
 
 // ignore: must_be_immutable
 abstract class ContextStateNode extends Model {
+  /// List-пути формы JSON (см. [ModelFactory.jsonListPaths]); наследники
+  /// статуса берут этот перечень в фабрику.
+  static const jsonListPaths = ['sharedDomainIds'];
+
   static const fallbackHint = StateVisualHint(
     argb: 0xFF8E8E93,
     pattern: StateVisualPattern.solid,
@@ -446,9 +465,7 @@ abstract class ContextStateNode extends Model {
         _visualHintOverride = StateVisualHint.fromJson(json['visualHint']),
         isPredicted = (json['isPredicted'] ?? false) as bool,
         sourceId = json['sourceId']?.toString() ?? '',
-        sharedDomainIds = List<String>.from(json['sharedDomainIds'] is List
-            ? json['sharedDomainIds']
-            : (json['sharedDomainIds'] as Map?)?.keys ?? const <String>[]),
+        sharedDomainIds = List<String>.from(json['sharedDomainIds'] ?? const <String>[]),
         super.fromJson();
 
   /// Владелец состояния (id модели User).

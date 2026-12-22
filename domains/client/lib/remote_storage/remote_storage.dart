@@ -57,21 +57,36 @@ class RemoteStorageUnavailable implements Exception {
 abstract class RemoteStorage {  // todo: abstract?
   RemoteStorage();
 
-  final models = <String, Function(Map<String, dynamic>)>{
-    'Domain': (json) => Domain.fromJson(json),
-    'User': (json) => User.fromJson(json),
-    'Task': (json) => Task.fromJson(json),
-    'TaskList': (json) => TaskList.fromJson(json),
-    'ContactList': (json) => ContactList.fromJson(json),
-    'Contact': (json) => Contact.fromJson(json),
-    'MemberProfile': (json) => MemberProfile.fromJson(json),
-    'Invitation': (json) => Invitation.fromJson(json),
-    'TimelineEvent': (json) => TimelineEvent.fromJson(json),
-    'FatigueState': (json) => FatigueState.fromJson(json),
-    'MoodState': (json) => MoodState.fromJson(json),
-    'SleepState': (json) => SleepState.fromJson(json),
-    'HungerState': (json) => HungerState.fromJson(json),
-    'LifePhaseState': (json) => LifePhaseState.fromJson(json),
+  /// Фабрики моделей по типу. Callable - как прежние замыкания; транспорт,
+  /// которому нужна форма JSON (RTDB: списки приходят словарём), берёт у
+  /// фабрики [ModelFactory.jsonListPaths] и не знает имён полей.
+  final models = <String, ModelFactory>{
+    'Domain': ModelFactory(Domain.fromJson, Domain.jsonListPaths),
+    'User': ModelFactory(User.fromJson, User.jsonListPaths),
+    'Task': ModelFactory(Task.fromJson, Task.jsonListPaths),
+    'TaskList': ModelFactory(TaskList.fromJson),
+    'ContactList': ModelFactory(ContactList.fromJson, ContactList.jsonListPaths),
+    'Contact': ModelFactory(Contact.fromJson),
+    'MemberProfile': ModelFactory(MemberProfile.fromJson),
+    'Invitation': ModelFactory(Invitation.fromJson),
+    'TimelineEvent': ModelFactory(
+      TimelineEvent.fromJson,
+      TimelineEvent.jsonListPaths,
+    ),
+    'FatigueState': ModelFactory(
+      FatigueState.fromJson,
+      ContextStateNode.jsonListPaths,
+    ),
+    'MoodState': ModelFactory(MoodState.fromJson, ContextStateNode.jsonListPaths),
+    'SleepState': ModelFactory(SleepState.fromJson, ContextStateNode.jsonListPaths),
+    'HungerState': ModelFactory(
+      HungerState.fromJson,
+      ContextStateNode.jsonListPaths,
+    ),
+    'LifePhaseState': ModelFactory(
+      LifePhaseState.fromJson,
+      ContextStateNode.jsonListPaths,
+    ),
   };
 
   Future<bool> init(String instance, {String? anonKey}) async {return false;}

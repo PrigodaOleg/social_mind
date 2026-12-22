@@ -6,38 +6,25 @@ import 'package:kinnee/remote_storage/remote_storage.dart';
 import 'package:kinnee/repository/models/models.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:firebase_database/firebase_database.dart'; // https://firebase.google.com/docs/database/flutter/start
+import 'package:firebase_database/firebase_database.dart' // https://firebase.google.com/docs/database/flutter/start
+    hide Transaction; // имя нужно модели реестра, класс SDK здесь не используется
 
-/// List-поля моделей в JSON. Транспорт пишет непустые списки словарём
-/// `{значение: ''}` (RTDB не хранит пустые списки), а вложенные - массивами,
-/// которые после удалений читаются словарём с числовыми ключами
+/// Нормализация list-полей ответа RTDB. Транспорт пишет непустые списки
+/// словарём `{значение: ''}` (RTDB не хранит пустые списки), а вложенные -
+/// массивами, которые после удалений читаются словарём с числовыми ключами
 /// `{"0": "a", "2": "c"}`. Перед десериализацией обе формы превращаются
-/// обратно в списки. Перечень ведется здесь, в слое транспорта: модели остаются
-/// агностичными к хранилищу (в `fromJson` никаких «словарь вместо списка»).
-/// Пропущенное в перечне list-поле = модель молча не читается (getItem
-/// проглатывает исключение fromJson), поэтому новое list-поле модели
-/// добавляется и сюда (вложенные - в [rtdbNestedListFields]).
-const rtdbListFields = [
-  'participantsIds', // Domain
-  'observersIds', // Domain
-  'domainsIds', // User
-  'participantIds', // Schedulable: Task, TimelineEvent
-  'contactList', // ContactList
-  'sharedDomainIds', // ContextStateNode: домены, куда статус расшарен
-];
-
-/// Вложенные объекты моделей, чьи list-поля нормализуются рекурсивно
-/// (ключ -> поля-списки внутри него).
-const rtdbNestedListFields = {
-  'notificationPolicy': ['allowedDomainIds', 'allowedUserIds'],
-};
-
-/// Нормализация list-полей ответа RTDB (см. [rtdbListFields]): словарь-форма
-/// списка становится списком - `{id: ''}` / `{id: true}` -> ключи,
-/// `{"0": "a", "2": "c"}` -> значения по порядку ключей. Массивы и прочие
-/// map-поля (children, parents, approvals - значения там не маркеры списка,
-/// ключи не индексы) не трогаются. Входной JSON не мутируется.
-Map<String, dynamic> normalizeRemoteLists(Map<String, dynamic> json) {
+/// обратно в списки: `{id: ''}` / `{id: true}` -> ключи, `{"0": "a", "2": "c"}`
+/// -> значения по порядку ключей.
+///
+/// Какие пути - списки, транспорту говорит фабрика модели
+/// ([ModelFactory.jsonListPaths]): перечня имён полей моделей в транспорте
+/// нет. Массивы и прочие map-поля (children, parents, approvals - значения
+/// там не маркеры списка, ключи не индексы) не трогаются. Входной JSON не
+/// мутируется.
+Map<String, dynamic> normalizeRemoteLists(
+  Map<String, dynamic> json,
+  Iterable<String> paths,
+) {
   List<String>? asList(dynamic value) {
     if (value is! Map) return null;
     final entries = value.entries.toList();
@@ -56,27 +43,31 @@ Map<String, dynamic> normalizeRemoteLists(Map<String, dynamic> json) {
     return indexed.map((x) => x.$2).toList();
   }
 
-  Map<String, dynamic> normalize(
+  /// Копия [source] со списком по [segments] (путь через '.') в форме
+  /// списка; null - по пути нет словарь-формы. Промежуточные узлы копируются
+  /// только вдоль изменённого пути.
+  Map<String, dynamic>? normalizePath(
     Map<String, dynamic> source,
-    List<String> keys,
+    List<String> segments,
   ) {
-    final normalized = Map<String, dynamic>.from(source);
-    for (final key in keys) {
-      final list = asList(normalized[key]);
-      if (list != null) normalized[key] = list;
+    final key = segments.first;
+    if (segments.length == 1) {
+      final list = asList(source[key]);
+      return list == null ? null : {...source, key: list};
     }
-    return normalized;
+    final nested = source[key];
+    if (nested is! Map) return null;
+    final normalized = normalizePath(
+      Map<String, dynamic>.from(nested),
+      segments.sublist(1),
+    );
+    return normalized == null ? null : {...source, key: normalized};
   }
 
-  final normalized = normalize(json, rtdbListFields);
-  for (final entry in rtdbNestedListFields.entries) {
-    final nested = normalized[entry.key];
-    if (nested is Map) {
-      normalized[entry.key] = normalize(
-        Map<String, dynamic>.from(nested),
-        entry.value,
-      );
-    }
+  var normalized = json;
+  for (final path in paths) {
+    final result = normalizePath(normalized, path.split('.'));
+    if (result != null) normalized = result;
   }
   return normalized;
 }
@@ -446,7 +437,9 @@ class FirebaseStorage extends RemoteStorage {
       if (snapshot.exists) {
         var json = Map<String, dynamic>.from(snapshot.value as Map);
         if (!json.containsKey('type')) return;
-        return models[json['type']]?.call(normalizeRemoteLists(json));
+        final factory = models[json['type']];
+        if (factory == null) return;
+        return factory(normalizeRemoteLists(json, factory.jsonListPaths));
       }
     } catch (error) {
       // Отказ чтения называет id: без него отказ на корне /models в logcat
@@ -660,7 +653,15 @@ class FirebaseStorage extends RemoteStorage {
       for (var i = 0; i < transactions.length; i++) {
         final snapshot = transactions[i];
         if (!snapshot.exists) continue;
-        registry['transactions']['${from + i}'] = snapshot.value;
+        final value = snapshot.value;
+        // Транспорт пишет changes словарём (правила читают его по ключу):
+        // до разбора - в список по декларации модели реестра.
+        registry['transactions']['${from + i}'] = value is Map
+            ? normalizeRemoteLists(
+                Map<String, dynamic>.from(value),
+                Transaction.jsonListPaths,
+              )
+            : value;
       }
     }
     return Registry.fromJson(registry);

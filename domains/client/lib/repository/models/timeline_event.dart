@@ -39,6 +39,9 @@ class TimelineEvent extends Model with Schedulable, GeoTagged {
   // ignore: overridden_fields
   final String type = 'TimelineEvent';
 
+  /// List-пути формы JSON (см. [ModelFactory.jsonListPaths]): вносит примесь.
+  static const jsonListPaths = Schedulable.jsonListPaths;
+
   /// id модели User, создавшей событие.
   final String originatorId;
 
