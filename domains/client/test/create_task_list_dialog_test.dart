@@ -84,6 +84,12 @@ Future<void> loginAndOpenDomain(WidgetTester tester) async {
 
   await tester.tap(find.byIcon(Icons.add));
   await tester.pumpAndSettle();
+  // Шаг 25: имя домена вводится в диалоге. Вводим «New domain», чтобы
+  // не менять последующие ожидания хелпера (заголовок диалога - тоже
+  // «New domain», поэтому ждём исчезновения диалога по кнопке Save).
+  await tester.enterText(find.byType(TextFormField), 'New domain');
+  await tester.tap(find.text('Save'));
+  await tester.pumpAndSettle();
   expect(find.text('New domain'), findsOneWidget);
 
   await tester.tap(find.text('New domain'));

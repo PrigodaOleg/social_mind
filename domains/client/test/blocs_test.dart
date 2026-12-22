@@ -454,7 +454,7 @@ void main() {
       await bloc.close();
     });
 
-    test('DomainChangingRequested updates the domain in state', () async {
+    test('DomainChangingRequested renames the domain and persists it', () async {
       final d1 = Domain(id: 'd1', title: 'personal', originatorId: me.id);
       await repo.saveModel(d1);
       await me.linkTo(d1);
@@ -463,10 +463,16 @@ void main() {
       bloc.add(DomainListStateInitRequested());
       await expectLater(bloc.stream, emits(isA<dynamic>()));
 
-      bloc.add(DomainChangingRequested(domain: d1));
+      bloc.add(DomainChangingRequested(domain: d1, title: 'Renamed'));
       await expectLater(bloc.stream, emits(isA<dynamic>()));
-      // title becomes listenerId string value (>= '0')
-      expect(bloc.state.domains['d1']!.title, isNotEmpty);
+      expect(bloc.state.domains['d1']!.title, 'Renamed');
+
+      // Переименование persists: локальное хранилище - источник истины
+      // (доезжает до партнёра обычным синком).
+      final stored = repo.getModel<Domain>('d1');
+      expect(stored, isNotNull);
+      expect(stored!.title, 'Renamed');
+
       await bloc.close();
     });
   });

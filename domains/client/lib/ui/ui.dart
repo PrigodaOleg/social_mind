@@ -17,6 +17,7 @@ export 'widgets/contact_picker_dialog.dart';
 export 'widgets/task_details_sheet.dart';
 export 'widgets/sync_activity_indicator.dart';
 export 'widgets/sync_pending_watcher.dart';
+export 'widgets/domain_name_dialog.dart';
 export 'pages/invitation.dart';
 export 'pages/notifications.dart';
 export 'pages/qr_scanner.dart';

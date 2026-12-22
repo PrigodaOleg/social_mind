@@ -149,6 +149,48 @@ abstract class AppLocalizations {
   /// **'Пока никого. Нажмите +, чтобы добавить близких'**
   String get domainListEmpty;
 
+  /// No description provided for @renameDomain.
+  ///
+  /// In ru, this message translates to:
+  /// **'Переименовать'**
+  String get renameDomain;
+
+  /// No description provided for @newDomainDialogTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Новый домен'**
+  String get newDomainDialogTitle;
+
+  /// No description provided for @domainName.
+  ///
+  /// In ru, this message translates to:
+  /// **'Название'**
+  String get domainName;
+
+  /// No description provided for @domainNameRequired.
+  ///
+  /// In ru, this message translates to:
+  /// **'Введите название'**
+  String get domainNameRequired;
+
+  /// No description provided for @domainMembersTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Участники'**
+  String get domainMembersTitle;
+
+  /// No description provided for @domainMemberYou.
+  ///
+  /// In ru, this message translates to:
+  /// **'Вы'**
+  String get domainMemberYou;
+
+  /// No description provided for @domainMemberUnknown.
+  ///
+  /// In ru, this message translates to:
+  /// **'…'**
+  String get domainMemberUnknown;
+
   /// No description provided for @taskListsEmpty.
   ///
   /// In ru, this message translates to:
