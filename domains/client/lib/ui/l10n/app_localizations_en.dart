@@ -237,7 +237,62 @@ class AppLocalizationsEn extends AppLocalizations {
   String get invitationsIncomingTitle => 'Incoming acquaintances';
 
   @override
-  String get invitationsAcceptIncoming => 'Accept incoming acquaintances';
+  String get invitationsRefresh => 'Refresh';
+
+  @override
+  String get invitationsAccept => 'Accept';
+
+  @override
+  String get invitationsDecline => 'Decline';
+
+  @override
+  String get invitationsOutgoingTitle => 'Outgoing invitations';
+
+  @override
+  String get invitationsOutgoingEmpty => 'No outgoing invitations';
+
+  @override
+  String get invitationsStatusPending => 'Pending';
+
+  @override
+  String get invitationsStatusApproved => 'Approved';
+
+  @override
+  String get invitationsStatusDeclined => 'Declined';
+
+  @override
+  String get invitationsStatusAccepted => 'Accepted';
+
+  @override
+  String get invitationsStatusCanceled => 'Canceled';
+
+  @override
+  String get invitationsSentOk => 'Sent';
+
+  @override
+  String get invitationsSendFailedOffline => 'Not sent: no network. Try again';
+
+  @override
+  String get invitationsSendFailed => 'Not sent. Try again';
+
+  @override
+  String get invitationsErrorInvalidQr => 'Invalid QR code data';
+
+  @override
+  String get invitationsErrorNotFound => 'Invitation not found';
+
+  @override
+  String get invitationsErrorOffline => 'No network connection. Try again';
+
+  @override
+  String get invitationsErrorGeneric => 'Something went wrong. Try again';
+
+  @override
+  String get invitationsIncomingLoadFailed =>
+      'Couldn\'t load incoming invitations. Try again';
+
+  @override
+  String get invitationsUnknownSender => 'Unknown name';
 
   @override
   String get invitationsNoIncoming => 'No incoming invitations';

@@ -211,12 +211,46 @@ class _InvitationViewState extends State<InvitationView> {
                             ),
                         ],
                       ),
+                      // Честный исход отправки (P0-8): введенные данные не
+                      // очищаются - при неудаче можно повторить попытку.
+                      if (state.lastSendOutcome != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Row(
+                            children: [
+                              Icon(
+                                state.lastSendOutcome == InvitationSendOutcome.sent
+                                    ? Icons.check_circle
+                                    : Icons.error_outline,
+                                size: 18,
+                                color: state.lastSendOutcome == InvitationSendOutcome.sent
+                                    ? t.colorScheme.primary
+                                    : t.colorScheme.error,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  switch (state.lastSendOutcome!) {
+                                    InvitationSendOutcome.sent => l.invitationsSentOk,
+                                    InvitationSendOutcome.offline => l.invitationsSendFailedOffline,
+                                    InvitationSendOutcome.failed => l.invitationsSendFailed,
+                                  },
+                                  style: TextStyle(
+                                    color: state.lastSendOutcome == InvitationSendOutcome.sent
+                                        ? t.colorScheme.primary
+                                        : t.colorScheme.error,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                     ],
                   ),
                 ),
               ),
               const SizedBox(height: 16),
-              // # Принять входящие знакомства (создать домены на двоих)
+              // # Входящие: список по одному, решение по каждому (P0-9)
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
@@ -226,12 +260,27 @@ class _InvitationViewState extends State<InvitationView> {
                       Text(l.invitationsIncomingTitle),
                       const SizedBox(height: 8),
                       ElevatedButton(
-                        onPressed: () => b.add(const IncomingAcquaintancesAccepted()),
-                        child: Text(l.invitationsAcceptIncoming),
+                        onPressed: () => b.add(const IncomingInvitationsRefreshRequested()),
+                        child: Text(l.invitationsRefresh),
                       ),
-                      if (state.lastAction?.startsWith('acquaintances_accepted') == true &&
-                          state.createdDomains.isEmpty &&
-                          state.error == null)
+                      if (state.incomingLoading)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 8),
+                          child: SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        ),
+                      if (state.incomingLoadFailed)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text(
+                            l.invitationsIncomingLoadFailed,
+                            style: TextStyle(color: t.colorScheme.error),
+                          ),
+                        )
+                      else if (!state.incomingLoading && state.incomingItems.isEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: 8),
                           child: Text(
@@ -239,11 +288,82 @@ class _InvitationViewState extends State<InvitationView> {
                             style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
                           ),
                         ),
+                      // Карточка на каждое приглашение: имя отправителя,
+                      // статус, кнопки только пока решение не принято.
+                      for (final item in state.incomingItems)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                item.displayName.isEmpty ? l.invitationsUnknownSender : item.displayName,
+                                style: t.textTheme.titleSmall,
+                              ),
+                              Text(
+                                _statusLabel(item.invitation.status, l),
+                                style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
+                              ),
+                              if (item.isPending)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 4),
+                                  child: Wrap(
+                                    spacing: 8,
+                                    children: [
+                                      ElevatedButton(
+                                        onPressed: () => b.add(IncomingInvitationAccepted(item.invitation.id)),
+                                        child: Text(l.invitationsAccept),
+                                      ),
+                                      TextButton(
+                                        onPressed: () => b.add(IncomingInvitationDeclined(item.invitation.id)),
+                                        child: Text(l.invitationsDecline),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
                       for (final domain in state.createdDomains)
                         ListTile(
                           leading: const Icon(Icons.domain),
                           title: Text(domain.title),
                           subtitle: Text(l.invitationsDomainCreated(domain.participantsIds.length)),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              // # Исходящие: мои приглашения со статусами (P1-16)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(l.invitationsOutgoingTitle),
+                      if (state.outgoingItems.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text(
+                            l.invitationsOutgoingEmpty,
+                            style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
+                          ),
+                        ),
+                      for (final item in state.outgoingItems)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(item.displayName, style: t.textTheme.titleSmall),
+                              Text(
+                                _statusLabel(item.invitation.status, l),
+                                style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
+                              ),
+                            ],
+                          ),
                         ),
                     ],
                   ),
@@ -273,13 +393,49 @@ class _InvitationViewState extends State<InvitationView> {
               if (state.error != null)
                 Padding(
                   padding: const EdgeInsets.all(8),
-                  child: Text(state.error!, style: TextStyle(color: t.colorScheme.error)),
+                  child: Text(
+                    _errorMessage(state.error!, l),
+                    style: TextStyle(color: t.colorScheme.error),
+                  ),
                 ),
             ],
           );
         },
       ),
     );
+  }
+
+  // Человекочитаемая метка статуса приглашения (P1-16), ARB en+ru.
+  String _statusLabel(InvitationStatus status, AppLocalizations l) {
+    switch (status) {
+      case InvitationStatus.pending:
+        return l.invitationsStatusPending;
+      case InvitationStatus.approved:
+        return l.invitationsStatusApproved;
+      case InvitationStatus.declined:
+        return l.invitationsStatusDeclined;
+      case InvitationStatus.accepted:
+        return l.invitationsStatusAccepted;
+      case InvitationStatus.canceled:
+        return l.invitationsStatusCanceled;
+    }
+  }
+
+  // Человекочитаемый текст ошибки (P2-10): без сырых строк и деталей
+  // исключения - техническая причина уходит в лог в bloc.
+  String _errorMessage(InvitationUiError error, AppLocalizations l) {
+    switch (error) {
+      case InvitationUiError.invalidQr:
+        return l.invitationsErrorInvalidQr;
+      case InvitationUiError.invitationNotFound:
+        return l.invitationsErrorNotFound;
+      case InvitationUiError.sendFailed:
+        return l.invitationsSendFailed;
+      case InvitationUiError.offline:
+        return l.invitationsErrorOffline;
+      case InvitationUiError.generic:
+        return l.invitationsErrorGeneric;
+    }
   }
 
   @override

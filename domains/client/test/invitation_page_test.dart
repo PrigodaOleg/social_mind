@@ -1,0 +1,180 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/ui/pages/invitation.dart';
+import 'package:kinnee/ui/l10n/app_localizations.dart';
+
+import 'fake_local_storage.dart';
+import 'invitation_feedback_test.dart';
+
+void main() {
+  // Виджет-тесты с подписями: на тестовом шрифте тексты шире - рабочая
+  // пара из login_sheet_keyboard_test: экран 800 + textScale 0.75.
+  Future<void> pumpPage(WidgetTester tester, Repository repo) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 0.75;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: InvitationPage(repo),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('incoming list: names, statuses and per-item buttons (P0-9)', (tester) async {
+    final storage = FakeLocalStorage();
+    final remote = ControllableRemoteStorage();
+    final r = Repository(localStorage: storage, remoteStorages: {'rs': remote});
+    Repository.instance = r;
+    storage.storedModels['me'] = User(id: 'me', name: 'Me', storageKey: 'rs');
+    r.myId = 'me';
+
+    final inv1 = Invitation(
+      id: 'inv1',
+      originatorId: 'user2',
+      inviteeId: 'me',
+      title: 'Знакомство с Alice',
+    );
+    final inv2 = Invitation(
+      id: 'inv2',
+      originatorId: 'user3',
+      inviteeId: 'me',
+      title: 'Знакомство с Bob',
+    );
+    await remote.saveRaw('invitations/by-user/me/inv1', inv1.toJson());
+    await remote.saveRaw('invitations/by-user/me/inv2', inv2.toJson());
+
+    await pumpPage(tester, r);
+
+    // Список входящих с именами отправителей (из me.name отправителя).
+    expect(find.text('Alice'), findsOneWidget);
+    expect(find.text('Bob'), findsOneWidget);
+    expect(find.text('Pending'), findsNWidgets(2));
+    // Решение по одному: у каждой карточки свои кнопки, «принять всё» нет.
+    expect(find.widgetWithText(ElevatedButton, 'Accept'), findsNWidgets(2));
+    expect(find.text('Decline'), findsNWidgets(2));
+    expect(find.text('Accept incoming acquaintances'), findsNothing);
+  });
+
+  testWidgets('accept one: status changes in place, second stays pending (P1-16)', (tester) async {
+    final storage = FakeLocalStorage();
+    final remote = ControllableRemoteStorage();
+    final r = Repository(localStorage: storage, remoteStorages: {'rs': remote});
+    Repository.instance = r;
+    storage.storedModels['me'] = User(id: 'me', name: 'Me', storageKey: 'rs');
+    r.myId = 'me';
+    remote.lastModels['user2'] = User(id: 'user2', name: 'Alice');
+
+    final inv1 = Invitation(
+      id: 'inv1',
+      originatorId: 'user2',
+      inviteeId: 'me',
+      title: 'Знакомство с Alice',
+    );
+    await remote.saveRaw('invitations/by-user/me/inv1', inv1.toJson());
+
+    await pumpPage(tester, r);
+    expect(find.text('Pending'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Accept'));
+    await tester.pumpAndSettle();
+
+    // Мини-обновление: карточка показывает принятый статус без перезахода.
+    expect(find.text('Accepted'), findsOneWidget);
+    // Единственный оставшийся «Pending» - не входящее, а новое исходящее:
+    // accept создал домен и отправил партнёру domainJoin (он виден в
+    // «Исходящих» со своим статусом).
+    expect(find.text('Pending'), findsOneWidget);
+    // Кнопки решения исчезли - решение принято.
+    expect(find.widgetWithText(ElevatedButton, 'Accept'), findsNothing);
+  });
+
+  testWidgets('send outcome: Sent after server-confirmed write (P0-8)', (tester) async {
+    final storage = FakeLocalStorage();
+    final remote = ControllableRemoteStorage();
+    final r = Repository(localStorage: storage, remoteStorages: {'rs': remote});
+    Repository.instance = r;
+    storage.storedModels['me'] = User(id: 'me', name: 'Me', storageKey: 'rs');
+    r.myId = 'me';
+    remote.lastModels['initiator1'] = User(id: 'initiator1', name: 'Alice');
+
+    await pumpPage(tester, r);
+
+    final qr = buildAcquaintanceQrUrl(userId: 'initiator1', name: 'Alice', storageKey: 'rs');
+    await tester.enterText(find.byType(TextField), qr);
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Send acquaintance'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sent'), findsOneWidget);
+    expect(find.text('Not sent: no network. Try again'), findsNothing);
+    // Введенные данные не очищены - повторная попытка возможна.
+    expect(find.text(qr), findsOneWidget);
+    // Исходящие: отправленное приглашение видно со статусом pending;
+    // имя получателя - из контакта, созданного при отправке (имя из QR).
+    expect(find.text('Outgoing invitations'), findsOneWidget);
+    expect(find.text('Alice'), findsOneWidget);
+    expect(find.text('Pending'), findsOneWidget);
+  });
+
+  testWidgets('offline send: honest failure text, form data kept (P0-8)', (tester) async {
+    final storage = FakeLocalStorage();
+    final remote = ControllableRemoteStorage()
+      ..ready = false
+      ..saveRawResult = false;
+    final r = Repository(localStorage: storage, remoteStorages: {'rs': remote});
+    Repository.instance = r;
+    storage.storedModels['me'] = User(id: 'me', name: 'Me', storageKey: 'rs');
+    r.myId = 'me';
+
+    await pumpPage(tester, r);
+
+    final qr = buildAcquaintanceQrUrl(userId: 'initiator1', name: 'Alice', storageKey: 'rs');
+    await tester.enterText(find.byType(TextField), qr);
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Send acquaintance'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Not sent: no network. Try again'), findsOneWidget);
+    expect(find.text('Sent'), findsNothing);
+  });
+
+  testWidgets('offline incoming load shows failure text, not "No incoming" (P0-8 class)', (tester) async {
+    final storage = FakeLocalStorage();
+    final remote = ControllableRemoteStorage()..ready = false;
+    final r = Repository(localStorage: storage, remoteStorages: {'rs': remote});
+    Repository.instance = r;
+    storage.storedModels['me'] = User(id: 'me', name: 'Me', storageKey: 'rs');
+    r.myId = 'me';
+
+    await pumpPage(tester, r);
+
+    expect(find.text("Couldn't load incoming invitations. Try again"), findsOneWidget);
+    expect(find.text('No incoming invitations'), findsNothing);
+  });
+
+  testWidgets('invalid QR typed into the field shows the localized snackbar', (tester) async {
+    final storage = FakeLocalStorage();
+    final r = Repository(localStorage: storage, remoteStorages: {'rs': ControllableRemoteStorage()});
+    Repository.instance = r;
+    storage.storedModels['me'] = User(id: 'me', name: 'Me', storageKey: 'rs');
+    r.myId = 'me';
+
+    await pumpPage(tester, r);
+
+    await tester.enterText(find.byType(TextField), 'not a qr payload');
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Send acquaintance'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('QR code is not recognized'), findsOneWidget);
+    // Прогнать таймер SnackBar, чтобы не оставить их висеть.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+  });
+}
