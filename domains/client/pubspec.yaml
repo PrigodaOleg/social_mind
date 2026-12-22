@@ -154,3 +154,19 @@ flutter:
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/custom-fonts/#from-packages
   generate: true
+
+dependency_overrides:
+  # OAuth-поток приложения не использует (вход email/password), но
+  # flutter_web_auth_2 - жесткая зависимость appwrite 29 (требует ^5.1.0,
+  # откуда constraint выше игнорируется dependency_overrides осознанно).
+  # Ветка 6.x выносит desktop-webview в отдельный пакет: stub из форка
+  # (пин на тег 6.1.0 - снаб-цепочка по замечанию ревью) убирает
+  # desktop_webview_window из сборки. Без этого linux-сборка CI требует
+  # webkit2gtk-4.0 (FindPkgConfig в CMakeLists плагина) и падает
+  # (build-linux PR #117); windows-сборка легче на один нативный плагин.
+  flutter_web_auth_2: ^6.1.0
+  flutter_web_auth_2_desktop_webview:
+    git:
+      url: https://github.com/ThexXTURBOXx/flutter_web_auth_2.git
+      ref: 6.1.0
+      path: flutter_web_auth_2_desktop_webview_stub

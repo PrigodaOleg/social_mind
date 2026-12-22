@@ -109,7 +109,11 @@ upsert для self-hosted без функций.
   (путь `invitations/<id>/approvals/<voter>` дописывает `approvals.voter` в
   JSON записи `invitations/<id>` - голоса читаются вместе с приглашением,
   как в RTDB), при отсутствии предка создает родительскую запись.
-- `flutter_web_auth_2` (OAuth-зависимость appwrite 29) разрешается из pub
-  (5.1.0) и включает desktop-реализацию (desktop_webview_window) —
-  dependency_overrides на git-форк из исходной ветки PR не нужны; при
-  обновлении appwrite перепроверить совместимость версий.
+- `flutter_web_auth_2` - жесткая зависимость appwrite 29 (OAuth-поток
+  приложения не использует, вход email/password). Версия 5.x, которую требует
+  appwrite, тянет `desktop_webview_window` с linux-реализацией под
+  webkit2gtk-4.0: на CI-раннере без него падает build-linux (FindPkgConfig).
+  Решение - dependency_overrides (pubspec.yaml): flutter_web_auth_2 6.1.0
+  (desktop-webview вынесен в отдельный пакет) + stub-пакет из форка
+  ThexXTURBOXx, пин на тег 6.1.0. При обновлении appwrite перепроверить
+  совместимость версий.
