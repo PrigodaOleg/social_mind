@@ -33,6 +33,26 @@ Location locationFromString(String? location) {
 
 enum SyncStatus { synced, syncing, no }
 
+/// Фабрика модели для хранилищ: разбор JSON и декларация list-путей формы
+/// JSON. Хранилище, у которого списки приходят не списком (RTDB - словарём
+/// `{id: ''}`), спрашивает [jsonListPaths] и приводит форму в порядок ДО
+/// [fromJson]: сам разбор остаётся транспортно-агностичным, а транспорт -
+/// без перечня имён полей моделей.
+class ModelFactory {
+  const ModelFactory(this.fromJson, [this.jsonListPaths = const <String>[]]);
+
+  final Model Function(Map<String, dynamic> json) fromJson;
+
+  /// List-пути формы JSON модели: ключи верхнего уровня и вложенные через
+  /// `.` (например `notificationPolicy.allowedDomainIds`). Объявляет класс
+  /// модели (`static const jsonListPaths`); примесь вносит своё, наследники
+  /// берут у базового класса. Полнота сверяется тестом
+  /// `test/model_json_shape_test.dart`.
+  final List<String> jsonListPaths;
+
+  Model call(Map<String, dynamic> json) => fromJson(json);
+}
+
 // ignore: must_be_immutable
 sealed class Model extends Equatable {
   Model(

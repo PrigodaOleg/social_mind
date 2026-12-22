@@ -12,14 +12,15 @@ class ContactList extends Model {
 
   ContactList.fromJson(super.json)
       : originatorId = (json['originatorId'] ?? '') as String,
-        contactList = List<String>.from(json['contactList'] is List
-            ? json['contactList']
-            : json['contactList']?.keys ?? []),
+        contactList = List<String>.from(json['contactList'] ?? []),
         super.fromJson();
 
   @override
   // ignore: overridden_fields
   final String type = "ContactList";
+
+  /// List-пути формы JSON (см. [ModelFactory.jsonListPaths]).
+  static const jsonListPaths = ['contactList'];
 
   /// ID of the model (e.g. User) that originated this contact list.
   final String originatorId;

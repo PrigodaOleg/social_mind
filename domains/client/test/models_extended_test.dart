@@ -258,12 +258,17 @@ void main() {
       expect(user.description, 'desc');
     });
 
-    test('fromJson handles domainsIds as map keys', () {
-      final user = User.fromJson({
-        'name': 'alice',
-        'domainsIds': {'d1': '', 'd2': ''},
-      });
-      expect(user.domainsIds, ['d1', 'd2']);
+    test("fromJson takes domainsIds only as a list: the dict form is the transport's job", () {
+      // Словарь-форма {id: ''} - специфика хранения, модели её не знают
+      // (ревью #109): до fromJson её приводит транспорт по декларации
+      // User.jsonListPaths (test/model_json_shape_test.dart).
+      expect(
+        () => User.fromJson({
+          'name': 'alice',
+          'domainsIds': {'d1': '', 'd2': ''},
+        }),
+        throwsA(isA<TypeError>()),
+      );
     });
 
     test('fromJson handles missing fields', () {

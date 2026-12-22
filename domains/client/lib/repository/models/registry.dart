@@ -63,6 +63,12 @@ class Transaction extends Equatable {
         'path': path,
       };
 
+  /// List-пути формы JSON (см. [ModelFactory.jsonListPaths]): транспорт
+  /// пишет `changes` словарём `{id: ''}` (правила читают его по ключу) и
+  /// перед разбором нормализует по этому перечню - сам разбор принимает
+  /// только список.
+  static const jsonListPaths = ['changes'];
+
   Transaction.fromJson(Map<String, dynamic> json)
       : id = json['id'] as String,
         prevHash = json['prevHash'] as String,
@@ -71,9 +77,7 @@ class Transaction extends Equatable {
         originatorId = json['originatorId'] as String,
         changeDetails = json['changeDetails'] as String,
         changeType = json['changeType'] as String,
-        changes = json['changes'] is Map
-            ? (json['changes'] as Map).keys.map((k) => k.toString()).toList()
-            : List<String>.from(json['changes']),
+        changes = List<String>.from(json['changes']),
         path = json['path'] as String;
 
   @override
