@@ -376,12 +376,13 @@ void main() {
       remoteStorage.lastModels['initiator1'] = User(id: 'initiator1', name: 'Инициатор');
       final service = InvitationService(r);
 
-      final invitation = await service.sendAcquaintanceInvitation(
+      final send = await service.sendAcquaintanceInvitation(
         initiatorId: 'initiator1',
         initiatorName: 'Инициатор',
         storageKey: 'rs',
         storageInstance: 'closers-cd24f',
       );
+      final invitation = send.invitation;
 
       expect(invitation.invitationType, InvitationType.acquaintance);
       expect(invitation.inviteeId, 'initiator1');

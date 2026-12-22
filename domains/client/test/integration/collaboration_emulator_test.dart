@@ -324,12 +324,16 @@ void main() {
       // Синглтон для Model.linkTo: см. комментарий в первом сценарии.
       Repository.instance = repoB;
       // B scans A's QR and sends an acquaintance invitation to A.
-      final invitation = await serviceB.sendAcquaintanceInvitation(
+      final send = await serviceB.sendAcquaintanceInvitation(
         initiatorId: userA.id,
         initiatorName: userA.name,
         storageKey: 'FirebaseRealtimeDatabase',
         storageInstance: project,
       );
+      // Честный исход (P0-8): запись подтверждена эмулятором - отправлено.
+      expect(send.sent, isTrue, reason: 'emulator storage is ready, the write must be confirmed');
+      expect(send.confirmed, isNotEmpty);
+      final invitation = send.invitation;
       expect(invitation.inviteeId, userA.id);
 
       Repository.instance = repoA;

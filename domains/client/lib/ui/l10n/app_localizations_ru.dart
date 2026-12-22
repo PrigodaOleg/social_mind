@@ -259,7 +259,64 @@ class AppLocalizationsRu extends AppLocalizations {
   String get invitationsIncomingTitle => 'Входящие знакомства';
 
   @override
-  String get invitationsAcceptIncoming => 'Принять входящие знакомства';
+  String get invitationsRefresh => 'Обновить';
+
+  @override
+  String get invitationsAccept => 'Принять';
+
+  @override
+  String get invitationsDecline => 'Отклонить';
+
+  @override
+  String get invitationsOutgoingTitle => 'Исходящие приглашения';
+
+  @override
+  String get invitationsOutgoingEmpty => 'Нет исходящих приглашений';
+
+  @override
+  String get invitationsStatusPending => 'Ожидает ответа';
+
+  @override
+  String get invitationsStatusApproved => 'Одобрено';
+
+  @override
+  String get invitationsStatusDeclined => 'Отклонено';
+
+  @override
+  String get invitationsStatusAccepted => 'Принято';
+
+  @override
+  String get invitationsStatusCanceled => 'Отменено';
+
+  @override
+  String get invitationsSentOk => 'Отправлено';
+
+  @override
+  String get invitationsSendFailedOffline =>
+      'Не отправлено: нет сети. Повторите попытку';
+
+  @override
+  String get invitationsSendFailed => 'Не отправлено. Повторите попытку';
+
+  @override
+  String get invitationsErrorInvalidQr => 'Некорректные данные QR-кода';
+
+  @override
+  String get invitationsErrorNotFound => 'Приглашение не найдено';
+
+  @override
+  String get invitationsErrorOffline => 'Нет сети. Повторите попытку';
+
+  @override
+  String get invitationsErrorGeneric =>
+      'Что-то пошло не так. Повторите попытку';
+
+  @override
+  String get invitationsIncomingLoadFailed =>
+      'Не удалось загрузить входящие. Повторите попытку';
+
+  @override
+  String get invitationsUnknownSender => 'Без имени';
 
   @override
   String get invitationsNoIncoming => 'Нет входящих приглашений';

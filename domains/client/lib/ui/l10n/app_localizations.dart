@@ -557,11 +557,119 @@ abstract class AppLocalizations {
   /// **'Входящие знакомства'**
   String get invitationsIncomingTitle;
 
-  /// No description provided for @invitationsAcceptIncoming.
+  /// No description provided for @invitationsRefresh.
   ///
   /// In ru, this message translates to:
-  /// **'Принять входящие знакомства'**
-  String get invitationsAcceptIncoming;
+  /// **'Обновить'**
+  String get invitationsRefresh;
+
+  /// No description provided for @invitationsAccept.
+  ///
+  /// In ru, this message translates to:
+  /// **'Принять'**
+  String get invitationsAccept;
+
+  /// No description provided for @invitationsDecline.
+  ///
+  /// In ru, this message translates to:
+  /// **'Отклонить'**
+  String get invitationsDecline;
+
+  /// No description provided for @invitationsOutgoingTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Исходящие приглашения'**
+  String get invitationsOutgoingTitle;
+
+  /// No description provided for @invitationsOutgoingEmpty.
+  ///
+  /// In ru, this message translates to:
+  /// **'Нет исходящих приглашений'**
+  String get invitationsOutgoingEmpty;
+
+  /// No description provided for @invitationsStatusPending.
+  ///
+  /// In ru, this message translates to:
+  /// **'Ожидает ответа'**
+  String get invitationsStatusPending;
+
+  /// No description provided for @invitationsStatusApproved.
+  ///
+  /// In ru, this message translates to:
+  /// **'Одобрено'**
+  String get invitationsStatusApproved;
+
+  /// No description provided for @invitationsStatusDeclined.
+  ///
+  /// In ru, this message translates to:
+  /// **'Отклонено'**
+  String get invitationsStatusDeclined;
+
+  /// No description provided for @invitationsStatusAccepted.
+  ///
+  /// In ru, this message translates to:
+  /// **'Принято'**
+  String get invitationsStatusAccepted;
+
+  /// No description provided for @invitationsStatusCanceled.
+  ///
+  /// In ru, this message translates to:
+  /// **'Отменено'**
+  String get invitationsStatusCanceled;
+
+  /// No description provided for @invitationsSentOk.
+  ///
+  /// In ru, this message translates to:
+  /// **'Отправлено'**
+  String get invitationsSentOk;
+
+  /// No description provided for @invitationsSendFailedOffline.
+  ///
+  /// In ru, this message translates to:
+  /// **'Не отправлено: нет сети. Повторите попытку'**
+  String get invitationsSendFailedOffline;
+
+  /// No description provided for @invitationsSendFailed.
+  ///
+  /// In ru, this message translates to:
+  /// **'Не отправлено. Повторите попытку'**
+  String get invitationsSendFailed;
+
+  /// No description provided for @invitationsErrorInvalidQr.
+  ///
+  /// In ru, this message translates to:
+  /// **'Некорректные данные QR-кода'**
+  String get invitationsErrorInvalidQr;
+
+  /// No description provided for @invitationsErrorNotFound.
+  ///
+  /// In ru, this message translates to:
+  /// **'Приглашение не найдено'**
+  String get invitationsErrorNotFound;
+
+  /// No description provided for @invitationsErrorOffline.
+  ///
+  /// In ru, this message translates to:
+  /// **'Нет сети. Повторите попытку'**
+  String get invitationsErrorOffline;
+
+  /// No description provided for @invitationsErrorGeneric.
+  ///
+  /// In ru, this message translates to:
+  /// **'Что-то пошло не так. Повторите попытку'**
+  String get invitationsErrorGeneric;
+
+  /// No description provided for @invitationsIncomingLoadFailed.
+  ///
+  /// In ru, this message translates to:
+  /// **'Не удалось загрузить входящие. Повторите попытку'**
+  String get invitationsIncomingLoadFailed;
+
+  /// No description provided for @invitationsUnknownSender.
+  ///
+  /// In ru, this message translates to:
+  /// **'Без имени'**
+  String get invitationsUnknownSender;
 
   /// No description provided for @invitationsNoIncoming.
   ///

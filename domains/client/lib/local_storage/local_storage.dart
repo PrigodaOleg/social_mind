@@ -18,6 +18,7 @@ abstract class LocalStorage {
     'ContactList': (json) => ContactList.fromJson(json),
     'Contact': (json) => Contact.fromJson(json),
     'MemberProfile': (json) => MemberProfile.fromJson(json),
+    'Invitation': (json) => Invitation.fromJson(json),
     'TimelineEvent': (json) => TimelineEvent.fromJson(json),
     'FatigueState': (json) => FatigueState.fromJson(json),
     'MoodState': (json) => MoodState.fromJson(json),

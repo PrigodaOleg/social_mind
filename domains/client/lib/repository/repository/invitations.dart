@@ -95,6 +95,21 @@ Map<String, dynamic>? _parseInvitationUrl(String qrData) {
   return _decodeQrPayload(d);
 }
 
+/// Исход отправки знакомства (честная обратная связь, P0-8).
+///
+/// Приглашение всегда создано и сохранено локально; [sent] истинен, когда
+/// сервер подтвердил запись хотя бы в одном подключенном хранилище (у
+/// raw-записей очереди с повтором нет - неподтвержденная запись в инбокс
+/// получателя не попадает). При sent=false [offline] подсказывает причину:
+/// true - ни одно хранилище не готово (нет сети/аккаунта), false -
+/// хранилища готовы, но запись не подтверждена (правила/сессия).
+typedef InvitationSendResult = ({
+  Invitation invitation,
+  bool sent,
+  bool offline,
+  Set<String> confirmed,
+});
+
 /// Сервис знакомства и приглашений.
 ///
 /// Знакомство (acquaintance):
@@ -165,7 +180,12 @@ class InvitationService {
   /// Шаг приглашаемого: отправить ответное приглашение-знакомство инициатору.
   /// Приглашение кладется в путь invitations/by-user/<userId инициатора>
   /// в удаленном хранилище, доступном обеим сторонам.
-  Future<Invitation> sendAcquaintanceInvitation({
+  ///
+  /// Возвращает честный исход [InvitationSendResult]: приглашение всегда
+  /// создано и сохранено локально, но [InvitationSendResult.sent] истинен
+  /// только когда сервер подтвердил запись хотя бы в одном хранилище -
+  /// офлайн-отправка без этой обратной связи терялась молча (P0-8).
+  Future<InvitationSendResult> sendAcquaintanceInvitation({
     required String initiatorId,
     required String initiatorName,
     required String storageKey,
@@ -182,11 +202,23 @@ class InvitationService {
     );
     // Локально сохраняем приглашение (приглашаемому оно нужно для отслеживания статуса)
     await _repo.saveModel(invitation);
-    // Кладем в путь инициатора в удаленном хранилище
-    await _putInvitationAtPath('by-user/$initiatorId/${invitation.id}', invitation);
+    // Кладем в путь инициатора в удаленном хранилище: результат записи
+    // поднимаем наверх - false у raw-записи означает «не доехало» (очереди
+    // с повтором нет), и UI обязан показать «не отправлено», а не успех.
+    final confirmed = await _putInvitationAtPath('by-user/$initiatorId/${invitation.id}', invitation);
     // Записываем контакт (имя - из QR инициатора)
     await _addContact(me.id, initiatorId, contactName: initiatorName);
-    return invitation;
+    await _rememberOutgoingId(invitation.id);
+    // Офлайн = ни одно хранилище не готово (нет сети/аккаунта); если
+    // хранилища готовы, а подтверждения нет - запись отклонена (правила,
+    // сессия) и «нет сети» пользователю показывать было бы ложью.
+    final offline = _repo.connectedStorages.values.every((storage) => !storage.isReady);
+    return (
+      invitation: invitation,
+      sent: confirmed.isNotEmpty,
+      offline: offline,
+      confirmed: confirmed,
+    );
   }
 
   /// Шаг инициатора: прочитать входящие приглашения и принять их.
@@ -197,73 +229,142 @@ class InvitationService {
   ///   стороне приглашенного).
   /// Возвращает список доменов (созданных или присоединенных).
   Future<List<Domain>> acceptAcquaintanceInvitations() async {
-    final me = _repo.me;
     final accepted = <Domain>[];
-    final incoming = await _readInvitationsAtPath('by-user/${me.id}');
+    final incoming = await _readInvitationsAtPath('by-user/${_repo.me.id}');
     for (final invitation in incoming) {
       if (invitation.status != InvitationStatus.pending) continue;
-      // Идемпотентность: если приглашение уже было обработано локально
-      // (запись статуса не дошла до remote), не создаем дубликат домена -
-      // только дозаписываем статус в копию инбокса. Проверяем ЛЮБОЙ
-      // не-pending статус, а не только accepted: после кворума
-      // voteForInvitation ставит approved, и приглашение с локальной
-      // копией approved обрабатывалось заново на каждом опросе.
-      final localCopy = _repo.getModel<Invitation>(invitation.id);
-      if (localCopy != null && localCopy.status != InvitationStatus.pending) {
-        // Только статус дочерним путем: запись локальным снапшотом
-        // перезаписывала бы копию инбокса целиком.
-        await _putInvitationStatus('by-user/${me.id}/${invitation.id}', localCopy);
-        continue;
-      }
-      if (invitation.invitationType == InvitationType.acquaintance) {
-        // Создаем домен на двоих (дедуп повторного/встречного знакомства
-        // возвращает существующий домен с created: false)
-        final (:domain, :created) =
-            await createMutualDomain(otherUserId: invitation.originatorId, otherUserName: invitation.title);
-        // Отмечаем приглашение принятым
-        invitation.status = InvitationStatus.accepted;
-        await _repo.saveModel(invitation);
-        // Статус дочерним путем: правила by-user могут отклонить whole-object
-        // запись (см. [_putInvitationChild]) - статус критичен для
-        // идемпотентности (повторный accept не создает дубликат домена).
-        await _syncInboxStatus(invitation);
-        accepted.add(domain);
-        // Отправляем новому знакомому приглашение в домен (по пути by-user):
-        // он примет его через [acceptDomainInvitation] и подключится к
-        // хранилищу домена. Голос создателя уже учтен в [invitation.approve].
-        // Только для реально нового домена: участник существующего и так
-        // в нем состоит, а повторная отправка при дедупе порождала в его
-        // инбоксе дубликат pending domainJoin (ферма A5), который
-        // обрабатывался заново на каждом опросе.
-        if (created) {
-          try {
-            final joinInvitation = await createDomainInvitation(domain: domain, inviteeId: invitation.originatorId);
-            await _putInvitationAtPath('by-user/${invitation.originatorId}/${joinInvitation.id}', joinInvitation);
-          } catch (e) {
-            print('Failed to send domain join invitation to ${invitation.originatorId}: $e');
-          }
-        }
-      } else if (invitation.invitationType == InvitationType.domainJoin) {
-        // Присоединяемся к домену инициатора знакомства
-        final joined = await acceptDomainInvitation(invitation);
-        if (joined == null) continue;
-        final domain = _repo.getModel<Domain>(invitation.domainId);
-        if (domain != null) {
-          // Голос за приглашение: кворум = все участники (создатель уже
-          // проголосовал при создании) - приглашение уйдет в approved.
-          await voteForInvitation(invitation, domain);
-          accepted.add(domain);
-        }
-        // Копию в инбоксе обновляем и здесь: acceptDomainInvitation и
-        // voteForInvitation пишут статус только в каноническую копию
-        // invitations/<id>, а входящие читаются из by-user/<uid>/<id> -
-        // копия оставалась pending, и каждый опрос обрабатывал
-        // приглашение заново (prod: POCO, 6 domainJoin от P20).
-        await _syncInboxStatus(invitation);
-      }
+      final domain = await _acceptIncomingInvitation(invitation);
+      if (domain != null) accepted.add(domain);
     }
     return accepted;
   }
+
+  /// Принять ОДНО входящее приглашение по id (список входящих, P0-9:
+  /// вслепую принимать всё подряд нельзя). null - приглашение не найдено,
+  /// адресатом является не текущий пользователь или оно уже не pending.
+  Future<Domain?> acceptIncomingInvitation(String invitationId) async {
+    final me = _repo.me;
+    if (!isSafeRemotePathId(invitationId)) return null;
+    final invitation = await _readInvitationAtPath('by-user/${me.id}/$invitationId');
+    if (invitation == null || invitation.inviteeId != me.id) return null;
+    if (invitation.status != InvitationStatus.pending) return null;
+    return _acceptIncomingInvitation(invitation);
+  }
+
+  /// Отклонить ОДНО входящее приглашение по id (P0-9). Статус declined
+  /// дублируется в обе копии: каноническую (для domainJoin - её читают
+  /// участники домена; у acquaintance канонической записи на сервере нет,
+  /// ровно как при accept) и копию инбокса ([_syncInboxStatus]).
+  /// false - не найдено/не мое/уже не pending (guard идемпотентности:
+  /// обрабатывается только pending).
+  Future<bool> declineIncomingInvitation(String invitationId) async {
+    final me = _repo.me;
+    if (!isSafeRemotePathId(invitationId)) return false;
+    final invitation = await _readInvitationAtPath('by-user/${me.id}/$invitationId');
+    if (invitation == null || invitation.inviteeId != me.id) return false;
+    if (invitation.status != InvitationStatus.pending) return false;
+    invitation.status = InvitationStatus.declined;
+    // Локальная копия - источник статуса для UI этой стороны.
+    await _repo.saveModel(invitation);
+    if (invitation.invitationType == InvitationType.domainJoin) {
+      // Каноническая копия существует (ее создал автор); адресат может
+      // писать статус дочерним путем (правила invitations/$iid).
+      await _putInvitationStatus(invitation.id, invitation);
+    }
+    await _syncInboxStatus(invitation);
+    return true;
+  }
+
+  /// Тело обработки входящего приглашения - общее для «принять всё»
+  /// ([acceptAcquaintanceInvitations]) и «принять по одному»
+  /// ([acceptIncomingInvitation]). Возвращает созданный/присоединенный
+  /// домен или null. Guard идемпотентности не менялся: обрабатывается
+  /// только pending; локальная копия в ЛЮБОМ не-pending статусе (после
+  /// кворума это approved, не accepted) - только дозапись статуса в копию
+  /// инбокса, без повторного создания домена.
+  Future<Domain?> _acceptIncomingInvitation(Invitation invitation) async {
+    final me = _repo.me;
+    // Идемпотентность: если приглашение уже было обработано локально
+    // (запись статуса не дошла до remote), не создаем дубликат домена -
+    // только дозаписываем статус в копию инбокса.
+    final localCopy = _repo.getModel<Invitation>(invitation.id);
+    if (localCopy != null && localCopy.status != InvitationStatus.pending) {
+      // Только статус дочерним путем: запись локальным снапшотом
+      // перезаписывала бы копию инбокса целиком.
+      await _putInvitationStatus('by-user/${me.id}/${invitation.id}', localCopy);
+      return null;
+    }
+    if (invitation.invitationType == InvitationType.acquaintance) {
+      // Создаем домен на двоих (дедуп повторного/встречного знакомства
+      // возвращает существующий домен с created: false)
+      final (:domain, :created) =
+          await createMutualDomain(otherUserId: invitation.originatorId, otherUserName: invitation.title);
+      // Отмечаем приглашение принятым
+      invitation.status = InvitationStatus.accepted;
+      await _repo.saveModel(invitation);
+      // Статус дочерним путем: правила by-user могут отклонить whole-object
+      // запись (см. [_putInvitationChild]) - статус критичен для
+      // идемпотентности (повторный accept не создает дубликат домена).
+      await _syncInboxStatus(invitation);
+      // Отправляем новому знакомому приглашение в домен (по пути by-user):
+      // он примет его через [acceptDomainInvitation] и подключится к
+      // хранилищу домена. Голос создателя уже учтен в [invitation.approve].
+      // Только для реально нового домена: участник существующего и так
+      // в нем состоит, а повторная отправка при дедупе порождала в его
+      // инбоксе дубликат pending domainJoin (ферма A5), который
+      // обрабатывался заново на каждом опросе.
+      if (created) {
+        try {
+          final joinInvitation = await createDomainInvitation(domain: domain, inviteeId: invitation.originatorId);
+          await _putInvitationAtPath('by-user/${invitation.originatorId}/${joinInvitation.id}', joinInvitation);
+        } catch (e) {
+          print('Failed to send domain join invitation to ${invitation.originatorId}: $e');
+        }
+      }
+      return domain;
+    }
+    // domainJoin: присоединяемся к домену инициатора знакомства
+    final joined = await acceptDomainInvitation(invitation);
+    if (joined == null) return null;
+    final domain = _repo.getModel<Domain>(invitation.domainId);
+    if (domain != null) {
+      // Голос за приглашение: кворум = все участники (создатель уже
+      // проголосовал при создании) - приглашение уйдет в approved.
+      await voteForInvitation(invitation, domain);
+    }
+    // Копию в инбоксе обновляем и здесь: acceptDomainInvitation и
+    // voteForInvitation пишут статус только в каноническую копию
+    // invitations/<id>, а входящие читаются из by-user/<uid>/<id> -
+    // копия оставалась pending, и каждый опрос обрабатывал
+    // приглашение заново (prod: POCO, 6 domainJoin от P20).
+    await _syncInboxStatus(invitation);
+    return domain;
+  }
+
+  /// Входящие приглашения из инбокса (by-user/<me.id>) - для списка «по
+  /// одному» (P0-9). Дубликаты одного id из нескольких хранилищ
+  /// схлопываются: предпочтителен не-pending статус (одно хранилище уже
+  /// подтвердило обработку, второе отстает).
+  Future<List<Invitation>> readIncomingInvitations() async {
+    final incoming = await _readInvitationsAtPath('by-user/${_repo.me.id}');
+    final byId = <String, Invitation>{};
+    for (final invitation in incoming) {
+      final existing = byId[invitation.id];
+      if (existing == null ||
+          (existing.status == InvitationStatus.pending && invitation.status != InvitationStatus.pending)) {
+        byId[invitation.id] = invitation;
+      }
+    }
+    return byId.values.toList();
+  }
+
+  /// Можно ли сейчас прочитать инбокс входящих: есть готовое хранилище.
+  /// Транспорты не различают «пусто» и «не удалось прочитать» (обе ситуации
+  /// - пустой результат readRaw/readRawPrefix), поэтому честный исход
+  /// загрузки списка и тапов по нему решается по готовности хранилищ
+  /// ДО чтения: иначе офлайн выглядел бы как «нет приглашений» (та же
+  /// честность обратной связи, что у отправки - P0-8).
+  bool canReadIncoming() => _repo.connectedStorages.values.any((storage) => storage.isReady);
 
   /// Дозаписать статус приглашения в его копию в инбоксе
   /// (by-user/<uid>/<id>) - именно её читает [acceptAcquaintanceInvitations].
@@ -274,6 +375,76 @@ class InvitationService {
     await _putInvitationAtPath(path, invitation);
     await _putInvitationStatus(path, invitation);
   }
+
+  // # Списки приглашений для UI (P0-9, P1-16)
+
+  /// Базовый ключ operational-хранилища: id моих исходящих приглашений.
+  /// LocalStorage не умеет перечислять модели по типу - список id ведем
+  /// сами; переживает перезапуск приложения.
+  static const String _outgoingIdsOperationalKey = 'invitation_service.outgoing_invitation_ids';
+
+  /// OperationalBox не делится по пользователям (глобален по ключу), поэтому
+  /// ключ суффиксируется id пользователя - иначе список одного аккаунта
+  /// устройства читал бы другой.
+  String get _outgoingIdsKey => '$_outgoingIdsOperationalKey.${_repo.myId ?? ''}';
+
+  List<String> _outgoingInvitationIds() {
+    final raw = _repo.localStorage.getOperational(_outgoingIdsKey);
+    if (raw == null || raw.isEmpty) return <String>[];
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is List ? decoded.whereType<String>().toList() : <String>[];
+    } catch (_) {
+      return <String>[];
+    }
+  }
+
+  Future<void> _rememberOutgoingId(String id) async {
+    final ids = _outgoingInvitationIds();
+    if (ids.contains(id)) return;
+    ids.add(id);
+    await _repo.localStorage.setOperational(_outgoingIdsKey, jsonEncode(ids));
+  }
+
+  /// Исходящие приглашения (созданные мной): локальные копии по
+  /// сохраненному списку id, свежие сверху. Статус берется из локальной
+  /// модели: для domainJoin она обновляется синком (приглашение живет в
+  /// реестре домена), для acquaintance серверного канала статусов нет -
+  /// остается pending до появления такого канала.
+  List<Invitation> outgoingInvitations() {
+    final me = _repo.me;
+    final result = <Invitation>[];
+    for (final id in _outgoingInvitationIds()) {
+      final model = _repo.localStorage.getItem(id: id);
+      if (model is Invitation && model.originatorId == me.id) result.add(model);
+    }
+    return result.reversed.toList();
+  }
+
+  /// Имя получателя исходящего знакомства из контакта (записан при
+  /// отправке из QR инициатора); null - контакта нет. Читает локальное
+  /// хранилище напрямую: getModel будил бы синк на каждом построении списка.
+  String? contactNameFor(String userId) {
+    final me = _repo.me;
+    for (final entry in me.children.entries) {
+      if (entry.value != 'ContactList') continue;
+      final list = _repo.localStorage.getItem(id: entry.key);
+      if (list is! ContactList) continue;
+      for (final contactId in list.contactList) {
+        final contact = _repo.localStorage.getItem(id: contactId);
+        if (contact is Contact && contact.userId == userId) return contact.name;
+      }
+    }
+    return null;
+  }
+
+  /// Отображаемое имя для карточки входящего приглашения: у знакомства в
+  /// title лежит me.name отправителя с префиксом-заглушкой («Знакомство с
+  /// Ольга» -> «Ольга»), у domainJoin - заголовок («Приглашение в домен X»).
+  static String incomingDisplayName(Invitation invitation) =>
+      invitation.invitationType == InvitationType.acquaintance
+          ? _contactName(invitation.title)
+          : invitation.title;
 
   /// Ключ удаленного хранилища домена для домена, создаваемого сейчас.
   ///
@@ -355,10 +526,14 @@ class InvitationService {
 
   /// Имя контакта из title приглашения: срезаем префикс-заглушку
   /// («Знакомство с Ольга» -> «Ольга»).
-  String _contactName(String otherUserName) =>
-      otherUserName.startsWith('Знакомство с ')
-          ? otherUserName.substring('Знакомство с '.length).trim()
+  static String _contactName(String otherUserName) =>
+      otherUserName.startsWith(_acquaintanceTitlePrefix)
+          ? otherUserName.substring(_acquaintanceTitlePrefix.length).trim()
           : otherUserName.trim();
+
+  /// Префикс-заглушка title знакомства (см. [_contactName] и
+  /// [incomingDisplayName]).
+  static const String _acquaintanceTitlePrefix = 'Знакомство с ';
 
   // # Приглашение в домен
 
@@ -384,6 +559,7 @@ class InvitationService {
     invitation.approve(me.id);
     await _repo.saveModel(invitation);
     await _putInvitationAtPath('${invitation.id}', invitation);
+    await _rememberOutgoingId(invitation.id);
     return invitation;
   }
 
@@ -599,12 +775,16 @@ class InvitationService {
   Future<void> _putInvitationStatus(String path, Invitation invitation) =>
       _putInvitationChild('$path/status', invitation.status.name);
 
-  /// Записать приглашение в удаленное хранилище по пути.
-  Future<void> _putInvitationAtPath(String path, Invitation invitation) async {
+  /// Записать приглашение в удаленное хранилище по пути. Возвращает ключи
+  /// хранилищ, ПОДТВЕРДИВШИХ запись сервером: отправка знакомства показывает
+  /// честный исход (P0-8), неподтвержденная raw-запись в инбокс получателя
+  /// не попадает (очереди с повтором нет).
+  Future<Set<String>> _putInvitationAtPath(String path, Invitation invitation) async {
+    final confirmed = <String>{};
     // Защита от path injection: все сегменты пути должны быть безопасными ID
     if (!path.split('/').every(isSafeRemotePathId)) {
       print('Rejected unsafe invitation path: $path');
-      return;
+      return confirmed;
     }
     // Приглашения храним в выделенном пути remote storage (не в models/, чтобы
     // не смешивать с моделями и не требовать прав на запись models).
@@ -623,13 +803,16 @@ class InvitationService {
     for (var storageEntry in _repo.connectedStorages.entries) {
       try {
         final saved = await storageEntry.value.saveRaw('invitations/$path', json, merge: true);
-        if (saved && ownVote != null && isSafeRemotePathId(myId)) {
+        if (!saved) continue;
+        confirmed.add(storageEntry.key);
+        if (ownVote != null && isSafeRemotePathId(myId)) {
           await storageEntry.value.saveRawChild('invitations/$path/approvals/$myId', ownVote);
         }
       } catch (e) {
         print('Failed to put invitation to ${storageEntry.key}: $e');
       }
     }
+    return confirmed;
   }
   /// Прочитать одно приглашение по пути.
   Future<Invitation?> _readInvitationAtPath(String path) async {
