@@ -58,6 +58,7 @@ dependencies:
   firebase_auth: ^6.5.1
   supabase: ^2.16.5
   supabase_flutter: ^2.18.3
+  appwrite: ^29.0.0
 
   # notifications
   firebase_messaging: ^16.7.1

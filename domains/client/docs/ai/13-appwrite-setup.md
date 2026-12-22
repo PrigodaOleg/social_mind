@@ -1,0 +1,115 @@
+# Настройка Appwrite для RemoteStorage (`lib/remote_storage/appwrite.dart`)
+
+## 1. Проект
+
+- Создать проект в Appwrite (Cloud или self-hosted). Endpoint и ID проекта —
+  параметры подключения:
+  - `instance` (настройки пользователя `remote_storages.Appwrite.instance`) —
+    endpoint проекта, например `https://cloud.appwrite.io/v1`. Только https.
+  - `anon_key` (`remote_storages.Appwrite.anon_key` или
+    `--dart-define=APPWRITE_PROJECT_ID`) — **ID проекта** Appwrite
+    (не API-ключ: клиентский SDK авторизуется сессией пользователя,
+    project ID нужен только для маршрутизации).
+
+## 2. Аутентификация
+
+- Email/password auth включен в консоли (Auth → Providers → Email/Password).
+- Логин приложения конвертируется в email: `$login@a.aa` — тот же приём, что
+  в SupabaseStorage/FirebaseStorage. Пароль выводится из секрета пользователя
+  (scrypt, см. Repository).
+
+## 3. Таблицы (TablesDB)
+
+База: `kinnee`. Все JSON-поля хранятся **строками** (string-атрибуты), т.к.
+json-атрибуты есть не во всех версиях Appwrite; декодирование — в
+`AppwriteStorage._decodeJsonField`.
+
+| Таблица | Атрибуты | rowId |
+|---|---|---|
+| `models` | `data` string (JSON модели, `size >= 65536` рекомендуется) | model.id |
+| `registries` | `parent_id` string, `last_idx` integer | registry.id |
+| `registry_transactions` | `registry_id` string, `idx` integer, `data` string (JSON) | md5("$registryId:$idx") |
+| `raw_storage` | `path` string (unique), `data` string (JSON) | md5(path) |
+
+Составные rowId (`registry_transactions`, `raw_storage`) — md5-хеши, т.к.
+rowId Appwrite ограничен `[a-zA-Z0-9-_]` и 36 символами. Хеш детерминированный
+→ upsert идемпотентный.
+
+Permissions таблиц: любой authenticated пользователь — полный доступ
+(аналог пермиссивных RLS-политик Supabase в `supabase/migrations/0001_init.sql`).
+Персональные политики — последующая задача.
+
+## 4. Realtime
+
+- Realtime включен на проекте (консоль: Realtime → включить для таблиц
+  `registries`).
+- `watchRegistries` подписывается на каналы
+  `tablesdb.kinnee.tables.registries.rows.<id>.create|update` (Channel builder).
+- В payload события ожидается атрибут `last_idx` (int или string).
+- Отписка (`watchRegistries.onCancel`) вызывает `RealtimeSubscription.close()`:
+  снимается только своя подписка, а сокет SDK закрывает сам, когда активных
+  подписок не осталось - общий сокет параллельных подписок не рвётся.
+
+## 5. Коллизии (важно)
+
+TablesDB **не поддерживает условный UPDATE** (аналог
+`.lt('last_idx', idx)` в SupabaseStorage). Текущая реализация — optimistic:
+чтение `last_idx` перед записью, коллизия если `remoteIdx >= наш`. Между
+чтением и записью есть окно гонки: два параллельных писца могут оба пройти.
+
+Строгая семантика коллизий требует серверной Appwrite Function
+(`createRegistryTransaction`), которая атомарно проверяет `last_idx` и пишет
+транзакцию + голову. TODO — заменить `_saveRegistryTransactionally` вызовом
+функции (HTTP через `functions.createExecution`), сохранив fallback на прямой
+upsert для self-hosted без функций.
+
+## 6. Контракт транспорта и deletions
+
+Транспорт выполняет контракт «запись подтверждена сервером или брошено
+исключение» (по образцу `FirebaseStorage`): `saveItems`/`deleteItems`
+возвращают количество только после ответа сервера; неготовность (нет
+инициализации/авторизованной личности, таймаут 30 с, сеть, 5xx) -
+`RemoteStorageUnavailable` (пачка остается в очереди синка), отказ доступа
+(401/403 и типы `*_forbidden`) - `RemoteStorageWriteCollision` (откат правок);
+401 под сессией, потерянной в полете, маппируется в `not-authenticated`,
+а не в коллизию - откат валидных правок недопустим. Чтения (`getItem`,
+`readRegistry`) различают «нет» (null) и «не удалось прочитать»
+(`RemoteStorageUnavailable`): сверка реестров по ошибке чтения отменяется,
+а не сбрасывает локальную копию на пустую голову.
+
+**Deletions и tombstones.** Форма маркеров RTDB (`{id: ''}`) - артефакт его
+способа хранения: RTDB не заменяет узел целиком, а пишет поля по ключам, и
+удалённые ключи обязаны доноситься маркерами/NULL-записями. TablesDB хранит
+модель ЦЕЛИКОМ в строке `data`, и upsert заменяет строку целиком - удалённые
+ключи map-полей исчезают вместе с заменой. Писать маркеры `{id: ''}` в
+нативный JSON нельзя: `fromJson` моделей принимает списки только списками, а
+маркер в map-поле (`children[$key] = ''`) доехал бы до чужого устройства
+«призраком» - битой ссылкой вместо значения. Поэтому deletions применяются
+вычёркиванием ключей из JSON перед upsert (страховка контракта;
+`AppwriteStorage._applyDeletions`).
+
+**connection/isReady.** Собственного состояния сокета Realtime SDK 29 наружу
+не отдаёт: `connection` сообщает переходы авторизации (вход/выход, первый emit
+при подписке), `isReady` требует личности, доказанной в этом процессе
+(`authLogin != null`) - персистентная сессия может остаться от другого
+пользователя устройства. Сетевые сбои поверх сообщаются операционными
+ошибками с таймаутом 30 с (`_opTimeout`).
+
+## 7. Ограничения
+
+- `readRawPrefix` ограничен `Query.limit(100)` - при большом количестве
+  приглашений добавить пагинацию (`Query.cursorAfter`).
+- `getItems` делает запрос на каждый ID (нет batch-get по набору ID в одном
+  запросе) - при больших пачках переписать на `Query.equal('id', [...])`,
+  если rowId моделей читаем через listRows с `$id`.
+- `saveRaw(merge: true)`/`saveRawChild` - read-modify-write без атомарности:
+  параллельные записи (голоса в приглашении) могут затирать друг друга.
+  Строгая семантика - той же серверной Function (см. «Коллизии»).
+  `saveRawChild` записывает лист в JSON ближайшей существующей записи-предка
+  (путь `invitations/<id>/approvals/<voter>` дописывает `approvals.voter` в
+  JSON записи `invitations/<id>` - голоса читаются вместе с приглашением,
+  как в RTDB), при отсутствии предка создает родительскую запись.
+- `flutter_web_auth_2` (OAuth-зависимость appwrite 29) разрешается из pub
+  (5.1.0) и включает desktop-реализацию (desktop_webview_window) —
+  dependency_overrides на git-форк из исходной ветки PR не нужны; при
+  обновлении appwrite перепроверить совместимость версий.

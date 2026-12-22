@@ -5,6 +5,7 @@
 list(APPEND FLUTTER_PLUGIN_LIST
   app_links
   connectivity_plus
+  desktop_webview_window
   file_selector_windows
   firebase_core
   cloud_firestore
@@ -13,6 +14,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
   isar_plus_flutter_libs
   url_launcher_windows
   share_plus
+  window_to_front
 )
 
 list(APPEND FLUTTER_FFI_PLUGIN_LIST

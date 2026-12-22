@@ -419,6 +419,10 @@ class TestRepository extends Repository {
   @override
   late final knownRemoteStorages = <String, Function()>{
     'FirebaseRealtimeDatabase': () => testStorage,
+    // Дефолтные настройки пользователя (User.defaultSettings) включают
+    // Appwrite и Supabase - в тестах они заглушки (никогда не касаются сети).
+    'Appwrite': () => TrackingRemoteStorage(),
+    'Supabase': () => TrackingRemoteStorage(),
   };
 }
 
@@ -522,6 +526,20 @@ void main() {
         localStorage: localStorage,
         testStorage: tracking,
       );
+
+      await r.initRemoteStorages();
+
+      // Не подключено и не инициализировано - приложение работает локально.
+      expect(r.connectedStorages, isEmpty);
+      expect(tracking.initInstance, null);
+    });
+
+    test('skips storage disabled via enabled=false', () async {
+      final user = User(id: 'me', name: 'me');
+      user.settings = {'remote_storages': {'FirebaseRealtimeDatabase': {'instance': 'closers-cd24f', 'enabled': false}}};
+      final localStorage = ConfigurableLocalStorage()..meUser = user;
+      final tracking = TrackingRemoteStorage();
+      final r = TestRepository(localStorage: localStorage, testStorage: tracking);
 
       await r.initRemoteStorages();
 
@@ -960,6 +978,32 @@ void main() {
       expect(tracking.createLogin, isNull); // ...а автосоздание - нет
     });
 
+    test('succeeds when settings reference an unknown storage type', () async {
+      // Типа хранилища нет в knownRemoteStorages (настройки от другой
+      // версии клиента, известны только часть типов). Раньше tryLogin
+      // отвечал false - валился весь логин, хотя остальные хранилища
+      // инициализируются и аутентифицируются (e2e 'blank user' падал на
+      // дефолтных настройках с Appwrite/Supabase, которых нет в харнессе).
+      // Ожидание: неизвестный тип пропускается, логин успешен.
+      final tracking = TrackingRemoteStorage();
+      final r = TestRepository(
+        localStorage: ConfigurableLocalStorage(),
+        testStorage: tracking,
+      );
+      r.loadUserSettings('user123');
+      r.loginSettings!.setDeep(
+        'remote_storages.StorageFromNewerBuild',
+        {'instance': 'https://example.invalid'},
+      );
+
+      final success = await r.tryLogin('user123', 'mysecret');
+
+      expect(success, true);
+      // Известное хранилище подключено и аутентифицировано как обычно.
+      expect(tracking.initInstance, 'closers-cd24f');
+      expect(tracking.authLogin, 'user123');
+    });
+
     test('login succeeds fully locally when storage is disabled', () async {
       // Отключенное пользователем хранилище (enabled=false) не подключается:
       // логин проходит локально, init/auth не вызываются, учетка в удаленном
@@ -971,14 +1015,16 @@ void main() {
         testStorage: tracking,
       );
       r.loadUserSettings('user123');
-      expect(
-        await r.setLoginRemoteStorageEnabled(
-          'user123',
-          'FirebaseRealtimeDatabase',
-          enabled: false,
-        ),
-        isTrue,
-      );
+      for (final storageType in r.knownRemoteStorageTypes) {
+        expect(
+          await r.setLoginRemoteStorageEnabled(
+            'user123',
+            storageType,
+            enabled: false,
+          ),
+          isTrue,
+        );
+      }
 
       final success = await r.tryLogin('user123', 'mysecret');
 
@@ -1591,6 +1637,12 @@ void main() {
     // (реестровые подписки в тесте неактивны) ушла бы в конфликт вместо deny.
     late IsarStorage storage;
 
+    // Уникальный temp-каталог на группу: local_database_test.dart гоняется
+    // параллельно в изоляте того же процесса, и общий путь ('.' ->
+    // default.isar) даёт гонку открытия/удаления БД между изолятами ->
+    // MDBX_CORRUPTED на open и null вместо данных дальше (CI 21.12).
+    late Directory isarDir;
+
     Future<IsarStorage> freshStorage() async {
       try {
         storage.isar.close(deleteFromDisk: true);
@@ -1602,13 +1654,14 @@ void main() {
     }
 
     setUpAll(() async {
+      isarDir = await Directory.systemTemp.createTemp('kinnee_repo_test');
       TestWidgetsFlutterBinding.ensureInitialized();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
             const MethodChannel('plugins.flutter.io/path_provider'),
             (MethodCall methodCall) async {
               if (methodCall.method == 'getApplicationDocumentsDirectory') {
-                return '.';
+                return isarDir.path;
               }
               return null;
             },
@@ -1625,6 +1678,7 @@ void main() {
     tearDownAll(() async {
       // close() синхронный (возвращает bool), см. isar_plus 1.2.6.
       storage.isar.close(deleteFromDisk: true);
+      isarDir.deleteSync(recursive: true);
     });
 
     Future<void> waitFor(

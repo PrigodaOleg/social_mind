@@ -11,16 +11,25 @@ void main() async {
 
   late IsarStorage storage;
 
+  // Уникальный temp-каталог на файл тестов: flutter test гоняет файлы
+  // параллельно в изолятах одного процесса с общим CWD, и два файла,
+  // открывающие Isar по одному пути ('.' -> default.isar), при наложении
+  // setUpAll/resetStorage ловят MDBX_CORRUPTED - открытие/удаление файлов
+  // под ногами другого изолята (CI-гонка 21.12: repository_test падал
+  // с "Database is corrupted" и дальше null вместо данных).
+  late Directory isarDir;
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(() async {
+    isarDir = await Directory.systemTemp.createTemp('kinnee_local_db_test');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
       (MethodCall methodCall) async {
         // Intercept the specific method call
         if (methodCall.method == 'getApplicationDocumentsDirectory') {
-          return '.'; // Return a mock path string
+          return isarDir.path; // уникальный каталог на весь прогон файла
         }
         return null;
       },
@@ -36,6 +45,7 @@ void main() async {
 
   tearDownAll(() {
     storage.isar.close(deleteFromDisk: true); // Assuming you have a close method in your storage class
+    isarDir.deleteSync(recursive: true);
   });
 
   // Полный сброс хранилища: clearHistoryQueueHead очищает только head-пакет
