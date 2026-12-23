@@ -15,8 +15,8 @@ class InterpretedNotificationEvent {
     required this.actorId,
   });
 
-  /// Тип события ('task_assigned', 'task_completed', ...). Код-константа,
-  /// не UI-текст - локализация выполняется на UI-слое.
+  /// Тип события ('task_assigned', 'task_completed', 'task_uncompleted',
+  /// ...). Код-константа, не UI-текст - локализация выполняется на UI-слое.
   final String eventType;
 
   /// Модель, о которой уведомляем.
@@ -31,26 +31,45 @@ class InterpretedNotificationEvent {
 /// поля модели-ориджинатора: модель может создать один пользователь, а
 /// изменять - любой участник домена. Собственные изменения уведомлений не
 /// порождают (страховка: слой реестров их уже отфильтровал).
+///
+/// Переходные события (выполнение false->true, снятие true->false) считаются
+/// по дифу с последним виденным состоянием задачи: [lastTaskCompletion]
+/// (taskId -> isCompleted) - база дифа, её двигает сам интерпретатор для
+/// каждой задачи события, включая отфильтрованные собственные правки (иначе
+/// после моей правки чужая сравнивалась бы с устаревшим состоянием).
+/// null - переходных событий нет: задача считается ранее невыполненной,
+/// событие завершения остается по-состоянию (как для созданной сразу
+/// выполненной). Хранит базу дифа вызывающий (NotificationsBloc).
 List<InterpretedNotificationEvent> interpretModelsChangedEvent(
   ModelsChangedEvent event, {
   required String myId,
+  Map<String, bool>? lastTaskCompletion,
 }) {
-  // Чужие действия над моделями
-  if (event.actorId == myId || myId.isEmpty) return [];
   final result = <InterpretedNotificationEvent>[];
   for (final model in event.changedModels.values) {
     // Маскированная копия «Занят» (экспонирование личной задачи в общий
-    // домен) событием не является.
+    // домен) событием не является и базу дифа не двигает.
     if (model is Task && !model.isExpositionCopy) {
+      final wasCompleted = lastTaskCompletion?[model.id] ?? false;
+      lastTaskCompletion?[model.id] = model.isCompleted;
+      // Чужие действия над моделями
+      if (event.actorId == myId || myId.isEmpty) continue;
       if (model.executorId == myId && model.executorId.isNotEmpty) {
         result.add(InterpretedNotificationEvent(
           eventType: 'task_assigned',
           subject: model,
           actorId: event.actorId,
         ));
-      } else if (model.isCompleted) {
+      } else if (!wasCompleted && model.isCompleted) {
         result.add(InterpretedNotificationEvent(
           eventType: 'task_completed',
+          subject: model,
+          actorId: event.actorId,
+        ));
+      } else if (wasCompleted && !model.isCompleted) {
+        // Снятие галочки: партнёр должен узнать, что задача снова в работе.
+        result.add(InterpretedNotificationEvent(
+          eventType: 'task_uncompleted',
           subject: model,
           actorId: event.actorId,
         ));

@@ -33,7 +33,10 @@ import 'package:kinnee/ui/l10n/app_localizations.dart';
 // Диф - зеркальный к семантике релея до переделки (state хранил то же самое):
 // в памяти держим последнее отправленное состояние задач; создание с
 // исполнителем и смена executorId -> task_assigned исполнителю; isCompleted
-// false->true -> task_completed участникам и наблюдателям домена. Актор себе
+// false->true -> task_completed участникам и наблюдателям домена; true->false
+// (снятие галочки) -> тот же канал task_completed с текстом «задача снова в
+// работе» тем же адресатам (kind не различаем: тап по уведомлению ведет к
+// задаче, грубые правила и релей на вариант не смотрят). Актор себе
 // ничего не отправляет.
 class PushIntentPublisher {
   PushIntentPublisher(this._repo, {AppLocalizations? strings})
@@ -162,6 +165,29 @@ class PushIntentPublisher {
       final body = actorName != null
           ? _strings.pushTaskCompletedBody(actorName)
           : _strings.pushTaskCompletedNoActor;
+      for (final uid in domainAudience(model, except: myId)) {
+        publishIntent(
+          targetUid: uid,
+          kind: 'task_completed',
+          title: model.title,
+          body: body,
+          data: {
+            'modelId': model.id,
+            'domainId': domainId,
+            'actorId': myId,
+          },
+        );
+      }
+    }
+
+    // Снятие выполнения: true->false - задача снова в работе. Тот же канал
+    // task_completed (kind не различаем: тап ведет к задаче, грубые правила
+    // и релей на вариант не смотрят), отличается текстом. Созданная сразу
+    // невыполненной (wasCompleted=false) событием не является.
+    if (wasCompleted && !model.isCompleted) {
+      final body = actorName != null
+          ? _strings.pushTaskUncompletedBody(actorName)
+          : _strings.pushTaskUncompletedNoActor;
       for (final uid in domainAudience(model, except: myId)) {
         publishIntent(
           targetUid: uid,

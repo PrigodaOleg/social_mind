@@ -467,6 +467,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pushTaskCompletedNoActor => 'Task completed';
 
   @override
+  String pushTaskUncompletedBody(String actor) {
+    return '$actor: reopened a task';
+  }
+
+  @override
+  String get pushTaskUncompletedNoActor => 'Task reopened';
+
+  @override
   String get syncBlockedAuthTitle => 'Changes are not syncing';
 
   @override

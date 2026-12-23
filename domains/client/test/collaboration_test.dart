@@ -994,6 +994,62 @@ void main() {
       expect(interpreted.single.actorId, 'user2');
     });
 
+    test('interpreter: uncomplete notifies on true->false, repeats stay silent', () async {
+      // Переходные события считаются по дифу с последним виденным
+      // состоянием (lastTaskCompletion двигает сам интерпретатор).
+      final seen = <String, bool>{};
+      ModelsChangedEvent changeWith(bool completed) {
+        final task = Task(id: 't9', title: 'Задача соседа', originatorId: 'me', executorId: '', isCompleted: completed);
+        return ModelsChangedEvent(actorId: 'user2', containerId: 'domain1', changedModels: {task.id: task});
+      }
+
+      // Первый приход завершенной: событие завершения (созданная сразу
+      // выполненной - уведомляем, зеркально публикатору).
+      final first = interpretModelsChangedEvent(changeWith(true), myId: 'me', lastTaskCompletion: seen);
+      expect(first.single.eventType, 'task_completed');
+      // Повтор завершенного состояния (true->true): событий нет.
+      expect(interpretModelsChangedEvent(changeWith(true), myId: 'me', lastTaskCompletion: seen), isEmpty);
+      // Снятие галочки (true->false): «задача снова в работе».
+      final uncompleted = interpretModelsChangedEvent(changeWith(false), myId: 'me', lastTaskCompletion: seen);
+      expect(uncompleted.single.eventType, 'task_uncompleted');
+      expect(uncompleted.single.actorId, 'user2');
+      expect(uncompleted.single.subject.id, 't9');
+      // Повтор невыполненного состояния (false->false): событий нет.
+      expect(interpretModelsChangedEvent(changeWith(false), myId: 'me', lastTaskCompletion: seen), isEmpty);
+    });
+
+    test('interpreter: own edits move the diff base without notifying', () async {
+      // Свои правки слой реестров уже отфильтровал, интерпретатор их
+      // отбрасывает - но базу дифа двигает: иначе чужая правка после моей
+      // сравнилась бы с устаревшим состоянием (ложное «снятие»).
+      final seen = <String, bool>{};
+      ModelsChangedEvent changeWith(String actor, bool completed) {
+        final task = Task(id: 't9', title: 'Моя задача', originatorId: 'me', executorId: '', isCompleted: completed);
+        return ModelsChangedEvent(actorId: actor, containerId: 'domain1', changedModels: {task.id: task});
+      }
+
+      // Вижу завершенную, затем САМ снимаю галочку (эхо собственной правки).
+      interpretModelsChangedEvent(changeWith('user2', true), myId: 'me', lastTaskCompletion: seen);
+      expect(interpretModelsChangedEvent(changeWith('me', false), myId: 'me', lastTaskCompletion: seen), isEmpty);
+      // Чужая правка уже невыполненной задачи: снятия нет - база дифа
+      // сдвинулась моей правкой.
+      expect(interpretModelsChangedEvent(changeWith('user2', false), myId: 'me', lastTaskCompletion: seen), isEmpty);
+    });
+
+    test('interpreter: exposition copy never notifies and stays out of the diff', () async {
+      // Маскированная копия «Занят» событием не является даже с виденным
+      // ранее завершенным состоянием (снятие не «распознается» по копии).
+      final copy = Task(id: 'copy1', title: 'Занят • Личное время', originatorId: 'me', executorId: '', isCompleted: true)
+        ..sourceId = 'orig1';
+      final seen = <String, bool>{'copy1': true};
+      final event = ModelsChangedEvent(
+        actorId: 'user2',
+        containerId: 'domain1',
+        changedModels: {copy.id: copy.copyWith(isCompleted: false)},
+      );
+      expect(interpretModelsChangedEvent(event, myId: 'me', lastTaskCompletion: seen), isEmpty);
+    });
+
     test('own events do not trigger notifications', () async {
       final localStorage = FakeLocalStorage();
       final remoteStorage = FakeRemoteStorage();

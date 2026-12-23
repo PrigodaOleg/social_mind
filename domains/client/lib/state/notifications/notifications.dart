@@ -163,6 +163,12 @@ class NotificationsBloc extends Bloc<NotificationsEvent, NotificationsState> {
   NotificationRules notificationRules = NotificationRules();
   int? _listenerId;
 
+  /// Последнее виденное состояние задач (taskId -> isCompleted) - база дифа
+  /// переходных событий интерпретатора (выполнение/снятие). Живет, пока
+  /// открыт bloc: история до открытия не известна, переходы по ней не
+  /// порождают событий (честно: не видели - не утверждаем).
+  final Map<String, bool> _lastTaskCompletion = {};
+
   @override
   Future<void> close() {
     if (_listenerId != null) _repo.removeModelsChangedListener(_listenerId!);
@@ -180,7 +186,11 @@ class NotificationsBloc extends Bloc<NotificationsEvent, NotificationsState> {
     }
     _listenerId ??= _repo.addModelsChangedListener((event) {
       // Бизнес-интерпретация события "изменились модели" - в event_interpreter.dart
-      for (final notification in interpretModelsChangedEvent(event, myId: _repo.myId ?? '')) {
+      for (final notification in interpretModelsChangedEvent(
+        event,
+        myId: _repo.myId ?? '',
+        lastTaskCompletion: _lastTaskCompletion,
+      )) {
         add(NotificationEventArrived(
           eventType: notification.eventType,
           subject: notification.subject,
