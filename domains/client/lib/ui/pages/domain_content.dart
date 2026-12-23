@@ -315,7 +315,9 @@ class _ProposalTile extends StatelessWidget {
     final t = Theme.of(context);
     final invitation = proposal.invitation;
     final Widget action;
-    if (proposal.authoredByMe && !proposal.votedByMe) {
+    if (proposal.authoredByMe) {
+      // Моё предложение: автоголос автора уже стоит в approvals - «Отозвать»
+      // (пока pending; решённое предложение не показывается вовсе).
       action = TextButton(
         onPressed: onWithdraw,
         child: Text(l.domainInviteWithdraw),

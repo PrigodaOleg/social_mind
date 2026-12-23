@@ -340,6 +340,7 @@
               || (newData.exists()
                   && root.child('invitations').child($iid).child('status').val() == 'approved'
                   && root.child('invitations').child($iid).child('inviteeId').val() == $uid
+                  && root.child('invitations').child($iid).child('originatorId').val() == newData.child('originatorId').val()
                   && newData.child('status').val() == 'approved'
                   && newData.child('domainId').exists()
                   && newData.child('domainId').val() != ''
@@ -389,7 +390,7 @@
         "$did": {
           ".read": "root.child('models').child($did).child('participantsIds').hasChild(auth.token.email.replace('@a.aa', ''))",
           "$iid": {
-            ".write": "root.child('invitations').child($iid).child('originatorId').val() + '@a.aa' == auth.token.email",
+            ".write": "root.child('invitations').child($iid).child('originatorId').val() + '@a.aa' == auth.token.email && root.child('invitations').child($iid).child('domainId').val() == $did",
             ".validate": "newData.child('originatorId').val() + '@a.aa' == auth.token.email"
           }
         }

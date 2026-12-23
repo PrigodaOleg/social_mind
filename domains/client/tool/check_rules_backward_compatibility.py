@@ -296,6 +296,10 @@ OPERATIONS = [
        'invitations/by-domain/d1/inv3', None, 'allow'),
     op('by_domain_index_recreate_by_author', 'u1', 'PUT',
        'invitations/by-domain/d1/inv3', {'originatorId': 'u1'}, 'allow'),
+    # Запись индекса под чужим доменом: каноническая запись inv8 висит на
+    # d-unsynced - под d1 её индексировать нельзя (шум в списке участников d1).
+    op('by_domain_index_wrong_domain_denied', 'u1', 'PUT',
+       'invitations/by-domain/d1/inv8', {'originatorId': 'u1'}, 'deny'),
     # Выдача одобренного приглашения в инбокс адресата: пока каноническая
     # запись pending, участнику домена отказ (как и раньше); после approved
     # участник доставляет копию с тем же доменом и тем же статусом.
