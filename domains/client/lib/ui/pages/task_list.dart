@@ -1,3 +1,5 @@
+import 'dart:async' as async;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:kinnee/state/task_list/task_list.dart';
@@ -11,22 +13,90 @@ import '../l10n/app_localizations.dart';
 class TaskListPage extends StatelessWidget {
   static const routeName = '/tasklist';
 
-  const TaskListPage(this.repository, {super.key, this.id});
+  const TaskListPage(this.repository, {super.key, this.id, this.highlightTaskId});
   final Repository repository;
   final String? id;
+
+  /// id задачи, чей тайл подсвечивается после открытия (тап по уведомлению,
+  /// шаг 36): делегат передаёт его из query-параметра маршрута (см.
+  /// highlightTaskIdQueryParam в notification_navigation.dart). null/пусто -
+  /// без подсветки.
+  final String? highlightTaskId;
 
   @override
   Widget build(BuildContext context) {
     return BlocProvider(
       create: (_) => TaskListBloc(repository: repository, parentId: id ?? '')
         ..add(const TaskListStateInitRequested()),
-      child: const TaskListView(),
+      child: TaskListView(highlightTaskId: highlightTaskId),
     );
   }
 }
 
-class TaskListView extends StatelessWidget {
-  const TaskListView({super.key});
+class TaskListView extends StatefulWidget {
+  const TaskListView({super.key, this.highlightTaskId});
+
+  final String? highlightTaskId;
+
+  @override
+  State<TaskListView> createState() => _TaskListViewState();
+}
+
+class _TaskListViewState extends State<TaskListView> {
+  /// Ключ тайла подсвечиваемой задачи: по нему Scrollable.ensureVisible
+  /// прокручивает список после того, как задача приехала в state.
+  final GlobalKey _highlightKey = GlobalKey();
+
+  final ScrollController _scrollController = ScrollController();
+
+  /// Прокрутка к подсвеченному тайлу выполняется один раз: guard от повторов
+  /// на каждой эмиссии bloc'а.
+  bool _scrolledToHighlight = false;
+
+  String get _highlightId => widget.highlightTaskId ?? '';
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  /// Подсветка тайла задачи из тапа по уведомлению: задача могла ещё не
+  /// доехать до устройства (список открывается раньше синка) - прокрутка
+  /// откладывается до её появления в state.
+  void _scheduleScrollToHighlight(TaskListState state) {
+    if (_highlightId.isEmpty || _scrolledToHighlight) return;
+    final index = state.orderedTasks.indexWhere((task) => task.id == _highlightId);
+    if (index < 0) return;
+    _scrolledToHighlight = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToHighlight(index));
+  }
+
+  void _scrollToHighlight(int index) {
+    if (!mounted) return;
+    if (_highlightKey.currentContext == null &&
+        _scrollController.hasClients &&
+        index > 0) {
+      // Тайл ниже окна сборки ListView.builder (не построен - контекста нет):
+      // грубый прыжок к оценённому смещению строит его, точную дотяжку делает
+      // ensureVisible после прыжка. Тайл ~48px + 4px отступ - оценка с запасом.
+      const estimatedExtent = 52.0;
+      _scrollController.jumpTo(
+        (index * estimatedExtent)
+            .clamp(0.0, _scrollController.position.maxScrollExtent),
+      );
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _highlightKey.currentContext;
+      if (!mounted || target == null) return;
+      Scrollable.ensureVisible(
+        target,
+        alignment: 0.3,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOut,
+      );
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -42,6 +112,12 @@ class TaskListView extends StatelessWidget {
         builder: (context, state) {
         final list = state.list;
         final tasks = state.orderedTasks;
+        _scheduleScrollToHighlight(state);
+        // Честное пустое состояние (шаг 36): тап по уведомлению ведёт в
+        // список, которого на устройстве ещё нет (или подсвечиваемая задача
+        // не доехала) - страница ждёт синк, а не выглядит пустой ошибкой.
+        final showSyncHint = list == null ||
+            (_highlightId.isNotEmpty && !state.tasks.containsKey(_highlightId));
         return Scaffold(
           appBar: AppBar(
             title: Text(list != null && list.title.isNotEmpty
@@ -75,57 +151,66 @@ class TaskListView extends StatelessWidget {
               ),
             ],
           ),
-          body: ListView.builder(
-            padding: EdgeInsets.fromLTRB(
-                16, 12, 16, 88 + MediaQuery.of(context).padding.bottom),
-            itemCount: tasks.length,
-            itemBuilder: (_, index) {
-              final task = tasks[index];
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Dismissible(
-                  key: ValueKey(task.id),
-                  onDismissed: (_) => bloc.add(TaskDeleteRequested(task)),
-                  background: Container(
-                    decoration: BoxDecoration(
-                      color: TimelinePalette.error,
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    alignment: Alignment.centerLeft,
-                    padding: const EdgeInsets.only(left: 16),
-                    child:
-                        const Icon(Icons.delete_outline, color: Colors.white),
-                  ),
-                  child: Material(
-                    color: palette.card,
-                    // Клип обязателен: внутренний Container/colorField тайла
-                    // квадратный и без клипа вылезает за скруглённые углы
-                    // (белые уголки на скруглениях).
-                    clipBehavior: Clip.antiAlias,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      side: BorderSide(color: palette.border),
-                    ),
-                    child: TaskListTile(
-                      title: task.title,
-                      value: task.isCompleted,
-                      executorName: bloc.userName(task.executorId),
-                      backgroundColor: palette.card,
-                      pending: pendingIds.contains(task.id),
-                      pendingTooltip: l.taskNotConfirmedTooltip,
-                      onValueChanged: (value) =>
-                          bloc.add(TaskCompletionRequested(
-                              task: task, isComplited: value)),
-                      onTitleSubmitted: (value) => bloc.add(
-                          TaskSubmitionRequested(task: task, submittedText: value)),
-                      onDetails: () => _openTaskDetails(context, bloc, task),
-                      detailsTooltip: l.taskListOpenDetails,
-                    ),
-                  ),
+          body: tasks.isEmpty && showSyncHint
+              ? _SyncPendingHint(text: l.taskListSyncPendingHint)
+              : ListView.builder(
+                  controller: _scrollController,
+                  padding: EdgeInsets.fromLTRB(
+                      16, 12, 16, 88 + MediaQuery.of(context).padding.bottom),
+                  itemCount: tasks.length,
+                  itemBuilder: (_, index) {
+                    final task = tasks[index];
+                    Widget tile = Material(
+                      color: palette.card,
+                      // Клип обязателен: внутренний Container/colorField тайла
+                      // квадратный и без клипа вылезает за скруглённые углы
+                      // (белые уголки на скруглениях).
+                      clipBehavior: Clip.antiAlias,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        side: BorderSide(color: palette.border),
+                      ),
+                      child: TaskListTile(
+                        title: task.title,
+                        value: task.isCompleted,
+                        executorName: bloc.userName(task.executorId),
+                        backgroundColor: palette.card,
+                        pending: pendingIds.contains(task.id),
+                        pendingTooltip: l.taskNotConfirmedTooltip,
+                        onValueChanged: (value) =>
+                            bloc.add(TaskCompletionRequested(
+                                task: task, isComplited: value)),
+                        onTitleSubmitted: (value) => bloc.add(
+                            TaskSubmitionRequested(task: task, submittedText: value)),
+                        onDetails: () => _openTaskDetails(context, bloc, task),
+                        detailsTooltip: l.taskListOpenDetails,
+                      ),
+                    );
+                    // Пульс-подсветка тайла задачи из тапа по уведомлению
+                    // (шаг 36): снимается по таймеру внутри _HighlightBox.
+                    if (task.id == _highlightId) {
+                      tile = _HighlightBox(key: _highlightKey, child: tile);
+                    }
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Dismissible(
+                        key: ValueKey(task.id),
+                        onDismissed: (_) => bloc.add(TaskDeleteRequested(task)),
+                        background: Container(
+                          decoration: BoxDecoration(
+                            color: TimelinePalette.error,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          alignment: Alignment.centerLeft,
+                          padding: const EdgeInsets.only(left: 16),
+                          child:
+                              const Icon(Icons.delete_outline, color: Colors.white),
+                        ),
+                        child: tile,
+                      ),
+                    );
+                  },
                 ),
-              );
-            },
-          ),
           floatingActionButton: FloatingActionButton(
             tooltip: l.addTaskHint,
             onPressed: () => bloc.add(const TaskAddRequested()),
@@ -243,6 +328,127 @@ class _EditSettingsDialogState extends State<_EditSettingsDialog> {
             onPressed: () => Navigator.pop(context, _controller.text.trim()),
             child: Text(l.save)),
       ],
+    );
+  }
+}
+
+/// Честное пустое состояние (шаг 36): тап по уведомлению ведёт в список,
+/// которого на устройстве ещё нет (или подсвечиваемая задача не доехала) -
+/// страница ждёт синк и наполняется сама. Текст показывается после короткой
+/// паузы: локальные модели грузятся синхронно, и на обычном открытии списка
+/// подсказка не успевает мелькнуть.
+class _SyncPendingHint extends StatefulWidget {
+  const _SyncPendingHint({required this.text});
+
+  final String text;
+
+  @override
+  State<_SyncPendingHint> createState() => _SyncPendingHintState();
+}
+
+class _SyncPendingHintState extends State<_SyncPendingHint> {
+  static const _grace = Duration(milliseconds: 600);
+
+  // dart:async под префиксом: repository.dart экспортирует свой класс Timer
+  // (затеняет таймер платформы - см. sync_activity_indicator.dart).
+  async.Timer? _timer;
+  bool _visible = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = async.Timer(_grace, () {
+      if (mounted) setState(() => _visible = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_visible) return const SizedBox.shrink();
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 32),
+        child: Text(
+          widget.text,
+          textAlign: TextAlign.center,
+          style: Theme.of(context)
+              .textTheme
+              .bodyMedium
+              ?.copyWith(color: Theme.of(context).hintColor),
+        ),
+      ),
+    );
+  }
+}
+
+/// Пульс-подсветка тайла задачи после тапа по уведомлению (шаг 36): рамка
+/// акцентного цвета пульсирует ~2.5 с и снимается по таймеру. Без новых
+/// зависимостей: AnimationController + foregroundDecoration - рамка рисуется
+/// поверх тайла и не меняет его раскладку.
+class _HighlightBox extends StatefulWidget {
+  const _HighlightBox({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<_HighlightBox> createState() => _HighlightBoxState();
+}
+
+class _HighlightBoxState extends State<_HighlightBox>
+    with SingleTickerProviderStateMixin {
+  static const _pulsePeriod = Duration(milliseconds: 600);
+  static const _totalDuration = Duration(milliseconds: 2500);
+
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: _pulsePeriod,
+  )..repeat(reverse: true);
+
+  // dart:async под префиксом: repository.dart экспортирует свой класс Timer.
+  async.Timer? _endTimer;
+  bool _active = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _endTimer = async.Timer(_totalDuration, () {
+      if (mounted) setState(() => _active = false);
+    });
+  }
+
+  @override
+  void dispose() {
+    _endTimer?.cancel();
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_active) return widget.child;
+    return AnimatedBuilder(
+      animation: _pulse,
+      builder: (context, child) {
+        final t = Curves.easeInOut.transform(_pulse.value);
+        return Container(
+          key: const ValueKey('task_tile_highlight'),
+          foregroundDecoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.fromBorderSide(BorderSide(
+              color: TimelinePalette.accent.withValues(alpha: 0.35 + 0.65 * t),
+              width: 2.0 + 1.5 * t,
+            )),
+          ),
+          child: child,
+        );
+      },
+      child: widget.child,
     );
   }
 }

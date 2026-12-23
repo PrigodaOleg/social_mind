@@ -3,6 +3,7 @@
     "homePageName": "Home",
     "taskListPageName": "Tasks",
     "taskListsPageName": "Task lists",
+    "taskListSyncPendingHint": "This list is not on this device yet — it will arrive with sync",
     "taskListDefaultName": "New task list",
     "userProfilePageName": "Profile",
     "domainListPageName": "Domains",

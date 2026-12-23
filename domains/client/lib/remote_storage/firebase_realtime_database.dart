@@ -271,7 +271,7 @@ class FirebaseStorage extends RemoteStorage {
     });
   }
 
-  /// Форс реконнекта SDK: системный сигнал говорит «сеть есть», а собственный
+  /// Кик соединения: системный сигнал говорит «сеть есть», а собственный
   /// трекер сети SDK (.info/connected) может молчать минутами (ферма 18.12:
   /// после airplane-off соединение не восстанавливалось 6-10+ минут при
   /// рабочем Wi-Fi). Дальше всё идёт как обычно: событие .info/connected ->
@@ -283,6 +283,20 @@ class FirebaseStorage extends RemoteStorage {
     // у _ready) - неинициализированному хранилищу кик не нужен.
     if (!_ready) return;
     FirebaseDatabase.instanceFor(app: app).goOnline();
+    // goOnline() снимает только repo_interrupt (приложение goOffline не
+    // зовёт), но не соединение, закрытое самим SDK за простой (interrupt
+    // connection_idle): после такого закрытия событие .info/connected само
+    // не придёт, репозиторий останется с isConnected == false навсегда
+    // (выход -> вход без перезапуска). Проба-чтение будит соединение
+    // (doIdleCheck -> resume); путь rule-free и анонимный, ответ не важен.
+    unawaited(
+      database.child('.info/connected').get().then(
+        (_) {},
+        onError: (Object e) {
+          print('FirebaseStorage: reconnect probe failed: $e');
+        },
+      ),
+    );
   }
 
   @override
