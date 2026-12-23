@@ -22,15 +22,19 @@ class InvitationPage extends StatelessWidget {
     return BlocProvider(
       create: (context) => InvitationBloc(repository: repository)
         ..add(const InvitationStateInitRequested()),
-      child: InvitationView(d: d),
+      child: InvitationView(d: d, repository: repository),
     );
   }
 }
 
 class InvitationView extends StatefulWidget {
-  const InvitationView({super.key, this.d});
+  const InvitationView({super.key, this.d, required this.repository});
 
   final String? d;
+
+  // Локальные данные страницы (имя создателя домена - из контактов):
+  // читаются напрямую из хранилища, сетевых операций нет (local-first).
+  final Repository repository;
 
   @override
   State<InvitationView> createState() => _InvitationViewState();
@@ -290,16 +294,33 @@ class _InvitationViewState extends State<InvitationView> {
                         ),
                       // Карточка на каждое приглашение: имя отправителя,
                       // статус, кнопки только пока решение не принято.
+                      // domainJoin - отдельная карточка «вход в общий домен»:
+                      // партнёр путал её с новым знакомством.
                       for (final item in state.incomingItems)
                         Padding(
                           padding: const EdgeInsets.symmetric(vertical: 4),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                item.displayName.isEmpty ? l.invitationsUnknownSender : item.displayName,
-                                style: t.textTheme.titleSmall,
-                              ),
+                              if (item.invitation.invitationType == InvitationType.domainJoin) ...[
+                                Text(l.invitationsIncomingDomainJoinTitle, style: t.textTheme.titleSmall),
+                                // Имя домена - в заголовке приглашения
+                                // («Приглашение в домен X»); сам домен у
+                                // адресата ещё не подключён.
+                                if (item.displayName.isNotEmpty)
+                                  Text(
+                                    item.displayName,
+                                    style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
+                                  ),
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 4),
+                                  child: Text(_domainJoinBody(item, l), style: t.textTheme.bodySmall),
+                                ),
+                              ] else
+                                Text(
+                                  item.displayName.isEmpty ? l.invitationsUnknownSender : item.displayName,
+                                  style: t.textTheme.titleSmall,
+                                ),
                               Text(
                                 _statusLabel(item.invitation.status, l),
                                 style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
@@ -403,6 +424,18 @@ class _InvitationViewState extends State<InvitationView> {
         },
       ),
     );
+  }
+
+  // Тело карточки domainJoin: кто создал домен. Имя создателя - из
+  // контакта, записанного при отправке знакомства; контакта нет
+  // (легаси-приглашение) - формулировка без имени. contactNameFor
+  // читает локальное хранилище напрямую и синк не будит.
+  String _domainJoinBody(InvitationListItem item, AppLocalizations l) {
+    final creator = InvitationService(widget.repository).contactNameFor(item.invitation.originatorId);
+    final name = creator?.trim() ?? '';
+    return name.isEmpty
+        ? l.invitationsIncomingDomainJoinBodyWithoutName
+        : l.invitationsIncomingDomainJoinBody(name);
   }
 
   // Человекочитаемая метка статуса приглашения (P1-16), ARB en+ru.
