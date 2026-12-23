@@ -127,7 +127,8 @@ void main() {
       await tester.enterText(find.byType(TextField).first, 'newbie');
       await tester.pump();
 
-      final checkbox = find.byType(CheckboxListTile);
+      // Дефолтные настройки включают несколько хранилищ; работаем с Firebase-чекбоксом.
+      final checkbox = find.widgetWithText(CheckboxListTile, 'FirebaseRealtimeDatabase');
       expect(checkbox, findsOneWidget);
       expect(tester.widget<CheckboxListTile>(checkbox).value, isTrue);
 
