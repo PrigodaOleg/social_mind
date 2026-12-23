@@ -67,16 +67,6 @@ class _InvitationViewState extends State<InvitationView> {
       );
       return;
     }
-    final domainJoin = InvitationService.parseDomainInvitationQr(d);
-    if (domainJoin != null) {
-      final l = AppLocalizations.of(context);
-      _showConfirmDialog(
-        title: l.invitationsConfirmDomainJoinTitle,
-        body: l.invitationsConfirmDomainJoinBody,
-        onConfirm: () => _dispatchParsed(d),
-      );
-      return;
-    }
     _showNotRecognized();
   }
 
@@ -85,8 +75,6 @@ class _InvitationViewState extends State<InvitationView> {
     final b = BlocProvider.of<InvitationBloc>(context);
     if (InvitationService.parseAcquaintanceQr(data) != null) {
       b.add(AcquaintanceQrScanned(data));
-    } else if (InvitationService.parseDomainInvitationQr(data) != null) {
-      b.add(DomainInvitationQrScanned(data));
     } else {
       _showNotRecognized();
     }
@@ -297,14 +285,23 @@ class _InvitationViewState extends State<InvitationView> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                item.displayName.isEmpty ? l.invitationsUnknownSender : item.displayName,
+                                _incomingTitle(item, l),
                                 style: t.textTheme.titleSmall,
                               ),
+                              if (item.invitation.invitationType ==
+                                      InvitationType.domainJoin &&
+                                  item.invitation.description.isNotEmpty)
+                                Text(
+                                  l.domainInviteFrom(
+                                      item.invitation.description),
+                                  style: t.textTheme.bodySmall
+                                      ?.copyWith(color: t.colorScheme.onSurfaceVariant),
+                                ),
                               Text(
                                 _statusLabel(item.invitation.status, l),
                                 style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
                               ),
-                              if (item.isPending)
+                              if (item.isDecidable)
                                 Padding(
                                   padding: const EdgeInsets.only(top: 4),
                                   child: Wrap(
@@ -369,27 +366,6 @@ class _InvitationViewState extends State<InvitationView> {
                   ),
                 ),
               ),
-              // # Приглашение в домен: показать QR
-              if (state.domainInvitationQrPayload != null)
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(l.invitationsDomainJoinTitle, style: t.textTheme.titleLarge),
-                        const SizedBox(height: 8),
-                        Text(l.invitationsDomainJoinHint),
-                        Center(
-                          child: PrettyQr(
-                            data: state.domainInvitationQrPayload!,
-                            size: 200,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
               if (state.error != null)
                 Padding(
                   padding: const EdgeInsets.all(8),
@@ -406,6 +382,19 @@ class _InvitationViewState extends State<InvitationView> {
   }
 
   // Человекочитаемая метка статуса приглашения (P1-16), ARB en+ru.
+  /// Заголовок входящей карточки (шаг 30): у domainJoin новой формы -
+  /// «Приглашение в группу «домен»» (префикс - ARB читающей стороны);
+  /// легаси-записи (title собран на устройстве автора, description пуст)
+  /// и знакомства - как раньше, displayName.
+  String _incomingTitle(InvitationListItem item, AppLocalizations l) {
+    final invitation = item.invitation;
+    if (invitation.invitationType == InvitationType.domainJoin &&
+        invitation.description.isNotEmpty) {
+      return l.domainInviteCard(invitation.title);
+    }
+    return item.displayName.isEmpty ? l.invitationsUnknownSender : item.displayName;
+  }
+
   String _statusLabel(InvitationStatus status, AppLocalizations l) {
     switch (status) {
       case InvitationStatus.pending:

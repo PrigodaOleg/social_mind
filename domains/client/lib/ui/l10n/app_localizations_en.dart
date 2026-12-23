@@ -324,13 +324,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get invitationsDomainJoinTitle => 'Domain invitation';
-
-  @override
-  String get invitationsDomainJoinHint =>
-      'Pass this QR code to the invitee in person.';
-
-  @override
   String get invitationsScanQr => 'Scan QR';
 
   @override
@@ -355,11 +348,47 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get invitationsConfirmDomainJoinTitle => 'Join domain?';
+  String get invitationsConfirmDomainJoinTitle => 'Join the group?';
 
   @override
-  String get invitationsConfirmDomainJoinBody =>
-      'Accept the domain invitation?';
+  String get invitationsConfirmDomainJoinBody => 'Accept the group invitation?';
+
+  @override
+  String get domainInviteAction => 'Invite to group';
+
+  @override
+  String get domainInvitationsTitle => 'Invitations';
+
+  @override
+  String domainInviteProposal(Object invitee, Object inviter) {
+    return '$inviter invites $invitee';
+  }
+
+  @override
+  String get domainInviteApprove => 'Approve';
+
+  @override
+  String get domainInviteReject => 'Reject';
+
+  @override
+  String get domainInviteWithdraw => 'Withdraw';
+
+  @override
+  String get domainInviteSent => 'Invitation sent';
+
+  @override
+  String domainInviteCard(Object domain) {
+    return 'Invitation to the group “$domain”';
+  }
+
+  @override
+  String domainInviteFrom(Object name) {
+    return 'from $name';
+  }
+
+  @override
+  String get domainInviteNoCandidates =>
+      'No one to invite yet — add acquaintances first';
 
   @override
   String get confirm => 'Confirm';

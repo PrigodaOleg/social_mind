@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:equatable/equatable.dart';
 import 'package:kinnee/repository/models/models.dart';
 import 'package:kinnee/remote_storage/remote_storage.dart';
 import 'package:hashlib/hashlib.dart';
@@ -110,6 +111,28 @@ typedef InvitationSendResult = ({
   Set<String> confirmed,
 });
 
+/// Предложение в домене для списка «Приглашения» (шаг 30): каноническая
+/// запись в pending плюс то, что решает UI, - голосовал ли я и моё ли это
+/// предложение («Отозвать» вместо голоса).
+class DomainProposal extends Equatable {
+  const DomainProposal({
+    required this.invitation,
+    required this.votedByMe,
+    required this.authoredByMe,
+  });
+
+  final Invitation invitation;
+
+  /// Мой голос уже стоит в approvals (голосовать повторно нельзя).
+  final bool votedByMe;
+
+  /// Предложение создано мной (кнопка «Отозвать» вместо «Согласен»).
+  final bool authoredByMe;
+
+  @override
+  List<Object?> get props => [invitation, votedByMe, authoredByMe];
+}
+
 /// Сервис знакомства и приглашений.
 ///
 /// Знакомство (acquaintance):
@@ -120,21 +143,23 @@ typedef InvitationSendResult = ({
 /// 3. Инициатор при возврате онлайн читает входящие приглашения, создает
 ///    общий домен на двоих и контакт.
 ///
-/// Приглашение в домен (domainJoin):
-/// 1. Участник домена создает Invitation (domainJoin) в удаленном хранилище
-///    домена по пути invitations/<invitationId>; payload содержит только IDs
-///    (никаких чувствительных данных).
-/// 2. Приглашаемому лично передается QR с invitationId (+ ключом шифрования
-///    payload, когда payload будет содержать чувствительные данные).
-/// 3. При принятии: подключение хранилища домена (с подтверждением) и
-///    авто-регистрация пользователя в нем.
-/// 4. Участники домена голосуют (approvals), при достижении кворума
-///    приглашаемый добавляется в participantsIds домена.
+/// Приглашение в домен (domainJoin), шаг 30 - два пути:
+/// - знакомство: принимающий знакомство создаёт домен на двоих и кладёт
+///   инициатору в инбокс domainJoin (только для реально нового домена);
+///   инициатор принимает его «Принять входящие» - accept = голос +
+///   присоединение (обе стороны уже в participantsIds);
+/// - существующий домен: участник приглашает контакт
+///   ([InvitationService.inviteToDomain]) - каноническая запись, индекс
+///   by-domain для голосующих, при кворуме («все согласны») копия
+///   приезжает в инбокс приглашаемого со статусом approved; его
+///   «Принять» - присоединение ([InvitationService._joinApprovedDomain]):
+///   домен целиком кластером синка, self в participantsIds, профиль и
+///   «Занят» - экспонированием.
 ///
-/// Формат QR-данных: URL лендинга [acquaintanceLinkBaseUrl] с параметром `d`,
-/// содержащим base64url-закодированный JSON-payload (см. [_encodeQrPayload]).
-/// Тип приглашения различается полем `type` внутри JSON ('acquaintance' /
-/// 'domainJoin'). Legacy raw-JSON формат не поддерживается (clean break).
+/// Формат QR-данных знакомства: URL лендинга [acquaintanceLinkBaseUrl] с
+/// параметром `d`, содержащим base64url-закодированный JSON-payload
+/// (см. [_encodeQrPayload]). QR-ветка domainJoin удалена (шаг 30, D10):
+/// приглашение в домен живёт по инбоксу и индексу, без QR.
 class InvitationService {
   InvitationService(this._repo);
 
@@ -241,13 +266,18 @@ class InvitationService {
 
   /// Принять ОДНО входящее приглашение по id (список входящих, P0-9:
   /// вслепую принимать всё подряд нельзя). null - приглашение не найдено,
-  /// адресатом является не текущий пользователь или оно уже не pending.
+  /// адресатом является не текущий пользователь или решение уже принято.
+  /// Обрабатываются pending (легаси-путь знакомства) и approved domainJoin
+  /// (шаг 30: кворум набран - «Принять» и есть присоединение).
   Future<Domain?> acceptIncomingInvitation(String invitationId) async {
     final me = _repo.me;
     if (!isSafeRemotePathId(invitationId)) return null;
     final invitation = await _readInvitationAtPath('by-user/${me.id}/$invitationId');
     if (invitation == null || invitation.inviteeId != me.id) return null;
-    if (invitation.status != InvitationStatus.pending) return null;
+    final decidable = invitation.status == InvitationStatus.pending ||
+        (invitation.invitationType == InvitationType.domainJoin &&
+            invitation.status == InvitationStatus.approved);
+    if (!decidable) return null;
     return _acceptIncomingInvitation(invitation);
   }
 
@@ -255,14 +285,18 @@ class InvitationService {
   /// дублируется в обе копии: каноническую (для domainJoin - её читают
   /// участники домена; у acquaintance канонической записи на сервере нет,
   /// ровно как при accept) и копию инбокса ([_syncInboxStatus]).
-  /// false - не найдено/не мое/уже не pending (guard идемпотентности:
-  /// обрабатывается только pending).
+  /// false - не найдено/не моё/решение уже принято. Решить можно pending
+  /// и approved domainJoin (шаг 30: от предложения, набравшего кворум,
+  /// тоже можно отказаться - до присоединения).
   Future<bool> declineIncomingInvitation(String invitationId) async {
     final me = _repo.me;
     if (!isSafeRemotePathId(invitationId)) return false;
     final invitation = await _readInvitationAtPath('by-user/${me.id}/$invitationId');
     if (invitation == null || invitation.inviteeId != me.id) return false;
-    if (invitation.status != InvitationStatus.pending) return false;
+    final decidable = invitation.status == InvitationStatus.pending ||
+        (invitation.invitationType == InvitationType.domainJoin &&
+            invitation.status == InvitationStatus.approved);
+    if (!decidable) return false;
     invitation.status = InvitationStatus.declined;
     // Локальная копия - источник статуса для UI этой стороны.
     await _repo.saveModel(invitation);
@@ -289,6 +323,19 @@ class InvitationService {
     // только дозаписываем статус в копию инбокса.
     final localCopy = _repo.getModel<Invitation>(invitation.id);
     if (localCopy != null && localCopy.status != InvitationStatus.pending) {
+      // Принять-присоединиться могло не получиться: пачка присоединения,
+      // отвергнутая синком, откатывается локально (статус при этом уже
+      // записан accepted). accepted без домена в domainsIds - повтор
+      // присоединения (approved-приглашение, шаг 30); идемпотентность
+      // сохранена: домен-дубль не создастся, повтор нужен только пока
+      // я не в домене.
+      if (localCopy.invitationType == InvitationType.domainJoin &&
+          localCopy.status == InvitationStatus.accepted &&
+          !me.domainsIds.contains(localCopy.domainId)) {
+        // Повтор: вернётся домен, если присоединение удалось
+        final retry = await _joinApprovedDomain(localCopy);
+        return retry == null ? null : _repo.getModel<Domain>(localCopy.domainId);
+      }
       // Только статус дочерним путем: запись локальным снапшотом
       // перезаписывала бы копию инбокса целиком.
       await _putInvitationStatus('by-user/${me.id}/${invitation.id}', localCopy);
@@ -315,7 +362,11 @@ class InvitationService {
       // обрабатывался заново на каждом опросе.
       if (created) {
         try {
-          final joinInvitation = await createDomainInvitation(domain: domain, inviteeId: invitation.originatorId);
+          final joinInvitation = await createDomainInvitation(
+            domain: domain,
+            inviteeId: invitation.originatorId,
+            inviteeName: _contactName(invitation.title),
+          );
           await _putInvitationAtPath('by-user/${invitation.originatorId}/${joinInvitation.id}', joinInvitation);
         } catch (e) {
           print('Failed to send domain join invitation to ${invitation.originatorId}: $e');
@@ -323,22 +374,33 @@ class InvitationService {
       }
       return domain;
     }
-    // domainJoin: присоединяемся к домену инициатора знакомства
-    final joined = await acceptDomainInvitation(invitation);
-    if (joined == null) return null;
-    final domain = _repo.getModel<Domain>(invitation.domainId);
-    if (domain != null) {
-      // Голос за приглашение: кворум = все участники (создатель уже
-      // проголосовал при создании) - приглашение уйдет в approved.
-      await voteForInvitation(invitation, domain);
+    if (invitation.invitationType == InvitationType.domainJoin) {
+      if (invitation.status == InvitationStatus.approved) {
+        // Приглашение в существующий домен (шаг 30): кворум набран,
+        // «Принять» и есть присоединение.
+        final joinedInvitation = await _joinApprovedDomain(invitation);
+        if (joinedInvitation == null) return null;
+        return _repo.getModel<Domain>(invitation.domainId);
+      }
+      // Легаси-путь знакомства: pending domainJoin от создателя нового
+      // домена - принять и проголосовать.
+      final joined = await acceptDomainInvitation(invitation);
+      if (joined == null) return null;
+      final domain = _repo.getModel<Domain>(invitation.domainId);
+      if (domain != null) {
+        // Голос за приглашение: кворум = все участники (создатель уже
+        // проголосовал при создании) - приглашение уйдет в approved.
+        await voteForInvitation(invitation, domain);
+      }
+      // Копию в инбоксе обновляем и здесь: acceptDomainInvitation и
+      // voteForInvitation пишут статус только в каноническую копию
+      // invitations/<id>, а входящие читаются из by-user/<uid>/<id> -
+      // копия оставалась pending, и каждый опрос обрабатывал
+      // приглашение заново (prod: POCO, 6 domainJoin от P20).
+      await _syncInboxStatus(invitation);
+      return domain;
     }
-    // Копию в инбоксе обновляем и здесь: acceptDomainInvitation и
-    // voteForInvitation пишут статус только в каноническую копию
-    // invitations/<id>, а входящие читаются из by-user/<uid>/<id> -
-    // копия оставалась pending, и каждый опрос обрабатывал
-    // приглашение заново (prod: POCO, 6 domainJoin от P20).
-    await _syncInboxStatus(invitation);
-    return domain;
+    return null;
   }
 
   /// Входящие приглашения из инбокса (by-user/<me.id>) - для списка «по
@@ -408,9 +470,10 @@ class InvitationService {
 
   /// Исходящие приглашения (созданные мной): локальные копии по
   /// сохраненному списку id, свежие сверху. Статус берется из локальной
-  /// модели: для domainJoin она обновляется синком (приглашение живет в
-  /// реестре домена), для acquaintance серверного канала статусов нет -
-  /// остается pending до появления такого канала.
+  /// модели и обновляется только [refreshOutgoingInvitations] (перечитывание
+  /// канонических записей): приглашение - не модель синка, оно не лежит
+  /// в реестре домена, синком оно не доезжает; у acquaintance серверного
+  /// канала статусов нет - остается pending до появления такого канала.
   List<Invitation> outgoingInvitations() {
     final me = _repo.me;
     final result = <Invitation>[];
@@ -535,15 +598,28 @@ class InvitationService {
   /// [incomingDisplayName]).
   static const String _acquaintanceTitlePrefix = 'Знакомство с ';
 
-  // # Приглашение в домен
+  // # Приглашение в существующий домен (шаг 30)
 
   /// Создать приглашение в домен (участником домена).
+  ///
+  /// Форма записи (шаг 30): `title` - имя домена, `description` - имя
+  /// пригласившего, `inviteeName` - имя приглашаемого; префиксы («Приглашение
+  /// в группу…») рендерит читающая сторона из ARB. Легаси-записи с префиксом
+  /// в title показываются как раньше (см. [incomingDisplayName]).
+  /// Голос создателя учитывается сразу; запись канонической копии - на
+  /// вызывающем ([inviteToDomain] пишет и индекс, и выдачу).
   Future<Invitation> createDomainInvitation({
     required Domain domain,
     required String inviteeId,
+    String inviteeName = '',
     InvitationRole role = InvitationRole.participant,
   }) async {
     final me = _repo.me;
+    // Хранилище приглашения обязано быть непустым (см. [_primaryStorageKey]):
+    // домены, созданные вручную, несли пустой storageKey - acceptDomainInvitation
+    // на другой стороне не находил хранилище.
+    final storageKey =
+        domain.storageKey.isNotEmpty ? domain.storageKey : _primaryStorageKey();
     final invitation = Invitation(
       originatorId: me.id,
       inviteeId: inviteeId,
@@ -551,9 +627,11 @@ class InvitationService {
       status: InvitationStatus.pending,
       role: role,
       domainId: domain.id,
-      title: 'Приглашение в домен ${domain.title}',
-      storageKey: domain.storageKey,
-      storageInstance: me.settings.getDeep('remote_storages.${domain.storageKey}.instance') ?? '',
+      title: domain.title,
+      description: me.name,
+      inviteeName: inviteeName,
+      storageKey: storageKey,
+      storageInstance: me.settings.getDeep('remote_storages.$storageKey.instance') ?? '',
     );
     // Голос создателя учитывается сразу
     invitation.approve(me.id);
@@ -563,48 +641,430 @@ class InvitationService {
     return invitation;
   }
 
-  /// Полный URL для QR-кода приглашения в домен (тот же лендинг, что и у
-  /// знакомства; тип различается полем `type` внутри JSON-payload):
-  /// `<acquaintanceLinkBaseUrl>?d=<base64url(utf8(json))>`, где json -
-  /// {type: 'domainJoin', invitationId, storageKey, storageInstance}.
-  String domainInvitationQrPayload(Invitation invitation) {
-    return _buildInvitationUrl({
-      'type': 'domainJoin',
-      'invitationId': invitation.id,
-      'storageKey': invitation.storageKey,
-      'storageInstance': invitation.storageInstance,
-    });
+  /// Пригласить контакт в существующий домен (P0-2, шаг 30).
+  ///
+  /// Последовательность: нормализация домена (создатель домена без
+  /// участников вносится в participantsIds - без этого нет кворума,
+  /// секции «Участники» и экспонирования; пустой storageKey резолвится
+  /// на основное хранилище) -> каноническая запись -> индекс by-domain
+  /// для голосующих -> выдача в инбокс приглашаемого, если кворум уже
+  /// набран (один участник: голос создателя и есть кворум).
+  ///
+  /// Дубль на пару (домен, приглашаемый) не создаётся: возвращается
+  /// существующее pending с sent: true. Не подтверждено ни одним
+  /// хранилищем - локальная копия откатывается ([_forgetOutgoingInvitation]):
+  /// у raw-записей очереди с повтором нет.
+  Future<InvitationSendResult> inviteToDomain({
+    required Domain domain,
+    required Contact contact,
+  }) async {
+    final me = _repo.me;
+    // Приглашает участник домена (шаг 30); правила участия автора в домене
+    // при создании канонической записи не проверяют - клиент обязан.
+    final isParticipant = domain.participantsIds.contains(me.id) ||
+        (domain.participantsIds.isEmpty && domain.originatorId == me.id);
+    if (!isParticipant) {
+      throw StateError('inviteToDomain: only a domain participant can invite');
+    }
+    final existing = await _pendingInvitationFor(domain.id, contact.userId);
+    if (existing != null) {
+      return (
+        invitation: existing,
+        sent: true,
+        offline: false,
+        confirmed: const <String>{},
+      );
+    }
+    var normalized = domain;
+    if (normalized.participantsIds.isEmpty && normalized.originatorId == me.id) {
+      // Само-регистрация создателя: домен, созданный вручную (не
+      // знакомством), не имеет участников. Новый экземпляр (copyWith
+      // переносит связи), не правка экземпляра из хранилища.
+      normalized = normalized.copyWith(participantsIds: [me.id]);
+      await _repo.saveModel(normalized);
+    }
+    final invitation = await createDomainInvitation(
+      domain: normalized,
+      inviteeId: contact.userId,
+      inviteeName: contact.displayName,
+    );
+    final confirmed = await _putInvitationAtPath('${invitation.id}', invitation);
+    if (confirmed.isNotEmpty) {
+      await _putIndexEntries(invitation, confirmed);
+      if (invitation.isQuorumReached(normalized.participantsIds.length)) {
+        invitation.status = InvitationStatus.approved;
+        await _repo.saveModel(invitation);
+        await _putInvitationStatus('${invitation.id}', invitation);
+        await _deliverApproved(invitation, storageKeys: confirmed);
+      }
+    } else {
+      await _forgetOutgoingInvitation(invitation);
+    }
+    final offline = _repo.connectedStorages.values.every((storage) => !storage.isReady);
+    return (
+      invitation: invitation,
+      sent: confirmed.isNotEmpty,
+      offline: offline,
+      confirmed: confirmed,
+    );
   }
 
-  /// Разбор QR-кода приглашения в домен (URL-форма, см. [_parseInvitationUrl]).
-  static ({String invitationId, String storageKey, String storageInstance})? parseDomainInvitationQr(String qrData) {
-    try {
-      final json = _parseInvitationUrl(qrData);
-      if (json == null) return null;
-      if (json['type'] != 'domainJoin') return null;
-      final invitationId = json['invitationId'] as String;
-      if (!isSafeRemotePathId(invitationId)) return null;
-      return (
-        invitationId: invitationId,
-        storageKey: (json['storageKey'] ?? '') as String,
-        storageInstance: (json['storageInstance'] ?? '') as String,
-      );
-    } catch (_) {
-      return null;
+  /// pending-предложения домена по индексу by-domain (шаг 30) - их читают
+  /// голосующие. Истина - каноническая запись: устаревшие записи индекса
+  /// (приглашение уже решено) отфильтровываются по её статусу; дубликаты
+  /// одного id из нескольких хранилищ схлопываются.
+  Future<List<Invitation>> readDomainInvitations(String domainId) async {
+    if (!isSafeRemotePathId(domainId)) return const [];
+    final byId = <String, Invitation>{};
+    for (var storageEntry in _repo.connectedStorages.entries) {
+      final List<Map<String, dynamic>> entries;
+      try {
+        entries = await storageEntry.value
+            .readRawPrefix('invitations/by-domain/$domainId');
+      } catch (e) {
+        print('Failed to read invitation index from ${storageEntry.key}: $e');
+        continue;
+      }
+      for (final entry in entries) {
+        final id = (entry['id'] ?? '') as String;
+        if (!isSafeRemotePathId(id) || byId.containsKey(id)) continue;
+        final canonical = await _readInvitationAtPath(id);
+        if (canonical == null || canonical.status != InvitationStatus.pending) {
+          continue;
+        }
+        if (canonical.domainId != domainId) continue;
+        byId[id] = canonical;
+      }
+    }
+    return byId.values.toList();
+  }
+
+  /// Список «Приглашения» на экране домена (шаг 30): предложения плюс
+  /// признаки для UI - голосовал ли я, моё ли предложение.
+  Future<List<DomainProposal>> readDomainProposals(String domainId) async {
+    final myId = _repo.myId;
+    final result = <DomainProposal>[];
+    for (final invitation in await readDomainInvitations(domainId)) {
+      result.add(DomainProposal(
+        invitation: invitation,
+        votedByMe: myId != null && invitation.approvals.containsKey(myId),
+        authoredByMe: invitation.originatorId == myId,
+      ));
+    }
+    return result;
+  }
+
+  /// Голос участника по предложению (шаг 30; порог - все участники, кроме
+  /// автора: его голос стоит при создании). «Против» отменяет предложение
+  /// (canceled; declined зарезервирован за решением приглашаемого). Каждый
+  /// «за» пишет свой ключ и статус; последний «за» ставит approved и
+  /// доставляет приглашение в инбокс приглашаемого (правила разрешают
+  /// участнику домена создать копию только поверх канонической записи
+  /// в approved). Приглашаемый при этом в participantsIds НЕ вносится -
+  /// он подключит себя сам на «Принять» ([_joinApprovedDomain]).
+  Future<bool> voteOnDomainProposal(
+    DomainProposal proposal,
+    Domain domain, {
+    bool approved = true,
+  }) async {
+    final invitation = proposal.invitation;
+    final myId = _repo.myId;
+    if (myId == null || invitation.status != InvitationStatus.pending) {
+      return false;
+    }
+    if (!domain.participantsIds.contains(myId)) return false;
+    invitation.approve(myId, approved: approved);
+    if (!approved) {
+      invitation.status = InvitationStatus.canceled;
+    } else if (invitation.isQuorumReached(domain.participantsIds.length)) {
+      invitation.status = InvitationStatus.approved;
+    }
+    await _repo.saveModel(invitation);
+    await _putInvitationChild('${invitation.id}/approvals/$myId', approved);
+    await _putInvitationStatus('${invitation.id}', invitation);
+    if (invitation.status == InvitationStatus.canceled && proposal.authoredByMe) {
+      await _deleteIndexEntries(invitation);
+    }
+    if (invitation.status == InvitationStatus.approved) {
+      await _deliverApproved(invitation);
+    }
+    return true;
+  }
+
+  /// Автор отзывает своё pending-предложение (шаг 30).
+  Future<bool> withdrawDomainProposal(Invitation invitation) async {
+    if (invitation.originatorId != _repo.myId ||
+        invitation.status != InvitationStatus.pending) {
+      return false;
+    }
+    invitation.status = InvitationStatus.canceled;
+    await _repo.saveModel(invitation);
+    await _putInvitationStatus('${invitation.id}', invitation);
+    await _deleteIndexEntries(invitation);
+    return true;
+  }
+
+  /// Перечитать канонические записи моих исходящих domainJoin-приглашений
+  /// (шаг 30): приглашение - не модель синка, автор узнаёт о решениях
+  /// только перечитыванием. approved без копии в инбоксе приглашаемого -
+  /// доставить (запасной путь: закрывший кворум мог не успеть).
+  Future<void> refreshOutgoingInvitations() async {
+    for (final id in _outgoingInvitationIds()) {
+      final local = _repo.localStorage.getItem(id: id);
+      if (local is! Invitation) continue;
+      if (local.invitationType != InvitationType.domainJoin) continue;
+      if (local.status == InvitationStatus.accepted ||
+          local.status == InvitationStatus.declined ||
+          local.status == InvitationStatus.canceled) {
+        continue;
+      }
+      final canonical = await _readInvitationAtPath(id);
+      if (canonical == null || canonical.status == local.status) continue;
+      final updated = local.copyWith(status: canonical.status);
+      await _repo.saveModel(updated);
+      if (canonical.status == InvitationStatus.approved) {
+        final copy = await _readInvitationAtPath('by-user/${canonical.inviteeId}/$id');
+        if (copy == null || copy.status != InvitationStatus.approved) {
+          await _deliverApproved(updated);
+        }
+      }
     }
   }
 
-  /// Прочитать приглашение по его ID (приглашаемым).
-  Future<Invitation?> readDomainInvitation(String invitationId) async {
-    final invitation = await _readInvitationAtPath('$invitationId');
-    // Читаем приглашение только его получателю: иначе любой с invitationId
-    // узнает storageKey/storageInstance домена.
-    if (invitation != null && invitation.inviteeId == _repo.myId) {
-      // Локально сохраняем и подписываемся на статус
-      await _repo.saveModel(invitation);
-      return invitation;
+  /// Доставить approved-приглашение в инбокс приглашаемого (шаг 30).
+  /// Пишется слиянием без approvals (как в [_putInvitationAtPath]): голоса
+  /// приглашаемому не нужны - он читает статус канонической записи.
+  /// [storageKeys] - куда писать (подтвердившие исходную запись); пусто -
+  /// во все подключённые хранилища.
+  Future<void> _deliverApproved(
+    Invitation invitation, {
+    Set<String>? storageKeys,
+  }) async {
+    if (invitation.status != InvitationStatus.approved) return;
+    final path = 'by-user/${invitation.inviteeId}/${invitation.id}';
+    if (!path.split('/').every(isSafeRemotePathId)) return;
+    final keys = (storageKeys == null || storageKeys.isEmpty)
+        ? _repo.connectedStorages.keys
+        : storageKeys;
+    final json = invitation.toJson()..remove('approvals');
+    for (final key in keys) {
+      final storage = _repo.connectedStorages[key];
+      if (storage == null) continue;
+      try {
+        await storage.saveRaw('invitations/$path', json, merge: true);
+      } catch (e) {
+        print('Failed to deliver invitation via ${key}: $e');
+      }
+    }
+  }
+
+  /// Индекс предложений by-domain/<did>/<iid> (шаг 30): по нему голосующие
+  /// находят pending-предложения своего домена. Значение - объект с
+  /// originatorId (readRawPrefix транспорта отдаёт только дочерние объекты,
+  /// ключ ребёнка подставляется в поле id); правила разрешают запись только
+  /// автору канонической записи. [storageKeys] - подтвердившие каноническую
+  /// запись хранилища: индекс не нужен там, где нет самой записи.
+  Future<void> _putIndexEntries(
+    Invitation invitation,
+    Set<String> storageKeys,
+  ) async {
+    final path = 'by-domain/${invitation.domainId}/${invitation.id}';
+    if (!path.split('/').every(isSafeRemotePathId)) return;
+    for (final key in storageKeys) {
+      final storage = _repo.connectedStorages[key];
+      if (storage == null) continue;
+      try {
+        await storage.saveRaw('invitations/$path', {
+          'originatorId': invitation.originatorId,
+        });
+      } catch (e) {
+        print('Failed to put invitation index to ${key}: $e');
+      }
+    }
+  }
+
+  /// Убрать записи индекса отозванного предложения (шаг 30; правила
+  /// разрешают удаление только автору канонической записи). set(null)
+  /// в RTDB удаляет узел.
+  Future<void> _deleteIndexEntries(Invitation invitation) async {
+    final path = 'by-domain/${invitation.domainId}/${invitation.id}';
+    if (!path.split('/').every(isSafeRemotePathId)) return;
+    for (var storageEntry in _repo.connectedStorages.entries) {
+      try {
+        await storageEntry.value.saveRawChild('invitations/$path', null);
+      } catch (e) {
+        print('Failed to delete invitation index from ${storageEntry.key}: $e');
+      }
+    }
+  }
+
+  /// Откат невысланного приглашения: у raw-записи нет очереди с повтором,
+  /// локальная копия без подтверждённой записи - мусор в исходящих.
+  /// Убираем и из очереди синка (правка не должна уехать после удаления),
+  /// и из локального хранилища.
+  Future<void> _forgetOutgoingInvitation(Invitation invitation) async {
+    _repo.deleteModel(invitation);
+    await _repo.localStorage.deleteItem(invitation.id);
+    final ids = _outgoingInvitationIds()..remove(invitation.id);
+    await _repo.localStorage.setOperational(_outgoingIdsKey, jsonEncode(ids));
+  }
+
+  /// Живое приглашение на пару (домен, приглашаемый), если есть (шаг 30:
+  /// дублей быть не должно). Живое - pending и approved (кворум набран, но
+  /// приглашаемый ещё не решил); решённые (accepted/declined/canceled)
+  /// повторной отправке не мешают. Индекс фильтруется по статусу здесь,
+  /// а не в [readDomainInvitations] (тот отдаёт только pending для
+  /// голосующих).
+  Future<Invitation?> _pendingInvitationFor(String domainId, String inviteeId) async {
+    for (var storageEntry in _repo.connectedStorages.entries) {
+      final List<Map<String, dynamic>> entries;
+      try {
+        entries = await storageEntry.value
+            .readRawPrefix('invitations/by-domain/$domainId');
+      } catch (e) {
+        print('Failed to read invitation index from ${storageEntry.key}: $e');
+        continue;
+      }
+      for (final entry in entries) {
+        final id = (entry['id'] ?? '') as String;
+        if (!isSafeRemotePathId(id)) continue;
+        final canonical = await _readInvitationAtPath(id);
+        if (canonical == null ||
+            canonical.domainId != domainId ||
+            canonical.inviteeId != inviteeId) {
+          continue;
+        }
+        if (canonical.status == InvitationStatus.pending ||
+            canonical.status == InvitationStatus.approved) {
+          return canonical;
+        }
+      }
     }
     return null;
+  }
+
+  /// Кандидаты для пикера приглашения в домен (шаг 30): мои контакты без
+  /// участников домена и без приглашённых с pending-предложением в этом
+  /// домене; сортировка по отображаемому имени.
+  Future<List<Contact>> inviteCandidates(String domainId) async {
+    final me = _repo.me;
+    final contacts = <String, Contact>{};
+    for (final entry in me.children.entries) {
+      if (entry.value != 'ContactList') continue;
+      final list = _repo.localStorage.getItem(id: entry.key);
+      if (list is! ContactList) continue;
+      for (final contactId in list.contactList) {
+        final contact = _repo.localStorage.getItem(id: contactId);
+        if (contact is Contact && contact.userId.isNotEmpty) {
+          contacts.putIfAbsent(contact.userId, () => contact);
+        }
+      }
+    }
+    final exclude = <String>{...domainParticipantsOf(domainId)};
+    for (final invitation in await readDomainInvitations(domainId)) {
+      exclude.add(invitation.inviteeId);
+    }
+    final result =
+        contacts.values.where((contact) => !exclude.contains(contact.userId)).toList()
+          ..sort((a, b) => a.displayName.compareTo(b.displayName));
+    return result;
+  }
+
+  /// Участники домена из локального хранилища (без пробуждения синка).
+  Set<String> domainParticipantsOf(String domainId) {
+    final domain = _repo.localStorage.getItem(id: domainId);
+    return domain is Domain ? domain.participantsIds.toSet() : <String>{};
+  }
+
+  /// Присоединиться к существующему домену по approved-приглашению (шаг 30).
+  ///
+  /// Истина - каноническая запись (копия в инбоксе могла устареть: голос
+  /// «против», отзыв) - статус обязан быть approved. Домен и голова его
+  /// реестра читаются с транспорта (без головы синк создал бы второй
+  /// реестр - как в [acceptDomainInvitation]), затем ОДНА пачка
+  /// saveModels([domain', me]): новый экземпляр домена (copyWith переносит
+  /// связи; экземпляр из хранилища не правится) с собой в participantsIds,
+  /// я - с доменом в domainsIds. Экспонирование (профиль, «Занят»,
+  /// расшаренные статусы) достраивается отдельными идемпотентными записями
+  /// вслед за пачкой. Статус accepted - только после отправленной пачки;
+  /// отказ (коллизия, правила) откатывается синком, повтор - по guard'у
+  /// идемпотентности в [_acceptIncomingInvitation].
+  Future<Invitation?> _joinApprovedDomain(
+    Invitation invitation, {
+    Future<bool> Function(String storageKey, String instance)? onStorageConfirm,
+  }) async {
+    final me = _repo.me;
+    final canonical = await _readInvitationAtPath(invitation.id);
+    if (canonical == null || canonical.status != InvitationStatus.approved) {
+      // Копия в инбоксе устарела - показываем настоящее решение группы.
+      if (canonical != null && canonical.status != invitation.status) {
+        invitation.status = canonical.status;
+        await _repo.saveModel(invitation);
+        await _syncInboxStatus(invitation);
+      }
+      return null;
+    }
+    // 1. Хранилище домена (легаси-пустой storageKey - как в
+    // [acceptDomainInvitation]; чужой инстанс - только с подтверждением).
+    if (canonical.storageKey.isEmpty) {
+      final primary = _primaryStorageKey();
+      if (primary.isEmpty) {
+        print('joinApprovedDomain: no connected remote storage to resolve empty storageKey');
+        return null;
+      }
+      canonical.storageKey = primary;
+    }
+    var storage = _repo.connectedStorages[canonical.storageKey];
+    if (storage == null && canonical.storageInstance.isNotEmpty) {
+      final connected = await _connectAndRegisterStorage(
+        canonical.storageKey,
+        canonical.storageInstance,
+        onConfirm: onStorageConfirm,
+      );
+      if (!connected) return null;
+    }
+    storage = _repo.connectedStorages[canonical.storageKey];
+    // 2. Домен и голова его реестра
+    final domain =
+        await storage?.getItem(id: canonical.domainId) as Domain?;
+    if (domain == null || storage == null) return null;
+    if (domain.registryId.isNotEmpty) {
+      final registry = await storage.readRegistry(domain.registryId);
+      if (registry != null) {
+        await _repo.localStorage.storeItems({registry.id!: registry});
+      }
+    }
+    // 3. Одна пачка
+    final joined = domain.copyWith(
+      storageKey: canonical.storageKey,
+      participantsIds: domain.participantsIds.contains(me.id)
+          ? domain.participantsIds
+          : [...domain.participantsIds, me.id],
+    );
+    if (!me.domainsIds.contains(joined.id)) me.domainsIds.add(joined.id);
+    joined.link(from: me);
+    me.link(to: joined);
+    await _repo.saveModels([joined, me], null, true);
+    _repo.updateRegistryWatches();
+    // 4. Производное: сохранение me уже создало MemberProfile в домене
+    // (домен теперь в sharedDomainIds экспонирования); «Занят» и
+    // расшаренные статусы достраивает сверка.
+    _repo.reconcileExposition();
+    // 5. Статус accepted - вслед за отправленной пачкой
+    invitation
+      ..status = InvitationStatus.accepted
+      ..domainId = canonical.domainId
+      ..storageKey = canonical.storageKey
+      ..storageInstance = canonical.storageInstance;
+    await _repo.saveModel(invitation);
+    await _putInvitationAtPath('${invitation.id}', invitation);
+    await _putInvitationStatus('${invitation.id}', invitation);
+    await _syncInboxStatus(invitation);
+    // 6. Контакт на пригласившего, если его нет (решение 23.12.2026);
+    // имя - снимок из записи.
+    await _addContact(me.id, canonical.originatorId,
+        contactName: canonical.description);
+    return invitation;
   }
 
   /// Приглашаемый принимает приглашение: регистрируется в хранилище домена

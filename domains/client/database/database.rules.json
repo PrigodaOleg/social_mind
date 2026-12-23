@@ -312,6 +312,11 @@
     //      RTDB невозможно (id приглашения не хранится в модели), поэтому
     //      строгая проверка кворума остается за серверной частью (Cloud
     //      Function).
+    //   3. Канал приглашений шага 30: участники домена видят pending-
+    //      предложения своего домена по индексу invitations/by-domain/$did
+    //      (пишет только автор канонической записи), а одобренное (approved)
+    //      приглашение в инбокс адресата доставляет любой участник домена -
+    //      третий дизъюнкт .write узла by-user/$uid/$iid выше.
     "invitations": {
       "by-user": {
         "$uid": {
@@ -320,7 +325,11 @@
           // поле originatorId приглашения. Владелец пишет в свой инбокс всё
           // (статусы, удаления); чужой пользователь может положить в инбокс
           // только приглашение, автором которого состоит он сам (validate
-          // ниже требует inviteeId == $uid).
+          // ниже требует inviteeId == $uid). Третий дизъюнкт - выдача
+          // одобренного приглашения (шаг 30): участник домена доставляет
+          // в инбокс адресата копию канонической записи, уже стоящей в
+          // approved, с тем же доменом и тем же статусом (иначе можно
+          // было бы подложить чужое решение или поддельное «Отклонено»).
           "$iid": {
             ".write": "
               $uid + '@a.aa' == auth.token.email
@@ -328,6 +337,14 @@
                   && newData.child('originatorId').exists()
                   && newData.child('originatorId').val() + '@a.aa' == auth.token.email
                   && (!data.exists() || data.child('originatorId').val() == newData.child('originatorId').val()))
+              || (newData.exists()
+                  && root.child('invitations').child($iid).child('status').val() == 'approved'
+                  && root.child('invitations').child($iid).child('inviteeId').val() == $uid
+                  && newData.child('status').val() == 'approved'
+                  && newData.child('domainId').exists()
+                  && newData.child('domainId').val() != ''
+                  && root.child('invitations').child($iid).child('domainId').val() == newData.child('domainId').val()
+                  && root.child('models').child(newData.child('domainId').val()).child('participantsIds').hasChild(auth.token.email.replace('@a.aa', '')))
             ",
             ".validate": "
             	newData.hasChildren(['originatorId', 'inviteeId', 'invitationType', 'status'])
@@ -357,6 +374,23 @@
                 "
               }
             }
+          }
+        }
+      },
+      // Индекс предложений в домен (шаг 30 «приглашение в существующий
+      // домен»): по нему УЧАСТНИКИ домена находят pending-приглашения
+      // своего домена - списка канонических записей нет (.read только по
+      // одному id). Значение - {"originatorId": "<автор>"}: readRawPrefix
+      // транспорта отдаёт только дочерние объекты с ключом в поле id.
+      // Истина - каноническая запись invitations/$iid; запись здесь
+      // разрешена только её автору (создание и удаление; устаревшие
+      // записи участники отфильтровывают по статусу канонической копии).
+      "by-domain": {
+        "$did": {
+          ".read": "root.child('models').child($did).child('participantsIds').hasChild(auth.token.email.replace('@a.aa', ''))",
+          "$iid": {
+            ".write": "root.child('invitations').child($iid).child('originatorId').val() + '@a.aa' == auth.token.email",
+            ".validate": "newData.child('originatorId').val() + '@a.aa' == auth.token.email"
           }
         }
       },

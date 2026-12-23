@@ -130,8 +130,6 @@
             }
         }
     },
-    "invitationsDomainJoinTitle": "Приглашение в домен",
-    "invitationsDomainJoinHint": "Передайте этот QR-код приглашаемому лично.",
     "invitationsScanQr": "Сканировать QR",
     "qrScannerTitle": "Сканирование QR-кода",
     "qrScannerHint": "Наведите камеру на QR-код",
@@ -146,8 +144,18 @@
             }
         }
     },
-    "invitationsConfirmDomainJoinTitle": "Присоединиться к домену?",
-    "invitationsConfirmDomainJoinBody": "Принять приглашение в домен?",
+    "invitationsConfirmDomainJoinTitle": "Присоединиться к группе?",
+    "invitationsConfirmDomainJoinBody": "Принять приглашение в группу?",
+    "domainInviteAction": "Пригласить в группу",
+    "domainInvitationsTitle": "Приглашения",
+    "domainInviteProposal": "{inviter} приглашает {invitee}",
+    "domainInviteApprove": "Согласен",
+    "domainInviteReject": "Не согласен",
+    "domainInviteWithdraw": "Отозвать",
+    "domainInviteSent": "Приглашение отправлено",
+    "domainInviteCard": "Приглашение в группу «{domain}»",
+    "domainInviteFrom": "от {name}",
+    "domainInviteNoCandidates": "Приглашать некого — сначала добавьте знакомых",
     "confirm": "Подтвердить",
     "notificationsPageTitle": "Уведомления",
     "notificationsRulesTitle": "Правила уведомлений",

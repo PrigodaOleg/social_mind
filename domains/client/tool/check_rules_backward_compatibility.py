@@ -274,6 +274,46 @@ OPERATIONS = [
     # чужой голос в копии. Ожидание allow фиксирует текущее состояние.
     op('inbox_vote_erasure_known_limitation', 'u2', 'DELETE',
        'invitations/by-user/u2/inv3/approvals/u1', None, 'allow'),
+    # --- invitations: индекс предложений в домен и выдача (шаг 30) ---
+    # Участники домена находят pending-предложения по индексу
+    # invitations/by-domain/<domainId>; пишет и удаляет только автор
+    # канонической записи. Старые правила путь не знали (запись у корня
+    # invitations закрыта) - строки с expect='allow' фиксируют явную
+    # выдачу доступа, это не ужесточение.
+    op('by_domain_index_create_by_author', 'u1', 'PUT',
+       'invitations/by-domain/d1/inv3', {'originatorId': 'u1'}, 'allow'),
+    op('by_domain_index_read_by_participant', 'u4', 'GET',
+       'invitations/by-domain/d1', None, 'allow'),
+    op('by_domain_index_read_by_stranger', 'u3', 'GET',
+       'invitations/by-domain/d1', None, 'deny'),
+    op('by_domain_index_write_by_non_author', 'u4', 'PUT',
+       'invitations/by-domain/d1/inv5', {'originatorId': 'u4'}, 'deny'),
+    op('by_domain_index_bad_originator_value', 'u1', 'PUT',
+       'invitations/by-domain/d1/inv3', {'originatorId': 'u2'}, 'deny'),
+    op('by_domain_index_delete_by_non_author', 'u4', 'DELETE',
+       'invitations/by-domain/d1/inv3', None, 'deny'),
+    op('by_domain_index_delete_by_author', 'u1', 'DELETE',
+       'invitations/by-domain/d1/inv3', None, 'allow'),
+    op('by_domain_index_recreate_by_author', 'u1', 'PUT',
+       'invitations/by-domain/d1/inv3', {'originatorId': 'u1'}, 'allow'),
+    # Выдача одобренного приглашения в инбокс адресата: пока каноническая
+    # запись pending, участнику домена отказ (как и раньше); после approved
+    # участник доставляет копию с тем же доменом и тем же статусом.
+    op('inbox_delivery_by_participant_pending_denied', 'u4', 'PUT',
+       'invitations/by-user/u2/inv3', DOMAIN_JOIN, 'deny'),
+    op('canonical_status_approved_by_author', 'u1', 'PUT',
+       'invitations/inv3/status', 'approved', 'allow'),
+    op('inbox_delivery_by_participant_when_approved', 'u4', 'PUT',
+       'invitations/by-user/u2/inv3', {**DOMAIN_JOIN, 'status': 'approved'},
+       'allow'),
+    op('inbox_delivery_status_mismatch_denied', 'u4', 'PUT',
+       'invitations/by-user/u2/inv3', {**DOMAIN_JOIN, 'status': 'declined'},
+       'deny'),
+    op('inbox_delivery_by_stranger_denied', 'u3', 'PUT',
+       'invitations/by-user/u2/inv3', {**DOMAIN_JOIN, 'status': 'approved'},
+       'deny'),
+    op('canonical_status_back_to_pending_by_author', 'u1', 'PUT',
+       'invitations/inv3/status', 'pending', 'allow'),
     # --- takeover attempts (review of PR #116) ---
     # Чужую User-модель нельзя переписать с другим type (иначе открывался бы
     # доступ к её полям). Попытка - полноценной пачкой (смена type +

@@ -327,13 +327,6 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String get invitationsDomainJoinTitle => 'Приглашение в домен';
-
-  @override
-  String get invitationsDomainJoinHint =>
-      'Передайте этот QR-код приглашаемому лично.';
-
-  @override
   String get invitationsScanQr => 'Сканировать QR';
 
   @override
@@ -358,10 +351,48 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String get invitationsConfirmDomainJoinTitle => 'Присоединиться к домену?';
+  String get invitationsConfirmDomainJoinTitle => 'Присоединиться к группе?';
 
   @override
-  String get invitationsConfirmDomainJoinBody => 'Принять приглашение в домен?';
+  String get invitationsConfirmDomainJoinBody =>
+      'Принять приглашение в группу?';
+
+  @override
+  String get domainInviteAction => 'Пригласить в группу';
+
+  @override
+  String get domainInvitationsTitle => 'Приглашения';
+
+  @override
+  String domainInviteProposal(Object invitee, Object inviter) {
+    return '$inviter приглашает $invitee';
+  }
+
+  @override
+  String get domainInviteApprove => 'Согласен';
+
+  @override
+  String get domainInviteReject => 'Не согласен';
+
+  @override
+  String get domainInviteWithdraw => 'Отозвать';
+
+  @override
+  String get domainInviteSent => 'Приглашение отправлено';
+
+  @override
+  String domainInviteCard(Object domain) {
+    return 'Приглашение в группу «$domain»';
+  }
+
+  @override
+  String domainInviteFrom(Object name) {
+    return 'от $name';
+  }
+
+  @override
+  String get domainInviteNoCandidates =>
+      'Приглашать некого — сначала добавьте знакомых';
 
   @override
   String get confirm => 'Подтвердить';
