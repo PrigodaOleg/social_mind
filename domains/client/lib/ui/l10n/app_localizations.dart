@@ -125,6 +125,12 @@ abstract class AppLocalizations {
   /// **'Списки задач'**
   String get taskListsPageName;
 
+  /// No description provided for @taskListSyncPendingHint.
+  ///
+  /// In ru, this message translates to:
+  /// **'Списка пока нет на устройстве — задача подтянется при синхронизации'**
+  String get taskListSyncPendingHint;
+
   /// No description provided for @taskListDefaultName.
   ///
   /// In ru, this message translates to:
