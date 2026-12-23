@@ -49,6 +49,11 @@ class ResolvedContext {
   Set<String> get focusSharedDomainIds => domainIds;
 }
 
+/// Тип, который связь с пользователем объявляет в `parents` (по нему
+/// `SchedulableRef.threadUserIds` узнаёт «расшарённую» нить — та же связь,
+/// что проверяет `SchedulableRef.onThread`).
+const _userLinkType = 'User';
+
 /// Универсальная ссылка на schedulable-ноду: сохраняет доступ и к mixin-членам
 /// (timeRange, prepBuffer...), и к модели (title, id, participantIds).
 class SchedulableRef {
@@ -107,10 +112,15 @@ class SchedulableRef {
   }
 
   /// Все нити, на которых нода рисуется: её карточки видны вместе только
-  /// на них («раздвижка» под карточку).
+  /// на них («раздвижка» под карточку). Совпадает с [onThread].
   Set<String> threadUserIds() {
     if (isAssigned) return {...participantIds};
-    return {ownerUserId, ...participantIds};
+    return {
+      ownerUserId,
+      ...participantIds,
+      for (final entry in model.parents.entries)
+        if (entry.value == _userLinkType) entry.key,
+    };
   }
 
   Schedulable get asSchedulable => model as Schedulable;

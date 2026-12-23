@@ -4959,7 +4959,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     required DateTime now,
   }) {
     for (final ref in resolved.schedulables) {
-      if (ref.ownerUserId != userId) continue;
+      // Нода на нити участника - общий предикат нитей (SchedulableRef.onThread):
+      // назначенная задача домена задаёт политику исполнителю, а не зрителю.
+      if (!ref.onThread(userId)) continue;
       final tr = ref.timeRange;
       if (tr == null) continue;
       if (tr.contains(now)) {
@@ -5144,7 +5146,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     final predicted = states.where((s) => s.isPredicted).toList();
     final futureEvents = resolved.schedulables
         .where((ref) =>
-            ref.ownerUserId == user.id &&
+            ref.onThread(user.id) &&
             ref.timeRange != null &&
             ref.timeRange!.start.isAfter(now))
         .length;

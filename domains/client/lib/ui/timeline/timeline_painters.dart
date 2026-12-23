@@ -1815,11 +1815,15 @@ class WeekDayPainter extends CustomPainter {
       // Общие окна «все свободны»: инверсия объединённой занятости всех
       // участников — зелёные зоны синхронизации поперёк колонки дня.
       final busy = <TimeRange>[];
+      // Назначенная нода домена занимает нити участников — как дневные
+      // пилюли (SchedulableRef.onThread); прочие ноды — как раньше: нить
+      // владельца контекста или прямая связь.
+      bool onStrip(SchedulableRef ref, String userId) => ref.isAssigned
+          ? ref.participantIds.contains(userId)
+          : ref.ownerUserId == userId || ref.model.parents[userId] != null;
       for (final ref in schedulables) {
         if (ref.timeRange == null) continue;
-        final involved = participants.any(
-          (u) => ref.ownerUserId == u.id || ref.model.parents[u.id] != null,
-        );
+        final involved = participants.any((u) => onStrip(ref, u.id));
         if (involved) busy.add(ref.timeRange!);
       }
       busy.sort((a, b) => a.start.compareTo(b.start));
@@ -1878,9 +1882,7 @@ class WeekDayPainter extends CustomPainter {
       final commonCount = schedulables.where((ref) {
         final tr = ref.timeRange;
         if (tr == null) return false;
-        return participants.every(
-          (u) => ref.ownerUserId == u.id || ref.model.parents[u.id] != null,
-        );
+        return participants.every((u) => onStrip(ref, u.id));
       }).length;
       if (commonCount > 0) {
         final badgePainter = TextPainter(textDirection: TextDirection.ltr)
@@ -1923,9 +1925,7 @@ class WeekDayPainter extends CustomPainter {
         for (final ref in schedulables) {
           final tr = ref.timeRange;
           if (tr == null) continue;
-          final owner = ref.ownerUserId == participants[i].id ||
-              ref.model.parents[participants[i].id] != null;
-          if (!owner) continue;
+          if (!onStrip(ref, participants[i].id)) continue;
           thread.color = userColor.withValues(alpha: 0.55);
           canvas.drawRRect(
             RRect.fromRectAndRadius(

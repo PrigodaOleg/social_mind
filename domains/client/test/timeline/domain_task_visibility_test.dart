@@ -253,6 +253,29 @@ void main() {
       expect(ref.threadUserIds(), {'me'});
     });
 
+    test('своя нода в кластере домена остаётся своей («ужин», события «+»)',
+        () {
+      // Линкована в оба места: в children пользователя и в домен.
+      final graph = fullGraph();
+      final dinner = TimelineEvent(
+        id: 'event-dinner',
+        title: 'Ужин',
+        originatorId: 'me',
+        timeRange: TimeRange(start: at(18), end: at(19)),
+        participantIds: const [_daughter],
+      )..parents[_domainId] = 'Domain';
+      graph[dinner.id] = dinner;
+      (graph['me'] as User).children[dinner.id] = dinner.type;
+      (graph[_domainId] as Domain).children[dinner.id] = dinner.type;
+
+      final ref = refOf(overview(graph), 'event-dinner');
+      expect(ref.fromDomainCluster, isFalse,
+          reason: 'прямая связь с пользователем — своя нода');
+      expect(ref.onThread('me'), isTrue,
+          reason: 'создатель не занесён в участников, но ужинает');
+      expect(ref.onThread(_daughter), isTrue);
+    });
+
     test('копия «Занят» — на нити своего владельца', () {
       final copy = refOf(resolved, _copyIdOf());
       expect(copy.onThread(_daughter), isTrue);
