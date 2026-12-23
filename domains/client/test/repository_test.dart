@@ -369,6 +369,144 @@ class ReadinessMockStorage extends MockRemoteStorage {
   }
 }
 
+// Фейковый «SDK» и транспорт поверх него для сценария «выход -> вход без
+// перезапуска». Соединение, сессия авторизации и число реестровых подписок
+// принадлежат SDK (как Firebase App), а не инстансу транспорта; фабрика
+// репозитория создаёт НОВЫЙ экземпляр на каждый логин - как FirebaseStorage.
+// Семантика как у реального транспорта: connection отдаёт текущее значение
+// первым событием, goOnline будит соединение, закрытое за простой (проба
+// FirebaseStorage.goOnline), запись без соединения отклоняется кодом offline.
+class _FakeSdkState {
+  bool connected = true;
+  String? sessionLogin;
+  int watchCalls = 0;
+  final Map<String, Registry> registries = {};
+  final Map<String, Model> models = {};
+  final List<void Function(bool)> _listeners = [];
+
+  /// SDK закрыл соединение за простой (interrupt connection_idle): событие
+  /// слушателям уходит, само соединение не вернётся - будит только goOnline.
+  void idleTimeout() => _setConnected(false);
+
+  void _setConnected(bool value) {
+    if (connected == value) return;
+    connected = value;
+    for (final listener in List.of(_listeners)) {
+      listener(value);
+    }
+  }
+}
+
+class _FakeSdkStorage extends RemoteStorage {
+  _FakeSdkStorage(this.state);
+
+  final _FakeSdkState state;
+
+  /// Личность, доказанная этим экземпляром (аналог FirebaseStorage._authLogin).
+  @override
+  String? authLogin;
+
+  bool disposed = false;
+
+  @override
+  Future<bool> init(String instance, {String? anonKey}) async => true;
+
+  @override
+  bool get isConnected => state.connected;
+
+  @override
+  bool get isAuthenticated => state.sessionLogin != null;
+
+  @override
+  bool get isReady => super.isReady && authLogin != null;
+
+  @override
+  bool get canReadRegistries => isReady;
+
+  @override
+  Future<bool> auth(String login, String password) async {
+    state.sessionLogin = login;
+    authLogin = login;
+    return true;
+  }
+
+  @override
+  Future<bool> createUserAndAuth(String login, String password) async {
+    state.sessionLogin = login;
+    authLogin = login;
+    return true;
+  }
+
+  @override
+  Future<void> signOut() async {
+    state.sessionLogin = null;
+    authLogin = null;
+  }
+
+  @override
+  Stream<bool> get connection => Stream<bool>.multi((controller) {
+        // SDK отвечает текущим значением сразу при подписке (.info/connected).
+        controller.add(state.connected);
+        void listener(bool value) => controller.add(value);
+        state._listeners.add(listener);
+        controller.onCancel = () => state._listeners.remove(listener);
+      }, isBroadcast: true);
+
+  @override
+  void goOnline() {
+    // Аналог пробы в FirebaseStorage.goOnline: будит соединение, закрытое
+    // за простой, и приносит событие .info/connected.
+    state._setConnected(true);
+  }
+
+  @override
+  Future<int> saveItems(
+    Map<String, dynamic> items, {
+    Map<String, Map<String, Set<String>>> deletions = const {},
+  }) async {
+    // Запись подтверждается только соединённым клиентом (контракт транспорта).
+    if (!state.connected) throw const RemoteStorageUnavailable('offline');
+    for (final item in items.values) {
+      if (item is Registry) {
+        final existing = state.registries[item.id];
+        if (existing == null) {
+          state.registries[item.id!] = item.copyWith();
+        } else {
+          existing.transactions.addAll(item.transactions);
+        }
+      }
+      if (item is Model) state.models[item.id] = item;
+    }
+    return items.length;
+  }
+
+  @override
+  Future<Registry?> readRegistry(String id, {int count = 1}) async =>
+      state.registries[id]?.copyWith();
+
+  @override
+  Stream<RegistryChangeEvent> watchRegistries(List<String> ids) {
+    state.watchCalls++;
+    return const Stream<RegistryChangeEvent>.empty();
+  }
+
+  @override
+  void dispose() => disposed = true;
+}
+
+/// Репозиторий с фабрикой транспорта «новый экземпляр на логин» поверх
+/// общего фейкового SDK.
+class _FakeSdkRepository extends Repository {
+  _FakeSdkRepository({required super.localStorage, required this.sdk});
+
+  final _FakeSdkState sdk;
+
+  @override
+  late final knownRemoteStorages = <String, Function()>{
+    'FirebaseRealtimeDatabase': () => _FakeSdkStorage(sdk),
+  };
+}
+
 /// Локальное хранилище, отдающее lastModels из getItem: нужно для
 /// маршрутизации чтения по storageKey (MockLocalStorage знает только me).
 class RoutingLocalStorage extends MockLocalStorage {
@@ -1520,6 +1658,11 @@ void main() {
         );
         await r.init();
         await r.saveModel(User(id: 'me', name: 'me'), null, false);
+        // Логин сам кикает незасоединённые транспорты (wakeRemoteStorages
+        // в authRemoteStorages: соединение, закрытое SDK за простой, само
+        // не оживает). Тестируем именно системный сигнал - сбрасываем
+        // счётчик после init.
+        remote.goOnlineCalls = 0;
         expect(remote.goOnlineCalls, 0);
         wake.add(null);
         await _waitFor(
@@ -2218,6 +2361,86 @@ void main() {
       for (final controller in remote.controllers) {
         await controller.close();
       }
+    });
+  });
+
+  // Выход -> вход без перезапуска процесса: SDK закрывает соединение за
+  // простой (connection_idle), и событие .info/connected после такого
+  // закрытия само не придёт - транспорт оставался isConnected == false
+  // навсегда (goOnline такой interrupt не снимает, а после логина никто
+  // соединение не будил). Прод: выход -> вход «не синхронизирует» до
+  // перезапуска приложения. Лечится пробой-чтением .info/connected в
+  // goOnline (FirebaseStorage.goOnline) и киком wakeRemoteStorages после
+  // авторизации (authRemoteStorages).
+  group('Re-login without restart', () {
+    test('transport revives after an idle-closed connection', () async {
+      final sdk = _FakeSdkState();
+      final r = _FakeSdkRepository(
+        localStorage: ConfigurableLocalStorage(),
+        sdk: sdk,
+      );
+      final me = User(id: 'u1', name: 'u1')
+        ..registryId = 'r-u1'
+        ..secrets = {
+          'remote_storages': {
+            'FirebaseRealtimeDatabase': {'hashed_password': 'pw1'},
+          },
+        };
+
+      // Вход: хранилище готово, подписка реестров поставлена.
+      await r.asyncSetMe(me);
+      final _FakeSdkStorage first = r.connectedStorages['FirebaseRealtimeDatabase'] as _FakeSdkStorage;
+      expect(sdk.watchCalls, 1, reason: 'registry watch installed on login');
+      expect(first.isReady, isTrue);
+
+      // Выход: сессии транспортов закрываются.
+      r.myId = null;
+      await _waitFor(
+        () => sdk.sessionLogin == null,
+        because: 'storages signed out',
+      );
+
+      // SDK закрыл соединение за простой: событие .info/connected ушло,
+      // само соединение не вернётся.
+      sdk.idleTimeout();
+
+      // Вход без перезапуска: инстансы транспорта пересозданы, прежние
+      // освобождены.
+      await r.asyncSetMe(me);
+      final _FakeSdkStorage second = r.connectedStorages['FirebaseRealtimeDatabase'] as _FakeSdkStorage;
+      expect(
+        identical(first, second),
+        isFalse,
+        reason: 'storage instances rebuilt on re-login',
+      );
+      expect(first.disposed, isTrue, reason: 'replaced storage disposed');
+      expect(
+        second.isReady,
+        isTrue,
+        reason: 'transport ready without app restart',
+      );
+
+      // Кик из authRemoteStorages оживил соединение (goOnline -> connected);
+      // подписка реестров перевставляется событием соединения на цикле.
+      await r.runSyncForTest();
+      await _waitFor(
+        () => sdk.watchCalls == 2,
+        because: 'registry watch reinstalled after re-login',
+      );
+
+      // Правка уезжает в remote без перезапуска приложения.
+      await r.saveModel(me);
+      await r.runSyncForTest();
+      await _waitFor(
+        () => r.outgoingChanges.isEmpty,
+        because: 'user model synced after re-login',
+      );
+      expect(r.syncActivity.phase, SyncActivityPhase.idle);
+      expect(
+        sdk.models.containsKey('u1'),
+        isTrue,
+        reason: 'user model reached the remote storage',
+      );
     });
   });
 
