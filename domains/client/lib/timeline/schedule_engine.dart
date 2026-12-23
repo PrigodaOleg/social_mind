@@ -287,8 +287,9 @@ enum SlotVisibility {
 
 /// Вычисляет видимость [ref] для зрителя в контексте домена [domainId].
 ///
-/// Полный показ - если событие прилинковано к выбранному домену (по
-/// parents-ссылке события или children домена). Иначе: не пустая
+/// Полный показ - если нода лежит в кластере выбранного домена на любой
+/// глубине ([SchedulableRef.domainIds]: Домен → Список → Задача) или
+/// прилинкована к нему напрямую. Иначе: не пустая
 /// [Schedulable.categoryLabel] - маскируем с категорией, пустая - busyOnly.
 ///
 /// Исключение - маскированная копия «Занят» ([Schedulable.isExpositionCopy]):
@@ -304,9 +305,12 @@ SlotVisibility slotVisibilityFor(
         ? SlotVisibility.busyOnly
         : SlotVisibility.categoryOnly;
   }
+  // Задача домена в списке: домен - предок на два уровня, прямой ссылки
+  // нет. Одноступенчатая проверка parents считала её чужим личным делом
+  // и прятала под «Занят • Личное время» (живая пара, 23.12.2026).
+  if (ref.domainIds.contains(domainId)) return SlotVisibility.full;
   final model = ref.model;
   if (model.parents.containsKey(domainId)) return SlotVisibility.full;
-  if (model.parents[domainId] != null) return SlotVisibility.full;
   final label = ref.asSchedulable.categoryLabel;
   return label.isEmpty ? SlotVisibility.busyOnly : SlotVisibility.categoryOnly;
 }

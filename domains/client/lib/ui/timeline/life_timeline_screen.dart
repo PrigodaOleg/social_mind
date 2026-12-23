@@ -1796,10 +1796,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         final key =
             TimelineCoordinateMapper.keyForRange(CompressOrigin.event, tr);
         if (!overrides.containsKey(key)) continue;
-        visByKey[key] = {
-          ref.ownerUserId,
-          ...ref.participantIds,
-        };
+        // Карточка видна вместе с другой только на нитях, где она
+        // нарисована: у назначенной ноды домена это нити участников.
+        visByKey[key] = ref.threadUserIds();
         final chain = chainOfRef[ref.model.id];
         if (chain != null) chainByKey[key] = chain;
         layKeys.add(key);
@@ -1981,11 +1980,13 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
             prevRef.model,
             resolved.domainsById,
             TimelinePalette.accent,
+            domainIds: prevRef.domainIds,
           ),
           domainColorFor(
             ref.model,
             resolved.domainsById,
             TimelinePalette.accent,
+            domainIds: ref.domainIds,
           ),
         ]);
         if (bPrep != null &&
@@ -2472,6 +2473,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           ref.model,
           resolved.domainsById,
           TimelinePalette.accent,
+          domainIds: ref.domainIds,
         ),
       );
       collisionZones = layout.zones;
@@ -3788,7 +3790,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                     (
                       ref.timeRange!,
                       domainColorFor(ref.model, resolved.domainsById,
-                          TimelinePalette.accent),
+                          TimelinePalette.accent,
+                          domainIds: ref.domainIds),
                       badgeIconFor(ref.model),
                     ),
                 ],
@@ -3807,7 +3810,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                         ),
                         ref.timeRange!,
                         domainColorFor(ref.model, resolved.domainsById,
-                            TimelinePalette.accent),
+                            TimelinePalette.accent,
+                            domainIds: ref.domainIds),
                       ),
                 ],
                 // Зоны пересечения пилюль (движок коллизий «Шкалы»):
@@ -4244,6 +4248,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
               ref.model,
               resolved.domainsById,
               TimelinePalette.accent,
+              domainIds: ref.domainIds,
             );
       for (var k = 0; k + 1 < threadIdx.length; k++) {
         sharedLinks.add(ThreadPillLink(
@@ -4553,10 +4558,10 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// Нода видна на нити участника: своя, расшаренная (parents[userId]) или
   /// общая задача с этим участником в participantIds (device-фидбек
   /// «общие задачи — пилюли на нескольких нитях, связаны между собой»).
+  /// Назначенная нода домена - только на нитях участников: зритель не
+  /// занят чужой задачей (правило - SchedulableRef.onThread).
   static bool _nodeOnThread(SchedulableRef ref, String userId) =>
-      ref.ownerUserId == userId ||
-      ref.model.parents[userId] != null ||
-      ref.participantIds.contains(userId);
+      ref.onThread(userId);
 
   /// Событие попадает на канву рассматриваемого дня: окно резолвера
   /// ([dayStart]−4ч..+28ч) шире суток, и без этого фильтра события соседних
@@ -4680,6 +4685,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           ref.model,
           resolved.domainsById,
           TimelinePalette.accent,
+          domainIds: ref.domainIds,
         );
         final masked = slotVisibilityFor(
               ref,
@@ -4817,13 +4823,13 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     for (final ref in resolved.schedulables) {
       final tr = ref.timeRange;
       if (tr == null) continue;
-      // Общая задача (participantIds) — карточка на странице КАЖДОГО
-      // участника (device-фидбек: «если это общее событие, то и карточка
-      // должна отображаться для всех участников»), не только у владельца.
+      // Нить — тот же предикат, что у пилюль нитей (карточка и пилюля
+      // всегда вместе), поэтому общая задача — карточка на странице
+      // КАЖДОГО участника (device-фидбек: «если это общее событие, то и
+      // карточка должна отображаться для всех участников»), а назначенная
+      // другому задача домена — только на странице исполнителя.
       // Приватность остаётся: маскировка чужих доменов ниже.
-      final onSelectedThread = ref.ownerUserId == selectedId ||
-          ref.participantIds.contains(selectedId);
-      if (!onSelectedThread) continue;
+      if (!_nodeOnThread(ref, selectedId)) continue;
       if (tr.end.isBefore(dayStart) || tr.start.isAfter(dayEnd)) continue;
       final visibility = slotVisibilityFor(
         ref,
@@ -4842,6 +4848,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         ref.model,
         resolved.domainsById,
         TimelinePalette.accent,
+        domainIds: ref.domainIds,
       );
       cards.add(
         Positioned(
@@ -4952,7 +4959,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     required DateTime now,
   }) {
     for (final ref in resolved.schedulables) {
-      if (ref.ownerUserId != userId) continue;
+      // Нода на нити участника - общий предикат нитей (SchedulableRef.onThread):
+      // назначенная задача домена задаёт политику исполнителю, а не зрителю.
+      if (!ref.onThread(userId)) continue;
       final tr = ref.timeRange;
       if (tr == null) continue;
       if (tr.contains(now)) {
@@ -5137,7 +5146,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     final predicted = states.where((s) => s.isPredicted).toList();
     final futureEvents = resolved.schedulables
         .where((ref) =>
-            ref.ownerUserId == user.id &&
+            ref.onThread(user.id) &&
             ref.timeRange != null &&
             ref.timeRange!.start.isAfter(now))
         .length;
@@ -7280,7 +7289,8 @@ class _EventBlock extends StatelessWidget {
     final prepHeight = top - prepTop;
 
     final domainColor =
-        domainColorFor(node.model, domainsById, TimelinePalette.accent);
+        domainColorFor(node.model, domainsById, TimelinePalette.accent,
+            domainIds: node.domainIds);
     final accent = domainColor;
     final masked = visibility != null && visibility != SlotVisibility.full;
 
