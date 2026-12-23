@@ -328,11 +328,23 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get invitationsDomainJoinTitle => 'Domain invitation';
+  String get invitationsDomainJoinTitle => 'Shared domain invitation';
 
   @override
   String get invitationsDomainJoinHint =>
-      'Pass this QR code to the invitee in person.';
+      'Pass this QR code to the invitee in person: it is an invitation to join a shared domain, not a new acquaintance.';
+
+  @override
+  String get invitationsIncomingDomainJoinTitle => 'Joining a shared domain';
+
+  @override
+  String invitationsIncomingDomainJoinBody(Object name) {
+    return 'This is not a new acquaintance: $name invites you to join a shared domain. If you accept, it will appear among your domains.';
+  }
+
+  @override
+  String get invitationsIncomingDomainJoinBodyWithoutName =>
+      'This is not a new acquaintance: you are invited to join a shared domain. If you accept, it will appear among your domains.';
 
   @override
   String get invitationsScanQr => 'Scan QR';
@@ -359,11 +371,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get invitationsConfirmDomainJoinTitle => 'Join domain?';
+  String get invitationsConfirmDomainJoinTitle => 'Join a shared domain?';
 
   @override
   String get invitationsConfirmDomainJoinBody =>
-      'Accept the domain invitation?';
+      'This is not a new acquaintance: this code carries an invitation to join a shared domain.';
 
   @override
   String get confirm => 'Confirm';
