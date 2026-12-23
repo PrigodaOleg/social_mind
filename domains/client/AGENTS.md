@@ -527,6 +527,7 @@ Isar НЕ мигрирует старые БД: `Isar.open` падает (`no su
 - Бизнес-логика (BLoC) → `lib/state/<feature>/<feature>.dart`, регистрируется в `lib/state/state.dart`.
 - Экраны → `lib/ui/pages/`, общие виджеты → `lib/ui/widgets/`, экспорт — в `lib/ui/ui.dart`.
 - Роутинг/маршруты → добавлять страницу в таблицу `routes` в `lib/app.dart`.
+- **AppNavigator переопределяет только pushNamed/pushReplacementNamed** — любые штатные `*_until`/`popAndPushNamed` через NavigatorState кидают null-check (`pages:` без `onGenerateRoute`); стектрейс `_routeNamed` — признак такого вызова, стек менять через `replaceNavigationStack` (регресс — `test/app_navigator_logout_test.dart`).
 - Локализация → строки в `lib/ui/l10n/app_en.arb` и `app_ru.arb`.
 - **Никаких хардкодов видимых пользователю строк поверх локали** (fallback-заголовки
   уведомлений, имена Android-каналов, действия): только ARB + `flutter gen-l10n`.
