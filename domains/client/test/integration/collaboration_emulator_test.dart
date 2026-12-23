@@ -89,13 +89,25 @@ class MemoryLocalStorage extends LocalStorage {
   Registry? getRegistry({String? id, String? parentId, int count = 5}) {
     if (id != null) return registriesMap[id];
     if (parentId != null) {
+      // Зеркало IsarStorage (см. test/testing/memory_local_storage.dart):
+      // реестр ищется по СТРОКАМ (registryBox.parentId), а не по полю
+      // registryId модели. Экземпляры контейнера без registryId - штатная
+      // ситуация (linkTo/экспонирование пишут копии, синк ставит id только
+      // на отправляемый экземпляр); field-based resolution вилку реестра
+      // маскировал: пачка уходила в новый реестр, транзакции которого никто
+      // не смотрит (шаг 37, список задач не доезжал до партнёра).
+      for (final registry in registriesMap.values) {
+        if (registry.parentId == parentId) return registry;
+      }
       final parent = modelsMap[parentId];
       final registryId = switch (parent) {
         User() => parent.registryId,
         Domain() => parent.registryId,
         _ => null,
       };
-      return registryId == null ? null : registriesMap[registryId];
+      return registryId == null || registryId.isEmpty
+          ? null
+          : registriesMap[registryId];
     }
     return null;
   }
@@ -378,6 +390,105 @@ void main() {
       expect(remoteTitle, 'renamed-by-test',
           reason: 'B must see the domain rename');
     });
+    test('TaskList created by A in the shared domain reaches B without any task',
+        () async {
+      final (repoA, userA) = await createUserAndRepo(
+          'la${DateTime.now().millisecondsSinceEpoch}');
+      final (repoB, userB) = await createUserAndRepo(
+          'lb${DateTime.now().millisecondsSinceEpoch}');
+
+      // A creates the shared domain with participants [A, B].
+      Repository.instance = repoA;
+      final domain = Domain(
+        originatorId: userA.id,
+        title: 'pair',
+        storageKey: 'FirebaseRealtimeDatabase',
+      );
+      domain.participantsIds.addAll([userA.id, userB.id]);
+      final meA = repoA.me;
+      domain.link(from: meA);
+      meA.link(to: domain);
+      await repoA.saveModels([domain, meA], null, true);
+      await repoA.runSyncForTest();
+
+      // B joins the domain (acceptDomainInvitation path): reads the domain
+      // and its registry from remote, links itself and saves [domain, meB],
+      // then updates the registry watches - exactly like the product code.
+      Repository.instance = repoB;
+      final remoteB = repoB.connectedStorages['FirebaseRealtimeDatabase']!;
+      final domainB = await remoteB.getItem(id: domain.id) as Domain;
+      expect(domainB.registryId, isNotEmpty,
+          reason: 'A must have synced the domain before B joins');
+      final registryB = await remoteB.readRegistry(domainB.registryId);
+      expect(registryB, isNotNull, reason: 'B must read the domain registry');
+      await repoB.localStorage.storeItems({registryB!.id!: registryB});
+      final meB = repoB.me;
+      meB.domainsIds.add(domain.id);
+      domainB.link(from: meB);
+      meB.link(to: domainB);
+      await repoB.saveModels([domainB, meB], null, true);
+      await repoB.updateRegistryWatches();
+      await repoB.runSyncForTest();
+
+      // The prod mechanism of the missed delivery (step 37): a domain
+      // instance WITHOUT registryId overwrites the stored one. In the app
+      // this is routine - the UI and linkTo/exposition save copies taken
+      // before a sync cycle put the registry id only on the SENT instance
+      // of the batch. Simulate exactly such an instance: links and
+      // storageKey in place, registryId empty.
+      await repoB.localStorage.storeItems({
+        domain.id: domainB.copyWith(registryId: ''),
+      });
+
+      // App restart: registry watch subscriptions live in the process
+      // memory and are rebuilt from the stored state on login/reconnect.
+      await repoB.stopWatchingRegistries();
+      await repoB.updateRegistryWatches();
+
+      // A creates a TaskList in the shared domain
+      // (DomainContentView._createTaskList: domain.linkTo(list)).
+      Repository.instance = repoA;
+      final list = TaskList(title: 'shopping');
+      await domain.linkTo(list);
+      await repoA.runSyncForTest();
+
+      // B creates nothing and pulls nothing: the domain registry watch
+      // (onRemoteRegistryChange) must bring the new list and the updated
+      // domain.children in. Poll B's local storage, not the remote.
+      TaskList? seenList;
+      for (var i = 0; i < 100 && seenList == null; i++) {
+        seenList = repoB.localStorage.getItem(id: list.id) as TaskList?;
+        if (seenList == null) {
+          await Future.delayed(const Duration(milliseconds: 200));
+        }
+      }
+      final seenDomain = repoB.localStorage.getItem(id: domain.id) as Domain?;
+      expect(seenList, isNotNull,
+          reason: 'B must receive the TaskList created by A before any task '
+              'exists in it (domain registry watch)');
+      expect(seenDomain?.children.keys, contains(list.id),
+          reason: 'B must see the new list in domain.children');
+
+      // Control: A adds a task to the list. The reported prod symptom is
+      // that THIS transaction finally delivers both the list and the task.
+      final task = Task(title: 'milk', originatorId: userA.id);
+      list.addTask(task);
+      task.link(from: list);
+      list.link(to: task);
+      await repoA.saveModels([task, list], null, true);
+      await repoA.runSyncForTest();
+      Task? seenTask;
+      for (var i = 0; i < 100 && seenTask == null; i++) {
+        seenTask = repoB.localStorage.getItem(id: task.id) as Task?;
+        if (seenTask == null) {
+          await Future.delayed(const Duration(milliseconds: 200));
+        }
+      }
+      expect(seenTask, isNotNull, reason: 'B must receive the task created by A');
+      expect(repoB.localStorage.getItem(id: list.id), isNotNull,
+          reason: 'the list must stay in B local storage after the task');
+    });
+
     test('exposition: A keeps originals, B receives only masked copies',
         () async {
       final (repoA, userA) = await createUserAndRepo(
