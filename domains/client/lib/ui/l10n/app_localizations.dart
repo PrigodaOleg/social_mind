@@ -692,14 +692,32 @@ abstract class AppLocalizations {
   /// No description provided for @invitationsDomainJoinTitle.
   ///
   /// In ru, this message translates to:
-  /// **'Приглашение в домен'**
+  /// **'Приглашение в общий домен'**
   String get invitationsDomainJoinTitle;
 
   /// No description provided for @invitationsDomainJoinHint.
   ///
   /// In ru, this message translates to:
-  /// **'Передайте этот QR-код приглашаемому лично.'**
+  /// **'Передайте этот QR-код приглашаемому лично: это приглашение войти в общий домен, а не новое знакомство.'**
   String get invitationsDomainJoinHint;
+
+  /// No description provided for @invitationsIncomingDomainJoinTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Вход в общий домен'**
+  String get invitationsIncomingDomainJoinTitle;
+
+  /// No description provided for @invitationsIncomingDomainJoinBody.
+  ///
+  /// In ru, this message translates to:
+  /// **'Это не новое знакомство: {name} приглашает вас в общий домен. Если примете, он появится среди ваших доменов.'**
+  String invitationsIncomingDomainJoinBody(Object name);
+
+  /// No description provided for @invitationsIncomingDomainJoinBodyWithoutName.
+  ///
+  /// In ru, this message translates to:
+  /// **'Это не новое знакомство: вас приглашают в общий домен. Если примете, он появится среди ваших доменов.'**
+  String get invitationsIncomingDomainJoinBodyWithoutName;
 
   /// No description provided for @invitationsScanQr.
   ///
@@ -746,13 +764,13 @@ abstract class AppLocalizations {
   /// No description provided for @invitationsConfirmDomainJoinTitle.
   ///
   /// In ru, this message translates to:
-  /// **'Присоединиться к домену?'**
+  /// **'Вход в общий домен?'**
   String get invitationsConfirmDomainJoinTitle;
 
   /// No description provided for @invitationsConfirmDomainJoinBody.
   ///
   /// In ru, this message translates to:
-  /// **'Принять приглашение в домен?'**
+  /// **'Это не новое знакомство: так передают приглашение войти в общий домен.'**
   String get invitationsConfirmDomainJoinBody;
 
   /// No description provided for @confirm.

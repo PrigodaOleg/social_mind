@@ -177,4 +177,66 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
   });
+
+  testWidgets('incoming domain join: honest shared-domain card, not acquaintance', (tester) async {
+    final storage = FakeLocalStorage();
+    final remote = ControllableRemoteStorage();
+    final r = Repository(localStorage: storage, remoteStorages: {'rs': remote});
+    Repository.instance = r;
+    final me = User(id: 'me', name: 'Me', storageKey: 'rs');
+    // Контакт создателя домена записан при отправке знакомства - его имя
+    // попадает в тело карточки.
+    me.children['cl1'] = 'ContactList';
+    storage.storedModels['me'] = me;
+    storage.storedModels['cl1'] = ContactList(id: 'cl1', originatorId: 'me', contactList: ['c1']);
+    storage.storedModels['c1'] = Contact(id: 'c1', userId: 'user2', name: 'Alice');
+    r.myId = 'me';
+
+    final join = Invitation(
+      id: 'join1',
+      originatorId: 'user2',
+      inviteeId: 'me',
+      invitationType: InvitationType.domainJoin,
+      domainId: 'domain1',
+      title: 'Приглашение в домен Me',
+    );
+    await remote.saveRaw('invitations/by-user/me/join1', join.toJson());
+
+    await pumpPage(tester, r);
+
+    // Карточка читается как вход в общий домен, а не новое знакомство.
+    expect(find.text('Joining a shared domain'), findsOneWidget);
+    // Имя домена видно (строка с заголовком приглашения).
+    expect(find.text('Приглашение в домен Me'), findsOneWidget);
+    // В теле - кто создал и что произойдет при принятии.
+    expect(find.textContaining('Alice invites you to join a shared domain'), findsOneWidget);
+    // Решение по одному: кнопки на месте.
+    expect(find.widgetWithText(ElevatedButton, 'Accept'), findsOneWidget);
+    expect(find.text('Decline'), findsOneWidget);
+  });
+
+  testWidgets('incoming domain join without contact: body without creator name', (tester) async {
+    final storage = FakeLocalStorage();
+    final remote = ControllableRemoteStorage();
+    final r = Repository(localStorage: storage, remoteStorages: {'rs': remote});
+    Repository.instance = r;
+    storage.storedModels['me'] = User(id: 'me', name: 'Me', storageKey: 'rs');
+    r.myId = 'me';
+
+    final join = Invitation(
+      id: 'join1',
+      originatorId: 'stranger',
+      inviteeId: 'me',
+      invitationType: InvitationType.domainJoin,
+      domainId: 'domain1',
+      title: 'Приглашение в домен Me',
+    );
+    await remote.saveRaw('invitations/by-user/me/join1', join.toJson());
+
+    await pumpPage(tester, r);
+
+    // Контакта нет - формулировка без имени, карточка остается честной.
+    expect(find.text('Joining a shared domain'), findsOneWidget);
+    expect(find.textContaining('you are invited to join a shared domain'), findsOneWidget);
+  });
 }

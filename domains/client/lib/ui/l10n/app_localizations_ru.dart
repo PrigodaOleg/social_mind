@@ -331,11 +331,23 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String get invitationsDomainJoinTitle => 'Приглашение в домен';
+  String get invitationsDomainJoinTitle => 'Приглашение в общий домен';
 
   @override
   String get invitationsDomainJoinHint =>
-      'Передайте этот QR-код приглашаемому лично.';
+      'Передайте этот QR-код приглашаемому лично: это приглашение войти в общий домен, а не новое знакомство.';
+
+  @override
+  String get invitationsIncomingDomainJoinTitle => 'Вход в общий домен';
+
+  @override
+  String invitationsIncomingDomainJoinBody(Object name) {
+    return 'Это не новое знакомство: $name приглашает вас в общий домен. Если примете, он появится среди ваших доменов.';
+  }
+
+  @override
+  String get invitationsIncomingDomainJoinBodyWithoutName =>
+      'Это не новое знакомство: вас приглашают в общий домен. Если примете, он появится среди ваших доменов.';
 
   @override
   String get invitationsScanQr => 'Сканировать QR';
@@ -362,10 +374,11 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String get invitationsConfirmDomainJoinTitle => 'Присоединиться к домену?';
+  String get invitationsConfirmDomainJoinTitle => 'Вход в общий домен?';
 
   @override
-  String get invitationsConfirmDomainJoinBody => 'Принять приглашение в домен?';
+  String get invitationsConfirmDomainJoinBody =>
+      'Это не новое знакомство: так передают приглашение войти в общий домен.';
 
   @override
   String get confirm => 'Подтвердить';

@@ -131,8 +131,18 @@
             }
         }
     },
-    "invitationsDomainJoinTitle": "Приглашение в домен",
-    "invitationsDomainJoinHint": "Передайте этот QR-код приглашаемому лично.",
+    "invitationsDomainJoinTitle": "Приглашение в общий домен",
+    "invitationsDomainJoinHint": "Передайте этот QR-код приглашаемому лично: это приглашение войти в общий домен, а не новое знакомство.",
+    "invitationsIncomingDomainJoinTitle": "Вход в общий домен",
+    "invitationsIncomingDomainJoinBody": "Это не новое знакомство: {name} приглашает вас в общий домен. Если примете, он появится среди ваших доменов.",
+    "@invitationsIncomingDomainJoinBody": {
+        "placeholders": {
+            "name": {
+                "type": "Object"
+            }
+        }
+    },
+    "invitationsIncomingDomainJoinBodyWithoutName": "Это не новое знакомство: вас приглашают в общий домен. Если примете, он появится среди ваших доменов.",
     "invitationsScanQr": "Сканировать QR",
     "qrScannerTitle": "Сканирование QR-кода",
     "qrScannerHint": "Наведите камеру на QR-код",
@@ -147,8 +157,8 @@
             }
         }
     },
-    "invitationsConfirmDomainJoinTitle": "Присоединиться к домену?",
-    "invitationsConfirmDomainJoinBody": "Принять приглашение в домен?",
+    "invitationsConfirmDomainJoinTitle": "Вход в общий домен?",
+    "invitationsConfirmDomainJoinBody": "Это не новое знакомство: так передают приглашение войти в общий домен.",
     "confirm": "Подтвердить",
     "notificationsPageTitle": "Уведомления",
     "notificationsRulesTitle": "Правила уведомлений",

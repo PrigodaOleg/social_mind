@@ -486,6 +486,7 @@ class Repository {
     'FirebaseRealtimeDatabase': () => FirebaseStorage(),
     'CloudFirestore': () => CloudFirestoreStorage(),
     'Supabase': () => SupabaseStorage(),
+    'Appwrite': () => AppwriteStorage(),
   };
 
   // # Исходящая очередь: свои изменения, ожидающие отправки в удаленные хранилища.
@@ -2828,8 +2829,13 @@ class Repository {
         final storageKey = storage.key as String;
         final storageFactory = knownRemoteStorages[storageKey];
         if (storageFactory == null) {
+          // Типа нет в этой сборке (настройки от новее/старее клиента):
+          // логин не роняем - подключаем и аутентифицируем остальные
+          // хранилища (initRemoteStorages пропускает неизвестные так же).
+          // Раньше success = false валил весь логин: е2е «blank user» падало
+          // на дефолтных настройках с Appwrite/Supabase, которых харнесс
+          // не регистрирует, хотя Firebase-хранилище авторизовалось успешно.
           print('Unknown remote storage $storageKey is skipped');
-          success = false;
           continue;
         }
         // Отключенное хранилище не подключается и не аутентифицируется:
@@ -2970,9 +2976,16 @@ class Repository {
     T? model = _localStorage.getItem(id: modelId);
     // На свежем устройстве до логина удаленные хранилища не подключены -
     // возвращаем null вместо исключения "No element".
-    model =
-        model ?? await _remoteStorages.values.firstOrNull?.getItem(id: modelId);
-    return model;
+    if (model != null) return model;
+    try {
+      return await _remoteStorages.values.firstOrNull?.getItem(id: modelId);
+    } catch (error) {
+      // UI-удобство поверх local-first: отказ транспорта по контракту
+      // (RemoteStorageUnavailable) не роняет вызывающий флоу - повтор будет
+      // при следующем запросе. Firebase и раньше отвечал null на ошибку.
+      print('getModelNow($modelId) remote read failed: $error');
+      return null;
+    }
   }
 
   Map<String, T> getModels<T>(List<String> ids, [int? subscriberId]) {

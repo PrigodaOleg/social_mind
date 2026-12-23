@@ -7,6 +7,7 @@ import 'package:kinnee/repository/models/models.dart';
 export 'firebase_realtime_database.dart';
 export 'cloud_firestore.dart';
 export 'supabase.dart';
+export 'appwrite.dart';
 
 /// Событие изменения реестра в удаленном хранилище.
 /// [registryId] - идентификатор реестра, [lastIndex] - индекс последней транзакции в удаленном реестре.
