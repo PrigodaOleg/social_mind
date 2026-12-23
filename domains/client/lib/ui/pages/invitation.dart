@@ -43,6 +43,10 @@ class InvitationView extends StatefulWidget {
 class _InvitationViewState extends State<InvitationView> {
   final _qrInputController = TextEditingController();
 
+  // Имя создателя домена для карточки domainJoin - из контактов; сервис
+  // без состояния, держим одним полем (как в bloc).
+  late final InvitationService _invitationService = InvitationService(widget.repository);
+
   // Deeplink-приглашение обрабатывается один раз за жизнь страницы
   // (защита от повторного срабатывания на rebuild).
   bool _deepLinkProcessed = false;
@@ -431,7 +435,10 @@ class _InvitationViewState extends State<InvitationView> {
   // (легаси-приглашение) - формулировка без имени. contactNameFor
   // читает локальное хранилище напрямую и синк не будит.
   String _domainJoinBody(InvitationListItem item, AppLocalizations l) {
-    final creator = InvitationService(widget.repository).contactNameFor(item.invitation.originatorId);
+    // Нет пользователя (myId == null) - до контактов не дойти: me бросил бы
+    // StateError; честный вариант формулировки без имени.
+    if (widget.repository.myId == null) return l.invitationsIncomingDomainJoinBodyWithoutName;
+    final creator = _invitationService.contactNameFor(item.invitation.originatorId);
     final name = creator?.trim() ?? '';
     return name.isEmpty
         ? l.invitationsIncomingDomainJoinBodyWithoutName
