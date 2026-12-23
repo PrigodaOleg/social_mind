@@ -403,6 +403,23 @@ void main() {
       expect(() => fresh.goOnline(), returnsNormally);
       expect(mockDb.log.where((e) => e['method'] == 'goOnline'), isEmpty);
     });
+
+    test('goOnline probes .info/connected to wake an idle-closed connection', () async {
+      // Соединение, закрытое SDK за простой (connection_idle): goOnline SDK
+      // такой interrupt не снимает, событие .info/connected само не придёт.
+      storage.debugConnected = false;
+      storage.goOnline();
+      // Проба асинхронная (unawaited): даём ей дойти до канала.
+      bool probeLogged() => mockDb.log.any(
+        (e) => e['method'] == 'queryGet' && e['path'] == '.info/connected',
+      );
+      for (var i = 0; i < 20 && !probeLogged(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      // get() будит соединение (doIdleCheck -> resume); путь rule-free и
+      // анонимный, ответ не важен - важен сам запрос.
+      expect(probeLogged(), isTrue);
+    });
   });
 
   group('FirebaseStorage createUserAndAuth / auth', () {

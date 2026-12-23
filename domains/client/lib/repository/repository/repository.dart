@@ -234,16 +234,21 @@ class Repository {
   @visibleForTesting
   int? lastOfflineBackoff;
 
-  late Timer _sync;
+  // Таймер цикла синка. null только до init(): postponeSync/now гейтит флаг
+  // [late]. Nullable вместо late Timer: тесты эмулируют «после init»
+  // ручным late = false без init - чтение _sync там обязано тихо
+  // разойтись (wakeRemoteStorages после логина зовет postponeSync), а не
+  // ронять LateInitializationError. В проде late == false <=> _sync задан.
+  Timer? _sync;
 
   // Отложить синхронизацию (безопасно до вызова init - например, в тестах).
   // [seconds] - отсчёт; по умолчанию обычный дебаунс.
   void postponeSync([int? seconds]) {
     if (late) return;
     if (seconds == null) {
-      _sync.postpone();
+      _sync?.postpone();
     } else {
-      _sync.postpone(seconds);
+      _sync?.postpone(seconds);
     }
   }
 
@@ -522,8 +527,9 @@ class Repository {
     // Таймер фоновой синхронизации стартует только после того, как попытка
     // инициализации удаленных хранилищ завершена (успешно или нет).
     // До этого момента late == true и postponeSync() - no-op.
-    _sync = Timer(_delayedSync);
-    _sync.start();
+    final syncTimer = Timer(_delayedSync);
+    syncTimer.start();
+    _sync = syncTimer;
     late = false;
     // Системные сигналы «сеть изменилась»: SDK RTDB на Android может не
     // заметить возврат сети сам (ферма 18.12: .info/connected молчит
@@ -2089,6 +2095,16 @@ class Repository {
         print('Remote storage ${storage.key} is disabled - skipped');
         continue;
       }
+      // Заменяемый инстанс освобождаем сразу: его подписки (.info/connected,
+      // соединение) живут до ближайшего цикла синка (_watchConnections
+      // removeWhere) - при повторном входе без перезапуска инстансы
+      // накапливались. dispose идемпотентен (removeWhere может освободить
+      // повторно - безвредно).
+      final previous = _remoteStorages[storage.key];
+      if (previous != null) {
+        _connectionSubscriptions.remove(previous)?.cancel();
+        previous.dispose();
+      }
       _remoteStorages[storage.key] = storageFactory();
     }
     for (var storage in _remoteStorages.entries) {
@@ -2136,6 +2152,12 @@ class Repository {
     // реестрам анонимам закрыт) - поэтому здесь, после авторизации, а не
     // при подключении хранилищ.
     await updateRegistryWatches();
+    // Пока пользователя не было, SDK мог закрыть соединение за простой
+    // (connection_idle) - событие .info/connected после такого закрытия
+    // само не придёт, и синк остался бы в offline до перезапуска. Кик
+    // (goOnline + проба в транспорте) будит соединение; сверка и синк -
+    // wakeRemoteStorages.
+    wakeRemoteStorages();
   }
 
 
@@ -2213,6 +2235,12 @@ class Repository {
   // репозиторий повторяет отложенную авторизацию (первый логин офлайн:
   // createUserAndAuth упал, пароль уже сохранен), обновляет подписки
   // реестров, запрашивает сверку реестров и будит синхронизацию.
+  //
+  // Событие соединения не придёт само, если SDK закрыл соединение за
+  // простой (connection_idle): goOnline() такой interrupt не снимает.
+  // Соединение в этом случае будит кик - goOnline + проба-чтение
+  // .info/connected в транспорте (см. FirebaseStorage.goOnline), который
+  // вызывают wakeRemoteStorages (логин, системные сигналы) и офлайн-ретрай.
 
   final _connectionSubscriptions = <RemoteStorage, StreamSubscription<bool>>{};
 
@@ -2542,7 +2570,11 @@ class Repository {
     // модели (правка профиля, linkTo) пользователь отсутствовал в remote -
     // контакты и домены не видели нового пользователя.
     await saveModel(me);
-    requestRegistryReconcile();
+    // wakeRemoteStorages вместо голой сверки: она внутри + кик соединения
+    // (SDK мог успеть закрыть его за простой между init и auth) и синк -
+    // иначе очередь сама себя не отправит (таймер одноразовый, а событие
+    // .info/connected после idle-закрытия не придёт).
+    wakeRemoteStorages();
     return success;
   }
 
@@ -2751,6 +2783,12 @@ class Repository {
     final loginSettings = _loginSettings!;
     // Пересобираем подключенные хранилища строго по настройкам этого
     // пользователя: данные и хранилища разных пользователей не смешиваются.
+    // Инстансы прежнего логина dispose'им сразу (замена, а не утечка):
+    // см. комментарий в initRemoteStorages.
+    for (final previous in _remoteStorages.values) {
+      _connectionSubscriptions.remove(previous)?.cancel();
+      previous.dispose();
+    }
     _remoteStorages.clear();
     final settingsStorages = loginSettings.getDeep(
       'remote_storages',
@@ -2882,7 +2920,7 @@ class Repository {
       if (late) {
         await _delayedSync();
       } else {
-        _sync.now();
+        _sync?.now();
       }
     } else {
       postponeSync();
@@ -2937,7 +2975,7 @@ class Repository {
       if (late) {
         await _delayedSync();
       } else {
-        _sync.now();
+        _sync?.now();
       }
     } else {
       postponeSync();

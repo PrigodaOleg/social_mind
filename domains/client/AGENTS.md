@@ -323,8 +323,11 @@
   ретраится сам с бэкоффом 5→10→20→40→60 с (кап; сброс счётчика в циклах,
   подтверждённых сервером — рядом с `_setSyncBlocked(null)`), перед
   офлайн-ретраем незасоединённые транспорты кикаются `goOnline()`
-  (`RemoteStorage.goOnline` — форс реконнекта SDK RTDB, no-op по умолчанию;
-  в FirebaseStorage под `!_ready` молчит). Будят очередь и системные сигналы:
+  (`RemoteStorage.goOnline` — кик соединения, no-op по умолчанию; в
+  FirebaseStorage под `!_ready` молчит, а goOnline SDK снимает только
+  repo_interrupt — соединение, закрытое SDK за простой (connection_idle),
+  будит проба-чтение `.info/connected` в том же goOnline). Будят очередь и
+  системные сигналы:
   `connectivity_plus` (любое изменение сети, `systemConnectivityChanges` в
   `lib/repository/repository/system_connectivity.dart`) и
   `AppLifecycleListener.onResume` в `app.dart` → `Repository.wakeRemoteStorages()`
