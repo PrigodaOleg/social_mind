@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/ui/l10n/app_localizations.dart';
 import 'package:kinnee/ui/navigation.dart';
 import 'package:kinnee/ui/pages/splash_screen.dart';
 
@@ -80,6 +81,11 @@ Future<List<String>> _capturingPrints(
 Future<void> _pumpApp(WidgetTester tester, AppRouterDelegate delegate) async {
   await tester.pumpWidget(
     MaterialApp.router(
+      // Каркас (шаг 32): делегат строит AppShell — на вкладке («/home» →
+      // «Сводка») рендерится нижний бар с ARB-подписями, без делегатов
+      // локализации кадр падает в AppLocalizations.of.
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
       routerDelegate: delegate,
       routeInformationParser: AppRouteInformationParser(),
     ),
@@ -223,7 +229,7 @@ void main() {
     );
   });
 
-  testWidgets('a link after init replaces the pending restored stack',
+  testWidgets('a link after init applies on top of the pending restored stack (D8)',
       (tester) async {
     final repo = _repository();
     final delegate = _delegate(repo, _savedStack([NavStackEntry('/home', {})]));
@@ -231,7 +237,8 @@ void main() {
     await _capturingPrints(() async {
       await _pumpApp(tester, delegate);
       await tester.pump(const Duration(milliseconds: 300));
-      // Ссылка строит свежий стек - восстановленный уже не применяется.
+      // Ссылка пришла, пока splash ещё не применил восстановленный стек:
+      // она применяется поверх него самой заменой стека (D8, шаг 32).
       repo.late = false;
       repo.myId = 'me';
       await delegate.setNewRoutePath(Uri.parse('/tasks'));
@@ -241,8 +248,10 @@ void main() {
     });
 
     expect(find.text('/tasks'), findsOneWidget);
+    // Ссылка поверх головы истории: '/home' остаётся в стеке (под окном
+    // страниц он offstage), «назад» вернёт на него.
     expect(find.text('/home'), findsNothing);
-    expect(delegate.navStack.map((e) => e.path), ['/tasks']);
+    expect(delegate.navStack.map((e) => e.path), ['/home', '/tasks']);
     expect(tester.takeException(), isNull);
   });
 }
