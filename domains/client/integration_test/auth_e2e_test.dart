@@ -380,6 +380,65 @@ void main() {
       }
     });
 
+    // Idle-reconnect: после выхода SDK закрывает RTDB-соединение за простой
+    // (~60 с, interrupt connection_idle), а событие .info/connected после
+    // такого закрытия само не приходит - goOnline() такой interrupt не
+    // снимает. Соединение будит проба-чтение .info/connected в
+    // FirebaseStorage.goOnline, кик идёт из authRemoteStorages
+    // (wakeRemoteStorages) после логина. Быстрый тест «repeated
+    // login/logout cycles (5x)» эту дыру не видит: SDK не успевает закрыть
+    // соединение. Прод-симптом: выход -> вход «не синхронизирует» до
+    // перезапуска приложения.
+    testWidgets(
+      'relogin after idle (65s) revives the transport',
+      (WidgetTester tester) async {
+        final repository = TestRepository(localStorage: MemoryLocalStorage());
+        final user = User(name: 'idle_relogin_e2e');
+        user.secret = 'idle-secret';
+
+        await createUserFlow(repository, user);
+        await logout(repository);
+
+        // Реальный idle-таймаут SDK (~60 с): соединение закрывается.
+        await Future<void>.delayed(const Duration(seconds: 65));
+
+        expect(await repository.tryLogin(user.id, user.secret!), isTrue);
+        final restored = await repository.getModelNow<User>(user.id);
+        expect(restored, isNotNull);
+        // Полный логин-флоу UI: tryLogin -> asyncSetMe (init + auth + кик).
+        await repository.asyncSetMe(restored!);
+
+        // Транспорт оживает без перезапуска: isReady у всех хранилищ
+        // (до фикса connected остаётся false навсегда).
+        final deadline = DateTime.now().add(const Duration(seconds: 10));
+        while (DateTime.now().isBefore(deadline) &&
+            !repository.connectedStorages.values
+                .every((storage) => storage.isReady)) {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        }
+        expect(
+          repository.connectedStorages.values
+              .every((storage) => storage.isReady),
+          isTrue,
+          reason: 'transport must revive after relogin without app restart',
+        );
+
+        // Запись доезжает до remote: правка описания пользователя.
+        restored.description =
+            'relogged-${DateTime.now().millisecondsSinceEpoch}';
+        await repository.saveModel(restored);
+        for (var i = 0; i < 20; i++) {
+          final remote = await fsProbe.getItem(id: user.id);
+          if (remote is User && remote.description == restored.description) {
+            return;
+          }
+          await Future<void>.delayed(const Duration(seconds: 1));
+        }
+        fail('user model did not reach the emulator after idle relogin');
+      },
+      timeout: const Timeout(Duration(minutes: 3)),
+    );
+
     testWidgets('negative: wrong secret is rejected', (WidgetTester tester) async {
       final repository = TestRepository(localStorage: MemoryLocalStorage());
       final user = User(name: 'negative_e2e');

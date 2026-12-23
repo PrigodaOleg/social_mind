@@ -71,6 +71,9 @@ void main() {
     expect(intent['data']['modelId'], 't1');
     expect(intent['data']['domainId'], 'd1');
     expect(intent['data']['actorId'], 'me');
+    // Шаг 36: список задач-предок едет в интенте - тап получателя ведёт
+    // прямо в список с задачей без обратного поиска предка на его устройстве.
+    expect(intent['data']['taskListId'], 'tl1');
   });
 
   test('same state synced twice: no duplicate intents', () async {
@@ -101,6 +104,9 @@ void main() {
 
     final targets = remote.saved.values.map((j) => j['targetUid']).toList();
     expect(targets, ['wife', 'husband']);
+    // Задача без списка-предка: taskListId пуст (аддитивное поле, тап
+    // получателя ищет список обратным поиском предка).
+    expect(remote.saved.values.map((j) => j['data']['taskListId']), everyElement(''));
   });
 
   test('assigned to myself: no intent', () async {
@@ -188,6 +194,8 @@ void main() {
       everyElement('task_completed'),
     );
     expect(remote.saved.values.single['data']['domainId'], 'd1');
+    // Шаг 36: список найден и по непрямой ссылке (Task -> TaskList -> Domain).
+    expect(remote.saved.values.single['data']['taskListId'], 'tl1');
   });
 
   test('non-task models: no intents', () async {

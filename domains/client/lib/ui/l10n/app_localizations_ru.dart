@@ -34,6 +34,10 @@ class AppLocalizationsRu extends AppLocalizations {
   String get taskListsPageName => 'Списки задач';
 
   @override
+  String get taskListSyncPendingHint =>
+      'Списка пока нет на устройстве — задача подтянется при синхронизации';
+
+  @override
   String get taskListDefaultName => 'Новый список задач';
 
   @override

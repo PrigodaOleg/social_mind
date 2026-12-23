@@ -133,6 +133,11 @@ class PushIntentPublisher {
     final wasCompleted = prev?.isCompleted ?? false;
     // Лениво: поиск предка нужен, только когда публикуем интент.
     late final domainId = domainIdOf(model);
+    // Список задач-предок: тап получателя ведёт прямо в список с задачей
+    // (highlightTaskId в маршруте), без обратного поиска предка на устройстве
+    // получателя - список мог ещё не доехать. Интент кладёт его при наличии
+    // (объявленная связь parents), релей передаёт data как есть.
+    late final taskListId = _repo.ancestorIdOf<TaskList>(model) ?? '';
 
     // Назначение: пустой executorId - снятие, уведомлений не порождает.
     // Себе - не шлем (и не запоминаем как "уведомленных" - смена на себя
@@ -152,6 +157,7 @@ class PushIntentPublisher {
           'modelId': model.id,
           'domainId': domainId,
           'actorId': myId,
+          'taskListId': taskListId,
         },
       );
     }
@@ -172,6 +178,7 @@ class PushIntentPublisher {
             'modelId': model.id,
             'domainId': domainId,
             'actorId': myId,
+            'taskListId': taskListId,
           },
         );
       }

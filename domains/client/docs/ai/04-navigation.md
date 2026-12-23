@@ -43,7 +43,7 @@
 
 ## Передача параметров между экранами
 
-- Каждая страница получает `Repository repository` как первый позиционный параметр конструктора, остальные параметры (`id`, `title`) — именованные опциональные: `TaskListPage(this.repository, {super.key, this.id})` — `lib/ui/pages/task_list.dart:15-21`; `DomainContentPage(this.repository, {super.key, this.id})` — `lib/ui/pages/domain_content.dart:7`.
+- Каждая страница получает `Repository repository` как первый позиционный параметр конструктора, остальные параметры (`id`, `title`, `highlightTaskId`) — именованные опциональные: `TaskListPage(this.repository, {super.key, this.id, this.highlightTaskId})` — `lib/ui/pages/task_list.dart`; `DomainContentPage(this.repository, {super.key, this.id})` — `lib/ui/pages/domain_content.dart`.
 - При построении `MaterialPage` в `AppRouterDelegate.build` аргументы страницы передаются через `Function.apply(constructor, [repository], route.args.map((key, value) => MapEntry(Symbol(key), value)))`, то есть ключи `Map<String, dynamic> args` конвертируются в именованные параметры конструктора по `Symbol` — `lib/ui/navigation.dart:104-110`.
 - Переход с параметрами инициируется через `Navigator.of(context).pushNamed('${TaskListPage.routeName}/${domain.id}')` — путь с ID домена в конце — `lib/ui/pages/domain_content.dart:43`.
 - `AppRouterDelegate.pushNamed` разбирает такой путь: берёт последний сегмент как `id`, обрезает `routeName` до родительского пути, если он не пуст, кладёт `id` в `symbolArguments['id']`, и добавляет `query`-параметры через `uri.queryParameters` — `lib/ui/navigation.dart:127-151`.

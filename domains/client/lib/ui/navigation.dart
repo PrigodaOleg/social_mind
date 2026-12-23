@@ -47,6 +47,21 @@ class AppNavigatorState extends NavigatorState {
     return appRouterDelegate.pushReplacementNamed(routeName, arguments: arguments);
   }
 
+  @override
+  Future<T?> pushNamedAndRemoveUntil<T extends Object?>(
+    String newRouteName,
+    RoutePredicate predicate,
+    {Object? arguments}
+  ) {
+    // В router-режиме страницы строит делегат (pages: без onGenerateRoute) -
+    // штатный NavigatorState._routeNamed недоступен и кидает null-check.
+    // Выход/чистка стека (логаут) = полный replace стека на целевую страницу;
+    // predicate не применяется (вызовы с ним в проекте чистят стек целиком).
+    final args = arguments is Map<String, dynamic> ? arguments : <String, dynamic>{};
+    replaceNavigationStack([NavStackEntry(newRouteName, args)]);
+    return Future<T?>.value(null);
+  }
+
   void replaceNavigationStack(List<NavStackEntry> navStack) {
     final appRouterDelegate = Router.of(context).routerDelegate as AppRouterDelegate;
     appRouterDelegate.replaceNavigationStack(navStack);
