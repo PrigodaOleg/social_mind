@@ -1712,12 +1712,18 @@ class TimelineEntry {
   final Color domainColor;
 }
 
-/// Выбор домена для ноды: первый домен, чей children содержит модель.
+/// Выбор домена для ноды: сначала домены-предки ноды на любой глубине
+/// ([SchedulableRef.domainIds] - «Домен → Список → Задача»), затем первый
+/// домен, чей children содержит модель.
 Color domainColorFor(
   Model model,
   Map<String, Domain> domainsById,
-  Color fallback,
-) {
+  Color fallback, {
+  Set<String> domainIds = const {},
+}) {
+  for (final id in domainIds) {
+    if (domainsById.containsKey(id)) return domainColor(id);
+  }
   for (final domain in domainsById.values) {
     if (domain.children.containsKey(model.id)) return domainColor(domain.id);
   }

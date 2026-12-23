@@ -106,6 +106,22 @@ List<T> pageWidgets<T extends Widget>(WidgetTester tester) {
       .toList();
 }
 
+/// Ждёт ФАКТИЧЕСКОГО закрытия шторки «Вставить в окно» (конечная серия
+/// pump: pumpAndSettle на канве виснет). После закрытия тексты шторки в
+/// дереве не остаются — подсчёт карточек страницы честный.
+Future<void> settleSheetClosed(WidgetTester tester) async {
+  for (var k = 0;
+      k < 20 && find.textContaining('Вставить в окно').evaluate().isNotEmpty;
+      k++) {
+    await tester.pump(const Duration(milliseconds: 300));
+  }
+  expect(find.textContaining('Вставить в окно'), findsNothing,
+      reason: 'шторка «Вставить в окно» не закрылась');
+  // Пересборка канвы после мутации идёт следующим кадром (bloc → rebuild).
+  await tester.pump(const Duration(milliseconds: 300));
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
 void main() {
   test('мок-граф строится и содержит семью, группу и состояния', () {
     final models = buildDemoGraph('me');
@@ -3599,20 +3615,56 @@ group('Полировка 13: групповой Сжатый = личные п�
       expect(saved.participantIds, contains('u2'),
           reason: 'исполнитель попадает в участников: карточка на его нити');
 
-      // Постановка в окно: тап по строке задачи -> timeRange -> карточка
-      // на канве (мутация через TimelineEventRescheduled).
+      // Постановка в окно: тап по строке задачи -> timeRange в модели
+      // (мутация через TimelineEventRescheduled). Задача назначена Оле -
+      // на МОЁМ личном дне она не рисуется и моё время не занимает
+      // (личный таймлайн - только свои дела); её день открывается
+      // выделением нити Оли на странице домена.
       await tester.tap(find.textContaining('Свободно').first);
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.text('Купить хлеб').first);
-      await tester.pump(const Duration(milliseconds: 400));
-      await tester.pump(const Duration(milliseconds: 400));
-      await tester.pump(const Duration(milliseconds: 400));
+      await settleSheetClosed(tester);
       final after = repo.item('task-bread') as Task;
       expect(after.timeRange, isNotNull,
           reason: 'постановка в окно записала timeRange в модель');
-      expect(find.text('Купить хлеб'), findsWidgets,
-          reason: 'задача встала в окно и нарисована карточкой');
+      expect(
+        pageWidgets<Text>(tester).map((t) => t.data ?? ''),
+        isNot(contains('Купить хлеб')),
+        reason: 'задача Оли не стоит в моём личном дне',
+      );
+    });
+
+    testWidgets(
+        'своя задача (исполнитель — я) встаёт в окно и рисуется карточкой '
+        'на личном дне', (tester) async {
+      final repo = await pumpBacklogView(tester);
+
+      await tester.tap(find.textContaining('Свободно').first);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Назначить').first);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Дима'));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      final saved = repo.item('task-bread') as Task;
+      expect(saved.executorId, 'me');
+
+      await tester.tap(find.textContaining('Свободно').first);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Купить хлеб').first);
+      await settleSheetClosed(tester);
+      final after = repo.item('task-bread') as Task;
+      expect(after.timeRange, isNotNull,
+          reason: 'постановка в окно записала timeRange в модель');
+      expect(
+        pageWidgets<Text>(tester).map((t) => t.data ?? ''),
+        contains('Купить хлеб'),
+        reason: 'своя задача встала в окно и нарисована карточкой',
+      );
     });
   });
 
