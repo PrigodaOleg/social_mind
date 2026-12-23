@@ -4,6 +4,7 @@
     "userProfilePageName": "Профиль пользователя",
     "taskListPageName": "Дела",
     "taskListsPageName": "Списки задач",
+    "taskListSyncPendingHint": "Списка пока нет на устройстве — задача подтянется при синхронизации",
     "taskListDefaultName": "Новый список задач",
     "domainListPageName": "Близкие",
     "boardExit": "Выйти",

@@ -16,8 +16,13 @@ import 'package:kinnee/local_storage/local_storage.dart' show LocalStorage;
 import 'package:kinnee/notifications/notification_navigation.dart';
 import 'package:kinnee/notifications/notification_payload.dart';
 import 'package:kinnee/notifications/push_notification_service.dart';
+import 'package:kinnee/repository/models/models.dart';
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/ui/l10n/app_localizations.dart';
 import 'package:kinnee/ui/navigation.dart';
+import 'package:kinnee/ui/pages/task_list.dart';
+
+import 'testing/memory_local_storage.dart';
 
 /// Локальное хранилище без Isar: известен только id пользователя
 /// (Repository.myId для ветки «пользователь есть» в setNewRoutePath).
@@ -39,7 +44,10 @@ AppRouterDelegate _delegate() {
     initialRoute: (path: '/splash', constructor: (Repository r) => const Text('splash-page'), args: {}),
     unknownRoute: (path: '/unknown', constructor: (Repository r) => const Text('unknown-page'), args: {}),
     routes: {
-      '/tasklist': (Repository r, {String? id}) => Text('tasklist-page:$id'),
+      // highlightTaskId - query-параметр маршрута тапа (шаг 36): делегат
+      // раскладывает query-параметры в именованные аргументы страницы.
+      '/tasklist': (Repository r, {String? id, String? highlightTaskId}) =>
+          Text('tasklist-page:$id${highlightTaskId == null ? '' : ' highlight=$highlightTaskId'}'),
       '/tasklists': (Repository r) => const Text('tasklists-page'),
       '/login': (Repository r) => const Text('login-page'),
     },
@@ -144,8 +152,16 @@ void main() {
   });
 
   group('Выбор маршрута по типу события', () {
-    test('task_assigned со списком -> список задач', () {
+    test('task_assigned со списком -> список задач с подсветкой задачи', () {
       final p = const NotificationPayload(type: 'task_assigned', modelId: 'm1');
+      expect(
+        notificationTapRouteUri(p, taskListId: 'l1'),
+        Uri.parse('/tasklist/l1?highlightTaskId=m1'),
+      );
+    });
+
+    test('задача без id (неожиданно) -> список задач без query-параметра', () {
+      final p = const NotificationPayload(type: 'task_assigned');
       expect(notificationTapRouteUri(p, taskListId: 'l1'), Uri(path: '/tasklist/l1'));
     });
 
@@ -165,7 +181,7 @@ void main() {
   });
 
   group('resolveNotificationTapRoute (обратный поиск предка)', () {
-    test('taskListId из payload - lookup не зовётся', () {
+    test('taskListId из payload - lookup не зовётся, тап ведёт в список с подсветкой', () {
       var lookupCalled = false;
       final uri = resolveNotificationTapRoute(
         jsonEncode({'type': 'task_assigned', 'modelId': 'm1', 'taskListId': 'l1'}),
@@ -175,7 +191,7 @@ void main() {
         },
       );
       expect(lookupCalled, isFalse);
-      expect(uri, Uri(path: '/tasklist/l1'));
+      expect(uri, Uri.parse('/tasklist/l1?highlightTaskId=m1'));
     });
 
     test('без taskListId - обратный поиск предка по задаче', () {
@@ -186,7 +202,7 @@ void main() {
           return 'found-list';
         },
       );
-      expect(uri, Uri(path: '/tasklist/found-list'));
+      expect(uri, Uri.parse('/tasklist/found-list?highlightTaskId=m1'));
     });
 
     test('модель не подгружена (lookup вернул null) -> fallback /tasklists', () {
@@ -242,14 +258,16 @@ void main() {
       await tester.pumpAndSettle();
 
       // Делегат перестроил стек: свежий стек от целевой страницы (как у
-      // веб-ссылок); корневой маршрут с id в аргументах.
+      // веб-ссылок); корневой маршрут с id списка и подсветкой в аргументах.
       expect(
         delegate.navStack.map((e) => e.path).toList(),
         ['/tasklist'],
         reason: 'navStack после тапа',
       );
+      expect(delegate.navStack.single.args['id'], 'abc');
+      expect(delegate.navStack.single.args['highlightTaskId'], 't1');
 
-      expect(find.text('tasklist-page:abc'), findsOneWidget);
+      expect(find.text('tasklist-page:abc highlight=t1'), findsOneWidget);
       expect(find.text('splash-page'), findsNothing);
     });
 
@@ -283,11 +301,13 @@ void main() {
       delegate.replaceNavigationStack([NavStackEntry('/tasklists', {})]);
       await tester.pumpAndSettle();
 
-      // Делегат хранит корневой маршрут, id списка - в аргументах записи.
+      // Делегат хранит корневой маршрут, id списка - в аргументах записи,
+      // подсветка задачи - в query-аргументе.
       expect(delegate.navStack.last.path, '/tasklist',
           reason: 'navStack после splash-restore');
       expect(delegate.navStack.last.args['id'], 'abc');
-      expect(find.text('tasklist-page:abc'), findsOneWidget);
+      expect(delegate.navStack.last.args['highlightTaskId'], 't1');
+      expect(find.text('tasklist-page:abc highlight=t1'), findsOneWidget);
     });
 
     testWidgets('мусорный payload: тап не навигирует и не роняет приложение', (tester) async {
@@ -315,6 +335,174 @@ void main() {
         () => _tap('{"type":"task_assigned","modelId":"m1","taskListId":"l1"}'),
         returnsNormally,
       );
+    });
+  });
+
+  // Шаг 36: тап ведёт в реальную страницу списка с подсветкой тайла задачи;
+  // когда списка ещё нет локально - честное пустое состояние вместо хаба.
+  group('Тап по уведомлению: страница списка с подсветкой', () {
+    Repository _repoWithTaskList({List<Task> tasks = const [], bool seedList = true}) {
+      final me = User(id: 'me', name: 'Я');
+      final store = MemoryLocalStorage();
+      final models = <Model>[me];
+      if (seedList) {
+        final list = TaskList(id: 'list-1', title: 'Дела')..parents['me'] = 'User';
+        for (final task in tasks) {
+          list.addTask(task);
+        }
+        models.add(list);
+        models.addAll(tasks);
+      }
+      store.seed(models);
+      final repo = Repository(localStorage: store, remoteStorages: {});
+      repo.me = me;
+      return repo;
+    }
+
+    AppRouterDelegate _pageDelegate(Repository repository) {
+      final delegate = AppRouterDelegate(
+        loginRoutePath: '/login',
+        initialRoute: (path: '/splash', constructor: (Repository r) => const Text('splash-page'), args: {}),
+        unknownRoute: (path: '/unknown', constructor: (Repository r) => const Text('unknown-page'), args: {}),
+        routes: {
+          // Реальная страница списка: подсветка и честное пустое состояние.
+          '/tasklist': (Repository r, {String? id, String? highlightTaskId}) =>
+              TaskListPage(r, id: id, highlightTaskId: highlightTaskId),
+          '/tasklists': (Repository r) => const Text('tasklists-page'),
+          '/login': (Repository r) => const Text('login-page'),
+        },
+      );
+      delegate.repository = repository;
+      return delegate;
+    }
+
+    Future<void> _pumpRouter(WidgetTester tester, AppRouterDelegate delegate) async {
+      await tester.pumpWidget(MaterialApp.router(
+        routerDelegate: delegate,
+        routeInformationParser: AppRouteInformationParser(),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('задача в списке: тайл подсвечен, подсветка снимается по таймеру', (tester) async {
+      final repo = _repoWithTaskList(tasks: [
+        Task(id: 'task-1', title: 'Купить хлеб', originatorId: 'me'),
+      ]);
+      // Полный init (без remote-хранилищ): тёплый тап требует late == false,
+      // а она честно ставится вместе с таймером синка (без него postponeSync
+      // из getModel падает LateInitializationError).
+      await repo.init();
+      final delegate = _pageDelegate(repo);
+      _connectHook(delegate);
+      await _pumpRouter(tester, delegate);
+
+      _tap(jsonEncode({
+        'type': 'task_assigned',
+        'modelId': 'task-1',
+        'taskListId': 'list-1',
+      }));
+      // Без pumpAndSettle: анимация подсветки бесконечно повторяется, пока
+      // не сработает таймер снятия (грабли AGENTS - ждём кадры явно).
+      await tester.pump(); // стек перестроен, страница построена
+      await tester.pump(); // init блока: задача в state
+      await tester.pump(); // кадр с тайлом и подсветкой
+
+      expect(find.text('Купить хлеб'), findsOneWidget);
+      expect(find.byKey(const ValueKey('task_tile_highlight')), findsOneWidget);
+      expect(delegate.navStack.single.args['highlightTaskId'], 'task-1');
+
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.byKey(const ValueKey('task_tile_highlight')), findsNothing,
+          reason: 'подсветка снимается таймером (~2.5 с)');
+
+      // Гигиена teardown (FakeAsync: все таймеры должны истечь): 5 тиков
+      // завершают и отсчёт таймера синка, запущенный getModel при открытии.
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('списка нет локально: честное «подтянется при синке», не голый хаб', (tester) async {
+      final repo = _repoWithTaskList(seedList: false);
+      await repo.init();
+      final delegate = _pageDelegate(repo);
+      _connectHook(delegate);
+      await _pumpRouter(tester, delegate);
+
+      _tap(jsonEncode({
+        'type': 'task_assigned',
+        'modelId': 'task-1',
+        'taskListId': 'list-1',
+      }));
+      await tester.pump();
+      await tester.pump();
+
+      // Порог подсказки (600 мс) ещё не прошёл - экран пустой.
+      expect(
+        find.text('This list is not on this device yet — it will arrive with sync'),
+        findsNothing,
+      );
+      await tester.pump(const Duration(milliseconds: 700));
+
+      // Честное состояние вместо голого хаба: страница списка, ждущая синк.
+      expect(
+        find.text('This list is not on this device yet — it will arrive with sync'),
+        findsOneWidget,
+      );
+      expect(find.text('tasklists-page'), findsNothing);
+      expect(delegate.navStack.single.path, '/tasklist');
+
+      // Гигиена teardown: 5 тиков истягивают отсчёт таймера синка
+      // (FakeAsync требует отсутствия висящих таймеров после теста).
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('задача приехала синком позже: подсветка и прокрутка откладываются до её появления', (tester) async {
+      final store = MemoryLocalStorage();
+      final me = User(id: 'me', name: 'Я');
+      final list = TaskList(id: 'list-1', title: 'Дела')..parents['me'] = 'User';
+      store.seed([me, list]);
+      final repo = Repository(localStorage: store, remoteStorages: {});
+      repo.me = me;
+      await repo.init();
+      final delegate = _pageDelegate(repo);
+      _connectHook(delegate);
+      await _pumpRouter(tester, delegate);
+
+      _tap(jsonEncode({
+        'type': 'task_assigned',
+        'modelId': 'task-late',
+        'taskListId': 'list-1',
+      }));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 700));
+
+      // Список есть, задачи нет: подсказка о синке, подсветки ещё нет.
+      expect(
+        find.text('This list is not on this device yet — it will arrive with sync'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('task_tile_highlight')), findsNothing);
+
+      // Задача доехала: тайл строится, подсветка начинается с этого момента.
+      final task = Task(id: 'task-late', title: 'Позвонить', originatorId: 'me');
+      list.addTask(task);
+      store.seed([task]);
+      // Приезд задачи имитируем синк-событием: слушатели репозитория
+      // (в т.ч. подписка страницы) получают модель, блок перестраивает state.
+      for (final listener in repo.syncListeners.values) {
+        listener('task-late', task);
+      }
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Позвонить'), findsOneWidget);
+      expect(find.byKey(const ValueKey('task_tile_highlight')), findsOneWidget);
+
+      // Гигиена teardown: 5 тиков истягивают и подсветку (2.5 с), и отсчёт
+      // таймера синка от getModel реинициализации (FakeAsync invariant).
+      await tester.pump(const Duration(seconds: 5));
     });
   });
 }

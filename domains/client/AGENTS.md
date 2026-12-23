@@ -70,6 +70,7 @@
 - Новый тест — файл `test/<name>_test.dart`, импорт кода через `package:kinnee/...`.
 - Widget-тесты с кириллическими подписями: в `flutter test` текст набран квадратным тестовым шрифтом (глиф = 1em), поэтому на ширине телефона подписи переполняют `Row`/`DropdownButton` (`RenderFlex overflowed` — тест падает ещё до expect-ов), хотя на устройстве помещаются. Рабочая пара: ширина экрана 800 + `tester.platformDispatcher.textScaleFactorTestValue = 0.75` (пример — `test/login_sheet_keyboard_test.dart`).
 - Widget-тесты навигации (`AppRouterDelegate` + `MaterialApp.router`, пример — `test/notification_tap_test.dart`): после `setNewRoutePath`/`replaceNavigationStack`/`pushNamed` нужен `tester.pumpAndSettle()` — один `pump()` дерево Navigator'а не обновляет (страничные переходы в нескольких кадрах). Делегат хранит в `navStack` КОРНЕВОЙ маршрут (`'/tasklist'`), а id из вложенного пути (`'/tasklist/<id>'`) живёт в `args['id']` — assert'ы по `navStack.last.path` писать на корень. Синтетические страницы — лямбды-конструкторы вида `(Repository r, {String? id}) => Text('page:$id')`, репозиторий — на стабе `LocalStorage` (в интерфейсе без дефолта только `getImage` — его перекрыть).
+- Widget-тесты реальной страницы с живым `Repository`: тёплый тап/навигация требует `late == false`, но руками без таймера синка нельзя — `getModel` всегда зовёт `postponeSync` и роняет тест `LateInitializationError` (`_sync`). Делать полный `await repo.init()` (с `MemoryLocalStorage` и пустыми remote безопасно; `myId` null — remote-ветка пропускается) и завершать тест прогоном ≥5 с фейкового времени: FakeAsync invariant требует истечения ВСЕХ таймеров (отсчёт синка 5 тиков; `_delayedSync` сам себя не перезапускает, отсчёт завершается сам). Повторяющийся `AnimationController` (пульс подсветки) не переживает `pumpAndSettle` — кадры ждать явными `pump()`.
 
 ### Знакомства и контакты (грабли прод-RTDB)
 
@@ -339,8 +340,11 @@
   ретраится сам с бэкоффом 5→10→20→40→60 с (кап; сброс счётчика в циклах,
   подтверждённых сервером — рядом с `_setSyncBlocked(null)`), перед
   офлайн-ретраем незасоединённые транспорты кикаются `goOnline()`
-  (`RemoteStorage.goOnline` — форс реконнекта SDK RTDB, no-op по умолчанию;
-  в FirebaseStorage под `!_ready` молчит). Будят очередь и системные сигналы:
+  (`RemoteStorage.goOnline` — кик соединения, no-op по умолчанию; в
+  FirebaseStorage под `!_ready` молчит, а goOnline SDK снимает только
+  repo_interrupt — соединение, закрытое SDK за простой (connection_idle),
+  будит проба-чтение `.info/connected` в том же goOnline). Будят очередь и
+  системные сигналы:
   `connectivity_plus` (любое изменение сети, `systemConnectivityChanges` в
   `lib/repository/repository/system_connectivity.dart`) и
   `AppLifecycleListener.onResume` в `app.dart` → `Repository.wakeRemoteStorages()`

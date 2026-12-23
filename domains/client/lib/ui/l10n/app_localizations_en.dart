@@ -25,6 +25,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get taskListsPageName => 'Task lists';
 
   @override
+  String get taskListSyncPendingHint =>
+      'This list is not on this device yet — it will arrive with sync';
+
+  @override
   String get taskListDefaultName => 'New task list';
 
   @override
