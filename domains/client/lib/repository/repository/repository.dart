@@ -2143,7 +2143,9 @@ class Repository {
       }
       _remoteStorages[storage.key] = storageFactory();
     }
-    for (var storage in _remoteStorages.entries) {
+    // Обход по копии: неконфигурированное хранилище выбрасывается из сессии
+    // в ходе итерации (мутация map во время обхода запрещена).
+    for (var storage in _remoteStorages.entries.toList()) {
       var instanceFieldName = 'remote_storages.${storage.key}.instance';
       String? instance = me.settings.getDeep(instanceFieldName);
       if (instance != null) {
@@ -2151,7 +2153,19 @@ class Repository {
           'remote_storages.${storage.key}.anon_key',
         );
         try {
-          await storage.value.init(instance, anonKey: anonKey);
+          if (!await storage.value.init(instance, anonKey: anonKey)) {
+            // Неконфигурированное хранилище (нет dart-define/ключа) не
+            // остается в сессии - как после tryLogin: недоступно в этой
+            // сборке (см. RemoteStorage.initUnconfigured), авторизация и
+            // синк через него не идут.
+            if (storage.value.initUnconfigured) {
+              print(
+                'Remote storage ${storage.key} is not configured in this build - skipped',
+              );
+              _remoteStorages.remove(storage.key);
+              storage.value.dispose();
+            }
+          }
         } catch (e) {
           print('Remote storage ${storage.key} init failed: $e');
         }
@@ -2854,7 +2868,9 @@ class Repository {
         _remoteStorages[storageKey] = storageFactory();
       }
     }
-    for (var storage in _remoteStorages.entries) {
+    // Обход по копии: неконфигурированное хранилище выбрасывается из сессии
+    // в ходе итерации (мутация map во время обхода запрещена).
+    for (var storage in _remoteStorages.entries.toList()) {
       var instanceFieldName = 'remote_storages.${storage.key}.instance';
       String? instance = loginSettings.getDeep(
         instanceFieldName,
@@ -2867,8 +2883,24 @@ class Repository {
             anonKey: loginSettings.getDeep(
               'remote_storages.${storage.key}.anon_key',
             ),
-          ))
+          )) {
+            // Сборка без конфигурации этого хранилища (нет dart-define/ключа)
+            // - хранилище недоступно в этой сборке, это не ошибка сети/кредов:
+            // пропускаем, не вали логин (как отключенное и неизвестный тип;
+            // прод после #117: дефолтные настройки включают Appwrite, CI-сборки
+            // без APPWRITE_PROJECT_ID получали success=false - вход
+            // существующего пользователя валился молча). Настоящий отказ
+            // (поврежденные настройки) - как раньше: success = false.
+            if (storage.value.initUnconfigured) {
+              print(
+                'Remote storage ${storage.key} is not configured in this build - skipped',
+              );
+              _remoteStorages.remove(storage.key);
+              storage.value.dispose();
+              continue;
+            }
             success = false;
+          }
         } catch (e) {
           // Неавторизованное исключение здесь не давало модальному окну логина
           // закрыться (переход на /home не происходил). Неинициализированное
