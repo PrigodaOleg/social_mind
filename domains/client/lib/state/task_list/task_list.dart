@@ -172,9 +172,13 @@ class TaskListBloc extends Bloc<TaskEvent, TaskListState> {
       TaskDetailsSaved event, Emitter<TaskListState> emit) async {
     // Участников задачи ведёт модель (Task.withExecutor): новый
     // исполнитель входит в них, прежний - уходит. Иначе участники
-    // накапливали всех, кому задача назначалась раньше.
-    final task = event.task
-        .withExecutor(event.executorId ?? event.task.executorId)
+    // накапливали всех, кому задача назначалась раньше. Без смены
+    // исполнителя (null) список не пересобирается - без лишнего расхождения
+    // в JSON.
+    final executorId = event.executorId;
+    final task = (executorId == null
+            ? event.task
+            : event.task.withExecutor(executorId))
         .copyWith(dueAt: event.dueAt, timeRange: event.timeRange);
     try {
       await repository.saveModel(task, _subscriberId);

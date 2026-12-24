@@ -193,6 +193,12 @@ void main() {
       expect(assigned.participantIds, ['b', 'a']);
       expect(assigned.withExecutor('a').participantIds, ['b', 'a']);
     });
+
+    test('«Никто» при прочих участниках оставляет только их', () {
+      final cleared =
+          task(participants: ['a', 'b']).withExecutor('a').withExecutor('');
+      expect(cleared.participantIds, ['b']);
+    });
   });
 
   group('Contact', () {
