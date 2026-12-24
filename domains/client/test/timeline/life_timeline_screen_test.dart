@@ -3008,12 +3008,18 @@ group('Полировка 13: групповой Сжатый = личные п�
       (tester) async {
     await pumpView(tester);
     final state = tester.state(find.byType(LifeTimelineView)) as dynamic;
-    // Пятница текущей недели: известный состав занятости.
+    // «Бедный» будень демо-графа со спортзалом (Пн/Ср/Пт — окно после него
+    // с 9:50), без сегодняшних событий (обед, звонок, закупка, сведение и
+    // разбор записи — только на сегодня) и без репетиции (Пн и Чт):
+    // Ср или Пт — первый, не равный сегодня. Жёсткая пятница по пятницам
+    // показывала богатый сегодняшний день.
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final monday = today.subtract(Duration(days: today.weekday - 1));
-    final friday = monday.add(const Duration(days: 4));
-    state.debugSetViewedDay(friday);
+    final quietWeekday =
+        [3, 5].firstWhere((d) => d != today.weekday, orElse: () => 3);
+    final quietDay = monday.add(Duration(days: quietWeekday - 1));
+    state.debugSetViewedDay(quietDay);
     await openBandPage(tester);
     // Дать баллистике свайпов дойти до idle: пока Scrollable isScrolling,
     // ЖИВАЯ канва тоже под IgnorePointer(ignoring), и фильтр «тапабельного»
@@ -3030,8 +3036,8 @@ group('Полировка 13: групповой Сжатый = личные п�
     // 9:50–11:00 (спортзал+recovery Димы), 13:00–17:30 (фокус-блок),
     // 18:45–24:00 (ужин). Ночь до 9:50 занята сном/залом у кого-то.
     TimeRange tr(double h1, double h2) => TimeRange(
-          start: friday.add(Duration(minutes: (h1 * 60).round())),
-          end: friday.add(Duration(minutes: (h2 * 60).round())),
+          start: quietDay.add(Duration(minutes: (h1 * 60).round())),
+          end: quietDay.add(Duration(minutes: (h2 * 60).round())),
         );
     expect(common.map((r) => (r.start, r.end)), [
       (tr(9 + 50 / 60, 11).start, tr(9 + 50 / 60, 11).end),
@@ -3039,7 +3045,7 @@ group('Полировка 13: групповой Сжатый = личные п�
       (tr(18.75, 24).start, tr(18.75, 24).end),
     ], reason: 'общие окна должны быть слитными одинарными');
     // Дима (выбран по умолчанию) свободен ровно в общих окнах — серых нет.
-    expect(gray, isEmpty, reason: 'у Димы на Пт нет личной свободы вне общих');
+    expect(gray, isEmpty, reason: 'у Димы в этот день нет личной свободы вне общих');
     // Рендер: зелёных карточек столько же, сколько общих окон, и границы
     // соседних зелёных не совпадают (нет искусственного разреза).
     // Считаем только ЖИВУЮ канву: оверлей слайда дня (pageKey 'slide-out')

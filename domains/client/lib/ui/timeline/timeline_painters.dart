@@ -2011,7 +2011,11 @@ class WeekDayPainter extends CustomPainter {
         final top = timeToY(dayStart, tr.start, pxPerHour);
         final h = (timeToY(dayStart, tr.end, pxPerHour) - top)
             .clamp(3.0, double.infinity);
-        final color = domainColor(ref.model.id);
+        // «Нужен исполнитель» заметно и в недельном виде: янтарь
+        // статусной палитры вместо цвета блока.
+        final color = ref.needsExecutor
+            ? TimelinePalette.statusHunger
+            : domainColor(ref.model.id);
         block.color = color.withValues(alpha: 0.30);
         canvas.drawRRect(
           RRect.fromRectAndRadius(

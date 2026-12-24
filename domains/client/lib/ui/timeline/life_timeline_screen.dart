@@ -2040,18 +2040,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         final aLayout = pillTarget[aKey] ?? overrides[aKey]!;
         final bLayout = pillTarget[bKey] ?? overrides[bKey]!;
         final pairColor = collisionZoneColor([
-          domainColorFor(
-            prevRef.model,
-            resolved.domainsById,
-            TimelinePalette.accent,
-            domainIds: prevRef.domainIds,
-          ),
-          domainColorFor(
-            ref.model,
-            resolved.domainsById,
-            TimelinePalette.accent,
-            domainIds: ref.domainIds,
-          ),
+          _nodeColor(prevRef, resolved),
+          _nodeColor(ref, resolved),
         ]);
         if (bPrep != null &&
             bPrep.duration > Duration.zero &&
@@ -2533,12 +2523,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         refs: _visibleDayRefs(resolved),
         dayStart: dayStart,
         pxPerHour: _pxPerHour,
-        colorFor: (ref) => domainColorFor(
-          ref.model,
-          resolved.domainsById,
-          TimelinePalette.accent,
-          domainIds: ref.domainIds,
-        ),
+        colorFor: (ref) => _nodeColor(ref, resolved),
       );
       collisionZones = layout.zones;
       packExtra = layout.extraHeight;
