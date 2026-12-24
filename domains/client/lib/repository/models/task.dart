@@ -52,6 +52,9 @@ class Task extends Model with Schedulable, GeoTagged {
   /// Defaults to `false`.
   final bool isCompleted;
   final String originatorId;
+
+  /// Исполнитель задачи (см. [Schedulable.executorId]).
+  @override
   final String executorId;
 
   /// Когда задача была создана, или `null`, если дата неизвестна.
@@ -113,6 +116,25 @@ class Task extends Model with Schedulable, GeoTagged {
     ))
       ..sourceId = sourceId
       ..copyExpiresAt = copyExpiresAt;
+  }
+
+  /// Назначить исполнителя (пустая строка - снять): он входит в участников,
+  /// прежний исполнитель - уходит из них.
+  ///
+  /// Участники задачи не накапливают всех, кому она назначалась раньше:
+  /// групповой вид ставит пилюлю на нити участников, и задача с одним
+  /// исполнителем рисовалась парной в двух колонках (прод, 24.12.2026).
+  Task withExecutor(String userId) {
+    final kept = participantIds
+        .where((id) => id != executorId && id != userId)
+        .toList();
+    return copyWith(
+      executorId: userId,
+      participantIds: [
+        ...kept,
+        if (userId.isNotEmpty) userId,
+      ],
+    );
   }
 
   @override

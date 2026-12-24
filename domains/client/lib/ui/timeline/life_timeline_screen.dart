@@ -5173,8 +5173,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                     selected: task.executorId.isEmpty,
                     onSelected: (_) {
                       Navigator.of(sheetContext).pop();
-                      _persistStateMutation(
-                          task.copyWith(executorId: ''));
+                      // Снять исполнителя = убрать и из участников.
+                      _persistStateMutation(task.withExecutor(''));
                     },
                   ),
                   for (final u in candidates)
@@ -5183,13 +5183,10 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                       selected: task.executorId == u.id,
                       onSelected: (_) {
                         Navigator.of(sheetContext).pop();
-                        _persistStateMutation(task.copyWith(
-                          executorId: u.id,
-                          participantIds: <String>{
-                            ...task.participantIds,
-                            u.id
-                          }.toList(),
-                        ));
+                        // Новый исполнитель входит в участники, прежний
+                        // уходит: групповой вид ставит пилюлю только на
+                        // его нити.
+                        _persistStateMutation(task.withExecutor(u.id));
                       },
                     ),
                 ],
@@ -7554,7 +7551,9 @@ class _EventCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final tr = node.timeRange!;
     final model = node.model;
-    final participants = node.participantIds
+    // Хозяева дела (SchedulableRef.owners): исполнитель, если он назван,
+    // иначе участники - прежние исполнители в стеке аватаров не остаются.
+    final participants = node.owners
         .map((id) => usersById[id])
         .whereType<User>()
         .toList();

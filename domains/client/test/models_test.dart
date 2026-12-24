@@ -155,6 +155,46 @@ void main() {
     });
   });
 
+  group('Task.withExecutor', () {
+    Task task({String executor = '', List<String> participants = const []}) =>
+        Task(
+          id: 't',
+          title: 'Задача',
+          originatorId: 'me',
+          executorId: executor,
+          participantIds: participants,
+        )..parents['list-1'] = 'TaskList';
+
+    test('новый исполнитель входит в участников, связи сохраняются', () {
+      final assigned = task().withExecutor('a');
+      expect(assigned.executorId, 'a');
+      expect(assigned.participantIds, ['a']);
+      expect(assigned.parents['list-1'], 'TaskList');
+      // Оригинал не меняется.
+      expect(task().executorId, '');
+    });
+
+    test('переназначение убирает прежнего исполнителя из участников', () {
+      // Прежде участники накапливали всех, кому задача назначалась раньше,
+      // и задача с одним исполнителем стояла «парной» в двух колонках.
+      final reassigned = task().withExecutor('a').withExecutor('b');
+      expect(reassigned.executorId, 'b');
+      expect(reassigned.participantIds, ['b']);
+    });
+
+    test('«Никто» снимает исполнителя и его запись в участниках', () {
+      final cleared = task().withExecutor('a').withExecutor('');
+      expect(cleared.executorId, '');
+      expect(cleared.participantIds, isEmpty);
+    });
+
+    test('прочие участники остаются, дублей нет', () {
+      final assigned = task(participants: ['a', 'b']).withExecutor('a');
+      expect(assigned.participantIds, ['b', 'a']);
+      expect(assigned.withExecutor('a').participantIds, ['b', 'a']);
+    });
+  });
+
   group('Contact', () {
     test('toJson/fromJson round-trip keeps the alias', () {
       final contact = Contact(

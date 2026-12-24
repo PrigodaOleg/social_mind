@@ -62,21 +62,25 @@ class SchedulableRef {
     String ownerUserId = '',
     Set<String> domainIds = const {},
     bool fromDomainCluster = false,
+    String executorId = '',
   })  : ownerUserId = ownerUserId,
         domainIds = domainIds,
-        fromDomainCluster = fromDomainCluster;
+        fromDomainCluster = fromDomainCluster,
+        executorId = executorId;
 
   factory SchedulableRef.of(
     Model model, {
     String? ownerUserId,
     Set<String> domainIds = const {},
     bool fromDomainCluster = false,
+    String executorId = '',
   }) {
     return SchedulableRef(
       model,
       ownerUserId: ownerUserId ?? '',
       domainIds: domainIds,
       fromDomainCluster: fromDomainCluster,
+      executorId: executorId,
     );
   }
 
@@ -94,18 +98,30 @@ class SchedulableRef {
   /// Нода собрана из кластера домена, а не из children пользователя.
   final bool fromDomainCluster;
 
-  /// У ноды домена названы участники (исполнитель всегда входит в них) —
-  /// она их: в групповом виде стоит только на нитях участников, на личном
-  /// таймлайне показывается только им. Нода без участников — общая для
-  /// домена: видна всем, как и раньше.
-  bool get isAssigned => fromDomainCluster && participantIds.isNotEmpty;
+  /// Исполнитель дела (см. [Schedulable.executorId]); '' - дела без
+  /// исполнителя и события.
+  final String executorId;
+
+  /// Те, чьё это дело: исполнитель, если назван, иначе участники; пусто -
+  /// дело общее.
+  ///
+  /// Исполнитель важнее списка участников: шторка назначения прежде
+  /// добавляла нового исполнителя к прежним (участники накапливались), и
+  /// задача с одним исполнителем стояла «парной» в двух колонках.
+  List<String> get owners =>
+      executorId.isNotEmpty ? [executorId] : participantIds;
+
+  /// У ноды домена названы хозяева ([owners]) — она их: в групповом виде
+  /// стоит только на их нитях, на личном таймлайне показывается только им.
+  /// Нода без хозяев — общая для домена: видна всем, как и раньше.
+  bool get isAssigned => fromDomainCluster && owners.isNotEmpty;
 
   /// Нода стоит на нити [userId] в групповом виде: своя — на нити владельца
   /// контекста, расшарённая — на нити того, с кем связана, общая — на нити
-  /// каждого участника; назначенная нода домена — только на нитях участников
+  /// каждого участника; нода домена с хозяевами — только на нитях хозяев
   /// (зритель не занят чужой задачей).
   bool onThread(String userId) {
-    if (isAssigned) return participantIds.contains(userId);
+    if (isAssigned) return owners.contains(userId);
     return ownerUserId == userId ||
         model.parents[userId] != null ||
         participantIds.contains(userId);
@@ -114,7 +130,7 @@ class SchedulableRef {
   /// Все нити, на которых нода рисуется: её карточки видны вместе только
   /// на них («раздвижка» под карточку). Совпадает с [onThread].
   Set<String> threadUserIds() {
-    if (isAssigned) return {...participantIds};
+    if (isAssigned) return {...owners};
     return {
       ownerUserId,
       ...participantIds,
@@ -477,13 +493,14 @@ class GraphResolver {
         ownerUserId: busyCopy ? model.participantIds.first : ownerUserId,
         domainIds: _ancestorDomainIds(model),
         fromDomainCluster: domainNode,
+        executorId: model.executorId,
       );
-      // Личный день - только свои дела: назначенная другим нода домена в
-      // нём не рисуется и не занимает времени (SchedulableRef.isAssigned).
-      // Нода без участников - общая для домена, остаётся в сводном дне.
-      final assignedToOther = onlyMine &&
-          ref.isAssigned &&
-          !model.participantIds.contains(ownerUserId);
+      // Личный день - только свои дела: нода домена, у которой хозяева
+      // (SchedulableRef.owners), а меня среди них нет, в нём не рисуется и
+      // не занимает времени. Нода без хозяев - общая для домена, остаётся
+      // в сводном дне.
+      final assignedToOther =
+          onlyMine && ref.isAssigned && !ref.owners.contains(ownerUserId);
       if (!assignedToOther && (window == null || ref.overlapsWith(window))) {
         schedulables.add(ref);
       }
