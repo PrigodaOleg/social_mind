@@ -152,6 +152,17 @@ echo "== Running patrol smoke on $ANDROID_SERIAL =="
 extra=()
 [ "$DEBUG" -eq 1 ] && extra+=(--verbose)
 
+# Лог устройства на время прогона: зависший тест без логкада неотличим
+# от тишины плагина (кейс 25.12: initLocalNotifications замолчал, буфер
+# ротировался до диагностики).
+adb_logcat() {
+  "$(find_android_sdk)/platform-tools/adb" -s "$ANDROID_SERIAL" "$@"
+}
+adb_logcat logcat -c >/dev/null 2>&1 || true
+adb_logcat logcat -v time > /tmp/closers_patrol_logcat.log 2>&1 &
+LOGCAT_PID=$!
+trap 'kill $LOGCAT_PID 2>/dev/null; shutdown_emulator' EXIT
+
 # Параллельные Gradle-сборки запрещены (AGENTS.md): patrol test сам вызывает
 # Gradle — других сборок в это время не запускаем.
 patrol test \
