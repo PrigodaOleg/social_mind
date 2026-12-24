@@ -78,8 +78,9 @@ ttl 900 с), `POST /public/v1/application/<pkg>/version` (BETA-черновик;
 
 ### 7. Проба macOS-раннера — `.github/workflows/macos-runner-probe.yml` (новый)
 
-Dispatch-only, 20-минутный лимит превращает «не выдали раннер» в быстрый фейл. Вердикт по
-живому прогону — ниже.
+Dispatch-only; ожидание раннера ограничивает сам GitHub (~15 минут в queued, затем cancel
+с аннотацией «not acquired by Runner»), лимит джобы страхует только зависание уже
+стартовавшей. Вердикт по живому прогону — ниже.
 
 ## Вердикт: `ios-testflight.yml` на macOS-раннере
 
@@ -106,14 +107,21 @@ Dispatch-only, 20-минутный лимит превращает «не выд
 2. User-scenario прогон на ферме (реестр #155) на сборке из будущего тэга.
 3. Тэг = точка выката: `git tag vX.Y.Z && git push origin vX.Y.Z` на main. Версия билда:
    `make release-version` (NAME — из тэга; CODE — минуты эпохи, одинаковый на всех витринах).
-4. Напоминание: прод-Firebase данные/правила/релей не трогаем — релиз не меняет бэкенд.
+4. **Артефакт именно тэга**: push тэга сам ничего не собирает (тяжёлые джобы dart.yml
+   запускаются только на PR и dispatch). Получить тэговую сборку: Actions → Kinnee Flutter →
+   Run workflow с **ref = vX.Y.Z** (workflow_dispatch проходит гейт сборки, fetch-depth 0
+   видит тэг → versionName/versionCode из тэга) → артефакты `Kinnee` / `Kinnee-AAB`; либо
+   локально из чекаута тэга: `make build-apk` / `make build-aab` / `make build-ipa`.
+   Артефакты PR-ранов — dev-версии (`1.0.0-dev.<sha>`), **в витрины не заливать**.
+5. Напоминание: прод-Firebase данные/правила/релей не трогаем — релиз не меняет бэкенд.
 
 ### 1. TestFlight (iOS) — через VPN
 
 1. VPN включён (App Store Connect из РФ недоступен напрямую).
 2. Из тэга: `git checkout vX.Y.Z`, `make build-ipa` (секреты в `/tmp/pw-secrets/build.env`,
    подпись — платный team LS85K822Y3 в Xcode; `ios/ExportOptions.plist` уже настроен).
-   Альтернатива: CI-билд, если TestFlight-джоба жива (артефакт `kinnee-ipa-*`).
+   Альтернатива позже: dispatch `ios-testflight.yml` с ref vX.Y.Z (артефакт `kinnee-ipa-*`) —
+   только когда проба macos-runner-probe покажет, что раннеры вернулись.
 3. Upload: Xcode Organizer (Window → Organizer → Distribute App → App Store Connect) или
    Transporter с `.ipa` из `build/ipa/`.
 4. App Store Connect → «Мои приложения» → Kinnee → вкладка **TestFlight**: дождаться
@@ -129,9 +137,11 @@ Dispatch-only, 20-минутный лимит превращает «не выд
 1. Консоль RuStore ([console.rustore.ru](https://console.rustore.ru)) → приложение
    `app.kinnee.mobile`. Push-канал уже заведён (проект `2xgby8Rh…`, SHA-256 подписи
    debug.keystore в консоли) — внутренний тест пушей работает как у всех через релей.
-2. APK из CI-артефакта `Kinnee` (split-per-abi: для витрины достаточно `app-arm64-v8a-release.apk`;
-   при желании добавить `armeabi-v7a` вторым файлом, `isMainApk` — arm64).
-   versionCode должен быть ВЫШЕ активной версии (минуты эпохи это обеспечивают).
+2. APK ТЭГОВОЙ сборки (гейт 4: dispatch dart.yml с ref vX.Y.Z или `make build-apk` из
+   чекаута тэга; артефакты PR-ранов — dev-версии, в витрины не заливать). split-per-abi:
+   для витрины достаточно `app-arm64-v8a-release.apk`; при желании добавить `armeabi-v7a`
+   вторым файлом (`isMainApk` — arm64). versionCode должен быть ВЫШЕ активной версии
+   (минуты эпохи это обеспечивают).
 3. Черновик версии: загрузить APK, заполнить «Что нового» (или что не подтянулось из
    активной версии), выбрать **бета-тестирование** (внутренний трек) → отправить на
    модерацию. Загруженный через API файл виден в консоли только после модерации — при
@@ -148,7 +158,8 @@ Dispatch-only, 20-минутный лимит превращает «не выд
    страница уже есть на лендинге kinnee.app, если нет — завести).
 2. Play App Signing: оставить ключ по умолчанию (upload key) или загрузить свой; SHA-1/SHA-256
    upload-ключа понадобятся для Firebase (Google Sign-In, если заведём) — зафиксировать в секретах.
-3. AAB из CI-артефакта **`Kinnee-AAB`** (или локально `make build-aab`) → создание приложения →
+3. AAB тэговой сборки — артефакт **`Kinnee-AAB`** из dispatch dart.yml с ref vX.Y.Z (гейт 4)
+   или локально `make build-aab` из чекаута тэга → создание приложения →
    Production/Internal testing: **Internal testing** → новый релиз → загрузить `.aab` →
    список тестировщиков (e-mail) → сохранить и запустить тест.
 4. Первичная публикация приложения проходит модерацию (может занять **дни**) — заложить

@@ -29,6 +29,29 @@ dir="$(cd "$(dirname "$0")/.." && pwd)" # domains/client
 
 sha="$(git -C "$dir" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 
+# Валидация аргументов: допускаются (), (--flutter), (--flutter --numeric),
+# (--numeric --flutter), (--json). Всё остальное, включая одинокий --numeric
+# (он меняет только семантику --flutter) и лишние аргументы — ошибка usage.
+flutter=0
+numeric=0
+json=0
+for arg in "$@"; do
+    case "$arg" in
+        --flutter) flutter=1 ;;
+        --numeric) numeric=1 ;;
+        --json) json=1 ;;
+        *) echo "usage: release_version.sh [--flutter [--numeric] | --json]" >&2; exit 2 ;;
+    esac
+done
+if [ "$numeric" -eq 1 ] && [ "$flutter" -eq 0 ]; then
+    echo "usage: --numeric допустим только вместе с --flutter" >&2
+    exit 2
+fi
+if [ "$json" -eq 1 ] && [ $((flutter + numeric)) -ne 0 ]; then
+    echo "usage: release_version.sh [--flutter [--numeric] | --json]" >&2
+    exit 2
+fi
+
 name=""
 if tag="$(git -C "$dir" describe --tags --exact-match HEAD 2>/dev/null)"; then
     name="${tag#v}"
@@ -36,7 +59,7 @@ if tag="$(git -C "$dir" describe --tags --exact-match HEAD 2>/dev/null)"; then
 else
     base="$(sed -n 's/^version:[[:space:]]*\([0-9][0-9.]*\).*/\1/p' "$dir/pubspec.yaml" | head -n 1)"
     [ -n "$base" ] || base="0.0.0"
-    if [ "${2:-}" = "--numeric" ] || [ "${1:-}" = "--numeric" ]; then
+    if [ "$numeric" -eq 1 ]; then
         name="$base"
     else
         name="${base}-dev.${sha}"
@@ -50,18 +73,10 @@ if [ "$code" -lt 1 ] || [ "$code" -ge 2100000000 ]; then
     exit 1
 fi
 
-case "${1:-}" in
-    --flutter)
-        printf -- '--build-name=%s --build-number=%s\n' "$name" "$code"
-        ;;
-    --json)
-        printf '{"name":"%s","code":%s}\n' "$name" "$code"
-        ;;
-    ""|--numeric)
-        printf 'NAME=%s\nCODE=%s\n' "$name" "$code"
-        ;;
-    *)
-        echo "usage: release_version.sh [--flutter [--numeric] | --json]" >&2
-        exit 2
-        ;;
-esac
+if [ "$json" -eq 1 ]; then
+    printf '{"name":"%s","code":%s}\n' "$name" "$code"
+elif [ "$flutter" -eq 1 ]; then
+    printf -- '--build-name=%s --build-number=%s\n' "$name" "$code"
+else
+    printf 'NAME=%s\nCODE=%s\n' "$name" "$code"
+fi

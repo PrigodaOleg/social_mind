@@ -209,15 +209,20 @@ jobs:
 
       # versionName/versionCode — единый источник для всех витрин (шаг 50):
       # tool/release_version.sh, монотонный versionCode (минуты эпохи),
-      # versionName из тэга vX.Y.Z. Флаги кладём в GITHUB_ENV для шагов сборки.
+      # versionName из тэга vX.Y.Z. ОДИН вызов скрипта: NAME/CODE/FLAGS
+      # гарантированно из одной минуты (у трёх вызовов date +%s разъехались бы).
       - name: Resolve release version
         working-directory: ./domains/client
         run: |
-          flags="$(tool/release_version.sh --flutter)"
-          echo "Release version flags: $flags"
-          echo "RELEASE_VERSION_FLAGS=$flags" >> "$GITHUB_ENV"
-          echo "RELEASE_VERSION_NAME=$(tool/release_version.sh | sed -n 's/^NAME=//p')" >> "$GITHUB_ENV"
-          echo "RELEASE_VERSION_CODE=$(tool/release_version.sh | sed -n 's/^CODE=//p')" >> "$GITHUB_ENV"
+          out="$(tool/release_version.sh)"
+          name="$(printf '%s\n' "$out" | sed -n 's/^NAME=//p')"
+          code="$(printf '%s\n' "$out" | sed -n 's/^CODE=//p')"
+          echo "Release version: name=$name code=$code"
+          {
+            echo "RELEASE_VERSION_NAME=$name"
+            echo "RELEASE_VERSION_CODE=$code"
+            echo "RELEASE_VERSION_FLAGS=--build-name=$name --build-number=$code"
+          } >> "$GITHUB_ENV"
 
       - name: 'Build APK'
         working-directory: ./domains/client
@@ -249,12 +254,12 @@ jobs:
       - name: Verify AAB exists
         working-directory: ./domains/client
         run: |
+          aab="$(ls build/app/outputs/bundle/release/*.aab)"
+          [ -n "$aab" ] || { echo "::error::AAB не собран"; exit 1; }
+          # Только факт и размер артефакта; versionCode/versionName внутри бандла
+          # проверяется bundletool'ом локально (aapt2 на .aab не работает).
           ls -l build/app/outputs/bundle/release/*.aab
-          aab="$(ls build/app/outputs/bundle/release/*.aab | head -n 1)"
-          # versionCode/versionName видно в manifest бандла без unzip: проверяем,
-          # что версия из release_version.sh реально попала в артефакт.
-          if command -v aapt2 >/dev/null 2>&1; then aapt2 dump badging "$aab" | head -n 2; fi
-          echo "AAB: $aab"
+          echo "AAB: $(echo "$aab" | head -n 1)"
 
       - name: 'Build web app'
         run: |

@@ -158,7 +158,10 @@
 ### iOS TestFlight
 - Публикуется ОСОЗНАННО, не на каждый мерж в main (решение 11.12): `ios-testflight.yml` срабатывает только на push в `release/testflight` или ручной dispatch (ветка в UI — должна содержать файл воркфлоу, т.е. браться от свежего main). Публикация готовой фичи: мерж `main -> release/testflight` или dispatch.
 - Секреты: `APPSTORE_ISSUER_ID` / `APPSTORE_KEY_ID` / `APPSTORE_P8_BASE64` + `CLOSERS_IOS_*`; подпись облачная (API key, роль «Администратор» — «Менеджер приложения» не может создать distribution-сертификат), `-allowProvisioningUpdates`; заливка — fastlane pilot (`ios/fastlane/Fastfile`, каталог именно fastlane).
-- Краш iOS-приложения на устройстве: смотри `build_version` в `.ips` — локальный билд получает номер из pubspec (1.0.0+1 → «1»), CI-билд — versionCode из `tool/release_version.sh` (минуты эпохи; шаг 50). Так различают, ЧЕЙ билд упал.
+- Краш iOS-приложения на устройстве: смотри `build_version` в `.ips` — релизные сборки
+  (make build-ipa, CI, TestFlight) получают номер из `tool/release_version.sh` (минуты эпохи),
+  сборки БЕЗ флагов версии (`flutter run`, `make ios`) — из pubspec (1.0.0+1 → «1»). Так
+  различают, ЧЕЙ билд упал.
 - Debug-сборка Xcode 16+ НЕ запускается с иконки (без отладчика): Swift-код вынесен в `Runner.debug.dylib`, краш `swift_getObjectType` в `GeneratedPluginRegistrant` (кейс 12.12). На устройство «для пользования» — только Release (`flutter build ios --release` + ios-deploy) или TestFlight; debug — только под flutter run/attach.
 
 ### Пуши (foreground-семантика по платформам)

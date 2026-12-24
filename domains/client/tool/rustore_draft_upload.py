@@ -29,6 +29,7 @@ Publish API создаётся в консоли (Инструменты -> S2S 
 
 import argparse
 import base64
+import binascii
 import hashlib
 import json
 import os
@@ -99,6 +100,9 @@ def http_multipart(url: str, field: str, filename: str, content: bytes, mime: st
     except urllib.error.HTTPError as exc:
         raw = exc.read().decode("utf-8", "replace")
         raise RuStoreError("HTTP %s: %s" % (exc.code, raw[:500])) from None
+    except urllib.error.URLError as exc:
+        # Обрыв сети на многовековой загрузке APK — не сырой traceback.
+        raise RuStoreError("сетевая ошибка: %s" % exc.reason) from None
     try:
         parsed = json.loads(raw)
     except json.JSONDecodeError:
@@ -126,7 +130,11 @@ def sign_message(message: str, key_id: str, key_b64: str, key_file: str) -> str:
             with open(key_file, "rb") as fh:
                 key_raw = fh.read()
         elif key_b64:
-            key_raw = base64.b64decode(key_b64)
+            try:
+                key_raw = base64.b64decode(key_b64)
+            except (binascii.Error, ValueError):
+                raise RuStoreError(
+                    "RUSTORE_PRIVATE_KEY_B64 не является корректным Base64") from None
         else:
             raise RuStoreError("нет ключа: задайте RUSTORE_PRIVATE_KEY_B64 или RUSTORE_PRIVATE_KEY_FILE")
 
@@ -141,9 +149,12 @@ def sign_message(message: str, key_id: str, key_b64: str, key_file: str) -> str:
             try:
                 with open(der_path, "wb") as fh:
                     fh.write(key_raw)
-                proc = subprocess.run(
-                    ["openssl", "pkey", "-inform", "DER", "-in", der_path, "-out", key_path],
-                    capture_output=True)
+                try:
+                    proc = subprocess.run(
+                        ["openssl", "pkey", "-inform", "DER", "-in", der_path, "-out", key_path],
+                        capture_output=True)
+                except OSError as exc:
+                    raise RuStoreError("openssl недоступен: %s" % exc) from None
                 if proc.returncode != 0:
                     raise RuStoreError("openssl pkey не смог конвертировать DER-ключ в PEM")
             finally:
@@ -154,8 +165,11 @@ def sign_message(message: str, key_id: str, key_b64: str, key_file: str) -> str:
             msg_fh.write(message.encode("utf-8"))
         sig_path = _new_secret_file()
 
-        proc = subprocess.run(["openssl", "dgst", "-sha512", "-sign", key_path,
-                               "-out", sig_path, msg_path], capture_output=True)
+        try:
+            proc = subprocess.run(["openssl", "dgst", "-sha512", "-sign", key_path,
+                                   "-out", sig_path, msg_path], capture_output=True)
+        except OSError as exc:
+            raise RuStoreError("openssl недоступен: %s" % exc) from None
         if proc.returncode != 0:
             raise RuStoreError("openssl dgst не смог подписать (проверьте формат ключа)")
         with open(sig_path, "rb") as fh:
@@ -227,8 +241,11 @@ def main() -> int:
     whats_new = ""
     if args.whats_new:
         if args.whats_new.startswith("@"):
-            with open(args.whats_new[1:], "r", encoding="utf-8") as fh:
-                whats_new = fh.read().strip()
+            try:
+                with open(args.whats_new[1:], "r", encoding="utf-8") as fh:
+                    whats_new = fh.read().strip()
+            except OSError as exc:
+                parser.error("--whats-new @файл недоступен: %s" % exc)
         else:
             whats_new = args.whats_new
 
