@@ -69,16 +69,8 @@ void main() {
       await goHome($);
       await logout($);
 
-      // ---------------- Фаза 3: A (принять, домен, список, задача) --------
+      // ---------------- Фаза 3: A (принять знакомство -> домен) -----------
       await loginExistingUser($, id: aId, secret: aSecret);
-      // Модель B должна приехать в локальное хранилище ДО открытия шторки
-      // деталей: candidates шторки снапшотятся при показе, чип исполнителя
-      // строится из getModel<User> (только локальное). Подписка с
-      // sync-листенером тянет модель с прода, пока тест делает остальные
-      // шаги (чужая User-модель без подписки не скачивается).
-      final syncListenerId =
-          Repository.instance.addSyncListener((id, item) {}, (a, b) {});
-      Repository.instance.getModel<User>(bId, syncListenerId);
       await $(UiKeys.homeInvitationsTile).tap();
       await $(UiKeys.invitationsRefreshButton).tap();
       await $(UiKeys.invitationsAcceptButton)
@@ -101,10 +93,37 @@ void main() {
         timeout: const Duration(seconds: 120),
       );
       expect(gotDomain, isTrue, reason: 'shared domain was not created');
-
-      // Домен -> список задач -> задача с исполнителем B (с «Знакомств» —
-      // на доску системным back'ом).
       await goHome($);
+      await logout($);
+
+      // ------------------- Фаза 4: B (войти в общий домен) ----------------
+      // B должен присоединиться ДО назначения исполнителя: чип в шторке
+      // деталей строится из MemberProfile B — маскированной копии профиля
+      // в домене, которую публикует только сам B при входе (экспонирование).
+      await loginExistingUser($, id: bId, secret: bSecret);
+      await $(UiKeys.homeInvitationsTile).tap();
+      await $(UiKeys.invitationsRefreshButton).tap();
+      // domainJoin-приглашение в инбоксе B.
+      await $(UiKeys.invitationsAcceptButton)
+          .waitUntilVisible(timeout: const Duration(seconds: 120));
+      await $(UiKeys.invitationsAcceptButton).tap();
+
+      final bJoined = await waitFor(
+        $,
+        () async => Repository.instance.me.domainsIds.contains(domainId),
+        timeout: const Duration(seconds: 120),
+      );
+      expect(bJoined, isTrue, reason: 'B did not join the shared domain');
+      await goHome($);
+      await logout($);
+
+      // -------------- Фаза 5: A (список, задача, исполнитель B) -----------
+      // Подписка на User-модель B с sync-листенером: чужая модель без
+      // подписки не скачивается; пригодится шторке и метке исполнителя.
+      await loginExistingUser($, id: aId, secret: aSecret);
+      final syncListenerId =
+          Repository.instance.addSyncListener((id, item) {}, (a, b) {});
+      Repository.instance.getModel<User>(bId, syncListenerId);
       await $(UiKeys.homeDomainsTile).tap();
       await $(UiKeys.domainListCard).tap();
       await $(UiKeys.domainAddTaskListTile).tap();
@@ -171,18 +190,22 @@ void main() {
       );
       expect(gotTask, isTrue, reason: 'task was not created');
 
-      // Модель B локально? Без неё чип исполнителя в шторке не построится.
-      final bModelLocal = await waitFor(
+      // Профиль B (MemberProfile в домене) локально? Чип исполнителя
+      // строится из него; он приехал, когда B входил в домен (фаза 4).
+      final bProfileLocal = await waitFor(
         $,
-        () async => (await Repository.instance.getModelNow<User>(bId)) != null,
+        () async =>
+            (await Repository.instance.getModelNow<MemberProfile>(
+                Exposition.profileId(bId, domainId!))) !=
+            null,
         timeout: const Duration(seconds: 120),
       );
-      expect(bModelLocal, isTrue,
-          reason: "B's user model did not arrive locally");
+      expect(bProfileLocal, isTrue,
+          reason: "B's member profile did not arrive locally");
 
       // Назначить исполнителя B в шторке деталей.
       await $(UiKeys.taskDetailsButton).tap();
-      // Чип исполнителя — имя B; его User-модель должна доехать по подписке.
+      // Чип исполнителя — имя B (из MemberProfile).
       await $(bName).waitUntilVisible(timeout: const Duration(seconds: 120));
       await $(bName).tap();
       await $(UiKeys.taskDetailsSaveButton).tap();
@@ -199,16 +222,10 @@ void main() {
       await goHome($);
       await logout($);
 
-      // --------------------------------- Фаза 4: B (вход и уведомление) --
+      // ---------------- Фаза 6: B (вход, уведомление, подсветка) ----------
       await loginExistingUser($, id: bId, secret: bSecret);
-      await $(UiKeys.homeInvitationsTile).tap();
-      await $(UiKeys.invitationsRefreshButton).tap();
-      // domainJoin-приглашение в инбоксе B.
-      await $(UiKeys.invitationsAcceptButton)
-          .waitUntilVisible(timeout: const Duration(seconds: 120));
-      await $(UiKeys.invitationsAcceptButton).tap();
 
-      // Задача доехала до B (синк кластера домена).
+      // Задача доехала до B (синк кластера домена; B уже участник — фаза 4).
       final taskArrived = await waitFor(
         $,
         () async {
