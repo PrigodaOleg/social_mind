@@ -73,8 +73,8 @@ void main() {
       await loginExistingUser($, id: aId, secret: aSecret);
       await $(UiKeys.homeInvitationsTile).tap();
       await $(UiKeys.invitationsRefreshButton).tap();
-      await $(UiKeys.invitationsAcceptButton)
-          .waitUntilVisible(timeout: const Duration(seconds: 120));
+      // scrollTo: карточка может быть ниже первого экрана ListView.
+      await $(UiKeys.invitationsAcceptButton).scrollTo();
       await $(UiKeys.invitationsAcceptButton).tap();
 
       // Общий домен создан (модель уровня).
@@ -103,9 +103,10 @@ void main() {
       await loginExistingUser($, id: bId, secret: bSecret);
       await $(UiKeys.homeInvitationsTile).tap();
       await $(UiKeys.invitationsRefreshButton).tap();
-      // domainJoin-приглашение в инбоксе B.
-      await $(UiKeys.invitationsAcceptButton)
-          .waitUntilVisible(timeout: const Duration(seconds: 120));
+      // domainJoin-приглашение в инбоксе B; карточка может быть ниже
+      // первого экрана ListView — scrollTo перед тапом (не hit-testable
+      // за пределами вьюпорта, 25.12).
+      await $(UiKeys.invitationsAcceptButton).scrollTo();
       await $(UiKeys.invitationsAcceptButton).tap();
 
       final bJoined = await waitFor(
