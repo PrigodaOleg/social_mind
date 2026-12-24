@@ -56,6 +56,7 @@ void main() {
         isNotNull,
         reason: 'QR payload must be parseable: $payload',
       );
+      await goHome($);
       await logout($);
 
       // --------------------------------- Фаза 2: B (ввод payload руками) --
@@ -67,6 +68,7 @@ void main() {
       // подтверждения записи сервером.
       await $(Icons.check_circle)
           .waitUntilVisible(timeout: const Duration(seconds: 120));
+      await goHome($);
       await logout($);
 
       // ---------------- Фаза 3: A (принять, домен, список, задача) --------
@@ -94,7 +96,9 @@ void main() {
       );
       expect(gotDomain, isTrue, reason: 'shared domain was not created');
 
-      // Домен -> список задач -> задача с исполнителем B.
+      // Домен -> список задач -> задача с исполнителем B (с «Знакомств» —
+      // на доску системным back'ом).
+      await goHome($);
       await $(UiKeys.homeDomainsTile).tap();
       await $(UiKeys.domainListCard).tap();
       await $(UiKeys.domainAddTaskListTile).tap();
@@ -163,6 +167,7 @@ void main() {
         timeout: const Duration(seconds: 60),
       );
       expect(assigned, isTrue, reason: 'executor was not assigned');
+      await goHome($);
       await logout($);
 
       // --------------------------------- Фаза 4: B (вход и уведомление) --

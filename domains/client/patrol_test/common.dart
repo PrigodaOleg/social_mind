@@ -119,3 +119,19 @@ Future<void> logout(PatrolIntegrationTester $) async {
   await $(UiKeys.loginNewUserButton)
       .waitUntilVisible(timeout: const Duration(seconds: 60));
 }
+
+/// Вернуться на доску с вложенного экрана (системный back): страницы
+/// вкладок не меняют стек на home — back'и до появления доски (максимум
+/// 5, глубже сценарий не уходит).
+Future<void> goHome(PatrolIntegrationTester $) async {
+  for (var i = 0; i < 5; i++) {
+    if ($(UiKeys.homeLogoutTile).exists) {
+      await $(UiKeys.homeLogoutTile)
+          .waitUntilVisible(timeout: const Duration(seconds: 15));
+      return;
+    }
+    await $.platform.android.pressBack();
+    await $.pump(const Duration(milliseconds: 500));
+  }
+  fail('patrol: could not return to the board via back navigation');
+}
