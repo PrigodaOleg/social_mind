@@ -4622,8 +4622,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   /// Нода видна на нити участника: своя, расшаренная (parents[userId]) или
   /// общая задача с этим участником в participantIds (device-фидбек
   /// «общие задачи — пилюли на нескольких нитях, связаны между собой»).
-  /// Назначенная нода домена - только на нитях участников: зритель не
-  /// занят чужой задачей (правило - SchedulableRef.onThread).
+  /// Нода домена с хозяевами (SchedulableRef.owners: исполнитель, если
+  /// назван, иначе участники) - только на нитях хозяев: зритель не занят
+  /// чужой задачей (правило - SchedulableRef.onThread).
   static bool _nodeOnThread(SchedulableRef ref, String userId) =>
       ref.onThread(userId);
 
@@ -5131,8 +5132,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
 
   /// Выбор исполнителя задачи с канвы/из бэклога: чипы кандидатов.
   /// Сохранение — прямое (Repository + TimelineInit, паттерн статусных
-  /// правок), исполнитель попадает и в participantIds - карточка встанет
-  /// на нить исполнителя в групповом виде.
+  /// правок) через Task.withExecutor: исполнитель входит в участников,
+  /// прежний уходит - карточка встанет только на нить исполнителя.
   void _showAssigneePicker(SchedulableRef ref, ResolvedContext resolved) {
     final task = ref.model;
     if (task is! Task) return;
@@ -5173,8 +5174,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                     selected: task.executorId.isEmpty,
                     onSelected: (_) {
                       Navigator.of(sheetContext).pop();
-                      _persistStateMutation(
-                          task.copyWith(executorId: ''));
+                      // Снять исполнителя = убрать и из участников.
+                      _persistStateMutation(task.withExecutor(''));
                     },
                   ),
                   for (final u in candidates)
@@ -5183,13 +5184,10 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                       selected: task.executorId == u.id,
                       onSelected: (_) {
                         Navigator.of(sheetContext).pop();
-                        _persistStateMutation(task.copyWith(
-                          executorId: u.id,
-                          participantIds: <String>{
-                            ...task.participantIds,
-                            u.id
-                          }.toList(),
-                        ));
+                        // Новый исполнитель входит в участники, прежний
+                        // уходит: групповой вид ставит пилюлю только на
+                        // его нити.
+                        _persistStateMutation(task.withExecutor(u.id));
                       },
                     ),
                 ],
@@ -7554,7 +7552,9 @@ class _EventCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final tr = node.timeRange!;
     final model = node.model;
-    final participants = node.participantIds
+    // Хозяева дела (SchedulableRef.owners): исполнитель, если он назван,
+    // иначе участники - прежние исполнители в стеке аватаров не остаются.
+    final participants = node.owners
         .map((id) => usersById[id])
         .whereType<User>()
         .toList();

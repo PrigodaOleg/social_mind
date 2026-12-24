@@ -1815,11 +1815,12 @@ class WeekDayPainter extends CustomPainter {
       // Общие окна «все свободны»: инверсия объединённой занятости всех
       // участников — зелёные зоны синхронизации поперёк колонки дня.
       final busy = <TimeRange>[];
-      // Назначенная нода домена занимает нити участников — как дневные
-      // пилюли (SchedulableRef.onThread); прочие ноды — как раньше: нить
-      // владельца контекста или прямая связь.
+      // Нода домена с хозяевами занимает их нити — как дневные пилюли
+      // (SchedulableRef.onThread: исполнитель, если назван, иначе
+      // участники); прочие ноды — как раньше: нить владельца контекста или
+      // прямая связь.
       bool onStrip(SchedulableRef ref, String userId) => ref.isAssigned
-          ? ref.participantIds.contains(userId)
+          ? ref.owners.contains(userId)
           : ref.ownerUserId == userId || ref.model.parents[userId] != null;
       for (final ref in schedulables) {
         if (ref.timeRange == null) continue;
