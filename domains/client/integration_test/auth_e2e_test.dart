@@ -401,21 +401,18 @@ void main() {
     // login/logout cycles (5x)» эту дыру не видит: SDK не успевает закрыть
     // соединение. Прод-симптом: выход -> вход «не синхронизирует» до
     // перезапуска приложения.
+    // Гейт сценария: в общий CI-сьют выключен — на CI-эмуляторе android
+    // транспорт после idle не оживает даже listen-пробой (среда эмулятора:
+    // локальная ферма с тем же кодом проходит), а его падение каскадит
+    // хвост сьюта (runs 51419153108, 51630089994). Ферма и ручной прогон
+    // включают: E2E_IDLE_RELOGIN=1 (харнесс проводит dart-define через
+    // emulator_dart_defines). Гейт через параметр skip:, не throw Skip из
+    // тела: брошенный Skip integration-раннер считает ошибкой теста
+    // (run 51635367997).
+    const idleReloginEnabled = bool.fromEnvironment('E2E_IDLE_RELOGIN');
     testWidgets(
       'relogin after idle (65s) revives the transport',
       (WidgetTester tester) async {
-        // Гейт: в общий CI-сьют сценарий выключен — на CI-эмуляторе android
-        // транспорт после idle не оживает даже listen-пробой (среда
-        // эмулятора: локальная ферма с тем же кодом проходит), а его падение
-        // каскадит хвост сьюта (runs 51419153108, 51630089994). Ферма и
-        // ручной прогон включают: E2E_IDLE_RELOGIN=1 (харнесс проводит
-        // dart-define через emulator_dart_defines).
-        if (!const bool.fromEnvironment('E2E_IDLE_RELOGIN')) {
-          throw Skip(
-            '65s idle-relogin: enable with --dart-define=E2E_IDLE_RELOGIN=true '
-            '(see reports/42-e2e-relogin-cascade.md)',
-          );
-        }
         final repository = TestRepository(localStorage: MemoryLocalStorage());
         final user = User(name: 'idle_relogin_e2e');
         user.secret = 'idle-secret';
@@ -485,6 +482,9 @@ void main() {
         }
       },
       timeout: const Timeout(Duration(minutes: 4)),
+      skip: idleReloginEnabled
+          ? null
+          : true, // reason в reports/42-e2e-relogin-cascade.md
     );
 
     testWidgets('negative: wrong secret is rejected', (WidgetTester tester) async {

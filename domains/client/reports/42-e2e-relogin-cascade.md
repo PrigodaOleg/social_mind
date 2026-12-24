@@ -60,12 +60,15 @@ auth-e2e (красные e2e-android открытых PR; run 51419153108, PR #1
   51630089994, уже с listen-пробой): среда эмулятора CI отличается от
   фермы, и после idle-закрытия транспорт там не оживает вовсе, чем каскадит
   хвост (соединение RTDB одно на процесс — чистка сессии не лечит). Поэтому
-  сценарий выключен из общего CI-сьюта гейтом
-  `E2E_IDLE_RELOGIN` (dart-define): в теле — `throw Skip(...)`, харнесс
-  (`emulator_dart_defines` в `tool/emulator_env.sh`) проводит флаг при
-  `E2E_IDLE_RELOGIN=1` — ферма/ручной прогон включают. Юнит-покрытие
+  сценарий выключен из общего CI-сьюта гейтом `E2E_IDLE_RELOGIN`
+  (dart-define): параметр `skip:` у `test`/`testWidgets` (харнесс
+  `emulator_dart_defines` в `tool/emulator_env.sh` проводит флаг при
+  `E2E_IDLE_RELOGIN=1` — ферма/ручной прогон включают). Юнит-покрытие
   relogin-логики в `repository_test` сохранено; CI-зелёность e2e-android
   открытых PR восстановлена.
+  Грабли гейта: брошенный из тела `throw Skip(...)` integration-раннер
+  считает ОШИБКОЙ теста, а не пропуском (run 51635367997: «Instance of
+  'Skip' was thrown») — только параметр `skip:`.
 
 ## Тесты и прогоны
 
@@ -75,10 +78,14 @@ auth-e2e (красные e2e-android открытых PR; run 51419153108, PR #1
   `queryObserve models/__connection_probe__` вместо get `.info/connected`);
   `repository_test` + `navigation_synthetic_test` — 108 passed.
 - **Андроид auth-e2e харнесс локально** (`run_auth_e2e_tests.sh --platform
-  android`, эмулятор + firebase-эмуляторы, `E2E_IDLE_RELOGIN=1`):
-  `02:30 +12: All tests passed!` 12/12, включая «relogin after idle (65s)» —
-  в логе после idle видны `FirebaseStorage: connected` и `Sync completed:
-  1 models confirmed`, каскада и «did not complete» нет.
+  android`, эмулятор + firebase-эмуляторы):
+  - гейт OFF (точный CI-сценарий): `01:09 +11 ~1: All tests passed!` —
+    idle-тест честно SKIPPED, хвост зелёный (первый прогон ронял 2
+    негативных теста на permission-denied — флак состояния эмулятора,
+    на ретрае прошла без изменений кода);
+  - гейт ON (`E2E_IDLE_RELOGIN=1`): `02:27 +12: All tests passed!` —
+    idle-тест исполнен, в логе после idle видны `FirebaseStorage: connected`
+    и `Sync completed: 1 models confirmed`, каскада и «did not complete» нет.
 - **CI** (`gh pr checks`): на CI-эмуляторе android сценарий
   пропускается гейтом (skip) — сьют зелёный; при
   `E2E_IDLE_RELOGIN=1` сценарий исполняется целиком (см. выше). До гейта

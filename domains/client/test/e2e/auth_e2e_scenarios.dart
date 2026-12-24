@@ -44,11 +44,14 @@ const defaultInstance = 'closers-cd24f';
 /// `testWidgets()` under integration_test (so results are reported back to
 /// the flutter tool by the integration test binding). [timeout] - для
 /// долгих сценариев (реальный idle SDK): дефолт flutter_test (30 с) их
-/// роняет ещё до первого assert'а.
+/// роняет ещё до первого assert'а. [skip] - булев гейт: ОСТОРОЖНО, брошенный
+/// из тела `Skip` integration-раннер считает ОШИБКОЙ теста (run
+/// 51635367997), годится только параметр skip:.
 typedef RegisterTest = void Function(
   String description,
   Future<void> Function() body, {
   Timeout? timeout,
+  dynamic skip,
 });
 
 /// Everything the scenarios need from the host file. The getters are lazy:
@@ -283,23 +286,18 @@ void runAuthE2eScenarios({
     // «repeated login/logout cycles (5x)» эту дыру не видит: SDK не успевает
     // закрыть соединение. Прод-симптом: выход -> вход «не синхронизирует»
     // до перезапуска приложения.
+    // Гейт сценария: в общий CI-сьют выключен. На CI-эмуляторе android
+    // транспорт после idle не оживает даже listen-пробой (среда эмулятора:
+    // локальная ферма с тем же кодом проходит), а его падение каскадит
+    // хвост сьюта (runs 51419153108, 51630089994). Ферма и ручной прогон
+    // включают: E2E_IDLE_RELOGIN=1 (харнесс проводит dart-define через
+    // emulator_dart_defines). Прод-фикс оживления (listen-probe в goOnline +
+    // безусловный кик) не гейтится и гоняется юнитами
+    // (firebase_realtime_database_test, repository_test).
+    const idleReloginEnabled = bool.fromEnvironment('E2E_IDLE_RELOGIN');
     registerTest(
       'relogin after idle (65s) revives the transport',
       () async {
-        // Гейт: в общий CI-сьют сценарий выключен. На CI-эмуляторе android
-        // транспорт после idle не оживает даже listen-пробой (среда
-        // эмулятора: локальная ферма с тем же кодом проходит), а его падение
-        // каскадит хвост сьюта (runs 51419153108, 51630089994). Ферма и
-        // ручной прогон включают: E2E_IDLE_RELOGIN=1 (харнесс проводит
-        // dart-define через emulator_dart_defines). Прод-фикс оживления
-        // (listen-probe в goOnline + безусловный кик) не гейтится и гоняется
-        // юнитами (firebase_realtime_database_test, repository_test).
-        if (!const bool.fromEnvironment('E2E_IDLE_RELOGIN')) {
-          throw Skip(
-            '65s idle-relogin: enable with --dart-define=E2E_IDLE_RELOGIN=true '
-            '(see reports/42-e2e-relogin-cascade.md)',
-          );
-        }
         final repository = TestRepository(localStorage: MemoryLocalStorage());
         final user = User(name: 'idle_relogin_e2e');
         user.secret = 'idle-secret';
@@ -371,6 +369,9 @@ void runAuthE2eScenarios({
         }
       },
       timeout: const Timeout(Duration(minutes: 4)),
+      skip: idleReloginEnabled
+          ? null
+          : true, // reason в reports/42-e2e-relogin-cascade.md
     );
 
     registerTest('negative: wrong secret is rejected', () async {
