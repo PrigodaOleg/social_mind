@@ -239,4 +239,38 @@ void main() {
     expect(find.text('Joining a shared domain'), findsOneWidget);
     expect(find.textContaining('you are invited to join a shared domain'), findsOneWidget);
   });
+
+  testWidgets('domain invite card: approved - кнопки решения, группа и пригласивший (шаг 30)', (tester) async {
+    final storage = FakeLocalStorage();
+    final remote = ControllableRemoteStorage();
+    final r = Repository(localStorage: storage, remoteStorages: {'rs': remote});
+    Repository.instance = r;
+    storage.storedModels['me'] = User(id: 'me', name: 'Me', storageKey: 'rs');
+    r.myId = 'me';
+
+    // Новая форма записи (шаг 30): title - имя домена, description -
+    // имя пригласившего; приглашение уже одобрено группой (approved).
+    final invite = Invitation(
+      id: 'inv9',
+      originatorId: 'user2',
+      inviteeId: 'me',
+      invitationType: InvitationType.domainJoin,
+      status: InvitationStatus.approved,
+      title: 'Family',
+      description: 'Alice',
+      inviteeName: 'Me',
+    );
+    await remote.saveRaw('invitations/by-user/me/inv9', invite.toJson());
+
+    await pumpPage(tester, r);
+
+    // Заголовок новой формы: префикс собирает читающая сторона (ARB);
+    // карточка «вход в общий домен» (#156) - для легаси-записей.
+    expect(find.text('Invitation to the group \u201cFamily\u201d'), findsOneWidget);
+    expect(find.text('from Alice'), findsOneWidget);
+    expect(find.text('Joining a shared domain'), findsNothing);
+    // approved приглашению в домен решение ещё доступно
+    expect(find.widgetWithText(ElevatedButton, 'Accept'), findsOneWidget);
+    expect(find.text('Decline'), findsOneWidget);
+  });
 }

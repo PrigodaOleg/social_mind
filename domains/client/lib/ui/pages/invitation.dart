@@ -7,6 +7,7 @@ import 'package:pretty_qr_code/pretty_qr_code.dart';
 import 'package:kinnee/state/state.dart';
 import 'package:kinnee/repository/repository.dart';
 import '../ui.dart';
+import '../widgets.dart';
 
 class InvitationPage extends StatelessWidget {
   static const routeName = '/invitations';
@@ -75,16 +76,6 @@ class _InvitationViewState extends State<InvitationView> {
       );
       return;
     }
-    final domainJoin = InvitationService.parseDomainInvitationQr(d);
-    if (domainJoin != null) {
-      final l = AppLocalizations.of(context);
-      _showConfirmDialog(
-        title: l.invitationsConfirmDomainJoinTitle,
-        body: l.invitationsConfirmDomainJoinBody,
-        onConfirm: () => _dispatchParsed(d),
-      );
-      return;
-    }
     _showNotRecognized();
   }
 
@@ -93,8 +84,6 @@ class _InvitationViewState extends State<InvitationView> {
     final b = BlocProvider.of<InvitationBloc>(context);
     if (InvitationService.parseAcquaintanceQr(data) != null) {
       b.add(AcquaintanceQrScanned(data));
-    } else if (InvitationService.parseDomainInvitationQr(data) != null) {
-      b.add(DomainInvitationQrScanned(data));
     } else {
       _showNotRecognized();
     }
@@ -177,9 +166,11 @@ class _InvitationViewState extends State<InvitationView> {
                       ),
                       if (state.acquaintanceQrPayload != null)
                         Center(
-                          child: PrettyQr(
-                            data: state.acquaintanceQrPayload!,
-                            size: 200,
+                          // Общий виджет QR знакомства (тот же, что в
+                          // профиле): payload собран InvitationService,
+                          // неполный профиль - подсказка вместо QR.
+                          child: AcquaintanceQr(
+                            payload: state.acquaintanceQrPayload!,
                           ),
                         ),
                     ],
@@ -306,19 +297,39 @@ class _InvitationViewState extends State<InvitationView> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              if (item.invitation.invitationType == InvitationType.domainJoin) ...[
-                                Text(l.invitationsIncomingDomainJoinTitle, style: t.textTheme.titleSmall),
-                                // Имя домена - в заголовке приглашения
-                                // («Приглашение в домен X»); сам домен у
-                                // адресата ещё не подключён.
+                              if (item.invitation.invitationType ==
+                                      InvitationType.domainJoin &&
+                                  item.invitation.description.isNotEmpty) ...[
+                                // Новая форма (шаг 30): заголовок собирает
+                                // читающая сторона, снимки - в записи.
+                                Text(
+                                  _incomingTitle(item, l),
+                                  style: t.textTheme.titleSmall,
+                                ),
+                                Text(
+                                  l.domainInviteFrom(
+                                      item.invitation.description),
+                                  style: t.textTheme.bodySmall
+                                      ?.copyWith(color: t.colorScheme.onSurfaceVariant),
+                                ),
+                              ] else if (item.invitation.invitationType ==
+                                  InvitationType.domainJoin) ...[
+                                // Легаси domainJoin (#156): карточка «вход в
+                                // общий домен» - партнёр путал её с новым
+                                // знакомством. Имя домена - в заголовке
+                                // приглашения.
+                                Text(l.invitationsIncomingDomainJoinTitle,
+                                    style: t.textTheme.titleSmall),
                                 if (item.displayName.isNotEmpty)
                                   Text(
                                     item.displayName,
-                                    style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
+                                    style: t.textTheme.bodySmall?.copyWith(
+                                        color: t.colorScheme.onSurfaceVariant),
                                   ),
                                 Padding(
                                   padding: const EdgeInsets.only(top: 4),
-                                  child: Text(_domainJoinBody(item, l), style: t.textTheme.bodySmall),
+                                  child: Text(_domainJoinBody(item, l),
+                                      style: t.textTheme.bodySmall),
                                 ),
                               ] else
                                 Text(
@@ -329,7 +340,7 @@ class _InvitationViewState extends State<InvitationView> {
                                 _statusLabel(item.invitation.status, l),
                                 style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
                               ),
-                              if (item.isPending)
+                              if (item.isDecidable)
                                 Padding(
                                   padding: const EdgeInsets.only(top: 4),
                                   child: Wrap(
@@ -394,27 +405,6 @@ class _InvitationViewState extends State<InvitationView> {
                   ),
                 ),
               ),
-              // # Приглашение в домен: показать QR
-              if (state.domainInvitationQrPayload != null)
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(l.invitationsDomainJoinTitle, style: t.textTheme.titleLarge),
-                        const SizedBox(height: 8),
-                        Text(l.invitationsDomainJoinHint),
-                        Center(
-                          child: PrettyQr(
-                            data: state.domainInvitationQrPayload!,
-                            size: 200,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
               if (state.error != null)
                 Padding(
                   padding: const EdgeInsets.all(8),
@@ -446,6 +436,19 @@ class _InvitationViewState extends State<InvitationView> {
   }
 
   // Человекочитаемая метка статуса приглашения (P1-16), ARB en+ru.
+  /// Заголовок входящей карточки (шаг 30): у domainJoin новой формы -
+  /// «Приглашение в группу «домен»» (префикс - ARB читающей стороны);
+  /// легаси-записи (title собран на устройстве автора, description пуст)
+  /// и знакомства - как раньше, displayName.
+  String _incomingTitle(InvitationListItem item, AppLocalizations l) {
+    final invitation = item.invitation;
+    if (invitation.invitationType == InvitationType.domainJoin &&
+        invitation.description.isNotEmpty) {
+      return l.domainInviteCard(invitation.title);
+    }
+    return item.displayName.isEmpty ? l.invitationsUnknownSender : item.displayName;
+  }
+
   String _statusLabel(InvitationStatus status, AppLocalizations l) {
     switch (status) {
       case InvitationStatus.pending:
