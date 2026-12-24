@@ -977,6 +977,18 @@ abstract class AppLocalizations {
   /// **'Задача выполнена'**
   String get pushTaskCompletedNoActor;
 
+  /// No description provided for @pushTaskUncompletedBody.
+  ///
+  /// In ru, this message translates to:
+  /// **'{actor}: задача снова в работе'**
+  String pushTaskUncompletedBody(String actor);
+
+  /// No description provided for @pushTaskUncompletedNoActor.
+  ///
+  /// In ru, this message translates to:
+  /// **'Задача снова в работе'**
+  String get pushTaskUncompletedNoActor;
+
   /// No description provided for @syncBlockedAuthTitle.
   ///
   /// In ru, this message translates to:

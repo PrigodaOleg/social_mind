@@ -228,6 +228,15 @@
         }
     },
     "pushTaskCompletedNoActor": "Задача выполнена",
+    "pushTaskUncompletedBody": "{actor}: задача снова в работе",
+    "@pushTaskUncompletedBody": {
+        "placeholders": {
+            "actor": {
+                "type": "String"
+            }
+        }
+    },
+    "pushTaskUncompletedNoActor": "Задача снова в работе",
     "syncBlockedAuthTitle": "Изменения не синхронизируются",
     "syncBlockedAuthBody": "Сохранены только на этом устройстве: не удалось войти в удалённое хранилище. Выйдите и войдите снова с верным секретом.",
     "syncBlockedDismiss": "Скрыть",
