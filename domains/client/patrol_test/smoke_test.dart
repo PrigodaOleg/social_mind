@@ -135,8 +135,9 @@ void main() {
       final gotTask = await waitFor(
         $,
         () async {
+          // Задачи списка живут в карте tasks (TaskList.addTask), не в children.
           final list = await Repository.instance.getModelNow<TaskList>(listId!);
-          final taskChild = list?.children.entries
+          final taskChild = list?.tasks.entries
               .where((e) => e.value == 'Task')
               .map((e) => e.key)
               .firstOrNull;
