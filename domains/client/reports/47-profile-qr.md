@@ -40,8 +40,10 @@ payload знакомства:
 **Профиль** (`user_profile.dart`): захардкоженный `qrCode/qrImage` и метод
 `qrview` удалены; кнопка QR на тап строит payload текущего пользователя через
 `InvitationService(bloc.repository)` (guard `myId == null` — до логина QR нет) и
-показывает шторку с `AcquaintanceQr` (SafeArea снизу). Payload строится на тап —
-свежий `me` (имя могли только что отредактировать в этом же экране), а не на build.
+показывает шторку с `AcquaintanceQr` (SafeArea снизу, `Center` — шторка даёт
+tight-ширину, без Center белый QR прилипал к левому краю; замечание ревью).
+Payload строится на тап — свежий `me` (имя могли только что отредактировать в
+этом же экране), а не на build.
 
 **Страница приглашений** (`invitation.dart`): карточка «Знакомство: показать мой
 QR» рендерит `AcquaintanceQr` вместо инлайн `PrettyQr`; domainJoin-QR (строка 412)

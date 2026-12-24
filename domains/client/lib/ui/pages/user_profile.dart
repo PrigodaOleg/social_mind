@@ -132,7 +132,12 @@ class UserProfileView extends StatelessWidget {
                                 builder: (BuildContext sheetContext) {
                                   return SafeArea(
                                     top: false,
-                                    child: AcquaintanceQr(payload: payload),
+                                    // Шторка даёт tight-ширину: без Center
+                                    // белая «тихая зона» тянется на всю
+                                    // ширину, а QR прилипает к левому краю.
+                                    child: Center(
+                                      child: AcquaintanceQr(payload: payload),
+                                    ),
                                   );
                                 },
                               );
