@@ -3667,6 +3667,42 @@ group('Полировка 13: групповой Сжатый = личные п�
         reason: 'своя задача встала в окно и нарисована карточкой',
       );
     });
+
+    testWidgets('переназначение убирает прежнего исполнителя из участников, '
+        '«Никто» — обе записи', (tester) async {
+      final repo = await pumpBacklogView(tester);
+      Future<void> openSheet() async {
+        await tester.tap(find.textContaining('Свободно').first);
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+
+      Future<void> pick(String chipLabel) async {
+        await tester.tap(find.text(chipLabel).first);
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+
+      // Оля → Дима: прежде новый исполнитель добавлялся к прежнему, и
+      // задача с одним исполнителем стояла «парной» в двух колонках.
+      await openSheet();
+      await pick('Назначить');
+      await pick('Оля');
+      await openSheet();
+      // Чип строки показывает текущего исполнителя.
+      await pick('Оля');
+      await pick('Дима');
+      var saved = repo.item('task-bread') as Task;
+      expect(saved.executorId, 'me');
+      expect(saved.participantIds, ['me']);
+
+      await openSheet();
+      await pick('Дима');
+      await pick('Никто');
+      saved = repo.item('task-bread') as Task;
+      expect(saved.executorId, '');
+      expect(saved.participantIds, isEmpty);
+    });
   });
 
   group('Навигация: выход с таймлайна', () {

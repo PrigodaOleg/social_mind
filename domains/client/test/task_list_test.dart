@@ -78,7 +78,6 @@ void main() {
         executorId: 'u2',
         dueAt: due,
         timeRange: range,
-        participantIds: const ['u2'],
       ));
       final updated = await bloc.stream
           .firstWhere((s) => s.tasks['task-1']?.executorId == 'u2');
@@ -93,6 +92,38 @@ void main() {
       // Связи перенесены копией (маршрут синхронизации идёт по parents
       // к кластеру домена — копия без связей писалась бы сиротой).
       expect(saved.parents['list-1'], 'TaskList');
+      await bloc.close();
+    });
+
+    test('переназначение убирает прежнего исполнителя из участников; «Никто» — обе записи',
+        () async {
+      final repo = FakeRepository.withModels(buildGraph('me'), 'me');
+      final bloc = TaskListBloc(repository: repo, parentId: 'list-1')
+        ..add(const TaskListStateInitRequested());
+      await bloc.stream.firstWhere((s) => s.list != null);
+
+      Future<void> assign(String executorId) async {
+        bloc.add(TaskDetailsSaved(
+          task: bloc.state.tasks['task-1']!,
+          executorId: executorId,
+        ));
+        await bloc.stream
+            .firstWhere((s) => s.tasks['task-1']?.executorId == executorId);
+      }
+
+      // Прежде новый исполнитель добавлялся к прежнему: в проде задача
+      // «математика» с одним исполнителем несла в участниках и создателя.
+      await assign('u2');
+      await assign('me');
+      var saved = repo.item('task-1') as Task;
+      expect(saved.participantIds, ['me'],
+          reason: 'исполнитель один — участник один');
+
+      await assign('');
+      saved = repo.item('task-1') as Task;
+      expect(saved.executorId, '');
+      expect(saved.participantIds, isEmpty,
+          reason: '«Никто» снимает и исполнителя, и его запись в участниках');
       await bloc.close();
     });
 

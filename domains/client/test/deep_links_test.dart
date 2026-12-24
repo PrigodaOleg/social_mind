@@ -197,7 +197,7 @@ void main() {
       expect(find.text('QR code is not recognized'), findsNothing);
     });
 
-    testWidgets('domain join d shows confirm dialog; confirm dispatches scan', (tester) async {
+    testWidgets('domain join d: QR-ветка удалена (шаг 30) - «не распознано»', (tester) async {
       final storage = FakeLocalStorage();
       final repo = Repository(localStorage: storage);
       repo.knownRemoteStorages.clear();
@@ -221,13 +221,11 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      expect(find.text('Join a shared group?'), findsOneWidget);
-      expect(find.text('This is not a new acquaintance: this code carries an invitation to join a shared group.'), findsOneWidget);
-
-      // Отмена: ничего не отправляется, ошибок нет.
-      await tester.tap(find.text('Cancel'));
+      // Диалога domainJoin больше нет: приглашение в домен живёт по инбоксу
+      // и индексу (D10 дизайн-дока шага 30), не по QR-ссылке.
+      expect(find.text('Join a shared domain?'), findsNothing);
+      expect(find.text('QR code is not recognized'), findsOneWidget);
       await tester.pumpAndSettle();
-      expect(find.text('Join a shared group?'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 

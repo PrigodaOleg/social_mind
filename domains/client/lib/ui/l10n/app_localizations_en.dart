@@ -353,13 +353,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get invitationsDomainJoinTitle => 'Shared group invitation';
-
-  @override
-  String get invitationsDomainJoinHint =>
-      'Pass this QR code to the invitee in person: it is an invitation to join a shared domain, not a new acquaintance.';
-
-  @override
   String get invitationsIncomingDomainJoinTitle => 'Joining a shared domain';
 
   @override
@@ -401,6 +394,43 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get invitationsConfirmDomainJoinBody =>
       'This is not a new acquaintance: this code carries an invitation to join a shared group.';
+
+  @override
+  String get domainInviteAction => 'Invite to group';
+
+  @override
+  String get domainInvitationsTitle => 'Invitations';
+
+  @override
+  String domainInviteProposal(Object invitee, Object inviter) {
+    return '$inviter invites $invitee';
+  }
+
+  @override
+  String get domainInviteApprove => 'Approve';
+
+  @override
+  String get domainInviteReject => 'Reject';
+
+  @override
+  String get domainInviteWithdraw => 'Withdraw';
+
+  @override
+  String get domainInviteSent => 'Invitation sent';
+
+  @override
+  String domainInviteCard(Object domain) {
+    return 'Invitation to the group “$domain”';
+  }
+
+  @override
+  String domainInviteFrom(Object name) {
+    return 'from $name';
+  }
+
+  @override
+  String get domainInviteNoCandidates =>
+      'No one to invite yet — add acquaintances first';
 
   @override
   String get confirm => 'Confirm';
@@ -538,4 +568,8 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get taskNotConfirmedTooltip =>
       'Change not confirmed by the server yet';
+
+  @override
+  String get acquaintanceQrFillProfile =>
+      'Fill in your name in the profile to show your acquaintance QR code';
 }

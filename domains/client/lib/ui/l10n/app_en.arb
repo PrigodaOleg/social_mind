@@ -139,8 +139,6 @@
     "invitationsUnknownSender": "Unknown name",
     "invitationsNoIncoming": "No incoming invitations",
     "invitationsDomainCreated": "Domain created: {count} participants",
-    "invitationsDomainJoinTitle": "Shared group invitation",
-    "invitationsDomainJoinHint": "Pass this QR code to the invitee in person: it is an invitation to join a shared domain, not a new acquaintance.",
     "invitationsIncomingDomainJoinTitle": "Joining a shared domain",
     "invitationsIncomingDomainJoinBody": "This is not a new acquaintance: {name} invites you to join a shared domain. If you accept, it will appear among your domains.",
     "invitationsIncomingDomainJoinBodyWithoutName": "This is not a new acquaintance: you are invited to join a shared domain. If you accept, it will appear among your domains.",
@@ -153,6 +151,16 @@
     "invitationsConfirmAcquaintanceBody": "Send an acquaintance invitation to {name}?",
     "invitationsConfirmDomainJoinTitle": "Join a shared group?",
     "invitationsConfirmDomainJoinBody": "This is not a new acquaintance: this code carries an invitation to join a shared group.",
+    "domainInviteAction": "Invite to group",
+    "domainInvitationsTitle": "Invitations",
+    "domainInviteProposal": "{inviter} invites {invitee}",
+    "domainInviteApprove": "Approve",
+    "domainInviteReject": "Reject",
+    "domainInviteWithdraw": "Withdraw",
+    "domainInviteSent": "Invitation sent",
+    "domainInviteCard": "Invitation to the group “{domain}”",
+    "domainInviteFrom": "from {name}",
+    "domainInviteNoCandidates": "No one to invite yet — add acquaintances first",
     "confirm": "Confirm",
     "notificationsPageTitle": "Notifications",
     "notificationsRulesTitle": "Notification rules",
@@ -213,5 +221,6 @@
     "syncActivityOffline": "Offline — changes are saved on this device",
     "syncActivityDeferred": "Sync deferred",
     "syncActivityError": "Sync error",
-    "taskNotConfirmedTooltip": "Change not confirmed by the server yet"
+    "taskNotConfirmedTooltip": "Change not confirmed by the server yet",
+    "acquaintanceQrFillProfile": "Fill in your name in the profile to show your acquaintance QR code"
 }

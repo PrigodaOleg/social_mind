@@ -737,18 +737,6 @@ abstract class AppLocalizations {
   /// **'Домен создан: {count} участников'**
   String invitationsDomainCreated(int count);
 
-  /// No description provided for @invitationsDomainJoinTitle.
-  ///
-  /// In ru, this message translates to:
-  /// **'Приглашение в общую группу'**
-  String get invitationsDomainJoinTitle;
-
-  /// No description provided for @invitationsDomainJoinHint.
-  ///
-  /// In ru, this message translates to:
-  /// **'Передайте этот QR-код приглашаемому лично: это приглашение войти в общий домен, а не новое знакомство.'**
-  String get invitationsDomainJoinHint;
-
   /// No description provided for @invitationsIncomingDomainJoinTitle.
   ///
   /// In ru, this message translates to:
@@ -820,6 +808,66 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'Это не новое знакомство: так передают приглашение войти в общую группу.'**
   String get invitationsConfirmDomainJoinBody;
+
+  /// No description provided for @domainInviteAction.
+  ///
+  /// In ru, this message translates to:
+  /// **'Пригласить в группу'**
+  String get domainInviteAction;
+
+  /// No description provided for @domainInvitationsTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Приглашения'**
+  String get domainInvitationsTitle;
+
+  /// No description provided for @domainInviteProposal.
+  ///
+  /// In ru, this message translates to:
+  /// **'{inviter} приглашает {invitee}'**
+  String domainInviteProposal(Object invitee, Object inviter);
+
+  /// No description provided for @domainInviteApprove.
+  ///
+  /// In ru, this message translates to:
+  /// **'Согласен'**
+  String get domainInviteApprove;
+
+  /// No description provided for @domainInviteReject.
+  ///
+  /// In ru, this message translates to:
+  /// **'Не согласен'**
+  String get domainInviteReject;
+
+  /// No description provided for @domainInviteWithdraw.
+  ///
+  /// In ru, this message translates to:
+  /// **'Отозвать'**
+  String get domainInviteWithdraw;
+
+  /// No description provided for @domainInviteSent.
+  ///
+  /// In ru, this message translates to:
+  /// **'Приглашение отправлено'**
+  String get domainInviteSent;
+
+  /// No description provided for @domainInviteCard.
+  ///
+  /// In ru, this message translates to:
+  /// **'Приглашение в группу «{domain}»'**
+  String domainInviteCard(Object domain);
+
+  /// No description provided for @domainInviteFrom.
+  ///
+  /// In ru, this message translates to:
+  /// **'от {name}'**
+  String domainInviteFrom(Object name);
+
+  /// No description provided for @domainInviteNoCandidates.
+  ///
+  /// In ru, this message translates to:
+  /// **'Приглашать некого — сначала добавьте знакомых'**
+  String get domainInviteNoCandidates;
 
   /// No description provided for @confirm.
   ///
@@ -1060,6 +1108,12 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'Правка ещё не подтверждена сервером'**
   String get taskNotConfirmedTooltip;
+
+  /// No description provided for @acquaintanceQrFillProfile.
+  ///
+  /// In ru, this message translates to:
+  /// **'Заполните имя в профиле, чтобы показать QR-код знакомства'**
+  String get acquaintanceQrFillProfile;
 }
 
 class _AppLocalizationsDelegate

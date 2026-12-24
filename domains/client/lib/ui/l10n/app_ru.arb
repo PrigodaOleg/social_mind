@@ -139,8 +139,6 @@
             }
         }
     },
-    "invitationsDomainJoinTitle": "Приглашение в общую группу",
-    "invitationsDomainJoinHint": "Передайте этот QR-код приглашаемому лично: это приглашение войти в общий домен, а не новое знакомство.",
     "invitationsIncomingDomainJoinTitle": "Вход в общий домен",
     "invitationsIncomingDomainJoinBody": "Это не новое знакомство: {name} приглашает вас в общий домен. Если примете, он появится среди ваших доменов.",
     "@invitationsIncomingDomainJoinBody": {
@@ -167,6 +165,16 @@
     },
     "invitationsConfirmDomainJoinTitle": "Вход в общую группу?",
     "invitationsConfirmDomainJoinBody": "Это не новое знакомство: так передают приглашение войти в общую группу.",
+    "domainInviteAction": "Пригласить в группу",
+    "domainInvitationsTitle": "Приглашения",
+    "domainInviteProposal": "{inviter} приглашает {invitee}",
+    "domainInviteApprove": "Согласен",
+    "domainInviteReject": "Не согласен",
+    "domainInviteWithdraw": "Отозвать",
+    "domainInviteSent": "Приглашение отправлено",
+    "domainInviteCard": "Приглашение в группу «{domain}»",
+    "domainInviteFrom": "от {name}",
+    "domainInviteNoCandidates": "Приглашать некого — сначала добавьте знакомых",
     "confirm": "Подтвердить",
     "notificationsPageTitle": "Уведомления",
     "notificationsRulesTitle": "Правила уведомлений",
@@ -248,5 +256,6 @@
     "syncActivityOffline": "Нет сети — изменения сохранены на устройстве",
     "syncActivityDeferred": "Синхронизация отложена",
     "syncActivityError": "Ошибка синхронизации",
-    "taskNotConfirmedTooltip": "Правка ещё не подтверждена сервером"
+    "taskNotConfirmedTooltip": "Правка ещё не подтверждена сервером",
+    "acquaintanceQrFillProfile": "Заполните имя в профиле, чтобы показать QR-код знакомства"
 }

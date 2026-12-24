@@ -334,7 +334,6 @@ void main() {
       );
       // Неверный тип внутри payload
       expect(InvitationService.parseAcquaintanceQr(buildQrUrl({'type': 'domainJoin', 'invitationId': 'x'})), isNull);
-      expect(InvitationService.parseDomainInvitationQr(buildQrUrl({'type': 'acquaintance', 'userId': 'u'})), isNull);
     });
 
     test('bare payload without URL wrapper parses (deeplink d, ферма A1)', () {
@@ -354,15 +353,6 @@ void main() {
       expect(parsed, isNotNull);
       expect(parsed!.userId, 'u1');
       expect(parsed.name, 'N');
-      final dj = bare({
-        'type': 'domainJoin',
-        'invitationId': 'inv9',
-        'storageKey': 'rs',
-        'storageInstance': '',
-      });
-      final parsedJoin = InvitationService.parseDomainInvitationQr(dj);
-      expect(parsedJoin, isNotNull);
-      expect(parsedJoin!.invitationId, 'inv9');
     });
 
     test('sendAcquaintanceInvitation writes to by-user path and adds contact', () async {
@@ -496,32 +486,6 @@ void main() {
       expect(withRemoteChildId({'id': ''}, null)['id'], '');
       expect(withRemoteChildId({'id': ''}, '')['id'], '');
     });
-
-    test('readDomainInvitation backfills id from path for legacy invitation without id', () async {
-      // Симметрично readRawPrefix: каноническая копия invitations/<id> старого
-      // клиента без поля id не должна терять id при чтении по QR.
-      final localStorage = FakeLocalStorage();
-      final remoteStorage = FakeRemoteStorage();
-      final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
-      Repository.instance = r;
-      localStorage.lastModels['me'] = User(id: 'me', name: 'me');
-      final service = InvitationService(r);
-      const invitationId = '3effa257-e373-4717-a010-9478ee81046d';
-      await remoteStorage.saveRaw('invitations/$invitationId', {
-        'originatorId': 'user2',
-        'inviteeId': 'me',
-        'invitationType': 'domainJoin',
-        'status': 'pending',
-        'domainId': 'domain-1',
-      });
-
-      final invitation = await service.readDomainInvitation(invitationId);
-
-      expect(invitation, isNotNull);
-      expect(invitation!.id, invitationId);
-      // Приглашение сохранено локально под своим id
-      expect(localStorage.lastModels[invitationId], isA<Invitation>());
-    });
   });
 
   group('InvitationService domain join consensus', () {
@@ -568,34 +532,6 @@ void main() {
 
       expect(domain.participantsIds.contains('user3'), false);
       expect(invitation.status, InvitationStatus.declined);
-    });
-
-    test('domain invitation QR roundtrip', () async {
-      final localStorage = FakeLocalStorage();
-      final remoteStorage = FakeRemoteStorage();
-      final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
-      Repository.instance = r;
-      final me = User(id: 'me', name: 'me', storageKey: 'rs');
-      localStorage.lastModels['me'] = me;
-      final service = InvitationService(r);
-
-      final domain = Domain(originatorId: 'me', title: 'family', storageKey: 'rs');
-      domain.participantsIds.add('me');
-      localStorage.lastModels[domain.id] = domain;
-
-      final invitation = await service.createDomainInvitation(domain: domain, inviteeId: 'user3');
-      final qr = service.domainInvitationQrPayload(invitation);
-      expect(qr.startsWith('$acquaintanceLinkBaseUrl?d='), isTrue);
-      final parsed = InvitationService.parseDomainInvitationQr(qr);
-      expect(parsed, isNotNull);
-      expect(parsed!.invitationId, invitation.id);
-      expect(parsed.storageKey, 'rs');
-
-      // Приглашение читает только его получатель (inviteeId == myId тестового
-      // репозитория - 'me'). Здесь myId == 'me', а invitee == 'user3', поэтому
-      // чтение отклоняется (защита от утечки storageInstance третьим лицам).
-      final read = await service.readDomainInvitation(parsed.invitationId);
-      expect(read, isNull);
     });
   });
 
@@ -1098,16 +1034,6 @@ group('Security fixes from review', () {
         'name': 'friend',
       })),
       isNotNull,
-    );
-  });
-
-  test('parseDomainInvitationQr rejects path injection in invitationId', () {
-    expect(
-      InvitationService.parseDomainInvitationQr(buildQrUrl({
-        'type': 'domainJoin',
-        'invitationId': 'by-user/someone_else/x',
-      })),
-      isNull,
     );
   });
 

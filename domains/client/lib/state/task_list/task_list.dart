@@ -170,12 +170,16 @@ class TaskListBloc extends Bloc<TaskEvent, TaskListState> {
   // деталей. Local-first: состояние обновляется сразу, сеть не ждёт.
   Future<void> _onDetailsSaved(
       TaskDetailsSaved event, Emitter<TaskListState> emit) async {
-    final task = event.task.copyWith(
-      executorId: event.executorId,
-      dueAt: event.dueAt,
-      timeRange: event.timeRange,
-      participantIds: event.participantIds,
-    );
+    // Участников задачи ведёт модель (Task.withExecutor): новый
+    // исполнитель входит в них, прежний - уходит. Иначе участники
+    // накапливали всех, кому задача назначалась раньше. Без смены
+    // исполнителя (null) список не пересобирается - без лишнего расхождения
+    // в JSON.
+    final executorId = event.executorId;
+    final task = (executorId == null
+            ? event.task
+            : event.task.withExecutor(executorId))
+        .copyWith(dueAt: event.dueAt, timeRange: event.timeRange);
     try {
       await repository.saveModel(task, _subscriberId);
     } catch (e) {
@@ -257,19 +261,18 @@ class TaskSubmitionRequested extends TaskEvent {
 
 /// Сохранение деталей задачи из шторки редактора (исполнитель, дедлайн,
 /// время). Поля nullable: null = «не менялось» (copyWith оставляет старое).
+/// Участники не передаются - их выводит модель (`Task.withExecutor`).
 class TaskDetailsSaved extends TaskEvent {
   const TaskDetailsSaved({
     required this.task,
     this.executorId,
     this.dueAt,
     this.timeRange,
-    this.participantIds,
   });
   final Task task;
   final String? executorId;
   final DateTime? dueAt;
   final TimeRange? timeRange;
-  final List<String>? participantIds;
 }
 
 class TaskListViewModeChanged extends TaskEvent {

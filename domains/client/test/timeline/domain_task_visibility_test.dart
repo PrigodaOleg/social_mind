@@ -71,10 +71,30 @@ List<Model> buildDomainTaskGraph(String meId, {required DateTime today}) {
     timeRange: TimeRange(start: at(15), end: at(16)),
     participantIds: [meId],
   );
+  // Как в проде (24.12.2026): создатель уже был исполнителем, потом задачу
+  // переназначили — в участниках остались оба, исполнитель один.
+  final homework = Task(
+    id: 'task-homework',
+    title: 'математика',
+    originatorId: meId,
+    executorId: _daughter,
+    timeRange: TimeRange(start: at(17), end: at(18)),
+    participantIds: [meId, _daughter],
+  );
+  // Общее дело без исполнителя: оба участника — «парные» пилюли.
+  final shared = Task(
+    id: 'task-shared',
+    title: 'Убрать квартиру',
+    originatorId: meId,
+    timeRange: TimeRange(start: at(19), end: at(20)),
+    participantIds: [meId, _daughter],
+  );
   list
     ..addTask(flowers)
     ..addTask(tickets)
-    ..addTask(call);
+    ..addTask(call)
+    ..addTask(homework)
+    ..addTask(shared);
 
   // Личное дело дочери: в домене — маскированная копия «Занят».
   final yoga = TimelineEvent(
@@ -91,7 +111,7 @@ List<Model> buildDomainTaskGraph(String meId, {required DateTime today}) {
   );
   domain.children[copy.id] = copy.type;
 
-  return [me, domain, profile, list, flowers, tickets, call, copy];
+  return [me, domain, profile, list, flowers, tickets, call, homework, shared, copy];
 }
 
 /// Фейковый Repository на памяти (как в life_timeline_screen_test.dart).
@@ -276,6 +296,28 @@ void main() {
       expect(ref.onThread(_daughter), isTrue);
     });
 
+    test('исполнитель один — пилюля только на его нити, даже если прежний '
+        'исполнитель остался в участниках', () {
+      // Данные прода: «математика», создатель — мама, исполнитель — дочь,
+      // в участниках обе. Исполнитель важнее списка участников.
+      final ref = refOf(resolved, 'task-homework');
+      expect(ref.participantIds, ['me', _daughter]);
+      expect(ref.owners, [_daughter]);
+      expect(ref.onThread(_daughter), isTrue);
+      expect(ref.onThread('me'), isFalse,
+          reason: 'создатель, уже не исполнитель, задачей не занят');
+      expect(ref.threadUserIds(), {_daughter});
+    });
+
+    test('обратный кейс: без исполнителя участники дают «парные» пилюли', () {
+      final ref = refOf(resolved, 'task-shared');
+      expect(ref.executorId, '');
+      expect(ref.isAssigned, isTrue);
+      expect(ref.onThread('me'), isTrue);
+      expect(ref.onThread(_daughter), isTrue);
+      expect(ref.threadUserIds(), {'me', _daughter});
+    });
+
     test('копия «Занят» — на нити своего владельца', () {
       final copy = refOf(resolved, _copyIdOf());
       expect(copy.onThread(_daughter), isTrue);
@@ -319,6 +361,10 @@ void main() {
 
     test('своя задача и задача без исполнителя остаются', () {
       expect(ids, containsAll(['task-call', 'task-tickets']));
+      // Задача дочери: мама — только бывший исполнитель в списке участников.
+      expect(ids, isNot(contains('task-homework')));
+      // Общее дело без исполнителя — на месте у обоих.
+      expect(ids, contains('task-shared'));
     });
   });
 
@@ -413,6 +459,20 @@ void main() {
       expect(mine.any((c) => c.$1 == yogaRange), isFalse,
           reason: 'личное дело дочери не встаёт на маминою нить');
 
+      // Как в проде: в участниках обе, исполнитель один (дочь) — пилюля
+      // только на её нити.
+      final homeworkRange =
+          TimeRange(start: todayAt(17), end: todayAt(18));
+      final sharedRange = TimeRange(start: todayAt(19), end: todayAt(20));
+      expect(mine.any((c) => c.$1 == homeworkRange), isFalse,
+          reason: 'мама — прежний исполнитель в списке участников, пилюли нет');
+      expect(daughters.any((c) => c.$1 == homeworkRange && !c.$3), isTrue,
+          reason: 'исполнитель — пилюля на его нити');
+      expect(mine.any((c) => c.$1 == sharedRange), isTrue,
+          reason: 'общее дело без исполнителя — на обеих нитях');
+      expect(daughters.any((c) => c.$1 == sharedRange), isTrue,
+          reason: 'общее дело без исполнителя — «парные» пилюли остаются');
+
       // Карточки: заголовок только на странице исполнителя.
       expect(pageTexts(tester), isNot(contains('Полить цветы')),
           reason: 'на странице мамы нет карточки задачи дочери');
@@ -440,6 +500,10 @@ void main() {
       expect(texts, contains('Купить билеты'),
           reason: 'задача без исполнителя — общая, остаётся');
       expect(texts, contains('Мой звонок'), reason: 'своя задача на месте');
+      expect(texts, isNot(contains('математика')),
+          reason: 'мама — прежний исполнитель в списке участников, не исполнитель');
+      expect(texts, contains('Убрать квартиру'),
+          reason: 'общее дело без исполнителя — на месте у обоих');
     });
   });
 }

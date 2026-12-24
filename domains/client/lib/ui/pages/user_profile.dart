@@ -10,7 +10,6 @@ import '../widgets.dart';
 import '../l10n/app_localizations.dart';
 import 'login.dart';
 import 'package:kinnee/repository/repository.dart';
-import 'package:pretty_qr_code/pretty_qr_code.dart';
 import 'package:image_picker/image_picker.dart';
 
 class UserProfilePage extends StatelessWidget {
@@ -92,9 +91,6 @@ class UserProfileView extends StatelessWidget {
           final screenWidth = MediaQuery.of(context).size.width;
           Alignment adaptiveAlignment =
               screenWidth > 600 ? Alignment.topLeft : Alignment.topCenter;
-          final qrCode = QrCode(4, QrErrorCorrectLevel.L)
-            ..addData('Hello, world in QR form!');
-          final qrImage = QrImage(qrCode);
           return Scaffold(
             appBar: AppBar(
               title: Text(l.userProfilePageName),
@@ -166,13 +162,31 @@ class UserProfileView extends StatelessWidget {
                             backgroundColor: palette.card,
                             iconColor: palette.textPrimary,
                             onPressed: () async {
+                              // Настоящий QR текущего пользователя: payload
+                              // собирает InvitationService - тот же, что на
+                              // странице приглашений; отрисовка - общий
+                              // AcquaintanceQr (неполный профиль - подсказка
+                              // вместо QR).
+                              final repo =
+                                  context.read<ProfilePageBloc>().repository;
+                              if (repo.myId == null) return;
+                              final payload = InvitationService(repo)
+                                  .acquaintanceQrPayload();
                               await showModalBottomSheet(
                                 context: context,
-                                builder: (BuildContext context) {
-                                  return qrview(qrImage: qrImage);
+                                builder: (BuildContext sheetContext) {
+                                  return SafeArea(
+                                    top: false,
+                                    // Шторка даёт tight-ширину: без Center
+                                    // белая «тихая зона» тянется на всю
+                                    // ширину, а QR прилипает к левому краю.
+                                    child: Center(
+                                      child: AcquaintanceQr(payload: payload),
+                                    ),
+                                  );
                                 },
                               );
-                            }, // todo need a bloc event here
+                            },
                           ),
                         ),
                       ],
@@ -238,22 +252,6 @@ class UserProfileView extends StatelessWidget {
           );
         });
       },
-    );
-  }
-
-  Widget qrview({required QrImage qrImage}) {
-    return Builder(
-      builder: (context) => Container(
-        // QR всегда на белой «тихой зоне»: в тёмной теме модули QR остаются
-        // тёмными и на тёмной карточке не видны.
-        color: Colors.white,
-        padding: EdgeInsets.fromLTRB(
-            24, 24, 24, 24 + MediaQuery.of(context).padding.bottom),
-        child: PrettyQrView(
-          qrImage: qrImage,
-          decoration: const PrettyQrDecoration(),
-        ),
-      ),
     );
   }
 

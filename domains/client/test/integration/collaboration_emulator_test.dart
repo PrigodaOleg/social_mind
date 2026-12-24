@@ -390,6 +390,86 @@ void main() {
       expect(remoteTitle, 'renamed-by-test',
           reason: 'B must see the domain rename');
     });
+    test('domain invite: A invites C, B approves, C joins the existing domain',
+        () async {
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final (repoA, userA) = await createUserAndRepo('ga$stamp');
+      final (repoB, userB) = await createUserAndRepo('gb$stamp');
+      final (repoC, userC) = await createUserAndRepo('gc$stamp');
+
+      final serviceA = InvitationService(repoA);
+      final serviceB = InvitationService(repoB);
+      final serviceC = InvitationService(repoC);
+
+      // Парный домен A+B (как после знакомства)
+      Repository.instance = repoA;
+      final (:domain, :created) = await serviceA.createMutualDomain(
+          otherUserId: userB.id, otherUserName: userB.name);
+      expect(created, isTrue);
+      await repoA.runSyncForTest();
+
+      // A приглашает C: кворум пары («все согласны») требует голоса B -
+      // предложение pending, в инбоксе C ещё ничего нет
+      final sent = await serviceA.inviteToDomain(
+        domain: domain,
+        contact: Contact(userId: userC.id, name: userC.name),
+      );
+      expect(sent.sent, isTrue,
+          reason: 'emulator storage is ready, the write must be confirmed');
+      expect(sent.invitation.status, InvitationStatus.pending);
+
+      // B видит предложение по индексу и соглашается - закрывает кворум
+      // и доставляет приглашение в инбокс C
+      Repository.instance = repoB;
+      final remoteB = repoB.connectedStorages['FirebaseRealtimeDatabase']!;
+      Domain? domainB;
+      for (var i = 0; i < 100 && domainB == null; i++) {
+        domainB = await remoteB.getItem(id: domain.id) as Domain?;
+        if (domainB == null) {
+          await Future.delayed(const Duration(milliseconds: 200));
+        }
+      }
+      expect(domainB, isNotNull);
+      final proposals = await serviceB.readDomainProposals(domain.id);
+      expect(proposals.length, 1);
+      expect(proposals.first.authoredByMe, isFalse);
+      final voted = await serviceB.voteOnDomainProposal(proposals.first, domainB!);
+      expect(voted, isTrue);
+
+      // C: приглашение в инбоксе - уже approved; «Принять» = присоединение
+      Repository.instance = repoC;
+      final incoming = await serviceC.readIncomingInvitations();
+      expect(incoming.length, 1);
+      expect(incoming.first.status, InvitationStatus.approved);
+      final joined = await serviceC.acceptIncomingInvitation(incoming.first.id);
+      expect(joined, isNotNull);
+      final canonicalJson = await repoC.connectedStorages['FirebaseRealtimeDatabase']!
+          .readRaw('invitations/${incoming.first.id}');
+      expect(Invitation.fromJson(canonicalJson!).status, InvitationStatus.accepted);
+      await repoC.runSyncForTest();
+
+      // Домен на сервере получил C в participantsIds (пачка присоединения)
+      final remoteA = repoA.connectedStorages['FirebaseRealtimeDatabase']!;
+      Domain? seen;
+      for (var i = 0; i < 100 && seen == null; i++) {
+        final item = await remoteA.getItem(id: domain.id) as Domain?;
+        if (item != null && item.participantsIds.contains(userC.id)) {
+          seen = item;
+        } else {
+          await Future.delayed(const Duration(milliseconds: 200));
+        }
+      }
+      expect(seen, isNotNull,
+          reason: 'C must appear in the domain participants after joining');
+      // Каноническая запись - accepted (MemoryLocalStorage харнесса не умеет
+      // operational-хранилище исходящих, поэтому статус сверяем по raw-записи)
+      final authorCanonicalJson =
+          await remoteA.readRaw('invitations/${incoming.first.id}');
+      expect(Invitation.fromJson(authorCanonicalJson!).status,
+          InvitationStatus.accepted);
+      // Контакт C на пригласившего создан (решение 23.12.2026)
+      expect(serviceC.contactNameFor(userA.id), userA.name);
+    });
     test('TaskList created by A in the shared domain reaches B without any task',
         () async {
       final (repoA, userA) = await createUserAndRepo(

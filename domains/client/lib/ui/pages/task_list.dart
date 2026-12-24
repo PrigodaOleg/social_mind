@@ -262,11 +262,6 @@ class _TaskListViewState extends State<TaskListView> {
         executorId: result.executorId,
         dueAt: result.dueAt,
         timeRange: result.timeRange,
-        // Исполнитель всегда попадает в участников: групповый вид рисует
-        // карточку задачи на нити каждого участника (в т.ч. исполнителя).
-        participantIds: result.executorId.isEmpty
-            ? null
-            : <String>{...task.participantIds, result.executorId}.toList(),
       )),
     );
   }
