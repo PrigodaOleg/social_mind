@@ -75,7 +75,7 @@ class TaskListTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final overdueColor = TimelinePalette.statusFatigue;
-    final isOverdue = this.isOverdue;
+    final overdue = isOverdue;
     // return SizedBox(
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 0.0, vertical: 0.0),
@@ -83,7 +83,7 @@ class TaskListTile extends StatelessWidget {
       // Подсветка просрочки (P1-6): рамка статусным кораллом поверх тайла
       // (радиус совпадает с шейпом Material снаружи). Завершённая задача
       // не подсвечивается (isOverdue учитывает value).
-      foregroundDecoration: isOverdue
+      foregroundDecoration: overdue
           ? BoxDecoration(
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: overdueColor, width: 1.5),
@@ -139,7 +139,7 @@ class TaskListTile extends StatelessWidget {
                 children: [
                   Icon(Icons.schedule,
                       size: 13,
-                      color: isOverdue
+                      color: overdue
                           ? overdueColor
                           : Theme.of(context).colorScheme.onSurfaceVariant),
                   const SizedBox(width: 2),
@@ -148,7 +148,7 @@ class TaskListTile extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 12,
                       fontFeatures: const [FontFeature.tabularFigures()],
-                      color: isOverdue
+                      color: overdue
                           ? overdueColor
                           : Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
