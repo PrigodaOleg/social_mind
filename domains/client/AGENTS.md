@@ -356,7 +356,11 @@
   (кик + сверка + postponeSync). Реальный connectivity-источник подписывается
   лениво в `init()` в guarded-зоне: в VM-тестах без мок-канала
   MissingPluginException уходит в print и никого не роняет (инъекция
-  `systemWake` в конструкторе — для тестов).
+  `systemWake` в конструкторе — для тестов). 65s idle-relogin e2e в общем
+  CI-сьйте выключен (гейт `E2E_IDLE_RELOGIN=1` → dart-define, ферма/руками):
+  на CI-эмуляторе android транспорт после idle не оживает даже
+  listen-пробой — среда эмулятора (локальная ферма проходит), падение
+  каскадило хвост сьюта (reports/42-e2e-relogin-cascade.md).
 - Сверка реестров (`requestRegistryReconcile` → `_reconcileRegistries` в
   начале цикла, под мьютексом, только при `isReady`): для `me` и его доменов
   реестра нет на сервере / локальная голова впереди → локальная копия
