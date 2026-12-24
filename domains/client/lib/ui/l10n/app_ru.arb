@@ -1,6 +1,9 @@
 ﻿{
     "applicationTitle": "Близкие",
     "homePageName": "Доска",
+    "navTabTimeline": "Расписание",
+    "navTabDashboard": "Сводка",
+    "navTabMore": "Ещё",
     "userProfilePageName": "Профиль пользователя",
     "taskListPageName": "Дела",
     "taskListsPageName": "Списки задач",

@@ -9,6 +9,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/ui/l10n/app_localizations.dart';
 import 'package:kinnee/ui/navigation.dart';
 
 import 'fake_local_storage.dart';
@@ -55,6 +56,11 @@ Future<AppRouterDelegate> _pumpApp(WidgetTester tester) async {
   delegate.repository = _testRepository();
 
   await tester.pumpWidget(MaterialApp.router(
+    // Каркас (шаг 32): делегат строит AppShell, и на вкладке («/home» →
+    // «Сводка») рендерится нижний бар с ARB-подписями - без делегатов
+    // локализации кадр падает в AppLocalizations.of.
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
     routerDelegate: delegate,
     routeInformationParser: AppRouteInformationParser(),
   ));

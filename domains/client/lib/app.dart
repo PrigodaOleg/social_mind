@@ -100,7 +100,12 @@ class _AppState extends State<App> {
     // Trying to get user and set it as actual local user
     // User account can be stored locally or remotely
     // (we can take it if we have an actual authorization from remote storage)
-    return repository.lastNavStack;
+    final saved = repository.lastNavStack;
+    if (saved == null || saved.isEmpty) {
+      // Первый вход при пустой истории - «Сводка» (D2 дизайн-дока шага 32).
+      return [NavStackEntry(HomePage.routeName, {})];
+    }
+    return saved;
   }
 
   AppRouterDelegate _createRouterDelegate() {

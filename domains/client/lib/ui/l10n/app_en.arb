@@ -1,6 +1,9 @@
 ﻿{
     "applicationTitle": "Kinnee",
     "homePageName": "Home",
+    "navTabTimeline": "Schedule",
+    "navTabDashboard": "Summary",
+    "navTabMore": "More",
     "taskListPageName": "Tasks",
     "taskListsPageName": "Task lists",
     "taskListSyncPendingHint": "This list is not on this device yet — it will arrive with sync",

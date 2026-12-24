@@ -322,7 +322,12 @@
   `.info/connected` и `currentUser != null` (`isReady`). Слушателей на
   `models/` транспорт не держит: `getItems` читает только `get()` —
   отладочная `onChildChanged`-подписка текла (не отменялась, на каждый вызов)
-  и ломала посылку «путь без слушателя».
+  и ломала посылку «путь без слушателя». Контракт реализован во всех
+  транспортах: `FirebaseStorage`, `AppwriteStorage` (#117), а также
+  `SupabaseStorage` (коллизия головы реестра — атомарный условный UPDATE
+  с `.lt`) и `CloudFirestoreStorage` (коллизия — runTransaction; внешний
+  таймаут обязателен: офлайн SDK ставит запись в локальный кеш и не
+  завершает Future до возврата сети).
 - **init(false) из-за отсутствующей конфигурации сборки не валит логин.**
   Транспорт помечает ветку «нет dart-define/ключа» флагом
   `RemoteStorage.initUnconfigured`; `tryLogin`/`initRemoteStorages`
@@ -564,8 +569,8 @@ Isar НЕ мигрирует старые БД: `Isar.open` падает (`no su
 - Удалённое хранилище → `lib/remote_storage/` (интерфейс `remote_storage.dart`, реализация `firebase_realtime_database.dart`).
 - Бизнес-логика (BLoC) → `lib/state/<feature>/<feature>.dart`, регистрируется в `lib/state/state.dart`.
 - Экраны → `lib/ui/pages/`, общие виджеты → `lib/ui/widgets/`, экспорт — в `lib/ui/ui.dart`.
-- Роутинг/маршруты → добавлять страницу в таблицу `routes` в `lib/app.dart`.
-- **AppNavigatorState переопределяет pushNamed/pushReplacementNamed/pushNamedAndRemoveUntil** — прочие штатные методы NavigatorState (`popAndPushNamed` и прочие `*_until`) не переопределены и в router-режиме (`pages:` без `onGenerateRoute`) кидают null-check в `_routeNamed`; стектрейс `_routeNamed` — признак такого вызова, стек менять через `replaceNavigationStack` (регресс — `test/app_navigator_logout_test.dart`).
+- Роутинг/маршруты → добавлять страницу в таблицу `routes` в `lib/app.dart`. Каркас (нижний бар вкладок, реестр `NavTabs`) — `lib/ui/app_shell.dart`; история переходов с веткой «вперёд» (курсор, метки вкладок, `openExternalEntry`, выход) — `lib/ui/navigation.dart`, принцип — `docs/ai/04-navigation.md` («Каркас и история переходов»).
+- **AppNavigatorState переопределяет pushNamed/pushReplacementNamed/pushNamedAndRemoveUntil** — прочие штатные методы NavigatorState (`popAndPushNamed` и прочие `*_until`) не переопределены и в router-режиме (`pages:` без `onGenerateRoute`) кидают null-check в `_routeNamed`; стектрейс `_routeNamed` — признак такого вызова, стек менять через `replaceNavigationStack` (регресс — `test/app_navigator_logout_test.dart`). С шага 32 у `AppNavigatorState` есть и API истории (`historyBack/Forward`, `selectNavTab`, `logout`) — выход через `logout()`, он стирает историю и ветку «вперёд».
 - Локализация → строки в `lib/ui/l10n/app_en.arb` и `app_ru.arb`.
 - **Никаких хардкодов видимых пользователю строк поверх локали** (fallback-заголовки
   уведомлений, имена Android-каналов, действия): только ARB + `flutter gen-l10n`.
