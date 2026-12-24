@@ -81,8 +81,8 @@ bool initUnconfigured = false;
 ## Проверки
 
 - `flutter analyze` — 0 ошибок (warning/info — фоновый линт-шум репозитория).
-- Полный `flutter test` — **861 passed / 0 failed** (~4 skipped), с первого
-  прогона.
+- Полный `flutter test` — **864 passed / 0 failed** (~4 skipped), с первого
+  прогона (861 до юнит-тестов Supabase из доработки по ревью).
 - Новый тест `repository_test.dart`
   «succeeds when a known storage is enabled but unconfigured (init returns
   false)»: Appwrite включён и настроен в настройках, двойник отвечает
@@ -94,6 +94,25 @@ bool initUnconfigured = false;
 - Юнит-тест `appwrite_storage_test.dart`: пустой project id → `init == false`
   + `initUnconfigured == true`; повторный init с валидной конфигурацией
   сбрасывает пометку; невалидный instance → `false` БЕЗ пометки.
+- Юнит-тест `test/supabase_init_unconfigured_test.dart`: пустой anon key →
+  пометка; невалидный instance → без пометки; re-use инстанса (пустой ключ →
+  битый instance) — протухшая пометка не маскирует поврежденные настройки.
+
+## Ревью и доработка (@reviewer, approve)
+
+Замечание 1 (исправлено, коммит `3fff50c`): сброс `initUnconfigured` в
+`SupabaseStorage.init` стоял ПОСЛЕ early-return'ов валидации instance —
+контракт требует сброса на каждом пути (как в `AppwriteStorage.init`,
+первой строкой). Иначе повторный init того же инстанса (сначала пустой ключ →
+пометка true, затем битый instance) уносил протухшую пометку, и `tryLogin`
+пропускал бы «поврежденные настройки» как «нет конфигурации» вместо
+`success = false`. Сегодня в проде недостижимо (репозиторий всегда
+инициализирует свежий инстанс через `storageFactory()`), но контракт
+восстановлен + юнит-тест re-use сценария. Заодно исправлен устаревший
+комментарий в `repository_test.dart` (Supabase не входит в дефолтные
+настройки).
+
+Замечание 2 было тем же комментарием — см. выше.
 
 ## Осталось открытым
 
