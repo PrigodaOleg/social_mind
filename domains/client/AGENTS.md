@@ -71,13 +71,23 @@
   (шторка, нативные диалоги): селекторы только по `Key` из `lib/ui/keys.dart`,
   пара `patrol 4.12.0`/`patrol_cli 4.10.0` запинена (рассинхрон роняет сборку),
   нативная часть Android — 4 строки в `android/app/build.gradle` + `MainActivityTest.java`
-  (оркестратор и PatrolJUnitRunner — только androidTest, публикаемый APK не меняется);
-  POST_NOTIFICATIONS выдается `UiAutomation`-грантом в `MainActivityTest` ДО старта
-  Dart-теста (пересоздание `MainActivity` на живом диалоге убивает изолят — adb-grant
-  до прогона не помогает, `patrol test` переустанавливает пакет). Запуск —
+  (оркестратор и PatrolJUnitRunner — только androidTest, публикуемый APK не меняется);
+  POST_NOTIFICATIONS выдается `UiAutomation`-грантом в `runDartTest` **целевому
+  пакету** (`getTargetContext()`, не `getContext()` — тот дает пакет тестов) после
+  per-test `pm clear` оркестратора: живой диалог пересоздает `MainActivity` и убивает
+  изолят, а грант из `@Parameters`/adb стирается (плюс повторный
+  `requestNotificationsPermission` под свежим грантом зависает — продукт запрашивает
+  право только при `areNotificationsEnabled() == false`). Запуск —
   `tool/run_patrol_smoke.sh` / `make patrol-smoke` (прод-бэкенд, свежие аккаунты),
-  CI — джоба `patrol-test`. `pumpAndSettle` не завершается на Lottie-сплэше и пульсе
-  подсветки — `$.pump(...)` + `waitUntilVisible`. Детали и гочи — `docs/ai/05-build.md`,
+  CI — джоба `patrol-test`.
+- Patrol-грабли: `pumpAndSettle` не завершается на Lottie-сплэше и пульсе подсветки —
+  `$.pump(...)` + `waitUntilVisible`; `enterText` по умолчанию снимает фокус
+  (`hideKeyboard: true`) — для полей с сабмитом по IME action вводить с
+  `hideKeyboard: false`, иначе `receiveAction` молча отбрасывается (PatrolBinding
+  не регистрирует testTextInput); задачи списка — в карте `TaskList.tasks` (не
+  children); чип исполнителя в шторке строится из MemberProfile партнёра — она
+  появляется только после его входа в домен; карточка ниже первого экрана ListView
+  не hit-testable — `scrollTo()` перед тапом. Детали — `docs/ai/05-build.md`,
   «Patrol-тесты».
 - Новый тест — файл `test/<name>_test.dart`, импорт кода через `package:kinnee/...`.
 - Widget-тесты с кириллическими подписями: в `flutter test` текст набран квадратным тестовым шрифтом (глиф = 1em), поэтому на ширине телефона подписи переполняют `Row`/`DropdownButton` (`RenderFlex overflowed` — тест падает ещё до expect-ов), хотя на устройстве помещаются. Рабочая пара: ширина экрана 800 + `tester.platformDispatcher.textScaleFactorTestValue = 0.75` (пример — `test/login_sheet_keyboard_test.dart`).

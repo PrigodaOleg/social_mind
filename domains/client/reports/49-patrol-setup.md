@@ -56,14 +56,22 @@
 ## Проверено
 
 - `flutter pub get` — patrol 4.12.0 встаёт без конфликтов (patrol_finders 3.7.1, patrol_log 0.10.2).
-- `flutter analyze` — 0 ошибок.
-- `flutter test` — 961 passed / 4 skipped (после перевода теста подсветки на `UiKeys.taskTileHighlight`).
-- [место для фермы/CI — заполняется по итогам прогона]
+- `flutter analyze` — 0 ошибок; `flutter test` — 961 passed / 4 skipped (после перевода теста подсветки на `UiKeys.taskTileHighlight`).
+- **Ферма (Samsung A15, Android 15, One UI, USB): ДВА ЗЕЛЁНЫХ ПРОГОНА ПОДРЯД** против прод-бэкенда — `tool/run_patrol_smoke.sh -s R58X6110Q7W`: 1м42с и 1м43с исполнения теста (~103 с Gradle-фаза на тёплом кеше). Полный путь: 6 фаз (две регистрации, два входа, два выхода, знакомство payload'ом, accept с обеих сторон, домен/список/задача/исполнитель, P0-уведомление → шторка → диплинк → подсветка).
+- CI `patrol-test`: первый ран на `c8bd5dc` поймал падение javac (3-арг grantRuntimePermission); последующие коммиты стоят в очереди раннеров (известная проблема «GitHub перестал выдавать агентов» — см. AGENTS.md). Прогоны #8–#12 выполняют ту же джобу локально на ферме.
 
-## Грабли, найденные по дороге
+## Грабли, найденные по дороге (полный список — лог отладки 25.12)
 
-- Импорт keys.dart из `lib/ui/widgets/` — `../keys.dart` (одна ступень, не две); `lib/ui/ui.dart` экспортирует keys.dart — в файлы, импортирующие ui.dart, прямой импорт не нужен (unnecessary_import).
-- Тесты шага 36 находили подсветку по хардкоду `ValueKey('task_tile_highlight')` — при введении UiKeys нужно обновлять и тесты, не только виджеты.
+1. **UiAutomation-grant не тому пакету**: `instrumentation.getContext()` — контекст тестового пакета `app.kinnee.mobile.test`; нужен `getTargetContext()`. Симптом молчаливый — системная строка `PermissionService: isn't requested by package app.kinnee.mobile.test`, право приложения остаётся false, диалог убивает изолят. Ручной `adb pm grant` при этом работает — отличие именно в контексте.
+2. **Грант только в `runDartTest`**: orchestrator с `clearPackageData` делает `pm clear` перед КАЖДЫМ тестом и сбрасывает runtime-права; грант в `@Parameters` или adb до прогона стирается к моменту Dart-тела.
+3. **`PatrolTester.enterText` по умолчанию снимает фокус** (`hideKeyboard: true`): TextInputConnection закрывается до submit, и `testTextInput.receiveAction` молча отбрасывается — PatrolBinding не регистрирует testTextInput, клиент id = -1, `TextInput._handleTextInputInvocation` тихо возвращается. Фикс: `enterText(..., hideKeyboard: false)` + проверка фокуса после action (диагноз — @debugger).
+4. **Задачи списка — в карте `tasks`**, не в `children` (`TaskList.addTask`); опрос модели по `children` вечно пуст.
+5. **Порядок фаз существенен**: чип исполнителя в шторке строится из **MemberProfile** B — маскированной копии профиля в домене, которую публикует только сам B при входе. A не может назначить исполнителя, пока B не присоединился к домену. Для реальных пользователей то же окно: шторка, открытая до входа партнёра, снапшотит кандидатов без него.
+6. **`requestNotificationsPermission` под свежим грантом** может зависнуть навсегда (колбэк диалога не приходит) — продукт: запрашивать только при `areNotificationsEnabled() == false`.
+7. **Продуктовые фиксы, найденные сценарием** (польза реальным пользователям): шторка деталей задачи — `SingleChildScrollView` (на A15 Column переполнялся на 12px, чипы уходили за клип); тайл задачи — `textInputAction: done` (multiline-клиент получал newline, Enter не сабмитил название).
+8. Кнопка «Принять» на карточке, ушедшей ниже первого экрана ListView, не hit-testable — `scrollTo()` перед тапом.
+9. POCO (HyperOS) на момент прогона блокировал ЛЮБЫЕ adb-установки (`INSTALL_FAILED_USER_RESTRICTED`, даже plain `adb install`) — требуется ручная настройка «Установка через USB» на устройстве; прогон перенесён на A15.
+10. Импорт keys.dart из `lib/ui/widgets/` — `../keys.dart`; `lib/ui/ui.dart` экспортирует keys.dart — в файлах, импортирующих ui.dart, прямой импорт даёт unnecessary_import. Тесты шага 36 искали подсветку по хардкоду `ValueKey('task_tile_highlight')` — при введении UiKeys обновлять и тесты.
 
 ## Что осталось (вне этого PR)
 
