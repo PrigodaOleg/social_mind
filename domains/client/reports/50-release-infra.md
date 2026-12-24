@@ -186,9 +186,11 @@ Dispatch-only, 20-минутный лимит превращает «не выд
   numeric/json/override/граница кода); `rustore_draft_upload.py`: py_compile, dry-run с
   секретами и без, подпись верифицирована openssl (PEM + Base64-DER), негативный тест;
   Makefile цели `make -n` + help.
-- **CI PR #172 — зелёный** (run 51666985929, 8/8 джоб: build 17m30s, build-linux, build-windows,
-  e2e-android, e2e-linux, e2e-web, firebase-rules-compat, supabase-tests; build-ios и
-  e2e-ios-simulator — skipping как задумано). AAB-джоба подтверждена: артефакт **Kinnee-AAB
-  (96 МБ)** опубликован, в логе шага сборки флаги версии из скрипта
-  (`--build-name=1.0.0-dev.06de50f --build-number=29969115` — merge-коммит PR, поэтому SHA
-  отличается от HEAD ветки).
+- **CI PR #172 — зелёный на финальном head** (после мержа origin/main #167/#161 в ветку:
+  конфликт AGENTS.md/00-index.md разрешён, обе стороны сохранены). Два зелёных рана:
+  51666985929 (head 2781b1e, 8/8 джоб, build 17m30s) и **51669906779** (head 051fc9f —
+  merge-коммит, 8/8 джоб: build 14m14s, build-linux, build-windows, e2e-android, e2e-linux,
+  e2e-web, firebase-rules-compat, supabase-tests; build-ios и e2e-ios-simulator — skipping
+  как задумано). AAB-джоба подтверждена: артефакт **Kinnee-AAB (96 МБ)** опубликован, в логе
+  сборки флаги версии из скрипта (`--build-name=1.0.0-dev.06de50f --build-number=29969115`;
+  SHA в имени — merge-коммит PR, отличается от HEAD ветки).
