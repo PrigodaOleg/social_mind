@@ -36,6 +36,7 @@ class Invitation extends Model {
     this.domainId = '',
     this.storageKey = '',
     this.storageInstance = '',
+    this.inviteeName = '',
     Map<String, bool>? approvals,
   }) : approvals = approvals ?? <String, bool>{};
 
@@ -48,6 +49,7 @@ class Invitation extends Model {
         domainId = (json['domainId'] ?? '') as String,
         storageKey = (json['storageKey'] ?? '') as String,
         storageInstance = (json['storageInstance'] ?? '') as String,
+        inviteeName = (json['inviteeName'] ?? '') as String,
         approvals = Map<String, bool>.from((json['approvals'] is Map
             ? (json['approvals'] as Map).map((k, v) => MapEntry(k.toString(), v == true || v == 'true'))
             : <String, bool>{})),
@@ -79,6 +81,11 @@ class Invitation extends Model {
   String storageKey;
   String storageInstance;
 
+  /// Имя приглашаемого - снимок `Contact.displayName` приглашающего на
+  /// момент создания (шаг 30). Голосующие при 3+ участниках не имеют
+  /// контакта на приглашаемого; старые записи поля не имеют (читается '').
+  String inviteeName;
+
   /// Голоса участников домена за добавление приглашаемого: userId -> одобрено.
   /// Мержится существующим механизмом rebase (расширение словаря по ключам).
   Map<String, bool> approvals;
@@ -109,6 +116,7 @@ class Invitation extends Model {
     String? domainId,
     String? storageKey,
     String? storageInstance,
+    String? inviteeName,
     Map<String, bool>? approvals,
   }) {
     // Связи переносятся копией из Model.copyWithLinks (см. там же, почему).
@@ -124,6 +132,7 @@ class Invitation extends Model {
       domainId: domainId ?? this.domainId,
       storageKey: storageKey ?? this.storageKey,
       storageInstance: storageInstance ?? this.storageInstance,
+      inviteeName: inviteeName ?? this.inviteeName,
       approvals: approvals ?? Map.from(this.approvals),
     ));
   }
@@ -138,6 +147,7 @@ class Invitation extends Model {
         'domainId': domainId,
         'storageKey': storageKey,
         'storageInstance': storageInstance,
+        'inviteeName': inviteeName,
         'approvals': approvals,
       });
 
@@ -151,6 +161,7 @@ class Invitation extends Model {
         domainId,
         storageKey,
         storageInstance,
+        inviteeName,
         approvals,
       ];
 }

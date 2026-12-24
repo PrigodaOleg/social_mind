@@ -21,8 +21,15 @@ class InvitationListItem extends Equatable {
   final Invitation invitation;
   final String displayName;
 
-  /// Решение ещё не принято - показываем кнопки «Принять»/«Отклонить».
+  /// Решение ещё не принято - показываем кнопки «Принять»/«Отклонить»:
+  /// pending (легаси-путь знакомства) и approved domainJoin (шаг 30 -
+  /// кворум набран, приглашаемому ещё можно отказаться).
   bool get isPending => invitation.status == InvitationStatus.pending;
+
+  bool get isDecidable =>
+      isPending ||
+      (invitation.invitationType == InvitationType.domainJoin &&
+          invitation.status == InvitationStatus.approved);
 
   @override
   List<Object?> get props => [invitation, displayName];
@@ -41,9 +48,9 @@ class InvitationBloc extends Bloc<InvitationEvent, InvitationState> {
     on<IncomingInvitationAccepted>(_onIncomingAccepted);
     on<IncomingInvitationDeclined>(_onIncomingDeclined);
     on<DomainInvitationCreated>(_onDomainInvitationCreated);
-    on<DomainInvitationQrScanned>(_onDomainInvitationQrScanned);
-    on<DomainInvitationAccepted>(_onDomainInvitationAccepted);
-    on<InvitationVoted>(_onInvitationVoted);
+    on<DomainProposalsRefreshRequested>(_onDomainProposalsRefresh);
+    on<DomainProposalVoted>(_onDomainProposalVoted);
+    on<DomainInvitationWithdrawn>(_onDomainInvitationWithdrawn);
   }
 
   final Repository _repo;
@@ -181,6 +188,10 @@ class InvitationBloc extends Bloc<InvitationEvent, InvitationState> {
       return;
     }
     emit(state.copyWith(incomingLoading: () => true));
+    // Исходящие domainJoin: статусы не синхронизируются (приглашение - не
+    // модель синка) - перечитываем канонические записи; approved без копии
+    // в инбоксе приглашаемого доставляем (запасной путь, шаг 30).
+    await _invitationService.refreshOutgoingInvitations();
     final incoming = await _invitationService.readIncomingInvitations();
     final outgoing = _invitationService.outgoingInvitations();
     final contactName = _invitationService.contactNameFor;
@@ -208,22 +219,29 @@ class InvitationBloc extends Bloc<InvitationEvent, InvitationState> {
     ));
   }
 
-  /// Создать приглашение в домен (участником).
+  /// Пригласить контакт в существующий домен (шаг 30, P0-2): каноническая
+  /// запись, индекс для голосующих, выдача в инбокс при кворуме.
   Future<void> _onDomainInvitationCreated(
     DomainInvitationCreated event,
     Emitter<InvitationState> emit,
   ) async {
+    if (!_invitationService.canReadIncoming()) {
+      emit(state.copyWith(error: () => InvitationUiError.offline));
+      return;
+    }
     try {
-      final invitation = await _invitationService.createDomainInvitation(
+      final (:invitation, :sent, :offline, :confirmed) =
+          await _invitationService.inviteToDomain(
         domain: event.domain,
-        inviteeId: event.inviteeId,
-        role: event.role,
+        contact: event.contact,
       );
-      final qrData = _invitationService.domainInvitationQrPayload(invitation);
       emit(state.copyWith(
-        domainInvitationQrPayload: () => qrData,
-        lastInvitation: () => invitation,
-        lastAction: () => 'domain_invitation_created:${invitation.id}',
+        lastAction: () => sent
+            ? 'domain_invitation_created:${invitation.id}'
+            : 'domain_invitation_send_unconfirmed:${invitation.id}',
+        lastSendOutcome: () => sent
+            ? InvitationSendOutcome.sent
+            : (offline ? InvitationSendOutcome.offline : InvitationSendOutcome.failed),
       ));
       await _refreshLists(emit);
     } catch (e) {
@@ -232,53 +250,68 @@ class InvitationBloc extends Bloc<InvitationEvent, InvitationState> {
     }
   }
 
-  /// Отсканирован QR приглашения в домен - читаем приглашение и принимаем.
-  Future<void> _onDomainInvitationQrScanned(
-    DomainInvitationQrScanned event,
+  /// Перечитать предложения домена (список «Приглашения», шаг 30).
+  Future<void> _onDomainProposalsRefresh(
+    DomainProposalsRefreshRequested event,
     Emitter<InvitationState> emit,
   ) async {
-    final parsed = InvitationService.parseDomainInvitationQr(event.qrData);
-    if (parsed == null) {
-      emit(state.copyWith(error: () => InvitationUiError.invalidQr));
+    if (!_invitationService.canReadIncoming()) return;
+    try {
+      final proposals = await _invitationService.readDomainProposals(event.domainId);
+      emit(state.copyWith(domainProposals: () => proposals));
+    } catch (e) {
+      print('InvitationBloc: read domain proposals failed: $e');
+    }
+  }
+
+  /// Голос участника по предложению домена (шаг 30).
+  Future<void> _onDomainProposalVoted(
+    DomainProposalVoted event,
+    Emitter<InvitationState> emit,
+  ) async {
+    if (!_invitationService.canReadIncoming()) {
+      emit(state.copyWith(error: () => InvitationUiError.offline));
       return;
     }
     try {
-      final invitation = await _invitationService.readDomainInvitation(parsed.invitationId);
-      if (invitation == null) {
-        emit(state.copyWith(error: () => InvitationUiError.invitationNotFound));
-        return;
-      }
-      emit(state.copyWith(lastInvitation: () => invitation, lastAction: () => 'domain_invitation_read'));
+      await _invitationService.voteOnDomainProposal(
+        event.proposal,
+        event.domain,
+        approved: event.approved,
+      );
+      emit(state.copyWith(
+        lastAction: () => 'domain_proposal_voted:${event.approved}',
+      ));
+      await _invitationService.refreshOutgoingInvitations();
+      await _refreshLists(emit);
+      await _onDomainProposalsRefresh(
+        DomainProposalsRefreshRequested(event.domain.id),
+        emit,
+      );
     } catch (e) {
-      print('InvitationBloc: read domain invitation failed: $e');
+      print('InvitationBloc: vote on domain proposal failed: $e');
       emit(state.copyWith(error: () => InvitationUiError.generic));
     }
   }
 
-  /// Приглашаемый принимает приглашение в домен.
-  Future<void> _onDomainInvitationAccepted(
-    DomainInvitationAccepted event,
+  /// Автор отзывает своё pending-предложение (шаг 30).
+  Future<void> _onDomainInvitationWithdrawn(
+    DomainInvitationWithdrawn event,
     Emitter<InvitationState> emit,
   ) async {
-    try {
-      final invitation = await _invitationService.acceptDomainInvitation(event.invitation);
-      emit(state.copyWith(lastInvitation: () => invitation, lastAction: () => 'domain_invitation_accepted'));
-    } catch (e) {
-      print('InvitationBloc: accept domain invitation failed: $e');
-      emit(state.copyWith(error: () => InvitationUiError.generic));
+    if (!_invitationService.canReadIncoming()) {
+      emit(state.copyWith(error: () => InvitationUiError.offline));
+      return;
     }
-  }
-
-  /// Участник голосует за приглашение (консенсус).
-  Future<void> _onInvitationVoted(
-    InvitationVoted event,
-    Emitter<InvitationState> emit,
-  ) async {
     try {
-      await _invitationService.voteForInvitation(event.invitation, event.domain, approved: event.approved);
-      emit(state.copyWith(lastAction: () => 'voted:${event.approved}'));
+      await _invitationService.withdrawDomainProposal(event.invitation);
+      emit(state.copyWith(
+        lastAction: () => 'domain_invitation_withdrawn:${event.invitation.id}',
+      ));
+      await _invitationService.refreshOutgoingInvitations();
+      await _refreshLists(emit);
     } catch (e) {
-      print('InvitationBloc: vote failed: $e');
+      print('InvitationBloc: withdraw domain invitation failed: $e');
       emit(state.copyWith(error: () => InvitationUiError.generic));
     }
   }
@@ -289,10 +322,10 @@ class InvitationState extends Equatable {
     this.myId = '',
     this.myName = '',
     this.acquaintanceQrPayload,
-    this.domainInvitationQrPayload,
     this.createdDomains = const [],
     this.incomingItems = const [],
     this.outgoingItems = const [],
+    this.domainProposals = const [],
     this.incomingLoading = false,
     this.incomingLoadFailed = false,
     this.lastInvitation,
@@ -304,7 +337,6 @@ class InvitationState extends Equatable {
   final String myId;
   final String myName;
   final String? acquaintanceQrPayload;
-  final String? domainInvitationQrPayload;
   final List<Domain> createdDomains;
 
   /// Входящие приглашения (карточки с именем отправителя и статусом).
@@ -312,6 +344,9 @@ class InvitationState extends Equatable {
 
   /// Исходящие приглашения (мои, со статусами).
   final List<InvitationListItem> outgoingItems;
+
+  /// Предложения домена для списка «Приглашения» (шаг 30).
+  final List<DomainProposal> domainProposals;
 
   /// Идет перечитывание входящих (кнопка «Обновить», действия).
   final bool incomingLoading;
@@ -336,10 +371,10 @@ class InvitationState extends Equatable {
     String Function()? myId,
     String Function()? myName,
     String Function()? acquaintanceQrPayload,
-    String Function()? domainInvitationQrPayload,
     List<Domain> Function()? createdDomains,
     List<InvitationListItem> Function()? incomingItems,
     List<InvitationListItem> Function()? outgoingItems,
+    List<DomainProposal> Function()? domainProposals,
     bool Function()? incomingLoading,
     bool Function()? incomingLoadFailed,
     Invitation? Function()? lastInvitation,
@@ -351,11 +386,10 @@ class InvitationState extends Equatable {
       myId: myId != null ? myId() : this.myId,
       myName: myName != null ? myName() : this.myName,
       acquaintanceQrPayload: acquaintanceQrPayload != null ? acquaintanceQrPayload() : this.acquaintanceQrPayload,
-      domainInvitationQrPayload:
-          domainInvitationQrPayload != null ? domainInvitationQrPayload() : this.domainInvitationQrPayload,
       createdDomains: createdDomains != null ? createdDomains() : this.createdDomains,
       incomingItems: incomingItems != null ? incomingItems() : this.incomingItems,
       outgoingItems: outgoingItems != null ? outgoingItems() : this.outgoingItems,
+      domainProposals: domainProposals != null ? domainProposals() : this.domainProposals,
       incomingLoading: incomingLoading != null ? incomingLoading() : this.incomingLoading,
       incomingLoadFailed: incomingLoadFailed != null ? incomingLoadFailed() : this.incomingLoadFailed,
       lastInvitation: lastInvitation != null ? lastInvitation() : this.lastInvitation,
@@ -370,10 +404,10 @@ class InvitationState extends Equatable {
         myId,
         myName,
         acquaintanceQrPayload,
-        domainInvitationQrPayload,
         createdDomains,
         incomingItems,
         outgoingItems,
+        domainProposals,
         incomingLoading,
         incomingLoadFailed,
         lastInvitation,
@@ -429,38 +463,45 @@ final class IncomingInvitationDeclined extends InvitationEvent {
   List<Object?> get props => [invitationId];
 }
 
+/// Пригласить контакт в существующий домен (шаг 30).
 final class DomainInvitationCreated extends InvitationEvent {
-  const DomainInvitationCreated({required this.domain, required this.inviteeId, this.role = InvitationRole.participant});
+  const DomainInvitationCreated({required this.domain, required this.contact});
   final Domain domain;
-  final String inviteeId;
-  final InvitationRole role;
+  final Contact contact;
 
   @override
-  List<Object?> get props => [domain, inviteeId, role];
+  List<Object?> get props => [domain, contact];
 }
 
-final class DomainInvitationQrScanned extends InvitationEvent {
-  const DomainInvitationQrScanned(this.qrData);
-  final String qrData;
+/// Перечитать предложения домена для списка «Приглашения» (шаг 30).
+final class DomainProposalsRefreshRequested extends InvitationEvent {
+  const DomainProposalsRefreshRequested(this.domainId);
+  final String domainId;
 
   @override
-  List<Object?> get props => [qrData];
+  List<Object?> get props => [domainId];
 }
 
-final class DomainInvitationAccepted extends InvitationEvent {
-  const DomainInvitationAccepted(this.invitation);
-  final Invitation invitation;
-
-  @override
-  List<Object?> get props => [invitation];
-}
-
-final class InvitationVoted extends InvitationEvent {
-  const InvitationVoted({required this.invitation, required this.domain, required this.approved});
-  final Invitation invitation;
+/// Голос участника по предложению домена (шаг 30).
+final class DomainProposalVoted extends InvitationEvent {
+  const DomainProposalVoted({
+    required this.proposal,
+    required this.domain,
+    required this.approved,
+  });
+  final DomainProposal proposal;
   final Domain domain;
   final bool approved;
 
   @override
-  List<Object?> get props => [invitation, domain, approved];
+  List<Object?> get props => [proposal, domain, approved];
+}
+
+/// Автор отзывает своё pending-предложение (шаг 30).
+final class DomainInvitationWithdrawn extends InvitationEvent {
+  const DomainInvitationWithdrawn(this.invitation);
+  final Invitation invitation;
+
+  @override
+  List<Object?> get props => [invitation];
 }
