@@ -280,11 +280,17 @@ class Repository {
     }
   }
 
-  /// goOnline незасоединённым транспортам: системный сигнал говорит «сеть
+  /// goOnline + проба ВСЕМ транспортам: системный сигнал говорит «сеть
   /// есть», а собственный трекер сети SDK может спать (см. [_offlineBackoff]).
+  /// Гейт `!isConnected` - дыра: свежий инстанс до первого ответа
+  /// .info/connected имеет _connected == null -> isConnected true -> его кик
+  /// пропускался, и после relogin (fresh-инстансы + соединение за idle)
+  /// проба-оживление не запускалась вовсе (run 51419153108: транспорт
+  /// навсегда disconnected). goOnline идемпотентен, проба - одноразовый
+  /// листен: кикать можно безусловно.
   void _kickOfflineTransports() {
     for (final storage in _remoteStorages.values) {
-      if (!storage.isConnected) storage.goOnline();
+      storage.goOnline();
     }
   }
 

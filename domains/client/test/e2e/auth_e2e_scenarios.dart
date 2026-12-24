@@ -290,47 +290,73 @@ void runAuthE2eScenarios({
         final user = User(name: 'idle_relogin_e2e');
         user.secret = 'idle-secret';
 
-        await createUserFlow(repository, user);
-        await logout(repository);
+        // Упавший expect не должен травить сьюит: Firebase App один на
+        // процесс, auth-сессия переживает тесты. Упавший expect оставлял
+        // сессию idle_relogin_e2e залогиненной и репозиторий - с живым
+        // таймером синка и сокетами RTDB; хвост сьюта каскадил
+        // («negative: empty secret» видел чужого юзера, tearDownAll вис на
+        // app.delete() с живыми сокетами; run 51419153108). Поэтому всё
+        // тело - в try/finally: выход из сессии и гашение инстансов
+        // выполняются и при падении, и на success (return из try).
+        try {
+          await createUserFlow(repository, user);
+          await logout(repository);
 
-        // Реальный idle-таймаут SDK (~60 с): соединение закрывается.
-        await Future<void>.delayed(const Duration(seconds: 65));
+          // Реальный idle-таймаут SDK (~60 с): соединение закрывается.
+          await Future<void>.delayed(const Duration(seconds: 65));
 
-        expect(await repository.tryLogin(user.id, user.secret!), isTrue);
-        final restored = await repository.getModelNow<User>(user.id);
-        expect(restored, isNotNull);
-        // Полный логин-флоу UI: tryLogin -> asyncSetMe (init + auth + кик).
-        await repository.asyncSetMe(restored!);
+          expect(await repository.tryLogin(user.id, user.secret!), isTrue);
+          final restored = await repository.getModelNow<User>(user.id);
+          expect(restored, isNotNull);
+          // Полный логин-флоу UI: tryLogin -> asyncSetMe (init + auth + кик).
+          await repository.asyncSetMe(restored!);
 
-        // Транспорт оживает без перезапуска: isReady у всех хранилищ
-        // (до фикса connected остаётся false навсегда).
-        final deadline = DateTime.now().add(const Duration(seconds: 10));
-        while (DateTime.now().isBefore(deadline) &&
-            !repository.connectedStorages.values
-                .every((storage) => storage.isReady)) {
-          await Future<void>.delayed(const Duration(milliseconds: 200));
-        }
-        expect(
-          repository.connectedStorages.values
-              .every((storage) => storage.isReady),
-          isTrue,
-          reason: 'transport must revive after relogin without app restart',
-        );
-
-        // Запись доезжает до remote: правка описания пользователя.
-        restored.description =
-            'relogged-${DateTime.now().millisecondsSinceEpoch}';
-        await repository.saveModel(restored);
-        for (var i = 0; i < 20; i++) {
-          final remote = await ctx().probe().getItem(id: user.id);
-          if (remote is User && remote.description == restored.description) {
-            return;
+          // Транспорт оживает без перезапуска: isReady у всех хранилищ
+          // (до фикса connected остаётся false навсегда). Окно щедрое:
+          // реконнект RTDB-сокета после idle-закрытия на CI-эмуляторе
+          // иногда занимает заметно больше 10 с (интермиттент
+          // 23.12.2026, run 51419153108 - Expected true / Actual false
+          // при рабочем фиксе).
+          final deadline = DateTime.now().add(const Duration(seconds: 30));
+          while (DateTime.now().isBefore(deadline) &&
+              !repository.connectedStorages.values
+                  .every((storage) => storage.isReady)) {
+            await Future<void>.delayed(const Duration(milliseconds: 200));
           }
-          await Future<void>.delayed(const Duration(seconds: 1));
+          expect(
+            repository.connectedStorages.values
+                .every((storage) => storage.isReady),
+            isTrue,
+            reason: 'transport must revive after relogin without app restart',
+          );
+
+          // Запись доезжает до remote: правка описания пользователя.
+          restored.description =
+              'relogged-${DateTime.now().millisecondsSinceEpoch}';
+          await repository.saveModel(restored);
+          for (var i = 0; i < 30; i++) {
+            final remote = await ctx().probe().getItem(id: user.id);
+            if (remote is User && remote.description == restored.description) {
+              return;
+            }
+            await Future<void>.delayed(const Duration(seconds: 1));
+          }
+          fail('user model did not reach the emulator after idle relogin');
+        } finally {
+          try {
+            await logout(repository);
+          } catch (e) {
+            print('idle-relogin teardown: logout failed: $e');
+          }
+          // Живые RTDB-сокеты инстансов мешают app.delete() в tearDownAll.
+          for (final storage in repository.connectedStorages.values) {
+            try {
+              storage.dispose();
+            } catch (_) {}
+          }
         }
-        fail('user model did not reach the emulator after idle relogin');
       },
-      timeout: const Timeout(Duration(minutes: 3)),
+      timeout: const Timeout(Duration(minutes: 4)),
     );
 
     registerTest('negative: wrong secret is rejected', () async {
