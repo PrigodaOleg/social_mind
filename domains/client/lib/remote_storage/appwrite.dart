@@ -164,6 +164,7 @@ class AppwriteStorage extends RemoteStorage {
   Future<bool> init(String instance, {String? anonKey}) async {
     // instance - endpoint проекта Appwrite, например https://cloud.appwrite.io/v1
     // anonKey - ID проекта Appwrite (setProject).
+    initUnconfigured = false;
     // Валидация instance: только https, без credentials в URL, host не пуст.
     // Защита от подключения к враждебному серверу по данным из QR.
     if (instance.isEmpty || instance.length > 256) {
@@ -187,6 +188,9 @@ class AppwriteStorage extends RemoteStorage {
       print(
         'AppwriteStorage: project id is not configured (APPWRITE_PROJECT_ID or remote_storages.Appwrite.anon_key)',
       );
+      // Нет конфигурации сборки (не ошибка сети/кредов): tryLogin пропустит
+      // такое хранилище, не валив логин (см. RemoteStorage.initUnconfigured).
+      initUnconfigured = true;
       return false;
     }
     _client = Client(endPoint: instance).setProject(projectId);

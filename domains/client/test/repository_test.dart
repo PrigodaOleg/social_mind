@@ -223,6 +223,11 @@ class TrackingRemoteStorage extends RemoteStorage {
   String? initInstance;
   bool initResult = true;
   bool throwOnInit = false;
+  // Заданный двойнику исход init «нет конфигурации сборки» (ветка
+  // отсутствующего dart-define/ключа реальных транспортов): init отвечает
+  // false и выставляет RemoteStorage.initUnconfigured. При initResult=true
+  // пометка не выставляется никогда.
+  bool initUnconfiguredResult = false;
 
   @override
   String? authLogin;
@@ -254,6 +259,9 @@ class TrackingRemoteStorage extends RemoteStorage {
       throw Exception('init failed');
     }
     initInstance = instance;
+    // Как реальные транспорты: сброс при каждом init, пометка - только на
+    // ветке «нет конфигурации» при ответе false.
+    initUnconfigured = !initResult && initUnconfiguredResult;
     return initResult;
   }
 
@@ -550,16 +558,22 @@ class TestRepository extends Repository {
     super.localStorage,
     super.remoteStorages,
     required this.testStorage,
+    this.appwriteStorage,
   });
 
   final RemoteStorage testStorage;
+
+  // Отдельный инстанс для типа Appwrite: фабрика tryLogin создает свежие
+  // инстансы, а настройка «неконфигурированного» ответа требует доступа к
+  // инстансу до логина.
+  final TrackingRemoteStorage? appwriteStorage;
 
   @override
   late final knownRemoteStorages = <String, Function()>{
     'FirebaseRealtimeDatabase': () => testStorage,
     // Дефолтные настройки пользователя (User.defaultSettings) включают
     // Appwrite и Supabase - в тестах они заглушки (никогда не касаются сети).
-    'Appwrite': () => TrackingRemoteStorage(),
+    'Appwrite': () => appwriteStorage ?? TrackingRemoteStorage(),
     'Supabase': () => TrackingRemoteStorage(),
   };
 }
@@ -1178,6 +1192,44 @@ void main() {
       expect(tracking.initInstance, null);
       expect(tracking.authLogin, null);
       expect(tracking.createLogin, null);
+    });
+
+    test('succeeds when a known storage is enabled but unconfigured (init returns false)', () async {
+      // Сборка без конфигурации хранилища (нет dart-define/ключа): init
+      // отвечает false по причине «нет конфигурации» (initUnconfigured), а не
+      // ошибки сети/кредов. Хранилище недоступно в этой сборке - пропускается,
+      // и логин успешен (прод-баг #117: дефолтные настройки включают Appwrite,
+      // CI-сборки без APPWRITE_PROJECT_ID получали success=false - вход
+      // существующего пользователя валился молча). Остальные хранилища
+      // инициализируются и аутентифицируются как обычно.
+      final appwrite = TrackingRemoteStorage()
+        ..initResult = false
+        ..initUnconfiguredResult = true;
+      final tracking = TrackingRemoteStorage();
+      final r = TestRepository(
+        localStorage: ConfigurableLocalStorage(),
+        testStorage: tracking,
+        appwriteStorage: appwrite,
+      );
+      r.loadUserSettings('user123');
+      // Appwrite включен (enabled по умолчанию) и настроен в настройках
+      // пользователя - сборка лишь не знает его APPWRITE_PROJECT_ID.
+      r.loginSettings!.setDeep('remote_storages.Appwrite', {
+        'instance': 'https://fra.cloud.appwrite.io/v1',
+      });
+
+      final success = await r.tryLogin('user123', 'mysecret');
+
+      expect(success, true);
+      // init вызван (хранилище включено и настроено), но без конфигурации
+      // сборки оно не аутентифицируется и выбрасывается из сессии.
+      expect(appwrite.initInstance, 'https://fra.cloud.appwrite.io/v1');
+      expect(appwrite.authLogin, isNull);
+      expect(appwrite.createLogin, isNull);
+      expect(r.connectedStorages['Appwrite'], isNull);
+      // Рабочее хранилище проходит логин как обычно.
+      expect(tracking.initInstance, 'closers-cd24f');
+      expect(tracking.authLogin, 'user123');
     });
 
     test(

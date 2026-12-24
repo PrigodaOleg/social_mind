@@ -832,6 +832,9 @@ void main() {
         isFalse,
       );
       expect(storage.isReady, isFalse);
+      // Поврежденные настройки - не «нет конфигурации сборки»: такой отказ
+      // вали логин, как раньше.
+      expect(storage.initUnconfigured, isFalse);
     });
 
     test('без project id - false (не подключаемся наугад)', () async {
@@ -840,6 +843,18 @@ void main() {
         await storage.init('https://example.invalid/v1', anonKey: ''),
         isFalse,
       );
+      // Это «нет конфигурации сборки» (initUnconfigured): tryLogin пропустит
+      // хранилище, не валив логин.
+      expect(storage.initUnconfigured, isTrue);
+      // Повторный init с валидной конфигурацией сбрасывает пометку.
+      expect(
+        await storage.init(
+          'https://example.invalid/v1',
+          anonKey: 'test-project',
+        ),
+        isTrue,
+      );
+      expect(storage.initUnconfigured, isFalse);
     });
   });
 }

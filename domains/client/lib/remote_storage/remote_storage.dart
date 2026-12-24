@@ -92,6 +92,17 @@ abstract class RemoteStorage {  // todo: abstract?
 
   Future<bool> init(String instance, {String? anonKey}) async {return false;}
 
+  /// Последний вызов [init] ответил false из-за ОТСУТСТВУЮЩЕЙ конфигурации
+  /// сборки (нет dart-define/ключа проекта), а не из-за ошибки сети/кредов
+  /// или поврежденных настроек: хранилище недоступно в этой сборке.
+  /// [tryLogin]/[initRemoteStorages] пропускают такое хранилище, не вали
+  /// логин (как отключенное и неизвестный тип; прод-баг после #117:
+  /// дефолтные настройки включают Appwrite, сборки CI без
+  /// APPWRITE_PROJECT_ID валили вход существующего пользователя). Реальные
+  /// транспорты сбрасывают флаг при каждом вызове init; имеет смысл только
+  /// сразу после ответившего false init. Базовая заглушка не выставляет.
+  bool initUnconfigured = false;
+
   Future<bool> createUserAndAuth(String login, String password) async {return false;}
 
   Future<bool> auth(String login, String password) async {return false;}

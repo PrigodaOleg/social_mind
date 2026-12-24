@@ -45,6 +45,7 @@ class SupabaseStorage extends RemoteStorage {
       return false;
     }
     // Ключ anon берется из явного аргумента или из окружения (--dart-define).
+    initUnconfigured = false;
     final key = (anonKey != null && anonKey.isNotEmpty)
         ? anonKey
         : const String.fromEnvironment('SUPABASE_ANON_KEY', defaultValue: '');
@@ -52,6 +53,9 @@ class SupabaseStorage extends RemoteStorage {
       print(
         'SupabaseStorage: anon key is not configured (SUPABASE_ANON_KEY or remote_storages.Supabase.anon_key)',
       );
+      // Нет конфигурации сборки (не ошибка сети/кредов): tryLogin пропустит
+      // такое хранилище, не валив логин (см. RemoteStorage.initUnconfigured).
+      initUnconfigured = true;
       return false;
     }
     // Supabase.initialize кидает исключение при повторной инициализации
