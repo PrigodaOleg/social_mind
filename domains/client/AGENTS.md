@@ -344,11 +344,16 @@
   6-10+ минут при рабочей сети (ферма 18.12, P20/P20-класс) — офлайн-цикл
   ретраится сам с бэкоффом 5→10→20→40→60 с (кап; сброс счётчика в циклах,
   подтверждённых сервером — рядом с `_setSyncBlocked(null)`), перед
-  офлайн-ретраем незасоединённые транспорты кикаются `goOnline()`
+  офлайн-ретраем ВСЕ транспорты кикаются `goOnline()` (без гейта
+  `!isConnected`: свежий инстанс до первого ответа `.info/connected` имеет
+  `isConnected == true` — после relogin его кик пропускался и соединение
+  за idle не оживало вовсе; run 51419153108)
   (`RemoteStorage.goOnline` — кик соединения, no-op по умолчанию; в
   FirebaseStorage под `!_ready` молчит, а goOnline SDK снимает только
   repo_interrupt — соединение, закрытое SDK за простой (connection_idle),
-  будит проба-чтение `.info/connected` в том же goOnline). Будят очередь и
+  будит одноразовый ЛИСТЕН на `models/__connection_probe__` в том же
+  goOnline; get() не годится — `.info/connected` отвечает локально, операции
+  к сокету не порождает, resume не происходит). Будят очередь и
   системные сигналы:
   `connectivity_plus` (любое изменение сети, `systemConnectivityChanges` в
   `lib/repository/repository/system_connectivity.dart`) и
@@ -356,7 +361,11 @@
   (кик + сверка + postponeSync). Реальный connectivity-источник подписывается
   лениво в `init()` в guarded-зоне: в VM-тестах без мок-канала
   MissingPluginException уходит в print и никого не роняет (инъекция
-  `systemWake` в конструкторе — для тестов).
+  `systemWake` в конструкторе — для тестов). 65s idle-relogin e2e в общем
+  CI-сьйте выключен (гейт `E2E_IDLE_RELOGIN=1` → dart-define, ферма/руками):
+  на CI-эмуляторе android транспорт после idle не оживает даже
+  listen-пробой — среда эмулятора (локальная ферма проходит), падение
+  каскадило хвост сьюта (reports/42-e2e-relogin-cascade.md).
 - Сверка реестров (`requestRegistryReconcile` → `_reconcileRegistries` в
   начале цикла, под мьютексом, только при `isReady`): для `me` и его доменов
   реестра нет на сервере / локальная голова впереди → локальная копия
