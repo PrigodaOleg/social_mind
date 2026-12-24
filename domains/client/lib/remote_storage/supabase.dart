@@ -28,6 +28,10 @@ class SupabaseStorage extends RemoteStorage {
 
   @override
   Future<bool> init(String instance, {String? anonKey}) async {
+    // Сброс пометки на КАЖДОМ пути (контракт RemoteStorage.initUnconfigured,
+    // зеркально AppwriteStorage.init): повторный init того же инстанса не
+    // должен уносить протухшую пометку «нет конфигурации».
+    initUnconfigured = false;
     // instance - URL проекта Supabase, например https://xyz.supabase.co
     // Валидация instance: только https, без credentials в URL, host не пуст.
     // Защита от подключения к враждебному серверу по данным из QR.
@@ -45,7 +49,6 @@ class SupabaseStorage extends RemoteStorage {
       return false;
     }
     // Ключ anon берется из явного аргумента или из окружения (--dart-define).
-    initUnconfigured = false;
     final key = (anonKey != null && anonKey.isNotEmpty)
         ? anonKey
         : const String.fromEnvironment('SUPABASE_ANON_KEY', defaultValue: '');
