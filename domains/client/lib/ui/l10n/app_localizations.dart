@@ -125,6 +125,12 @@ abstract class AppLocalizations {
   /// **'Списки задач'**
   String get taskListsPageName;
 
+  /// No description provided for @taskListSyncPendingHint.
+  ///
+  /// In ru, this message translates to:
+  /// **'Списка пока нет на устройстве — задача подтянется при синхронизации'**
+  String get taskListSyncPendingHint;
+
   /// No description provided for @taskListDefaultName.
   ///
   /// In ru, this message translates to:
@@ -683,6 +689,24 @@ abstract class AppLocalizations {
   /// **'Домен создан: {count} участников'**
   String invitationsDomainCreated(int count);
 
+  /// No description provided for @invitationsIncomingDomainJoinTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Вход в общий домен'**
+  String get invitationsIncomingDomainJoinTitle;
+
+  /// No description provided for @invitationsIncomingDomainJoinBody.
+  ///
+  /// In ru, this message translates to:
+  /// **'Это не новое знакомство: {name} приглашает вас в общий домен. Если примете, он появится среди ваших доменов.'**
+  String invitationsIncomingDomainJoinBody(Object name);
+
+  /// No description provided for @invitationsIncomingDomainJoinBodyWithoutName.
+  ///
+  /// In ru, this message translates to:
+  /// **'Это не новое знакомство: вас приглашают в общий домен. Если примете, он появится среди ваших доменов.'**
+  String get invitationsIncomingDomainJoinBodyWithoutName;
+
   /// No description provided for @invitationsScanQr.
   ///
   /// In ru, this message translates to:
@@ -728,14 +752,8 @@ abstract class AppLocalizations {
   /// No description provided for @invitationsConfirmDomainJoinTitle.
   ///
   /// In ru, this message translates to:
-  /// **'Присоединиться к группе?'**
+  /// **'Вход в общий домен?'**
   String get invitationsConfirmDomainJoinTitle;
-
-  /// No description provided for @invitationsConfirmDomainJoinBody.
-  ///
-  /// In ru, this message translates to:
-  /// **'Принять приглашение в группу?'**
-  String get invitationsConfirmDomainJoinBody;
 
   /// No description provided for @domainInviteAction.
   ///

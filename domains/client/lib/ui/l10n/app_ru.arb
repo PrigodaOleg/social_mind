@@ -4,6 +4,7 @@
     "userProfilePageName": "Профиль пользователя",
     "taskListPageName": "Дела",
     "taskListsPageName": "Списки задач",
+    "taskListSyncPendingHint": "Списка пока нет на устройстве — задача подтянется при синхронизации",
     "taskListDefaultName": "Новый список задач",
     "domainListPageName": "Близкие",
     "boardExit": "Выйти",
@@ -130,6 +131,16 @@
             }
         }
     },
+    "invitationsIncomingDomainJoinTitle": "Вход в общий домен",
+    "invitationsIncomingDomainJoinBody": "Это не новое знакомство: {name} приглашает вас в общий домен. Если примете, он появится среди ваших доменов.",
+    "@invitationsIncomingDomainJoinBody": {
+        "placeholders": {
+            "name": {
+                "type": "Object"
+            }
+        }
+    },
+    "invitationsIncomingDomainJoinBodyWithoutName": "Это не новое знакомство: вас приглашают в общий домен. Если примете, он появится среди ваших доменов.",
     "invitationsScanQr": "Сканировать QR",
     "qrScannerTitle": "Сканирование QR-кода",
     "qrScannerHint": "Наведите камеру на QR-код",
@@ -144,8 +155,7 @@
             }
         }
     },
-    "invitationsConfirmDomainJoinTitle": "Присоединиться к группе?",
-    "invitationsConfirmDomainJoinBody": "Принять приглашение в группу?",
+    "invitationsConfirmDomainJoinTitle": "Вход в общий домен?",
     "domainInviteAction": "Пригласить в группу",
     "domainInvitationsTitle": "Приглашения",
     "domainInviteProposal": "{inviter} приглашает {invitee}",

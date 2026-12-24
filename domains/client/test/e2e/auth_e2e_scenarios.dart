@@ -398,11 +398,23 @@ void runAuthE2eScenarios({
         // The login page flow: enter id + secret, then the post-login step
         // (asyncSetMe instead of the fire-and-forget `set me`).
         expect(await fresh.tryLogin(user.id, user.secret!), isTrue);
-        final tryingUser = await fresh.getModelNow<User>(user.id);
+        // The model is GUARANTEED to be in the emulator (createUserFlow polls
+        // the probe or pushes it with an explicit sync round before logout),
+        // but a single read can still come back empty on a loaded CI runner:
+        // getItem swallows transport errors and returns null (timeout, or
+        // permission after the signOut/signIn token swap on the shared
+        // Firebase app). Poll instead of one read.
+        User? tryingUser;
+        for (var i = 0; i < 15; i++) {
+          tryingUser = await fresh.getModelNow<User>(user.id);
+          if (tryingUser != null) break;
+          await Future<void>.delayed(const Duration(seconds: 1));
+        }
         expect(
           tryingUser,
           isNotNull,
-          reason: 'the user model must be fetched from the remote storage',
+          reason: 'the user model must be readable from the remote storage '
+              'after login (grep "FirebaseStorage: getItem" above if null)',
         );
         await fresh.asyncSetMe(tryingUser!);
 

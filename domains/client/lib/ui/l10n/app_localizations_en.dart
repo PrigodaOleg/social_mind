@@ -25,6 +25,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get taskListsPageName => 'Task lists';
 
   @override
+  String get taskListSyncPendingHint =>
+      'This list is not on this device yet — it will arrive with sync';
+
+  @override
   String get taskListDefaultName => 'New task list';
 
   @override
@@ -324,6 +328,18 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get invitationsIncomingDomainJoinTitle => 'Joining a shared domain';
+
+  @override
+  String invitationsIncomingDomainJoinBody(Object name) {
+    return 'This is not a new acquaintance: $name invites you to join a shared domain. If you accept, it will appear among your domains.';
+  }
+
+  @override
+  String get invitationsIncomingDomainJoinBodyWithoutName =>
+      'This is not a new acquaintance: you are invited to join a shared domain. If you accept, it will appear among your domains.';
+
+  @override
   String get invitationsScanQr => 'Scan QR';
 
   @override
@@ -348,10 +364,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get invitationsConfirmDomainJoinTitle => 'Join the group?';
-
-  @override
-  String get invitationsConfirmDomainJoinBody => 'Accept the group invitation?';
+  String get invitationsConfirmDomainJoinTitle => 'Join a shared domain?';
 
   @override
   String get domainInviteAction => 'Invite to group';

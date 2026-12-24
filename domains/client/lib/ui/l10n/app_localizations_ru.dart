@@ -25,6 +25,10 @@ class AppLocalizationsRu extends AppLocalizations {
   String get taskListsPageName => 'Списки задач';
 
   @override
+  String get taskListSyncPendingHint =>
+      'Списка пока нет на устройстве — задача подтянется при синхронизации';
+
+  @override
   String get taskListDefaultName => 'Новый список задач';
 
   @override
@@ -327,6 +331,18 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String get invitationsIncomingDomainJoinTitle => 'Вход в общий домен';
+
+  @override
+  String invitationsIncomingDomainJoinBody(Object name) {
+    return 'Это не новое знакомство: $name приглашает вас в общий домен. Если примете, он появится среди ваших доменов.';
+  }
+
+  @override
+  String get invitationsIncomingDomainJoinBodyWithoutName =>
+      'Это не новое знакомство: вас приглашают в общий домен. Если примете, он появится среди ваших доменов.';
+
+  @override
   String get invitationsScanQr => 'Сканировать QR';
 
   @override
@@ -351,11 +367,7 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String get invitationsConfirmDomainJoinTitle => 'Присоединиться к группе?';
-
-  @override
-  String get invitationsConfirmDomainJoinBody =>
-      'Принять приглашение в группу?';
+  String get invitationsConfirmDomainJoinTitle => 'Вход в общий домен?';
 
   @override
   String get domainInviteAction => 'Пригласить в группу';

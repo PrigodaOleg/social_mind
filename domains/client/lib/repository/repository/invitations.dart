@@ -1098,8 +1098,14 @@ class InvitationService {
     }
     // 2. Читаем домен из хранилища и добавляем себе
     final storage2 = _repo.connectedStorages[invitation.storageKey];
-    final domain =
-        await storage2?.getItem(id: invitation.domainId) as Domain?;
+    Domain? domain;
+    try {
+      domain = await storage2?.getItem(id: invitation.domainId) as Domain?;
+    } catch (error) {
+      // Транспорт по контракту бросает ошибку чтения вместо «объекта нет»:
+      // трактуем как «домен еще не дочитан» - опрос повторит попытку.
+      print('Invitation ${invitation.id}: domain read failed: $error');
+    }
     // Домен может быть еще не записан создателем в remote (запись домена -
     // debounced, а приглашение кладется в инбокс сразу): НЕ отмечаем
     // принятие и возвращаем null, чтобы следующий опрос повторил попытку.
