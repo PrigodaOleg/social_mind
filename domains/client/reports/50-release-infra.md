@@ -198,10 +198,17 @@ Dispatch-only; ожидание раннера ограничивает сам G
   секретами и без, подпись верифицирована openssl (PEM + Base64-DER), негативный тест;
   Makefile цели `make -n` + help.
 - **CI PR #172 — зелёный на финальном head** (после мержа origin/main #167/#161 в ветку:
-  конфликт AGENTS.md/00-index.md разрешён, обе стороны сохранены). Два зелёных рана:
-  51666985929 (head 2781b1e, 8/8 джоб, build 17m30s) и **51669906779** (head 051fc9f —
-  merge-коммит, 8/8 джоб: build 14m14s, build-linux, build-windows, e2e-android, e2e-linux,
-  e2e-web, firebase-rules-compat, supabase-tests; build-ios и e2e-ios-simulator — skipping
-  как задумано). AAB-джоба подтверждена: артефакт **Kinnee-AAB (96 МБ)** опубликован, в логе
+  конфликт AGENTS.md/00-index.md разрешён, обе стороны сохранены; затем применены правки
+  ревью). Три зелёных рана подряд: 51666985929 (head 2781b1e, 8/8 джоб, build 17m30s),
+  51669906779 (head 051fc9f — merge-коммит, 8/8 джоб) и **51673636441 (head 8ba47d3,
+  8/8 джоб: build 11m35s, build-linux, build-windows, e2e-android, e2e-linux, e2e-web,
+  firebase-rules-compat, supabase-tests; build-ios и e2e-ios-simulator — skipping как
+  задумано)**. AAB-джоба подтверждена: артефакт **Kinnee-AAB (96 МБ)** опубликован, в логе
   сборки флаги версии из скрипта (`--build-name=1.0.0-dev.06de50f --build-number=29969115`;
   SHA в имени — merge-коммит PR, отличается от HEAD ветки).
+- Ревью (approve, без блокирующих) закрыто в этом же PR: один вызов release_version.sh
+  в dart.yml (NAME/CODE/FLAGS из одной минуты), проверка AAB без aapt2 (на .aab не
+  работает), тэговые артефакты в чек-листе (гейт 4), валидация аргументов
+  release_version.sh (одинокий --numeric, лишние аргументы), внятные ошибки
+  rustore_draft_upload.py (URLError, битый Base64, отсутствие openssl, недоступный
+  @файл), точные формулировки про timeout пробы и источники build_version.
