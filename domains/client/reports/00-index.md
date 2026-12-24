@@ -2,6 +2,7 @@
 
 | Дата | Отчёт | Тип |
 |------|-------|-----|
+| 24.12.2026 | [47-profile-qr.md](47-profile-qr.md) — шаг 47 (P1-19): QR знакомства в профиле вместо захардкоженного «Hello, world» — общий виджет `AcquaintanceQr` (payload от `InvitationService.acquaintanceQrPayload`, полнота по `parseAcquaintanceQr`, неполный профиль — подсказка «заполни имя»), страница приглашений переиспользует виджет; механика знакомства и парсер не тронуты, PR #167 | шаг 47 |
 | 24.12.2026 | [44-login-unconfigured-hotfix.md](44-login-unconfigured-hotfix.md) — P0-хотфикс: после #117 вход существующего пользователя валил на сборках без APPWRITE_PROJECT_ID (дефолтные настройки включают Appwrite, init false = провал всего логина); фикс — RemoteStorage.initUnconfigured, «нет конфигурации сборки» = skip без вали логина (tryLogin + initRemoteStorages), Appwrite и Supabase помечают ветку отсутствующего ключа | внеочередной хотфикс |
 | 24.12.2026 | [41-transport-contract-pass.md](41-transport-contract-pass.md) — контракт-пасс Supabase/Firestore по образцу Appwrite (#117): запись «подтверждено или исключение», чтения null≠ошибка, isReady/connection/authLogin, deletions, коллизии (условный UPDATE / runTransaction), saveRawChild, тесты 35+31 на подставных SDK | шаг 41 |
 | 23.12.2026 | [37-tasklist-propagation.md](37-tasklist-propagation.md) — шаг 37: список задач не доезжает до партнёра; подписки реестров теряли контейнеры с пустым registryId (updateRegistryWatches — resolve по строкам реестра), стаб collaboration-сюта приведён к семантике Isar | шаг роадмапа: диагноз + фикс |

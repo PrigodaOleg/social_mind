@@ -551,4 +551,8 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get taskNotConfirmedTooltip =>
       'Change not confirmed by the server yet';
+
+  @override
+  String get acquaintanceQrFillProfile =>
+      'Fill in your name in the profile to show your acquaintance QR code';
 }
