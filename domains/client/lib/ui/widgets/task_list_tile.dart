@@ -66,6 +66,11 @@ class TaskListTile extends StatelessWidget {
               autofocus: true,
               maxLines: null,
               keyboardType: TextInputType.text,
+              // Название задачи - одно действие «ввести и сохранить»:
+              // без явного action multiline-клиент получает newline, и
+              // Enter (IME done) не доходит до onFieldSubmitted - название
+              // не сохраняется ни пользователем, ни Patrol-тестом (25.12).
+              textInputAction: TextInputAction.done,
               decoration: InputDecoration(
                 border: InputBorder.none,
                 // Явно гасим рамки во всех состояниях: иначе при фокусе
