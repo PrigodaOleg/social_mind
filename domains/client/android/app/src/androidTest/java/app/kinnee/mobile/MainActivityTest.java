@@ -38,8 +38,12 @@ public class MainActivityTest {
         // Dart-тела (диалог не успевает появиться).
         // 2-арг grantRuntimePermission — API 23+ (minSdk 24 покрывает);
         // 3-арг перегрузка принимает Context (API 31+), не UserHandle.
+        // Пакет — ЦЕЛЕВОГО приложения (getTargetContext): getContext() —
+        // контекст тестового пакета app.kinnee.mobile.test, грант уходит в
+        // него («isn't requested by package app.kinnee.mobile.test»), право
+        // приложения остается не выданным, диалог убивает изолят.
         try {
-            String pkg = instrumentation.getContext().getPackageName();
+            String pkg = instrumentation.getTargetContext().getPackageName();
             instrumentation.getUiAutomation()
                 .grantRuntimePermission(pkg, "android.permission.POST_NOTIFICATIONS");
         } catch (Exception e) {
