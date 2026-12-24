@@ -1235,6 +1235,31 @@ class Repository {
     _registryStorageKeys.clear();
   }
 
+  /// id реестра контейнера для подписок: поле модели, а при пустом поле -
+  /// локальные строки реестра (по parentId). Экземпляры контейнера без
+  /// registryId - штатная ситуация (UI держит экземпляр, загруженный до
+  /// первого цикла синка; linkTo/экспонирование пишут копии, а синк ставит
+  /// id только на ОТПРАВЛЯЕМЫЙ экземпляр пачки - см. syncWithRemoteStorage).
+  /// Подписки реестров обязаны resolve'ить реестр теми же двумя
+  /// источниками, что и синк ([_getRegistries] и [_knownRegistryOf] ищут
+  /// строки по parentId), иначе контейнер молча выпадал из подписок при
+  /// каждом пересоборе (логин, reconnect): чужие транзакции домена не
+  /// доставлялись, пока сами пользователи снова ничего не записали в домен
+  /// (прод, шаг 37: список задач пары не доезжал до партнёра - доставался
+  /// только со следующей транзакцией).
+  String _watchRegistryIdOf(Model container) {
+    final String known;
+    if (container is Domain) {
+      known = container.registryId;
+    } else if (container is User) {
+      known = container.registryId;
+    } else {
+      return '';
+    }
+    if (known.isNotEmpty) return known;
+    return _localStorage.getRegistry(parentId: container.id, count: 1)?.id ?? '';
+  }
+
   /// Обновление реестров всех доменов пользователя + личного реестра (мультиустройство).
   /// Вызывается после логина и при появлении новых доменов.
   Future<void> updateRegistryWatches() async {
@@ -1242,13 +1267,17 @@ class Repository {
     final userRegistries = <String, String>{};
     try {
       final meUser = me;
-      if (meUser.registryId.isNotEmpty) {
-        userRegistries[meUser.registryId] = meUser.storageKey;
+      final meRegistryId = _watchRegistryIdOf(meUser);
+      if (meRegistryId.isNotEmpty) {
+        userRegistries[meRegistryId] = meUser.storageKey;
       }
       for (final domainId in meUser.domainsIds) {
         final domain = _localStorage.getItem(id: domainId);
-        if (domain is Domain && domain.registryId.isNotEmpty) {
-          userRegistries[domain.registryId] = domain.storageKey;
+        if (domain is Domain) {
+          final registryId = _watchRegistryIdOf(domain);
+          if (registryId.isNotEmpty) {
+            userRegistries[registryId] = domain.storageKey;
+          }
         }
       }
     } catch (_) {
