@@ -244,5 +244,6 @@
     "syncActivityOffline": "Нет сети — изменения сохранены на устройстве",
     "syncActivityDeferred": "Синхронизация отложена",
     "syncActivityError": "Ошибка синхронизации",
-    "taskNotConfirmedTooltip": "Правка ещё не подтверждена сервером"
+    "taskNotConfirmedTooltip": "Правка ещё не подтверждена сервером",
+    "acquaintanceQrFillProfile": "Заполните имя в профиле, чтобы показать QR-код знакомства"
 }

@@ -1036,6 +1036,12 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'Правка ещё не подтверждена сервером'**
   String get taskNotConfirmedTooltip;
+
+  /// No description provided for @acquaintanceQrFillProfile.
+  ///
+  /// In ru, this message translates to:
+  /// **'Заполните имя в профиле, чтобы показать QR-код знакомства'**
+  String get acquaintanceQrFillProfile;
 }
 
 class _AppLocalizationsDelegate

@@ -527,4 +527,8 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get taskNotConfirmedTooltip => 'Правка ещё не подтверждена сервером';
+
+  @override
+  String get acquaintanceQrFillProfile =>
+      'Заполните имя в профиле, чтобы показать QR-код знакомства';
 }

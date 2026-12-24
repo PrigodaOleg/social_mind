@@ -7,6 +7,7 @@ import 'package:pretty_qr_code/pretty_qr_code.dart';
 import 'package:kinnee/state/state.dart';
 import 'package:kinnee/repository/repository.dart';
 import '../ui.dart';
+import '../widgets.dart';
 
 class InvitationPage extends StatelessWidget {
   static const routeName = '/invitations';
@@ -177,9 +178,11 @@ class _InvitationViewState extends State<InvitationView> {
                       ),
                       if (state.acquaintanceQrPayload != null)
                         Center(
-                          child: PrettyQr(
-                            data: state.acquaintanceQrPayload!,
-                            size: 200,
+                          // Общий виджет QR знакомства (тот же, что в
+                          // профиле): payload собран InvitationService,
+                          // неполный профиль - подсказка вместо QR.
+                          child: AcquaintanceQr(
+                            payload: state.acquaintanceQrPayload!,
                           ),
                         ),
                     ],

@@ -209,5 +209,6 @@
     "syncActivityOffline": "Offline — changes are saved on this device",
     "syncActivityDeferred": "Sync deferred",
     "syncActivityError": "Sync error",
-    "taskNotConfirmedTooltip": "Change not confirmed by the server yet"
+    "taskNotConfirmedTooltip": "Change not confirmed by the server yet",
+    "acquaintanceQrFillProfile": "Fill in your name in the profile to show your acquaintance QR code"
 }
