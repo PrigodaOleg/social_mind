@@ -373,4 +373,89 @@ void main() {
     final publisher = PushIntentPublisher(repo, strings: PushNotificationService.stringsFor(const Locale('en')));
     expect(publisher.domainIdOf(task), 'd1');
   });
+
+  test('uncompletion: same task_completed channel, back-in-progress text, same audience', () async {
+    final storage = MockLocalStorage();
+    final remote = MockRemoteStorage();
+    final repo = _repoWith(storage, {'remote1': remote});
+    storage.storedModels['d1'] = Domain(id: 'd1', originatorId: 'me', participantsIds: ['me', 'wife'], observersIds: ['granny']);
+    storage.storedModels['me'] = User(id: 'me', name: 'Иван');
+    final publisher = PushIntentPublisher(repo, strings: PushNotificationService.stringsFor(const Locale('ru')));
+
+    final completed = Task(id: 't1', title: 'Хлеб', isCompleted: true, originatorId: 'me')
+      ..parents['d1'] = 'Domain';
+    // Снятие галочки: true->false.
+    final uncompleted = completed.copyWith(isCompleted: false);
+
+    repo.outgoingSyncListeners.values.first.call([completed]);
+    repo.outgoingSyncListeners.values.first.call([uncompleted]);
+    await Future<void>.delayed(Duration.zero);
+
+    // Завершение + снятие, каждому из аудитории (wife, granny).
+    final intents = remote.saved.values;
+    expect(intents, hasLength(4));
+    // Канал тот же: kind не различаем (тап ведет к задаче, правила и релей
+    // на вариант не смотрят), отличается текст.
+    expect(intents.map((j) => j['kind']), everyElement('task_completed'));
+    final uncompleteIntents = intents.where((j) => j['body'] == 'Иван: задача снова в работе');
+    expect(uncompleteIntents.map((j) => j['targetUid']).toSet(), {'wife', 'granny'});
+    expect(
+      uncompleteIntents.every((j) => j['data']['modelId'] == 't1' && j['data']['actorId'] == 'me'),
+      isTrue,
+    );
+  });
+
+  test('uncomplete fires only on true->false: repeats of the same state stay silent', () async {
+    final storage = MockLocalStorage();
+    final remote = MockRemoteStorage();
+    final repo = _repoWith(storage, {'remote1': remote});
+    storage.storedModels['d1'] = Domain(id: 'd1', originatorId: 'me', participantsIds: ['me', 'wife'], observersIds: ['granny']);
+    // User-модель актора не подгружена: текст без имени (ru задан явно).
+    final publisher = PushIntentPublisher(repo, strings: PushNotificationService.stringsFor(const Locale('ru')));
+    final listener = repo.outgoingSyncListeners.values.first;
+    final completed = Task(id: 't1', title: 'T', isCompleted: true, originatorId: 'me')
+      ..parents['d1'] = 'Domain';
+    int intents() => remote.saved.keys.where((k) => k.startsWith('push_intents/')).length;
+
+    // false->true: завершение (созданная выполненной - уведомляем).
+    listener.call([completed]);
+    await Future<void>.delayed(Duration.zero);
+    expect(intents(), 2);
+    // true->true: повтор завершенного состояния - тишина.
+    listener.call([completed]);
+    await Future<void>.delayed(Duration.zero);
+    expect(intents(), 2);
+    // true->false: снятие.
+    final uncompleted = completed.copyWith(isCompleted: false);
+    listener.call([uncompleted]);
+    await Future<void>.delayed(Duration.zero);
+    expect(intents(), 4);
+    // false->false: повтор невыполненного состояния - тишина.
+    listener.call([uncompleted]);
+    await Future<void>.delayed(Duration.zero);
+    expect(intents(), 4);
+    expect(
+      remote.saved.values.where((j) => j['body'] == 'Задача снова в работе'),
+      hasLength(2),
+    );
+  });
+
+  test('exposition copy «Занят»: no intents on completion or uncompletion', () async {
+    final storage = MockLocalStorage();
+    final remote = MockRemoteStorage();
+    final repo = _repoWith(storage, {'remote1': remote});
+    storage.storedModels['d1'] = Domain(id: 'd1', originatorId: 'me', participantsIds: ['me', 'wife'], observersIds: []);
+    final publisher = PushIntentPublisher(repo);
+    // Маскированная копия (sourceId непуст) не событие: ни завершение, ни
+    // снятие интентов не публикуют.
+    final copy = Task(id: 'copy1', title: 'Занят • Личное время', isCompleted: true, originatorId: 'me')
+      ..parents['d1'] = 'Domain'
+      ..sourceId = 'orig1';
+
+    repo.outgoingSyncListeners.values.first.call([copy]);
+    repo.outgoingSyncListeners.values.first.call([copy.copyWith(isCompleted: false)]);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(remote.saved, isEmpty);
+  });
 }

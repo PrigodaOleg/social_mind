@@ -404,20 +404,25 @@ void main() {
       expect(mockDb.log.where((e) => e['method'] == 'goOnline'), isEmpty);
     });
 
-    test('goOnline probes .info/connected to wake an idle-closed connection', () async {
+    test('goOnline schedules a reconnect probe listen on a real path', () async {
       // Соединение, закрытое SDK за простой (connection_idle): goOnline SDK
-      // такой interrupt не снимает, событие .info/connected само не придёт.
+      // такой interrupt не снимает. Проба - ЛИСТЕН на реальный путь: get() на
+      // .info/connected отвечает локально и сокет не открывает (run
+      // 51419153108: офлайн-циклы кикали goOnline+get многократно без
+      // единого resume). Листен - операция, требующая сервера.
       storage.debugConnected = false;
       storage.goOnline();
-      // Проба асинхронная (unawaited): даём ей дойти до канала.
+      // Проба асинхронная: даём ей дойти до канала.
       bool probeLogged() => mockDb.log.any(
-        (e) => e['method'] == 'queryGet' && e['path'] == '.info/connected',
+        (e) =>
+            e['method'] == 'queryObserve' &&
+            e['path'] == 'models/__connection_probe__',
       );
       for (var i = 0; i < 20 && !probeLogged(); i++) {
         await Future<void>.delayed(const Duration(milliseconds: 5));
       }
-      // get() будит соединение (doIdleCheck -> resume); путь rule-free и
-      // анонимный, ответ не важен - важен сам запрос.
+      // Листен требует сервера: SDK снимает idle-интеррапт и открывает
+      // сокет; ответ (пусто или permission-denied анониму) не важен.
       expect(probeLogged(), isTrue);
     });
   });
