@@ -8,11 +8,11 @@ import '../l10n/app_localizations.dart';
 /// «Дом» = User.storageKey: хранилище, где живет кластер пользователя.
 /// Каталог - [Repository.homeStorageChoices]: offered-типы выбираются
 /// (в v1 это только RTDB), остальные строки каталога видны недействующими
-/// с подписью «после строгих правил и проверки из РФ» (D10) и пометкой
-/// «без push-уведомлений» (D11 - релей читает только RTDB). Firestore в
-/// пикере не показывается (D9). Снять уже выбранный «дом» нельзя (D4) -
-/// повторный тап по выбранному безвреден (страницы обрабатывают выбор
-/// идемпотентно).
+/// (D10) с пометкой «без push-уведомлений» (D11 - релей читает только
+/// RTDB); легаси-строка с сохраненным инстансом показывает его (запись
+/// реально подключена синком). Firestore в пикере не показывается (D9).
+/// Снять уже выбранный «дом» нельзя (D4) - повторный тап по выбранному
+/// безвреден (страницы обрабатывают выбор идемпотентно).
 class HomeStoragePicker extends StatelessWidget {
   final Repository repository;
 
@@ -48,12 +48,19 @@ class HomeStoragePicker extends StatelessWidget {
     return type;
   }
 
-  String _subtitle(AppLocalizations l, HomeStorageInfo info) {
-    if (!info.offered) {
-      // Недействующий тип (D10) + без пушей (D11).
-      return '${l.loginStorageNotOffered} · ${l.loginStorageNoPushes}';
-    }
-    return instanceOf(info.type) ?? '';
+  /// Подзаголовок строки: offered-типы показывают инстанс; недействующие -
+  /// подпись D10+D11, кроме легаси с сохраненным инстансом (запись реально
+  /// подключена синком - честнее показать её, а не «пока не включено»).
+  String? _subtitle(AppLocalizations l, HomeStorageInfo info) {
+    final instance = instanceOf(info.type);
+    if (info.offered) return instance;
+    return instance ??
+        '${l.loginStorageNotOffered} · ${l.loginStorageNoPushes}';
+  }
+
+  Widget? _subtitleText(AppLocalizations l, HomeStorageInfo info) {
+    final text = _subtitle(l, info);
+    return text == null ? null : Text(text);
   }
 
   @override
@@ -69,9 +76,7 @@ class HomeStoragePicker extends StatelessWidget {
             onChanged:
                 info.offered ? (value) => onSelect(info.type) : null,
             title: Text(_displayName(l, info.type)),
-            subtitle: _subtitle(l, info).isEmpty
-                ? null
-                : Text(_subtitle(l, info)),
+            subtitle: _subtitleText(l, info),
             dense: true,
           ),
       ],

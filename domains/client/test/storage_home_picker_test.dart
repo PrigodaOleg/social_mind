@@ -278,6 +278,67 @@ void main() {
     },
   );
 
+  testWidgets(
+    'existing user: legacy with only non-offered storage enabled - nothing selected',
+    (tester) async {
+      final storage = FakeLocalStorageWithSettings();
+      final repo = Repository(localStorage: storage);
+      // Легаси: RTDB явно выключен, Appwrite включен (инстанс сохранен).
+      await storage.setUserSettings('user123', {
+        'remote_storages': <String, dynamic>{
+          'FirebaseRealtimeDatabase': <String, dynamic>{
+            'instance': 'inst1',
+            'enabled': false,
+          },
+          'Appwrite': <String, dynamic>{
+            'instance': 'https://fra.cloud.appwrite.io/v1',
+          },
+        },
+      });
+
+      await tester.pumpWidget(_page(LoginUserExistingPage(repo)));
+      await tester.enterText(find.byType(TextField).first, 'user123');
+      await tester.pump();
+
+      // «Домом» может быть только offered-тип: включенный Appwrite не выбор
+      // - ничего не выбрано, Firebase невыбран и доступен.
+      final firebase = find.widgetWithText(RadioListTile<String>, 'Firebase');
+      expect(
+        tester.widget<RadioListTile<String>>(firebase).groupValue,
+        isNull,
+      );
+      expect(
+        tester.widget<RadioListTile<String>>(firebase).onChanged,
+        isNotNull,
+      );
+      // Легаси-подключенный Appwrite показывает инстанс, а не подпись D10;
+      // подпись D10 - только у Supabase.
+      final appwrite = find.widgetWithText(RadioListTile<String>, 'Appwrite');
+      expect(
+        tester.widget<RadioListTile<String>>(appwrite).groupValue,
+        isNot('Appwrite'),
+      );
+      expect(tester.widget<RadioListTile<String>>(appwrite).onChanged, isNull);
+      expect(find.text('https://fra.cloud.appwrite.io/v1'), findsOneWidget);
+      expect(find.textContaining('after strict access rules'), findsOneWidget);
+
+      // Тап по Firebase делает его «домом».
+      await tester.tap(firebase);
+      await tester.pump();
+      expect(
+        tester.widget<RadioListTile<String>>(firebase).groupValue,
+        'FirebaseRealtimeDatabase',
+      );
+      expect(
+        Repository.isRemoteStorageEnabled(
+          repo.loginSettings!,
+          'FirebaseRealtimeDatabase',
+        ),
+        isTrue,
+      );
+    },
+  );
+
   test('selectLoginHomeStorage rejects an unknown storage type', () async {
     // Образец «unknown-type»: явное подключение типа вне knownRemoteStorages
     // - ошибка, настройки не меняются.

@@ -32,18 +32,23 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
   Map<String, dynamic> storagesSettings = {};
   bool settingsLoaded = false;
 
-  // Текущий «дом» по сохраненным настройкам: первый offered-тип каталога,
-  // чья запись есть и включена. null - включенных offered-типов нет
-  // (легаси с экзотическими настройками - выбирает тапом).
+  // Текущий «дом» по сохраненным настройкам: первый включенный
+  // OFFERED-тип каталога. null - включенных offered-типов нет (легаси с
+  // экзотическими настройками - выбирает тапом).
   String? selectedHome;
 
   /// Текущий «дом» по загруженным настройкам (см. [storagesSettings]).
+  ///
+  /// Не-offered типы (недействующие в v1) «домом» быть не могут: легаси с
+  /// включенным, например, Appwrite и выключенным RTDB показывают «ничего
+  /// не выбрано», а не выбор на погашенной строке.
   ///
   /// ВАЖНО: isRemoteStorageEnabled ждет ПОЛНЫЕ настройки пользователя
   /// (loginSettings), а не карту remote_storages - storagesSettings здесь
   /// уже является вложенной картой.
   String? _currentHome() {
     for (final info in widget.repository.homeStorageChoices) {
+      if (!info.offered) continue;
       if (storagesSettings.containsKey(info.type) &&
           Repository.isRemoteStorageEnabled(
             widget.repository.loginSettings ?? const <String, dynamic>{},
