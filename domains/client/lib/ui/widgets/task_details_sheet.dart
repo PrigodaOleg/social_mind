@@ -134,7 +134,12 @@ class _TaskDetailsSheetState extends State<_TaskDetailsSheet> {
           borderRadius: BorderRadius.circular(20),
           border: Border.all(color: _colors.outlineVariant),
         ),
-        child: Column(
+        // Скролл обязателен: на компактных экранах (A15) Column с
+        // исполнителем/дедлайном/временем не влезает и переполняется
+        // (RenderFlex overflowed 12px, 25.12) - нижние чипы уходили за
+        // клип и становились недостижимыми.
+        child: SingleChildScrollView(
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -277,7 +282,8 @@ class _TaskDetailsSheetState extends State<_TaskDetailsSheet> {
                 ),
               ),
             ),
-          ],
+            ],
+          ),
         ),
       ),
     );
