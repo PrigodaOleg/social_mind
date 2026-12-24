@@ -118,6 +118,9 @@ class Task extends Model with Schedulable, GeoTagged {
       ..copyExpiresAt = copyExpiresAt;
   }
 
+  @override
+  bool get isAssignable => true;
+
   /// Назначить исполнителя (пустая строка - снять): он входит в участников,
   /// прежний исполнитель - уходит из них.
   ///

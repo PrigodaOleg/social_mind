@@ -111,6 +111,18 @@ class SchedulableRef {
   List<String> get owners =>
       executorId.isNotEmpty ? [executorId] : participantIds;
 
+  /// «Нужен исполнитель»: дело домена можно поручить, исполнитель не
+  /// назван, а время уже стоит — к началу нужен кто-то. На таймлайне такое
+  /// дело рисуется броско, янтарем статусной палитры. Копии экспонирования
+  /// не считаются: у них исполнитель стёрт маскировкой. Дело без времени
+  /// сюда не попадает — необработанное, на таймлайне его нет.
+  bool get needsExecutor =>
+      fromDomainCluster &&
+      asSchedulable.isAssignable &&
+      !asSchedulable.isExpositionCopy &&
+      executorId.isEmpty &&
+      timeRange != null;
+
   /// У ноды домена названы хозяева ([owners]) — она их: в групповом виде
   /// стоит только на их нитях, на личном таймлайне показывается только им.
   /// Нода без хозяев — общая для домена: видна всем, как и раньше.
@@ -501,12 +513,14 @@ class GraphResolver {
       // в сводном дне.
       final assignedToOther =
           onlyMine && ref.isAssigned && !ref.owners.contains(ownerUserId);
-      if (!assignedToOther && (window == null || ref.overlapsWith(window))) {
+      // Нода без времени - необработанная (или ещё не спланированная): на
+      // таймлайне её нет при любом окне; для вставки в окно её отдаёт
+      // отдельный метод (collectBacklog).
+      if (!assignedToOther &&
+          !ref.inBacklog &&
+          (window == null || ref.overlapsWith(window))) {
         schedulables.add(ref);
       }
-      // backlog-ноды не рисуются, но движок может предложить их для вставки
-      // в свободные окна; не добавляем в schedulables - их отдает
-      // отдельный метод.
     }
     if (model is GeoTagged && model.hasGeo) {
       geoNodes.add(GeoNodeRef(model, ownerUserId: ownerUserId));
