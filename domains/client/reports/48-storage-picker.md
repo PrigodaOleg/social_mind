@@ -1,6 +1,6 @@
 # Шаг 48 — Пикер «дома» v1 (выбор хранилища на экране входа)
 
-Статус: **реализация v1 по принятым решениям шага 40** (файл `40-default-storages.md`, раздел «Решения» + ответы в `reports/40-default-storages.md`). Ветка `feat/storage-picker-v1` от свежего `origin/main` (e2ab23e, #166). PR открыт, не мержится до ревью; CI — до зелёного.
+Статус: **реализация v1 по принятым решениям шага 40** (файл `40-default-storages.md`, раздел «Решения» + ответы в `reports/40-default-storages.md`). Ветка `feat/storage-picker-v1` от свежего `origin/main` (e2ab23e, #166). **PR #169 открыт и привязан, CI зелёный (run 51665978873), не мержится до ревью пользователя.**
 
 Скоуп (от пользователя): (1) выбор «дома» на экране входа — RTDB по умолчанию, Firestore в пикере нет, Appwrite/Supabase показываются недействующими с подписью «после строгих правил и проверки из РФ»; (2) пуши при не-RTDB «доме» выключены в v1 с подписью в пикере; (3) конфиги — dart-define Appwrite/Supabase по образцу #164, graceful skip не сломан; (4) тесты по образцу login_storage_toggle / unknown-type.
 
@@ -72,5 +72,5 @@
 ## Верификация
 
 - Локально: `flutter gen-l10n` ok; `flutter analyze` — 0 errors (519 infos — легаси проекта, по изменённым файлам чисто); `flutter test` — **967 passed, 0 failed** (~4 skipped). Три итерации: первая поймала типизацию фидеров (`RadioListTile` vs `RadioListTile<String>` в `byType`), вторая — типизацию фикстур настроек (`Map<String, Object>` литералов против `Map<String, dynamic>` прод-ветки; артефакт фикстуры, не прод-путь), третья — зелёная.
-- Ревью: @reviewer approve; замечания nit 2–3 исправлены, остальные задокументированы (см. выше).
-- CI PR #169: (заполняется после прогона)
+- Ревью: @reviewer approve; замечания nit 2–3 исправлены (5845868), остальные задокументированы (см. выше).
+- CI PR #169 (run 51665978873, HEAD 5845868): **полностью зелёный** — build, build-linux, build-windows, e2e-android, e2e-linux, e2e-web, supabase-tests, firebase-rules-compat ✅; build-ios/e2e-ios-simulator (отключены) и deploy-rules (не мерж) — skipped, норма. PR не мержится до ревью пользователя (правило «мерж — только зелёный CI + ревью»).
