@@ -141,8 +141,10 @@ class _DashboardHeader extends StatelessWidget {
     final avatarBytes = me.avatarId.isNotEmpty
         ? repository.getImage(me.avatarId)
         : null;
-    // Пустое имя (Blank user в тестах): подпись из ARB вместо пустой строки.
-    final name = me.name.trim().isNotEmpty ? me.name : l.userProfilePageName;
+    // Пустое имя (Blank user — dev-сценарий): слово страницы из ARB, не
+    // название destination — шапка по §2 это «аватар + имя» (замечание
+    // фермы к сборке 5a9a640).
+    final name = me.name.trim().isNotEmpty ? me.name : l.navTabDashboard;
     return Row(
       children: [
         Expanded(

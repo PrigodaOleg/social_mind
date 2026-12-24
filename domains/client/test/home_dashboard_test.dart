@@ -15,10 +15,10 @@ import 'package:kinnee/ui/pages/home.dart';
 
 import 'testing/memory_local_storage.dart';
 
-Repository _repo({List<Domain> domains = const []}) {
+Repository _repo({String name = 'Маша', List<Domain> domains = const []}) {
   final storage = MemoryLocalStorage();
   storage.seed([
-    User(id: 'me', name: 'Маша', domainsIds: [for (final d in domains) d.id]),
+    User(id: 'me', name: name, domainsIds: [for (final d in domains) d.id]),
     ...domains,
   ]);
   final repo = Repository(localStorage: storage);
@@ -178,8 +178,37 @@ void main() {
     expect(find.text('Правила уведомлений'), findsOneWidget);
     expect(find.text('Профиль пользователя'), findsOneWidget);
 
+    // Модальный барьер открытого меню: повторный тап мимо пунктов (точная
+    // координата ⋮ на ферме) закрывает меню БЕЗ навигации — синтетический
+    // driver тоглит «открыто/закрыто», а не «меню не открывается»
+    // (замечание фермы к сборке 5a9a640).
+    await tester.tapAt(const Offset(40, 300));
+    await tester.pumpAndSettle();
+    expect(find.text('Контакты'), findsNothing);
+    expect(delegate.navStack.last.path, '/home');
+
+    // Меню переоткрывается, пункт ведёт на свою страницу.
+    await tester.tap(find.byKey(HomePage.moreMenuKey));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Контакты'));
     await tester.pumpAndSettle();
     expect(delegate.navStack.last.path, '/contacts');
+  });
+
+  testWidgets('пустое имя: в шапке слово страницы, не destination',
+      (tester) async {
+    final repo = _repo(name: '');
+    await _pump(tester, repo);
+
+    // §2: шапка = «аватар + имя»; при пустом имени (Blank user) — слово
+    // страницы «Сводка», а не название destination «Профиль»
+    // (замечание фермы к сборке 5a9a640). Ярлык «Сводка» есть и в нижнем
+    // баре — ищем строго внутри шапки.
+    expect(find.descendant(
+        of: find.byKey(HomePage.headerKey),
+        matching: find.text('Сводка')), findsOneWidget);
+    expect(find.descendant(
+        of: find.byKey(HomePage.headerKey),
+        matching: find.text('Профиль пользователя')), findsNothing);
   });
 }
