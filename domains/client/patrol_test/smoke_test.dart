@@ -20,7 +20,6 @@ import 'package:kinnee/repository/repository.dart';
 import 'package:kinnee/ui/keys.dart';
 import 'package:patrol/patrol.dart';
 import 'package:uuid/uuid.dart';
-
 import 'common.dart';
 
 void main() {
@@ -126,10 +125,23 @@ void main() {
 
       await $(UiKeys.taskListAddTaskFab).tap();
       // Новая задача — единственный TextField страницы, фокус сразу.
-      await $(TextField).enterText(taskTitle);
+      // hideKeyboard: false — иначе Patrol снимает фокус и закрывает
+      // TextInputConnection до submit, и performAction молча отбрасывается
+      // (PatrolBinding не регистрирует testTextInput; паттерн @debugger).
+      await $(TextField).enterText(taskTitle, hideKeyboard: false);
       // Название сохраняется по IME done (TaskSubmitionRequested).
       await $.tester.testTextInput.receiveAction(TextInputAction.done);
       await $.pump();
+      // IME done снимает фокус: если фокус остался — action не дошёл.
+      final titleField = $.tester.state<EditableTextState>(
+        find.descendant(
+          of: $(TextField).first,
+          matching: find.byType(EditableText),
+          matchRoot: true,
+        ),
+      );
+      expect(titleField.widget.focusNode.hasFocus, isFalse,
+          reason: 'IME done did not reach onFieldSubmitted');
 
       String? taskId;
       final gotTask = await waitFor(
