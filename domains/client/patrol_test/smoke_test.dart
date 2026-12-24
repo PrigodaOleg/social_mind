@@ -40,8 +40,6 @@ void main() {
       final taskTitle = 'Patrol task $runId';
       final notificationTitle = 'Patrol notification $runId';
 
-      final repo = Repository.instance;
-
       // ------------------------------------------------- Фаза 1: A (QR) --
       await startApp($);
       final aId = await registerNewUser($, name: aName, secret: aSecret);
@@ -50,7 +48,8 @@ void main() {
       await $(UiKeys.invitationsShowMyQrButton).tap();
       // QR на экране — payload тот же, что и в QR: строим продуктовой
       // функцией (детерминирован от me) и отдаем «партнеру».
-      final payload = InvitationService(repo).acquaintanceQrPayload();
+      final payload =
+          InvitationService(Repository.instance).acquaintanceQrPayload();
       expect(
         InvitationService.parseAcquaintanceQr(payload),
         isNotNull,
@@ -84,9 +83,9 @@ void main() {
       final gotDomain = await waitFor(
         $,
         () async {
-          final me = repo.me;
+          final me = Repository.instance.me;
           if (me.domainsIds.isEmpty) return false;
-          final domain = await repo.getModelNow<Domain>(me.domainsIds.first);
+          final domain = await Repository.instance.getModelNow<Domain>(me.domainsIds.first);
           if (domain == null) return false;
           domainId = domain.id;
           return domain.participantsIds.contains(aId) &&
@@ -110,13 +109,13 @@ void main() {
       final gotList = await waitFor(
         $,
         () async {
-          final domain = await repo.getModelNow<Domain>(domainId!);
+          final domain = await Repository.instance.getModelNow<Domain>(domainId!);
           final taskListChild = domain?.children.entries
               .where((e) => e.value == 'TaskList')
               .map((e) => e.key)
               .firstOrNull;
           if (taskListChild == null) return false;
-          final list = await repo.getModelNow<TaskList>(taskListChild);
+          final list = await Repository.instance.getModelNow<TaskList>(taskListChild);
           if (list == null) return false;
           listId = list.id;
           return list.title == listTitle;
@@ -136,13 +135,13 @@ void main() {
       final gotTask = await waitFor(
         $,
         () async {
-          final list = await repo.getModelNow<TaskList>(listId!);
+          final list = await Repository.instance.getModelNow<TaskList>(listId!);
           final taskChild = list?.children.entries
               .where((e) => e.value == 'Task')
               .map((e) => e.key)
               .firstOrNull;
           if (taskChild == null) return false;
-          final task = await repo.getModelNow<Task>(taskChild);
+          final task = await Repository.instance.getModelNow<Task>(taskChild);
           if (task == null) return false;
           taskId = task.id;
           return task.title == taskTitle;
@@ -161,7 +160,7 @@ void main() {
       final assigned = await waitFor(
         $,
         () async {
-          final task = await repo.getModelNow<Task>(taskId!);
+          final task = await Repository.instance.getModelNow<Task>(taskId!);
           return task?.executorId == bId;
         },
         timeout: const Duration(seconds: 60),
@@ -183,7 +182,7 @@ void main() {
       final taskArrived = await waitFor(
         $,
         () async {
-          final task = await repo.getModelNow<Task>(taskId!);
+          final task = await Repository.instance.getModelNow<Task>(taskId!);
           return task != null && task.executorId == bId;
         },
         timeout: const Duration(seconds: 180),
