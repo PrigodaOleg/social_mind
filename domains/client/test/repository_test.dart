@@ -571,9 +571,9 @@ class TestRepository extends Repository {
   @override
   late final knownRemoteStorages = <String, Function()>{
     'FirebaseRealtimeDatabase': () => testStorage,
-    // Дефолтные настройки пользователя (User.defaultSettings) включают
-    // Appwrite; Supabase подключается выбором на экране логина - в тестах
-    // обе заглушки (никогда не касаются сети).
+    // Дефолтные настройки пользователя (User.defaultSettings, шаг 40 v1)
+    // включают только RTDB; Appwrite/Supabase подключаются явной записью
+    // в настройки - в тестах обе заглушки (никогда не касаются сети).
     'Appwrite': () => appwriteStorage ?? TrackingRemoteStorage(),
     'Supabase': () => TrackingRemoteStorage(),
   };

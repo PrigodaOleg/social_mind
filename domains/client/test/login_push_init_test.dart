@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kinnee/notifications/push_notification_service.dart';
 import 'package:kinnee/repository/repository.dart';
 import 'package:kinnee/remote_storage/remote_storage.dart';
 import 'package:kinnee/ui/l10n/app_localizations.dart';
@@ -61,6 +62,23 @@ void main() {
     expect(
       repository.outgoingChanges.where((m) => m is User && m.id == repository.myId),
       hasLength(1),
+    );
+  });
+
+  test('push init is skipped for a non-RTDB home storage', () async {
+    // Пуши - только при «доме» RTDB (шаг 40 v1, D11): релей читает
+    // push_intents/push_tokens только RTDB. При не-RTDB «доме» initOnLogin
+    // завершается, не касаясь провайдеров (в VM-тесте касание плагинов
+    // упало бы MissingPluginException).
+    final repository = _TestRepository(localStorage: FakeLocalStorage());
+    Repository.instance = repository;
+    final user = User(name: 'home-appwrite');
+    repository.me = user;
+    user.storageKey = 'Appwrite';
+
+    await expectLater(
+      PushNotificationService.instance.initOnLogin(repository),
+      completes,
     );
   });
 }

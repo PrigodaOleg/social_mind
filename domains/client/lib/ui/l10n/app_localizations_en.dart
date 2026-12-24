@@ -89,10 +89,26 @@ class AppLocalizationsEn extends AppLocalizations {
   String get loginExistingUserButtonText => 'Existing user';
 
   @override
-  String get loginAddStorageHintText => 'Add remote storage';
+  String get loginHomeStorageLabel => 'Home storage';
 
   @override
-  String get loginStorageDisabled => 'disabled';
+  String get loginHomeStorageHint => 'Your data is stored here';
+
+  @override
+  String get loginStorageNameFirebase => 'Firebase';
+
+  @override
+  String get loginStorageNameAppwrite => 'Appwrite';
+
+  @override
+  String get loginStorageNameSupabase => 'Supabase';
+
+  @override
+  String get loginStorageNotOffered =>
+      'not enabled yet — after strict access rules and availability check from RF';
+
+  @override
+  String get loginStorageNoPushes => 'no push notifications';
 
   @override
   String get loginExistingUserActionLabel => 'Please input your ID';

@@ -203,6 +203,27 @@ class Timer {
 //          Uses remote beacons to get link to user devices.
 //          All data transmitted directly between user devices in encrypted form.
 //          Merge conflicts solves according user chosen merge politic.
+
+/// Строка каталога «домашних» хранилищ для пикера экрана входа (шаг 40).
+class HomeStorageInfo {
+  /// Ключ хранилища (совпадает с ключом [Repository.knownRemoteStorages]).
+  final String type;
+
+  /// Можно выбрать «домом» в v1. Не-offered типы показываются в пикере
+  /// недействующими (D10), выбор у них отключен.
+  final bool offered;
+
+  /// Релей пушей читает этот бэкенд (v1 - только RTDB, D11); у остальных
+  /// типов в пикере подпись «без push-уведомлений».
+  final bool pushes;
+
+  const HomeStorageInfo({
+    required this.type,
+    required this.offered,
+    required this.pushes,
+  });
+}
+
 class Repository {
   static late Repository instance;
   Repository({
@@ -2672,6 +2693,63 @@ class Repository {
   // Доступные для подключения типы удаленных хранилищ (для UI).
   List<String> get knownRemoteStorageTypes => knownRemoteStorages.keys.toList();
 
+  // ### Каталог «домашних» хранилищ (шаг 40, v1 - пикер экрана входа).
+  //
+  // «Дом» = User.storageKey: хранилище, где живет кластер пользователя
+  // (User-модель, ее реестр, личные модели, новые домены). Выбор «дома» -
+  // на экранах входа; по умолчанию RTDB. Firestore в пикере не предлагается
+  // (D9); Appwrite и Supabase показываются недействующими (D10): транспорты
+  // доведены до контракта (#162), включение - отдельным шагом после строгих
+  // правил и проверки доступности из РФ; пуши у не-RTDB «дома» выключены
+  // (D11) - релей читает push_intents/push_tokens только RTDB.
+
+  /// Тип «дома» по умолчанию (D1: дефолт - RTDB).
+  static const defaultHomeStorageType = 'FirebaseRealtimeDatabase';
+
+  /// Каталог пикера «дома», порядок = порядок показа.
+  static const homeStorageCatalog = <HomeStorageInfo>[
+    HomeStorageInfo(type: defaultHomeStorageType, offered: true, pushes: true),
+    HomeStorageInfo(type: 'Appwrite', offered: false, pushes: false),
+    HomeStorageInfo(type: 'Supabase', offered: false, pushes: false),
+  ];
+
+  /// Дефолтные инстансы offered-типов (прод-инстанс один на тип, D7).
+  /// Публичные конфиги Appwrite/Supabase (endpoint/URL из dart-define)
+  /// появят вместе с шагом их включения; ключи транспорты уже читают
+  /// из окружения (APPWRITE_PROJECT_ID, SUPABASE_ANON_KEY).
+  static const homeDefaultInstances = <String, String>{
+    defaultHomeStorageType: 'closers-cd24f',
+  };
+
+  /// Строки каталога, предлагаемые в пикере: тип обязан быть известен
+  /// сборке - репозитории с усеченным набором фабрик (тесты, харнесс)
+  /// показывают усеченный каталог (как [knownRemoteStorageTypes]).
+  List<HomeStorageInfo> get homeStorageChoices => [
+        for (final info in homeStorageCatalog)
+          if (knownRemoteStorages.containsKey(info.type)) info,
+      ];
+
+  /// Применить выбор «дома» к новому пользователю (экраны входа, D1-D2):
+  /// [User.storageKey] указывает на «дом», в remote_storages остается
+  /// только он - учетка создается и авторизуется только в «доме»
+  /// ([createUserRemoteStorages], [tryLogin] обходят настройки).
+  /// Инстанс - дефолтный (для не-дефолтных offered-типов появится вместе
+  /// с шагом включения).
+  static void applyHomeStorage(User user, String homeType) {
+    assert(
+      homeStorageCatalog.any((e) => e.type == homeType && e.offered),
+      'Home storage $homeType is not offered',
+    );
+    user.storageKey = homeType;
+    final defaultEntry =
+        User.defaultSettings().getDeep('remote_storages.$homeType');
+    user.settings.setDeep('remote_storages', <String, dynamic>{
+      homeType: defaultEntry is Map
+          ? Map<String, dynamic>.from(defaultEntry)
+          : <String, dynamic>{},
+    });
+  }
+
   // Хранилище считается используемым, если в его настройках нет явного
   // enabled == false (обратная совместимость: у настроек, записанных до
   // появления флага, поля нет - такие хранилища продолжают работать).
@@ -2817,6 +2895,39 @@ class Repository {
       }
     } else {
       _remoteStorages.remove(storageType);
+    }
+    return true;
+  }
+
+  /// Выбрать «дом» на экране входа существующего пользователя (шаг 40, D8):
+  /// выбор включает хранилище в настройках логина (запись создается при
+  /// отсутствии с дефолтным инстансом из [homeDefaultInstances]; сохраненный
+  /// инстанс не перезаписывается; enabled = true) и подключает его к текущей
+  /// сессии. После успешного входа настройки персистятся в per-user box
+  /// ([asyncSetMe] -> [saveLoginSettings]) - «устройство помнит выбор».
+  /// Легаси-записи прочих типов не трогаются (D5); недействующие в v1 типы
+  /// ([homeStorageCatalog] без offered) пикер не предлагает, явное
+  /// подключение неизвестного типа - ошибка. Снять уже выбранный «дом»
+  /// нельзя (D4) - повторный выбор идемпотентен.
+  Future<bool> selectLoginHomeStorage(String userId, String homeType) async {
+    final factory = knownRemoteStorages[homeType];
+    if (factory == null) {
+      print('Unknown remote storage $homeType is rejected');
+      return false;
+    }
+    if (userId != _loginSettingsUserId || _loginSettings == null) {
+      loadUserSettings(userId);
+    }
+    final existing = _loginSettings!.getDeep('remote_storages.$homeType');
+    _loginSettings!.setDeep('remote_storages.$homeType', <String, dynamic>{
+      ...?existing is Map ? existing.cast<String, dynamic>() : null,
+      if (existing is! Map && homeDefaultInstances[homeType] != null)
+        'instance': homeDefaultInstances[homeType],
+      remoteStorageEnabledField: true,
+    });
+    // «Дом» сразу доступен в текущей сессии логина (init и auth - в tryLogin).
+    if (!_remoteStorages.containsKey(homeType)) {
+      _remoteStorages[homeType] = factory();
     }
     return true;
   }

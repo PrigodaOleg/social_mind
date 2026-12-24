@@ -91,10 +91,26 @@ class AppLocalizationsRu extends AppLocalizations {
   String get loginExistingUserButtonText => 'Существующий пользователь';
 
   @override
-  String get loginAddStorageHintText => 'Добавить удаленное хранилище';
+  String get loginHomeStorageLabel => 'Домашнее хранилище';
 
   @override
-  String get loginStorageDisabled => 'отключено';
+  String get loginHomeStorageHint => 'Здесь будут храниться ваши данные';
+
+  @override
+  String get loginStorageNameFirebase => 'Firebase';
+
+  @override
+  String get loginStorageNameAppwrite => 'Appwrite';
+
+  @override
+  String get loginStorageNameSupabase => 'Supabase';
+
+  @override
+  String get loginStorageNotOffered =>
+      'пока не включено — после строгих правил и проверки доступности из РФ';
+
+  @override
+  String get loginStorageNoPushes => 'без push-уведомлений';
 
   @override
   String get loginExistingUserActionLabel => 'Введите ваш ID';
