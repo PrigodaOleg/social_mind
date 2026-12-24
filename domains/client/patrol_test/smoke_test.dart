@@ -71,6 +71,14 @@ void main() {
 
       // ---------------- Фаза 3: A (принять, домен, список, задача) --------
       await loginExistingUser($, id: aId, secret: aSecret);
+      // Модель B должна приехать в локальное хранилище ДО открытия шторки
+      // деталей: candidates шторки снапшотятся при показе, чип исполнителя
+      // строится из getModel<User> (только локальное). Подписка с
+      // sync-листенером тянет модель с прода, пока тест делает остальные
+      // шаги (чужая User-модель без подписки не скачивается).
+      final syncListenerId =
+          Repository.instance.addSyncListener((id, item) {}, (a, b) {});
+      Repository.instance.getModel<User>(bId, syncListenerId);
       await $(UiKeys.homeInvitationsTile).tap();
       await $(UiKeys.invitationsRefreshButton).tap();
       await $(UiKeys.invitationsAcceptButton)
@@ -162,6 +170,15 @@ void main() {
         timeout: const Duration(seconds: 60),
       );
       expect(gotTask, isTrue, reason: 'task was not created');
+
+      // Модель B локально? Без неё чип исполнителя в шторке не построится.
+      final bModelLocal = await waitFor(
+        $,
+        () async => (await Repository.instance.getModelNow<User>(bId)) != null,
+        timeout: const Duration(seconds: 120),
+      );
+      expect(bModelLocal, isTrue,
+          reason: "B's user model did not arrive locally");
 
       // Назначить исполнителя B в шторке деталей.
       await $(UiKeys.taskDetailsButton).tap();
