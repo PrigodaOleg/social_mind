@@ -191,16 +191,17 @@ void main() {
     await tester.tap(find.byIcon(Icons.arrow_forward));
     await tester.pumpAndSettle();
 
-    // Landed on HomePage.
-    expect(find.text('Home'), findsOneWidget);
-    expect(find.text(repo.me.id), findsOneWidget);
+    // Landed on the Summary dashboard (шаг 32-PR2): якорь — шапка,
+    // серый UUID с главного экрана убран (D6, ID виден в профиле).
+    expect(find.byKey(HomePage.headerKey), findsOneWidget);
+    expect(find.text(repo.me.id), findsNothing);
     expect(tester.takeException(), isNull);
 
     // ------------------------------------------------------------- A1 -----
-    // home -> task_alt icon opens the /tasklists overview page now.
-    // home.dart has two IconButton(icon: Icons.task_alt) (task lists +
-    // user profile, in that tree order) - the FIRST is the task-lists link.
-    await tester.tap(find.byIcon(Icons.task_alt).first);
+    // Summary: the task-lists row (keyed anchor since step 32-PR2, the
+    // icon anchors of the old Доска are gone) opens the /tasklists
+    // overview page.
+    await tester.tap(find.byKey(HomePage.taskListsKey));
     await tester.pumpAndSettle();
 
     // Fresh user: the overview is empty, only the add control is present.
@@ -258,17 +259,17 @@ void main() {
     );
 
     // ------------------------------------------------------------- A2 -----
-    // Back: tasklist/<id> -> tasklists overview -> Home, then domain
-    // creation via home -> group_work icon.
+    // Back: tasklist/<id> -> tasklists overview -> Summary, then domain
+    // creation via Summary -> «All groups» row (keyed anchor).
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.text('Task lists'), findsOneWidget);
 
     await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(find.text('Home'), findsOneWidget);
+    expect(find.byKey(HomePage.headerKey), findsOneWidget);
 
-    await tester.tap(find.byIcon(Icons.group_work));
+    await tester.tap(find.byKey(HomePage.allGroupsKey));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byIcon(Icons.add));
@@ -339,14 +340,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('New domain'), findsNWidgets(2));
 
-    // Back: domains -> Home, then to the overview page: the list created
+    // Back: domains -> Summary, then to the overview page: the list created
     // in A1 must be there (persisted with parentId = user), and adding one
     // more task to it must work after the restart-with-restored-stack.
     await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(find.text('Home'), findsOneWidget);
+    expect(find.byKey(HomePage.headerKey), findsOneWidget);
 
-    await tester.tap(find.byIcon(Icons.task_alt).first);
+    await tester.tap(find.byKey(HomePage.taskListsKey));
     await tester.pumpAndSettle();
 
     expect(

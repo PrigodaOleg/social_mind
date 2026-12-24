@@ -221,13 +221,13 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      expect(find.text('Join a shared domain?'), findsOneWidget);
-      expect(find.text('This is not a new acquaintance: this code carries an invitation to join a shared domain.'), findsOneWidget);
+      expect(find.text('Join a shared group?'), findsOneWidget);
+      expect(find.text('This is not a new acquaintance: this code carries an invitation to join a shared group.'), findsOneWidget);
 
       // Отмена: ничего не отправляется, ошибок нет.
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
-      expect(find.text('Join a shared domain?'), findsNothing);
+      expect(find.text('Join a shared group?'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 

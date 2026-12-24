@@ -1,6 +1,5 @@
 ﻿{
     "applicationTitle": "Близкие",
-    "homePageName": "Доска",
     "navTabTimeline": "Расписание",
     "navTabDashboard": "Сводка",
     "navTabMore": "Ещё",
@@ -9,11 +8,17 @@
     "taskListsPageName": "Списки задач",
     "taskListSyncPendingHint": "Списка пока нет на устройстве — задача подтянется при синхронизации",
     "taskListDefaultName": "Новый список задач",
-    "domainListPageName": "Близкие",
-    "boardExit": "Выйти",
+    "domainListPageName": "Группы",
+    "dashboardAllGroups": "Все группы",
+    "dashboardEmptyGroups": "Групп пока нет — познакомьтесь по QR-коду",
+    "dashboardMoreMenu": "Ещё",
+    "menuNotificationRules": "Правила уведомлений",
+    "signOutAction": "Выйти",
+    "signOutConfirmTitle": "Выйти?",
+    "signOutConfirmBody": "Для повторного входа понадобятся ID и секрет.",
     "domainListEmpty": "Пока никого. Нажмите +, чтобы добавить близких",
     "renameDomain": "Переименовать",
-    "newDomainDialogTitle": "Новый домен",
+    "newDomainDialogTitle": "Новая группа",
     "domainName": "Название",
     "domainNameRequired": "Введите название",
     "domainMembersTitle": "Участники",
@@ -97,7 +102,7 @@
     "taskDetailsDuration30m": "30 мин",
     "taskDetailsDuration1h": "1 ч",
     "taskDetailsDuration2h": "2 ч",
-    "userProjectionDescription": "Проекция пользователя - это не настоящий пользователь, а некоторая сущность, которая выполняет роль пользователя. Технически с ней можно делать все то же самое, что с пользователем: назначать задачи, приглашать в домены... Однако реальный человек связан со своей проекцией только косвенно. Если существует канал связи с реальным человеком, то по нему можно попытаться доставить контекст проекции. Реальный человек существует как пользователь в базе, то контекст проекции можно передать ему непосредственно.",
+    "userProjectionDescription": "Проекция пользователя - это не настоящий пользователь, а некоторая сущность, которая выполняет роль пользователя. Технически с ней можно делать все то же самое, что с пользователем: назначать задачи, приглашать в группы... Однако реальный человек связан со своей проекцией только косвенно. Если существует канал связи с реальным человеком, то по нему можно попытаться доставить контекст проекции. Реальный человек существует как пользователь в базе, то контекст проекции можно передать ему непосредственно.",
     "invitationsPageTitle": "Приглашения и знакомства",
     "invitationsAcquaintanceTitle": "Знакомство",
     "invitationsAcquaintanceHint": "Покажите этот QR-код при личной встрече. Собеседник отсканирует его и отправит вам ответное приглашение.",
@@ -134,7 +139,7 @@
             }
         }
     },
-    "invitationsDomainJoinTitle": "Приглашение в общий домен",
+    "invitationsDomainJoinTitle": "Приглашение в общую группу",
     "invitationsDomainJoinHint": "Передайте этот QR-код приглашаемому лично: это приглашение войти в общий домен, а не новое знакомство.",
     "invitationsIncomingDomainJoinTitle": "Вход в общий домен",
     "invitationsIncomingDomainJoinBody": "Это не новое знакомство: {name} приглашает вас в общий домен. Если примете, он появится среди ваших доменов.",
@@ -160,8 +165,8 @@
             }
         }
     },
-    "invitationsConfirmDomainJoinTitle": "Вход в общий домен?",
-    "invitationsConfirmDomainJoinBody": "Это не новое знакомство: так передают приглашение войти в общий домен.",
+    "invitationsConfirmDomainJoinTitle": "Вход в общую группу?",
+    "invitationsConfirmDomainJoinBody": "Это не новое знакомство: так передают приглашение войти в общую группу.",
     "confirm": "Подтвердить",
     "notificationsPageTitle": "Уведомления",
     "notificationsRulesTitle": "Правила уведомлений",
@@ -183,8 +188,8 @@
             }
         }
     },
-    "notificationsAllDomains": "все домены",
-    "notificationsDomainsCount": "{count} доменов",
+    "notificationsAllDomains": "все группы",
+    "notificationsDomainsCount": "{count} групп",
     "@notificationsDomainsCount": {
         "placeholders": {
             "count": {
@@ -200,7 +205,6 @@
             }
         }
     },
-    "lifeTimelineTitle": "Life & Energy",
     "lifeTimelineModePersonal": "Лично",
     "lifeTimelineModeGroup": "Группа",
     "lifeTimelineHints": "Подсказки контекста",
