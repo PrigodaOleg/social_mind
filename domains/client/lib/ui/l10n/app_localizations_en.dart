@@ -217,6 +217,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get taskDetailsAssign => 'Assign';
 
   @override
+  String get taskTileYou => 'You';
+
+  @override
   String get taskDetailsDeadline => 'Deadline';
 
   @override

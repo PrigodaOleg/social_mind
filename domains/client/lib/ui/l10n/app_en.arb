@@ -96,6 +96,7 @@
     "taskDetailsExecutor": "Assignee",
     "taskDetailsMe": "Me",
     "taskDetailsAssign": "Assign",
+    "taskTileYou": "You",
     "taskDetailsDeadline": "Deadline",
     "taskDetailsSetDeadline": "Set deadline",
     "taskDetailsTime": "Time",
