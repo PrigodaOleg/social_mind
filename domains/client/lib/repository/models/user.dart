@@ -71,6 +71,9 @@ class User extends Model {
         'remote_storages': <String, dynamic>{
           'FirebaseRealtimeDatabase': <String, dynamic>{
             'instance': 'closers-cd24f'
+          },
+          'Appwrite': <String, dynamic>{
+            'instance': 'https://fra.cloud.appwrite.io/v1'
           }
         }
       };

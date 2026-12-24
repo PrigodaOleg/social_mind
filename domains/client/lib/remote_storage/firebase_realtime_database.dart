@@ -283,20 +283,44 @@ class FirebaseStorage extends RemoteStorage {
     // у _ready) - неинициализированному хранилищу кик не нужен.
     if (!_ready) return;
     FirebaseDatabase.instanceFor(app: app).goOnline();
-    // goOnline() снимает только repo_interrupt (приложение goOffline не
-    // зовёт), но не соединение, закрытое самим SDK за простой (interrupt
-    // connection_idle): после такого закрытия событие .info/connected само
-    // не придёт, репозиторий останется с isConnected == false навсегда
-    // (выход -> вход без перезапуска). Проба-чтение будит соединение
-    // (doIdleCheck -> resume); путь rule-free и анонимный, ответ не важен.
-    unawaited(
-      database.child('.info/connected').get().then(
-        (_) {},
-        onError: (Object e) {
-          print('FirebaseStorage: reconnect probe failed: $e');
-        },
-      ),
-    );
+    _scheduleReconnectProbe();
+  }
+
+  /// Одноразовый листен-проба, будящая соединение, закрытое SDK за простой
+  /// (interrupt connection_idle): goOnline() такой interrupt не снимает.
+  ///
+  /// Проба-чтение get() не годится: .info/connected отвечает ЛОКАЛЬНО из
+  /// состояния репозитория - операции к сокету она не порождает и resume не
+  /// происходит (CI-эмулятор, run 51419153108: после relogin офлайн-циклы
+  /// кикали goOnline + get-пробу многократно, ни одного connected - транспорт
+  /// навсегда disconnected, сьют каскадил). ЛИСТЕН на реальный путь -
+  /// операция, требующая сервера: SDK снимает idle-интеррапт и открывает
+  /// сокет, .info/connected привозит true, дальше - штатный
+  /// _onRemoteConnected. Путь под правилами models/$mid: авторизованно -
+  /// тихое пустое значение (узла нет), анонимно - permission-denied в
+  /// onError; оба исхода доказывают, что сокет открылся. Слушатель
+  /// одноразовый: снимается после первого события/ошибки.
+  void _scheduleReconnectProbe() {
+    _cancelReconnectProbe();
+    late final StreamSubscription<DatabaseEvent> sub;
+    sub = database.child('models/__connection_probe__').onValue.listen(
+          (_) => _cancelReconnectProbe(sub),
+          onError: (Object e) {
+            print('FirebaseStorage: reconnect probe failed: $e');
+            _cancelReconnectProbe(sub);
+          },
+        );
+    _reconnectProbe = sub;
+  }
+
+  StreamSubscription<DatabaseEvent>? _reconnectProbe;
+
+  void _cancelReconnectProbe([StreamSubscription<DatabaseEvent>? sub]) {
+    // Повторный кик заменяет пробу новой: отменять имеет право только
+    // владелец актуальной подписки (иначе погасили бы чужую).
+    if (sub != null && !identical(_reconnectProbe, sub)) return;
+    _reconnectProbe?.cancel();
+    _reconnectProbe = null;
   }
 
   @override
@@ -603,6 +627,7 @@ class FirebaseStorage extends RemoteStorage {
   void dispose() {
     _connectionSubscription?.cancel();
     _connectionSubscription = null;
+    _cancelReconnectProbe();
     if (!_connectionController.isClosed) _connectionController.close();
   }
 

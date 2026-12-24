@@ -75,14 +75,16 @@ void main() {
       );
     });
 
-    test('logged in: fresh stack with /invitations and d arg', () async {
+    test('logged in: target lands on top of the history head (D8)', () async {
       delegate.repository = _testRepository(userId: 'u1');
 
       // Как в DeepLinkHandler: ссылка преобразуется до setNewRoutePath.
       await delegate.setNewRoutePath(mapInvitationLinkToRouterUri(Uri.parse('kinnee://join?d=abc123'))!);
 
-      expect(delegate.navStack.single.path, '/invitations');
-      expect(delegate.navStack.single.args['d'], 'abc123');
+      expect(delegate.navStack.last.path, '/invitations');
+      expect(delegate.navStack.last.args['d'], 'abc123');
+      // «Назад» вернёт на страницу, что была в голове истории.
+      expect(delegate.canGoBack, isTrue);
     });
 
     test('logged out: login first, deferred target applied after login', () async {
@@ -219,13 +221,13 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      expect(find.text('Join domain?'), findsOneWidget);
-      expect(find.text('Accept the domain invitation?'), findsOneWidget);
+      expect(find.text('Join a shared domain?'), findsOneWidget);
+      expect(find.text('This is not a new acquaintance: this code carries an invitation to join a shared domain.'), findsOneWidget);
 
       // Отмена: ничего не отправляется, ошибок нет.
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
-      expect(find.text('Join domain?'), findsNothing);
+      expect(find.text('Join a shared domain?'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 

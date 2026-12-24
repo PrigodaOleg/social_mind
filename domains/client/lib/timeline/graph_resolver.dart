@@ -49,14 +49,35 @@ class ResolvedContext {
   Set<String> get focusSharedDomainIds => domainIds;
 }
 
+/// Тип, который связь с пользователем объявляет в `parents` (по нему
+/// `SchedulableRef.threadUserIds` узнаёт «расшарённую» нить — та же связь,
+/// что проверяет `SchedulableRef.onThread`).
+const _userLinkType = 'User';
+
 /// Универсальная ссылка на schedulable-ноду: сохраняет доступ и к mixin-членам
 /// (timeRange, prepBuffer...), и к модели (title, id, participantIds).
 class SchedulableRef {
-  SchedulableRef(this.model, {String ownerUserId = ''})
-      : ownerUserId = ownerUserId;
+  SchedulableRef(
+    this.model, {
+    String ownerUserId = '',
+    Set<String> domainIds = const {},
+    bool fromDomainCluster = false,
+  })  : ownerUserId = ownerUserId,
+        domainIds = domainIds,
+        fromDomainCluster = fromDomainCluster;
 
-  factory SchedulableRef.of(Model model, {String? ownerUserId}) {
-    return SchedulableRef(model, ownerUserId: ownerUserId ?? '');
+  factory SchedulableRef.of(
+    Model model, {
+    String? ownerUserId,
+    Set<String> domainIds = const {},
+    bool fromDomainCluster = false,
+  }) {
+    return SchedulableRef(
+      model,
+      ownerUserId: ownerUserId ?? '',
+      domainIds: domainIds,
+      fromDomainCluster: fromDomainCluster,
+    );
   }
 
   /// Модель, реализующая Schedulable.
@@ -64,6 +85,43 @@ class SchedulableRef {
 
   /// id пользователя, в чьём контексте найдена нода (для GroupMood).
   final String ownerUserId;
+
+  /// Домены-предки ноды на любой глубине (Домен → Список → Задача), по типу,
+  /// объявленному в самой связи. Пусто, если домена нет или промежуточные
+  /// предки ещё не пришли с синком.
+  final Set<String> domainIds;
+
+  /// Нода собрана из кластера домена, а не из children пользователя.
+  final bool fromDomainCluster;
+
+  /// У ноды домена названы участники (исполнитель всегда входит в них) —
+  /// она их: в групповом виде стоит только на нитях участников, на личном
+  /// таймлайне показывается только им. Нода без участников — общая для
+  /// домена: видна всем, как и раньше.
+  bool get isAssigned => fromDomainCluster && participantIds.isNotEmpty;
+
+  /// Нода стоит на нити [userId] в групповом виде: своя — на нити владельца
+  /// контекста, расшарённая — на нити того, с кем связана, общая — на нити
+  /// каждого участника; назначенная нода домена — только на нитях участников
+  /// (зритель не занят чужой задачей).
+  bool onThread(String userId) {
+    if (isAssigned) return participantIds.contains(userId);
+    return ownerUserId == userId ||
+        model.parents[userId] != null ||
+        participantIds.contains(userId);
+  }
+
+  /// Все нити, на которых нода рисуется: её карточки видны вместе только
+  /// на них («раздвижка» под карточку). Совпадает с [onThread].
+  Set<String> threadUserIds() {
+    if (isAssigned) return {...participantIds};
+    return {
+      ownerUserId,
+      ...participantIds,
+      for (final entry in model.parents.entries)
+        if (entry.value == _userLinkType) entry.key,
+    };
+  }
 
   Schedulable get asSchedulable => model as Schedulable;
 
@@ -105,8 +163,24 @@ class GeoNodeRef {
 class GraphResolver {
   GraphResolver(this._getModel);
 
+  /// Тип, который связь с доменом объявляет в `parents` (по нему
+  /// [`_ancestorDomainIds`] узнаёт домен-предок — тот же признак, что у
+  /// `Repository.ancestorIdOf`).
+  static const _domainLinkType = 'Domain';
+
   /// Функция доступа к моделям графа (обычно repository.getModel<Model>).
   final T? Function<T extends Model>(String id) _getModel;
+
+  /// Домены-предки по id ноды - кэш одного [resolve].
+  final Map<String, Set<String>> _domainAncestorIds = {};
+
+  /// Прямые children пользователя на текущий [resolve]: нода, прилинкованная
+  /// ко мне напрямую, - своя, даже если лежит и в кластере домена.
+  Set<String> _ownNodeIds = const {};
+
+  /// Режим текущего [resolve] - флаги спуска в домены из корневого обхода.
+  bool _personalMode = false;
+  String? _overviewDomainId;
 
   /// Собирает контекст для режима [mode].
   ///
@@ -120,8 +194,17 @@ class GraphResolver {
   }) {
     final domains = <String, Domain>{};
     final users = <String, User>{};
+    // Кэш доменов-предков живёт один resolve: модели между сборками меняются.
+    _domainAncestorIds.clear();
     final me = _getModel<User>(focusUserId);
     if (me != null) users[me.id] = me;
+    // Флаги спуска в кластеры доменов из корневого обхода (children
+    // пользователя): личный день - только свои дела; в виде домена кластер
+    // страницы собирается как доменный, прочие домены - как мои ноды.
+    _ownNodeIds = me?.children.keys.toSet() ?? <String>{};
+    _personalMode = mode == TimelineMode.personalFocus;
+    _overviewDomainId =
+        mode == TimelineMode.domainOverview ? domainId : null;
 
     // Домены пользователя (или конкретный домен в режиме overview).
     final domainIds = <String>{};
@@ -190,6 +273,8 @@ class GraphResolver {
     // В личном режиме события могут лежать в children доменов (без прямой
     // ссылки на пользователя) - «сводный день» собирает расписание из ВСЕХ
     // своих доменов, а не только из нод, прилинкованных к User.children.
+    // Личный день - только свои дела: задача домена, назначенная другим,
+    // моё время не занимает (в виде домена она видна всем участникам).
     if (mode == TimelineMode.personalFocus) {
       for (final domainId in domainIds) {
         final domain = domains[domainId];
@@ -203,6 +288,8 @@ class GraphResolver {
           users: users,
           domains: domains,
           window: window,
+          fromDomainCluster: true,
+          onlyMine: true,
         );
       }
     }
@@ -263,6 +350,7 @@ class GraphResolver {
       domains: domains,
       window: window,
       othersCopies: true,
+      fromDomainCluster: true,
     );
 
     // Участники: их User-модели приватны (экспонирование) - в граф экрана
@@ -282,6 +370,8 @@ class GraphResolver {
     required TimeRange? window,
     bool Function(ContextStateNode)? visibleStateFilter,
     bool othersCopies = false,
+    bool fromDomainCluster = false,
+    bool onlyMine = false,
   }) {
     if (children == null) return;
     for (final id in children.keys) {
@@ -298,6 +388,8 @@ class GraphResolver {
         window: window,
         visibleStateFilter: visibleStateFilter,
         othersCopies: othersCopies,
+        fromDomainCluster: fromDomainCluster,
+        onlyMine: onlyMine,
         depth: 0,
       );
     }
@@ -317,9 +409,12 @@ class GraphResolver {
     required int depth,
     bool Function(ContextStateNode)? visibleStateFilter,
     bool othersCopies = false,
+    bool fromDomainCluster = false,
+    bool onlyMine = false,
   }) {
     if (depth > 3) return;
-    if (model is Domain) {
+    final intoDomain = model is Domain;
+    if (intoDomain) {
       domains[model.id] = model;
       // Не спускаемся в другие домены: их контекст собирается отдельно.
       if (depth > 0) return;
@@ -371,15 +466,30 @@ class GraphResolver {
     // «фокусный пользователь» чужая занятость вставала бы и на мою нить.
     if (model is Schedulable) {
       final busyCopy = model.isExpositionCopy && model.participantIds.isNotEmpty;
-      final ref = SchedulableRef.of(model,
-          ownerUserId: busyCopy ? model.participantIds.first : ownerUserId);
-      if (window == null || ref.overlapsWith(window)) {
+      // Своя нода (прямая связь с пользователем) не становится нодой домена,
+      // даже если лежит и в его кластере: «ужин» демо-графа и события «+»
+      // линкованы в оба места, их нити прежние - моя + участники.
+      final domainNode = fromDomainCluster &&
+          !_ownNodeIds.contains(model.id) &&
+          !model.parents.containsKey(ownerUserId);
+      final ref = SchedulableRef.of(
+        model,
+        ownerUserId: busyCopy ? model.participantIds.first : ownerUserId,
+        domainIds: _ancestorDomainIds(model),
+        fromDomainCluster: domainNode,
+      );
+      // Личный день - только свои дела: назначенная другим нода домена в
+      // нём не рисуется и не занимает времени (SchedulableRef.isAssigned).
+      // Нода без участников - общая для домена, остаётся в сводном дне.
+      final assignedToOther = onlyMine &&
+          ref.isAssigned &&
+          !model.participantIds.contains(ownerUserId);
+      if (!assignedToOther && (window == null || ref.overlapsWith(window))) {
         schedulables.add(ref);
-      } else if (ref.inBacklog) {
-        // backlog-ноды не рисуются, но движок может предложить их для вставки
-        // в свободные окна; не добавляем в schedulables - их отдает
-        // отдельный метод.
       }
+      // backlog-ноды не рисуются, но движок может предложить их для вставки
+      // в свободные окна; не добавляем в schedulables - их отдает
+      // отдельный метод.
     }
     if (model is GeoTagged && model.hasGeo) {
       geoNodes.add(GeoNodeRef(model, ownerUserId: ownerUserId));
@@ -389,6 +499,9 @@ class GraphResolver {
     // и из карты [TaskList.tasks]: UI-создание (addTask) пишет tasks +
     // task.parents, но НЕ children — по children лежат только задачи,
     // слинкованные вручную (демо-граф).
+    // Домен на верхнем уровне (children пользователя): в его кластер
+    // спускаемся с флагами режима - те же, что у обхода доменов в resolve.
+    final pageDomain = intoDomain && model.id == _overviewDomainId;
     final childIds = <String>[
       ...model.children.keys,
       if (model is TaskList) ...model.tasks.keys,
@@ -407,9 +520,42 @@ class GraphResolver {
         window: window,
         depth: depth + 1,
         visibleStateFilter: visibleStateFilter,
-        othersCopies: othersCopies,
+        othersCopies: othersCopies || pageDomain,
+        fromDomainCluster:
+            fromDomainCluster || (intoDomain && (_personalMode || pageDomain)),
+        onlyMine: onlyMine || (intoDomain && _personalMode),
       );
     }
+  }
+
+  /// Домены-предки ноды на любой глубине: поиск в ширину по `parents` по
+  /// типу, объявленному в самой связи (та же логика, что у
+  /// `Repository.ancestorIdOf`, но через [_getModel] - чистый слой не
+  /// зависит от Repository). Промежуточные предки, не пришедшие с синком,
+  /// пропускаются: нода без найденного домена остаётся маской.
+  Set<String> _ancestorDomainIds(Model model) {
+    final cached = _domainAncestorIds[model.id];
+    if (cached != null) return cached;
+    final wantedType = _domainLinkType;
+    final found = <String>{};
+    final visited = <String>{model.id};
+    var frontier = <Model>[model];
+    for (var depth = 0; depth < 4 && frontier.isNotEmpty; depth++) {
+      final next = <Model>[];
+      for (final current in frontier) {
+        for (final entry in current.parents.entries) {
+          if (entry.value == wantedType) {
+            found.add(entry.key);
+            continue;
+          }
+          if (!visited.add(entry.key)) continue;
+          final parent = _getModel<Model>(entry.key);
+          if (parent != null) next.add(parent);
+        }
+      }
+      frontier = next;
+    }
+    return _domainAncestorIds[model.id] = Set<String>.unmodifiable(found);
   }
 
   /// Все backlog-ноды (timeRange == null), пригодные для вставки в слоты:

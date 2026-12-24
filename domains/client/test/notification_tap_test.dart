@@ -257,15 +257,16 @@ void main() {
       }));
       await tester.pumpAndSettle();
 
-      // Делегат перестроил стек: свежий стек от целевой страницы (как у
-      // веб-ссылок); корневой маршрут с id списка и подсветкой в аргументах.
+      // Делегат перестроил стек: цель ложится поверх головы истории (D8,
+      // шаг 32); корневой маршрут с id списка и подсветкой в аргументах.
+      // Голова до тапа - стартовый сплэш.
       expect(
         delegate.navStack.map((e) => e.path).toList(),
-        ['/tasklist'],
+        ['/splash', '/tasklist'],
         reason: 'navStack после тапа',
       );
-      expect(delegate.navStack.single.args['id'], 'abc');
-      expect(delegate.navStack.single.args['highlightTaskId'], 't1');
+      expect(delegate.navStack.last.args['id'], 'abc');
+      expect(delegate.navStack.last.args['highlightTaskId'], 't1');
 
       expect(find.text('tasklist-page:abc highlight=t1'), findsOneWidget);
       expect(find.text('splash-page'), findsNothing);
@@ -411,7 +412,8 @@ void main() {
 
       expect(find.text('Купить хлеб'), findsOneWidget);
       expect(find.byKey(const ValueKey('task_tile_highlight')), findsOneWidget);
-      expect(delegate.navStack.single.args['highlightTaskId'], 'task-1');
+      // D8 (шаг 32): тап ложится поверх головы истории (сплэш остаётся под ним).
+      expect(delegate.navStack.last.args['highlightTaskId'], 'task-1');
 
       await tester.pump(const Duration(seconds: 3));
       expect(find.byKey(const ValueKey('task_tile_highlight')), findsNothing,
@@ -450,7 +452,8 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('tasklists-page'), findsNothing);
-      expect(delegate.navStack.single.path, '/tasklist');
+      // D8 (шаг 32): цель поверх головы истории, сплэш остаётся под ней.
+      expect(delegate.navStack.last.path, '/tasklist');
 
       // Гигиена teardown: 5 тиков истягивают отсчёт таймера синка
       // (FakeAsync требует отсутствия висящих таймеров после теста).

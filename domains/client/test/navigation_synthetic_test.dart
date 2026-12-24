@@ -68,18 +68,20 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('/c'), findsOneWidget);
 
-      // e. Веб-ссылка на известный маршрут: свежий стек от целевой страницы.
+      // e. Веб-ссылка на известный маршрут: цель поверх головы истории (D8),
+      // ветка «вперёд» срезана.
       await delegate.setNewRoutePath(Uri.parse('/b'));
       await tester.pumpAndSettle();
       expect(find.text('/b'), findsOneWidget);
-      expect(find.text('/c'), findsNothing);
-      expect(delegate.navStack.single.path, '/b');
+      expect(delegate.navStack.map((e) => e.path), ['/a', '/c', '/b']);
+      expect(delegate.canGoForward, isFalse);
 
-      // f. Неизвестная ссылка: UnknownPage.
+      // f. Неизвестная ссылка: UnknownPage поверх головы.
       await delegate.setNewRoutePath(Uri.parse('/nope'));
       await tester.pumpAndSettle();
       expect(find.text('/unknown'), findsOneWidget);
-      expect(delegate.navStack.single.path, '/unknown');
+      expect(delegate.navStack.last.path, '/unknown');
+      expect(delegate.navStack.length, 4);
 
       // g. Ссылка без пользователя: сначала логин, цель применяется после входа.
       final freshRepo = Repository(localStorage: FakeLocalStorage());

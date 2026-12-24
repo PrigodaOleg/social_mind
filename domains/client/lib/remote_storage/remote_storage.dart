@@ -7,6 +7,7 @@ import 'package:kinnee/repository/models/models.dart';
 export 'firebase_realtime_database.dart';
 export 'cloud_firestore.dart';
 export 'supabase.dart';
+export 'appwrite.dart';
 
 /// Событие изменения реестра в удаленном хранилище.
 /// [registryId] - идентификатор реестра, [lastIndex] - индекс последней транзакции в удаленном реестре.
@@ -33,13 +34,13 @@ class RemoteStorageWriteCollision implements Exception {
 /// цикла - в отличие от [RemoteStorageWriteCollision] (отказ по правам или
 /// коллизия реестра, где правки откатываются).
 ///
-/// Контракт транспорта (реализован в `FirebaseStorage` для RTDB):
-/// `saveItems`/`deleteItems` возвращают количество только когда запись
+/// Контракт транспорта (реализован в `FirebaseStorage` для RTDB, а также в
+/// `AppwriteStorage`, `SupabaseStorage` и `CloudFirestoreStorage` по образцу
+/// #117): `saveItems`/`deleteItems` возвращают количество только когда запись
 /// подтверждена сервером; во всех остальных случаях бросают это исключение
 /// (или коллизию). Вернуть число «как будто залилось» нельзя: репозиторий
 /// почистит очередь и историю, а до сервера запись не дойдёт и повторно не
-/// отправится. Прочие транспорта (`CloudFirestoreStorage`, `SupabaseStorage`)
-/// контракт ещё не выполняют - todo.
+/// отправится.
 class RemoteStorageUnavailable implements Exception {
   /// Машиночитаемый код причины: `offline`, `not-authenticated`,
   /// `not-initialized`, код FirebaseException (`unavailable`,

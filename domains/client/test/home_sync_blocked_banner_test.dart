@@ -4,15 +4,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kinnee/remote_storage/remote_storage.dart';
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/ui/app_shell.dart';
 import 'package:kinnee/ui/l10n/app_localizations.dart';
 import 'package:kinnee/ui/pages/home.dart';
 
 import 'testing/memory_local_storage.dart';
 
-// Домашний экран предупреждает, когда правки не синхронизируются из-за
-// отсутствия аккаунта (неверный секрет, учетка не восстанавливается):
-// репозиторий молча печатал бы «Sync deferred (not-authenticated)» на каждом
-// цикле, а пользователь не знал, что изменения остались на устройстве.
+// Баннер блокировки синхронизации живёт в каркасе (AppShell, шаг 32): когда
+// правки не синхронизируются из-за отсутствия аккаунта (неверный секрет,
+// учетка не восстанавливается), репозиторий молча печатал бы «Sync deferred
+// (not-authenticated)» на каждом цикле, а пользователь не знал, что
+// изменения остались на устройстве. Один слушатель на каркас - баннер виден
+// на любой вкладке и не дублируется.
 
 /// Транспорт без аккаунта при живом соединении: запись не подтверждается.
 class _NoAccountRemoteStorage extends RemoteStorage {
@@ -50,7 +53,9 @@ Future<void> _pumpHome(WidgetTester tester, Repository repo) async {
       locale: const Locale('ru'),
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      home: HomePage(repo),
+      // Баннер слушает каркас: страница дома внутри - временное содержимое
+      // «Сводки» (PR1), без собственного слушателя.
+      home: AppShell(repository: repo, child: HomePage(repo)),
     ),
   );
   await tester.pumpAndSettle();
@@ -125,10 +130,10 @@ void main() {
     expect(repo.outgoingChanges, hasLength(1));
   });
 
-  testWidgets('two home pages in the stack show a single banner',
+  testWidgets('a page stack over the shell shows a single banner',
       (tester) async {
-    // Выход и вход подменяют только страницу логина: в стеке остаются две
-    // страницы дома с общим слушателем репозитория.
+    // Один слушатель на каркас: сколько бы страниц ни было смонтировано,
+    // баннер один (раньше страницы дома держали общий слушатель).
     final remote = _NoAccountRemoteStorage();
     final repo = _repository(remote);
     final navigatorKey = GlobalKey<NavigatorState>();
@@ -138,7 +143,7 @@ void main() {
         locale: const Locale('ru'),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: HomePage(repo),
+        home: AppShell(repository: repo, child: HomePage(repo)),
       ),
     );
     await tester.pumpAndSettle();

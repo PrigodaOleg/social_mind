@@ -221,6 +221,22 @@
   (после авторизации или реконнекта) переустанавливает (тест - `Registry
   watch recovery` в `test/repository_test.dart`). В CI джоба
   `firebase-rules-compat` гоняет и матрицу, и эмуляторные сьюты живым SDK.
+- Подписки реестров resolve'ят реестр контейнера теми же двумя источниками,
+  что и синк: поле модели, при пустом поле — строки реестра по parentId
+  (`_watchRegistryIdOf`).
+  Экземпляры контейнера без registryId — штатная ситуация (UI/linkTo/
+  экспонирование пишут копии; синк ставит id только на ОТПРАВЛЯЕМЫЙ
+  экземпляр пачки). Field-only выборка молча выкидывала домен из подписок
+  на каждом пересоборе (логин/reconnect): чужие транзакции домена не
+  доставлялись, пока сами пользователи снова не записали в домен — тогда
+  начальное onValue-событие привозило весь бэклог одним куском (прод, шаг
+  37: список задач не доезжал до партнёра до создания в нём задачи; тест —
+  «TaskList created by A in the shared domain reaches B without any task»
+  в `collaboration_emulator_test.dart`). In-memory-стабы тестов обязаны
+  зеркалить семантику IsarStorage.getRegistry(parentId:) — строки прежде
+  поля (см. `test/testing/memory_local_storage.dart`; field-based стаб
+  collaboration-сюта давал вилку реестра: пачка уходила в новый реестр,
+  который никто не смотрит).
 - `FirebaseStorage.connection` — поток состояния: подписчик сразу получает
   текущее значение (broadcast терял первое, пришедшее до подписки).
 - Готовность транспорта — по-хранилищно: один неготовый транспорт (нет сети
@@ -296,7 +312,7 @@
   `saveRaw`/`saveRawChild` (push_tokens, приглашения) без авторизованного
   пользователя не пишут и возвращают `false` (у raw-записей нет очереди с
   повтором); офлайн с аккаунтом — как раньше, очередь SDK. Контракт
-  реализован в `FirebaseStorage`; `CloudFirestoreStorage`/`SupabaseStorage` —
+  реализован в `FirebaseStorage` и `AppwriteStorage`; `CloudFirestoreStorage`/`SupabaseStorage` —
   todo.
   Completion SDK — не подтверждение: без сети `database.update()` висит, а
   после включения сети SDK выталкивает отложенную запись без авторизации —
@@ -306,7 +322,12 @@
   `.info/connected` и `currentUser != null` (`isReady`). Слушателей на
   `models/` транспорт не держит: `getItems` читает только `get()` —
   отладочная `onChildChanged`-подписка текла (не отменялась, на каждый вызов)
-  и ломала посылку «путь без слушателя».
+  и ломала посылку «путь без слушателя». Контракт реализован во всех
+  транспортах: `FirebaseStorage`, `AppwriteStorage` (#117), а также
+  `SupabaseStorage` (коллизия головы реестра — атомарный условный UPDATE
+  с `.lt`) и `CloudFirestoreStorage` (коллизия — runTransaction; внешний
+  таймаут обязателен: офлайн SDK ставит запись в локальный кеш и не
+  завершает Future до возврата сети).
 - Очередь сама себя не отправляется: таймер синка одноразовый. Возврат сети —
   событие `RemoteStorage.connection` → репозиторий повторяет авторизацию
   (`_authenticatePendingStorages`: учетка офлайн-логина создается тем же
@@ -323,11 +344,16 @@
   6-10+ минут при рабочей сети (ферма 18.12, P20/P20-класс) — офлайн-цикл
   ретраится сам с бэкоффом 5→10→20→40→60 с (кап; сброс счётчика в циклах,
   подтверждённых сервером — рядом с `_setSyncBlocked(null)`), перед
-  офлайн-ретраем незасоединённые транспорты кикаются `goOnline()`
+  офлайн-ретраем ВСЕ транспорты кикаются `goOnline()` (без гейта
+  `!isConnected`: свежий инстанс до первого ответа `.info/connected` имеет
+  `isConnected == true` — после relogin его кик пропускался и соединение
+  за idle не оживало вовсе; run 51419153108)
   (`RemoteStorage.goOnline` — кик соединения, no-op по умолчанию; в
   FirebaseStorage под `!_ready` молчит, а goOnline SDK снимает только
   repo_interrupt — соединение, закрытое SDK за простой (connection_idle),
-  будит проба-чтение `.info/connected` в том же goOnline). Будят очередь и
+  будит одноразовый ЛИСТЕН на `models/__connection_probe__` в том же
+  goOnline; get() не годится — `.info/connected` отвечает локально, операции
+  к сокету не порождает, resume не происходит). Будят очередь и
   системные сигналы:
   `connectivity_plus` (любое изменение сети, `systemConnectivityChanges` в
   `lib/repository/repository/system_connectivity.dart`) и
@@ -335,7 +361,11 @@
   (кик + сверка + postponeSync). Реальный connectivity-источник подписывается
   лениво в `init()` в guarded-зоне: в VM-тестах без мок-канала
   MissingPluginException уходит в print и никого не роняет (инъекция
-  `systemWake` в конструкторе — для тестов).
+  `systemWake` в конструкторе — для тестов). 65s idle-relogin e2e в общем
+  CI-сьйте выключен (гейт `E2E_IDLE_RELOGIN=1` → dart-define, ферма/руками):
+  на CI-эмуляторе android транспорт после idle не оживает даже
+  listen-пробой — среда эмулятора (локальная ферма проходит), падение
+  каскадило хвост сьюта (reports/42-e2e-relogin-cascade.md).
 - Сверка реестров (`requestRegistryReconcile` → `_reconcileRegistries` в
   начале цикла, под мьютексом, только при `isReady`): для `me` и его доменов
   реестра нет на сервере / локальная голова впереди → локальная копия
@@ -426,8 +456,14 @@
   мою нить).
 - В групповом виде копия «Занят» показывается ТОЛЬКО маской («Занят • <метка>» /
   «Занят • Личное время»): `slotVisibilityFor` (`lib/timeline/schedule_engine.dart`)
-  проверяет `isExpositionCopy` ДО проверки parents. Копия прилинкована к домену, и без
+  проверяет `isExpositionCopy` ДО проверки кластера. Копия прилинкована к домену, и без
   этой проверки она рендерилась бы полной карточкой с пустым названием.
+- Видимость в групповом виде = кластер ноды: полный показ, если домен страницы — предок
+  ЛЮБОЙ глубины (`SchedulableRef.domainIds`), а не только прямой родитель. Задача домена
+  лежит `Domain → TaskList → Task`; одноступенчатая проверка `parents` прятала её под
+  «Занят • Личное время» (23.12.2026). Нода домена с названными участниками
+  (`SchedulableRef.isAssigned`) стоит только на нитях участников и не попадает в личный
+  день остальных; без участников она общая — нить зрителя и личный день у всех.
 - Детали и гочи группового вида — `docs/ai/10-timeline.md`.
 - Копию в домен пишем только НОВЫМ экземпляром домена (`Domain.copyWith()`), никогда не
   правя экземпляр, полученный из хранилища: он может уже стоять в очереди на отправку
@@ -530,8 +566,8 @@ Isar НЕ мигрирует старые БД: `Isar.open` падает (`no su
 - Удалённое хранилище → `lib/remote_storage/` (интерфейс `remote_storage.dart`, реализация `firebase_realtime_database.dart`).
 - Бизнес-логика (BLoC) → `lib/state/<feature>/<feature>.dart`, регистрируется в `lib/state/state.dart`.
 - Экраны → `lib/ui/pages/`, общие виджеты → `lib/ui/widgets/`, экспорт — в `lib/ui/ui.dart`.
-- Роутинг/маршруты → добавлять страницу в таблицу `routes` в `lib/app.dart`.
-- **AppNavigatorState переопределяет pushNamed/pushReplacementNamed/pushNamedAndRemoveUntil** — прочие штатные методы NavigatorState (`popAndPushNamed` и прочие `*_until`) не переопределены и в router-режиме (`pages:` без `onGenerateRoute`) кидают null-check в `_routeNamed`; стектрейс `_routeNamed` — признак такого вызова, стек менять через `replaceNavigationStack` (регресс — `test/app_navigator_logout_test.dart`).
+- Роутинг/маршруты → добавлять страницу в таблицу `routes` в `lib/app.dart`. Каркас (нижний бар вкладок, реестр `NavTabs`) — `lib/ui/app_shell.dart`; история переходов с веткой «вперёд» (курсор, метки вкладок, `openExternalEntry`, выход) — `lib/ui/navigation.dart`, принцип — `docs/ai/04-navigation.md` («Каркас и история переходов»).
+- **AppNavigatorState переопределяет pushNamed/pushReplacementNamed/pushNamedAndRemoveUntil** — прочие штатные методы NavigatorState (`popAndPushNamed` и прочие `*_until`) не переопределены и в router-режиме (`pages:` без `onGenerateRoute`) кидают null-check в `_routeNamed`; стектрейс `_routeNamed` — признак такого вызова, стек менять через `replaceNavigationStack` (регресс — `test/app_navigator_logout_test.dart`). С шага 32 у `AppNavigatorState` есть и API истории (`historyBack/Forward`, `selectNavTab`, `logout`) — выход через `logout()`, он стирает историю и ветку «вперёд».
 - Локализация → строки в `lib/ui/l10n/app_en.arb` и `app_ru.arb`.
 - **Никаких хардкодов видимых пользователю строк поверх локали** (fallback-заголовки
   уведомлений, имена Android-каналов, действия): только ARB + `flutter gen-l10n`.
@@ -583,6 +619,7 @@ Isar НЕ мигрирует старые БД: `Isar.open` падает (`no su
 - `docs/ai/10-timeline.md` — инварианты и гочи таймлайна Life & Energy: раскладка, правила пилюль, жесты, групповой вид, тесты, device-дебаг.
 - `docs/ai/11-ui-background-work.md` — принципы отображения фоновой сетевой работы (сигналы `SyncActivity`/`pendingChangesCount`, амбиентный индикатор, метки «не подтверждено»); при работе с индикатором синка и статусами в UI — читать его.
 - `docs/ai/12-rfc-registry.md` — реестр архитектурных решений (RFC): один RFC = один GitHub-issue с меткой `rfc`; перед проектной работой сверяться с реестром, крупные решения оформлять по конвенции из файла.
+- `docs/ai/13-appwrite-setup.md` — настройка Appwrite для `AppwriteStorage` (`lib/remote_storage/appwrite.dart`): проект, таблицы TablesDB, Realtime, коллизии, ограничения транспорта.
 
 ## 7. Доменные термины
 

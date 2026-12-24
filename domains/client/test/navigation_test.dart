@@ -82,30 +82,38 @@ void main() {
       expect(notifications, 1);
     });
 
-    test('handlePageRemoved removes the entry by identity', () async {
+    test('handlePageRemoved turns a head pop into history back', () async {
+      // Прямой pop головы (BackButton AppBar'а, maybePop) = «история назад»:
+      // запись уходит в ветку «вперёд», из истории не удаляется.
       await delegate.pushNamed('/login');
-      final removedEntry = delegate.navStack.first; // '/splash'
-      final page = MaterialPage<Object?>(key: ObjectKey(removedEntry), child: const SizedBox());
+      final headEntry = delegate.navStack.last; // '/login'
+      final page = MaterialPage<Object?>(key: ObjectKey(headEntry), child: const SizedBox());
 
       notifications = 0;
 
       delegate.handlePageRemoved(page);
 
       expect(delegate.navStack.length, 1);
-      expect(delegate.navStack.single.path, '/login');
-      expect(notifications, 1);
+      expect(delegate.navStack.single.path, '/splash');
+      expect(delegate.canGoForward, isTrue);
+      // historyBack + перестройка стека.
+      expect(notifications, 2);
     });
 
-    test('handlePageRemoved removes only the matching entry from the middle', () async {
+    test('handlePageRemoved is a no-op for a non-head entry', () async {
+      // Страницы - окно последних записей ветки «назад»: уход страницы из
+      // окна (углубление истории) и перестановки делегата историю не меняют.
       await delegate.pushNamed('/login');
       await delegate.pushNamed('/home');
-      final removedEntry = delegate.navStack[1]; // '/login'
-      final page = MaterialPage<Object?>(key: ObjectKey(removedEntry), child: const SizedBox());
+      final middleEntry = delegate.navStack[1]; // '/login'
+      final page = MaterialPage<Object?>(key: ObjectKey(middleEntry), child: const SizedBox());
+
+      notifications = 0;
 
       delegate.handlePageRemoved(page);
 
-      expect(delegate.navStack.length, 2);
-      expect(delegate.navStack.map((e) => e.path), ['/splash', '/home']);
+      expect(delegate.navStack.map((e) => e.path), ['/splash', '/login', '/home']);
+      expect(notifications, 1);
     });
 
     test('handlePageRemoved is a no-op for an entry already removed from the stack', () async {
@@ -123,8 +131,10 @@ void main() {
       expect(delegate.navStack.single.path, '/login');
     });
 
-    test('handlePageRemoved re-adds the initial route when the last entry is removed', () {
-      final entry = delegate.navStack.single;
+    test('handlePageRemoved re-adds the initial route when the history is empty', () {
+      // Прямой pop единственной страницы оставил бы навигатор без страниц.
+      delegate.navStack.clear();
+      final entry = NavStackEntry('/splash', {});
       final page = MaterialPage<Object?>(key: ObjectKey(entry), child: const SizedBox());
 
       delegate.handlePageRemoved(page);
@@ -142,13 +152,14 @@ void main() {
       expect(notifications, 1);
     });
     group('web links (setNewRoutePath)', () {
-      test('known route with user set builds a fresh stack', () async {
+      test('warm link lands on top of the history head (D8)', () async {
         delegate.repository = _testRepository(userId: 'u1');
 
         await delegate.setNewRoutePath(Uri.parse('/home'));
 
-        expect(delegate.navStack.single.path, '/home');
-        expect(delegate.navStack.single.args, isEmpty);
+        // Цель ложится поверх головы истории, «назад» вернёт на сплэш.
+        expect(delegate.navStack.map((e) => e.path), ['/splash', '/home']);
+        expect(delegate.navStack.last.args, isEmpty);
         expect(delegate.currentConfiguration, Uri.parse('/home'));
         expect(notifications, 1);
       });
@@ -160,19 +171,19 @@ void main() {
 
         // Запись стека согласована с pushNamed: корневой маршрут + id в args,
         // иначе build() не найдет конструктор страницы в _routes.
-        expect(delegate.navStack.single.path, '/tasks');
-        expect(delegate.navStack.single.args['id'], 'task42');
+        expect(delegate.navStack.last.path, '/tasks');
+        expect(delegate.navStack.last.args['id'], 'task42');
         // Адресная строка показывает полный путь.
         expect(delegate.currentConfiguration, Uri.parse('/tasks/task42'));
       });
 
-      test('unknown route lands on the unknown page', () async {
+      test('unknown route lands on the unknown page on top of the history', () async {
         delegate.repository = _testRepository(userId: 'u1');
 
         await delegate.setNewRoutePath(Uri.parse('/nope'));
 
-        expect(delegate.navStack.single.path, '/unknown');
-        expect(delegate.navStack.single.args, isEmpty);
+        expect(delegate.navStack.last.path, '/unknown');
+        expect(delegate.navStack.last.args, isEmpty);
         expect(notifications, 1);
       });
 
