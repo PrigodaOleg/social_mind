@@ -107,6 +107,24 @@ abstract class AppLocalizations {
   /// **'Доска'**
   String get homePageName;
 
+  /// No description provided for @navTabTimeline.
+  ///
+  /// In ru, this message translates to:
+  /// **'Расписание'**
+  String get navTabTimeline;
+
+  /// No description provided for @navTabDashboard.
+  ///
+  /// In ru, this message translates to:
+  /// **'Сводка'**
+  String get navTabDashboard;
+
+  /// No description provided for @navTabMore.
+  ///
+  /// In ru, this message translates to:
+  /// **'Ещё'**
+  String get navTabMore;
+
   /// No description provided for @userProfilePageName.
   ///
   /// In ru, this message translates to:
@@ -1000,6 +1018,18 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'Задача выполнена'**
   String get pushTaskCompletedNoActor;
+
+  /// No description provided for @pushTaskUncompletedBody.
+  ///
+  /// In ru, this message translates to:
+  /// **'{actor}: задача снова в работе'**
+  String pushTaskUncompletedBody(String actor);
+
+  /// No description provided for @pushTaskUncompletedNoActor.
+  ///
+  /// In ru, this message translates to:
+  /// **'Задача снова в работе'**
+  String get pushTaskUncompletedNoActor;
 
   /// No description provided for @syncBlockedAuthTitle.
   ///

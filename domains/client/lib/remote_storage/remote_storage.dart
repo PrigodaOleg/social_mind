@@ -34,13 +34,13 @@ class RemoteStorageWriteCollision implements Exception {
 /// цикла - в отличие от [RemoteStorageWriteCollision] (отказ по правам или
 /// коллизия реестра, где правки откатываются).
 ///
-/// Контракт транспорта (реализован в `FirebaseStorage` для RTDB):
-/// `saveItems`/`deleteItems` возвращают количество только когда запись
+/// Контракт транспорта (реализован в `FirebaseStorage` для RTDB, а также в
+/// `AppwriteStorage`, `SupabaseStorage` и `CloudFirestoreStorage` по образцу
+/// #117): `saveItems`/`deleteItems` возвращают количество только когда запись
 /// подтверждена сервером; во всех остальных случаях бросают это исключение
 /// (или коллизию). Вернуть число «как будто залилось» нельзя: репозиторий
 /// почистит очередь и историю, а до сервера запись не дойдёт и повторно не
-/// отправится. Прочие транспорта (`CloudFirestoreStorage`, `SupabaseStorage`)
-/// контракт ещё не выполняют - todo.
+/// отправится.
 class RemoteStorageUnavailable implements Exception {
   /// Машиночитаемый код причины: `offline`, `not-authenticated`,
   /// `not-initialized`, код FirebaseException (`unavailable`,
@@ -91,6 +91,17 @@ abstract class RemoteStorage {  // todo: abstract?
   };
 
   Future<bool> init(String instance, {String? anonKey}) async {return false;}
+
+  /// Последний вызов [init] ответил false из-за ОТСУТСТВУЮЩЕЙ конфигурации
+  /// сборки (нет dart-define/ключа проекта), а не из-за ошибки сети/кредов
+  /// или поврежденных настроек: хранилище недоступно в этой сборке.
+  /// [tryLogin]/[initRemoteStorages] пропускают такое хранилище, не вали
+  /// логин (как отключенное и неизвестный тип; прод-баг после #117:
+  /// дефолтные настройки включают Appwrite, сборки CI без
+  /// APPWRITE_PROJECT_ID валили вход существующего пользователя). Реальные
+  /// транспорты сбрасывают флаг при каждом вызове init; имеет смысл только
+  /// сразу после ответившего false init. Базовая заглушка не выставляет.
+  bool initUnconfigured = false;
 
   Future<bool> createUserAndAuth(String login, String password) async {return false;}
 

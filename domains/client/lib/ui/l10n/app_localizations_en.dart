@@ -16,6 +16,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get homePageName => 'Home';
 
   @override
+  String get navTabTimeline => 'Schedule';
+
+  @override
+  String get navTabDashboard => 'Summary';
+
+  @override
+  String get navTabMore => 'More';
+
+  @override
   String get userProfilePageName => 'Profile';
 
   @override
@@ -507,6 +516,14 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pushTaskCompletedNoActor => 'Task completed';
+
+  @override
+  String pushTaskUncompletedBody(String actor) {
+    return '$actor: reopened a task';
+  }
+
+  @override
+  String get pushTaskUncompletedNoActor => 'Task reopened';
 
   @override
   String get syncBlockedAuthTitle => 'Changes are not syncing';

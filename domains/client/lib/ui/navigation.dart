@@ -1,6 +1,10 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show SystemNavigator;
 import 'package:kinnee/repository/repository.dart';
 
+import 'app_shell.dart';
 import 'base_href.dart';
 
 
@@ -21,6 +25,15 @@ class AppNavigator extends Navigator {
 }
 
 class AppNavigatorState extends NavigatorState {
+
+  AppRouterDelegate? get _maybeRouterDelegate {
+    try {
+      return Router.of(context).routerDelegate as AppRouterDelegate;
+    } catch (_) {
+      // Навигатор вне Router (изолированные страницы в тестах) - истории нет.
+      return null;
+    }
+  }
 
   @override
   Future<T?> pushNamed<T extends Object?>(String routeName, {Object? arguments}) {
@@ -60,6 +73,27 @@ class AppNavigatorState extends NavigatorState {
     final appRouterDelegate = Router.of(context).routerDelegate as AppRouterDelegate;
     appRouterDelegate.restoreNavigationStackAfterSplash(navStack);
   }
+
+  // == История переходов каркаса (шаг 32). Делегат живёт под Router; страницы
+  // вызывают эти методы для шеврона/«вперёд»/упора от края. Вне Router
+  // (MaterialApp(home:) в изолированных тестах страниц) история недоступна:
+  // [historyListenable] - null, предикаты - false, действия - no-op. ==
+
+  /// Делегат как Listenable: страницы перерисовывают зависимые от истории
+  /// части (например, шеврон таймлайна) при её изменении.
+  Listenable? get historyListenable => _maybeRouterDelegate;
+
+  bool get canHistoryBack => _maybeRouterDelegate?.canGoBack ?? false;
+  bool get canHistoryForward => _maybeRouterDelegate?.canGoForward ?? false;
+
+  void historyBack() => _maybeRouterDelegate?.historyBack();
+  void historyForward() => _maybeRouterDelegate?.historyForward();
+
+  /// Прыжок вкладкой нижнего бара (D9).
+  void selectNavTab(String tabId) => _maybeRouterDelegate?.selectTab(tabId);
+
+  /// Выход: корень [login], история стёрта (D3/§3 дизайн-дока шага 32).
+  void logout() => _maybeRouterDelegate?.logout();
 }
 
 // Класс для парсинга информации о маршруте
@@ -130,48 +164,238 @@ AppRouterDelegate({
   ({String path, Function constructor, Map<String, dynamic> args}) unknownRoute;
   ({String path, Function constructor, Map<String, dynamic> args}) initialRoute;
 
-  // Map по-умолчанию работает как стек. Храним в ней историю переходов на новые страницы + аргументы.
-  // Эту историю нужно писать в репозиторий.
-  // Начинаем всегда со сплешскрина, а он должен вернуть 
+  // == История переходов (шаг 32, §3 дизайн-дока): ==
+  // [navStack] - ветка «назад»: записи по порядку, текущий экран - последний,
+  // курсор на нём. Формат сохранённого lastNavStack прежний (+ аддитивная
+  // метка tab у записи).
+  // [_forward] - ветка «вперёд» (за курсором), ближайшая запись - первая.
+  // Сохраняется отдельной записью lastNavStackForward; старый клиент её
+  // игнорирует.
   List<NavStackEntry> navStack;
+  final List<NavStackEntry> _forward = <NavStackEntry>[];
 
-  // Событие удаления страницы может прийти как от системного pop, так и при
-  // перестроении стеков самим делегатом (pushReplacement). Во втором случае
-  // запись уже удалена из navStack - повторное удаление по identity не найдет
-  // совпадения и будет no-op, что защищает от двойного удаления новой страницы.
+  /// Лимиты истории: 50 записей позади курсора, 20 впереди (§3).
+  static const int kMaxBackEntries = 50;
+  static const int kMaxForwardEntries = 20;
+
+  /// Сколько последних записей ветки «назад» держать смонтированными:
+  /// возврат по ним мгновенный. Глубже - только записи, страница
+  /// пересоздаётся при возврате; «вперёд» - всегда пересоздание.
+  static const int kMountedPages = 4;
+
+  bool get canGoBack => navStack.length > 1;
+  bool get canGoForward => _forward.isNotEmpty;
+
+  /// Размер ветки «вперёд» (тесты лимитов истории).
+  @visibleForTesting
+  int get forwardCount => _forward.length;
+
+  /// Вкладка текущей записи истории: метка записи, из её пути (корень
+  /// вкладки) или ближайшей записи позади с известной вкладкой. Логин/сплэш/
+  /// неизвестный путь - барьер: бар на них не показывается.
+  String? get currentTabId {
+    for (var i = navStack.length - 1; i >= 0; i--) {
+      final entry = navStack[i];
+      if (_isNonTabPath(entry.path)) return null;
+      final id = entry.tab ?? NavTabs.idOfPath(entry.path);
+      if (id != null) return id;
+    }
+    return null;
+  }
+
+  // Путь без вкладки (бар на нём скрыт и вкладку он не наследует).
+  bool _isNonTabPath(String path) =>
+      path == loginRoutePath ||
+      path == initialRoute.path ||
+      path == unknownRoute.path;
+
+  // Метка вкладки новой записи: корень вкладки - своя вкладка; логин/сплэш/
+  // неизвестный путь - без метки; остальное наследует вкладку головы истории
+  // (страницы, открытые из вкладки, остаются на её баре).
+  String? _inheritTab(String path) {
+    final own = NavTabs.idOfPath(path);
+    if (own != null) return own;
+    if (_isNonTabPath(path)) return null;
+    return currentTabId;
+  }
+
+  // Сохранение истории: ветка «назад» - прежний ключ lastNavStack (старый
+  // клиент читает её как раньше), ветка «вперёд» - отдельная запись
+  // lastNavStackForward. Ключ "type" в записях не появляется: читатель
+  // операционных записей тракует его как тип модели (isar_storage.dart).
+  void _persist() {
+    repository.lastNavStack = navStack;
+    try {
+      unawaited(repository.localStorage.storeOpItem(
+        'lastNavStackForward',
+        List<NavStackEntry>.of(_forward),
+      ));
+    } catch (_) {
+      // Хранилище не готово - история останется только в памяти.
+    }
+  }
+
+  // Ветка «вперёд» из хранилища; /splash и пути вне таблицы выбрасываются,
+  // как и в ветке «назад».
+  List<NavStackEntry> _readForwardBranch() {
+    try {
+      final stored = repository.localStorage.getOpItem('lastNavStackForward');
+      if (stored is List) {
+        return [
+          for (final e in stored.cast<NavStackEntry>())
+            if (e.path != initialRoute.path && _routes.containsKey(e.path)) e,
+        ];
+      }
+    } catch (_) {
+      // Хранилище не готово - ветки нет.
+    }
+    return [];
+  }
+
+  // Событие удаления страницы может прийти от настоящего pop головы
+  // (Navigator.pop/maybePop из кода страницы - например, BackButton
+  // AppBar'а) или при перестроении страниц самим делегатом. Страницы - это
+  // окно последних kMountedPages записей ветки «назад»: уход страницы из
+  // окна (углубление истории) и перестановки делегата историю не меняют
+  // (запись уже убрана или лежит глубже головы). Прямой pop головы означает
+  // «история назад».
   void handlePageRemoved(Page<Object?> page) {
     final entry = page.key is ObjectKey ? (page.key as ObjectKey).value : null;
-    if (entry is NavStackEntry) {
-      final idx = navStack.indexWhere((e) => identical(e, entry));
-      if (idx >= 0) navStack.removeAt(idx);
+    if (entry is NavStackEntry &&
+        navStack.isNotEmpty &&
+        identical(entry, navStack.last)) {
+      historyBack();
     }
-    // Стек не должен быть пустым: Navigator не принимает пустой список страниц.
+    // Стек не должен быть пустым: Navigator не принимает пустой список
+    // страниц (прямой pop единственной страницы оставил бы навигатор без
+    // страниц - возвращаем стартовый маршрут).
     if (navStack.isEmpty) {
       navStack.add(NavStackEntry(initialRoute.path, initialRoute.args));
+      _persist();
     }
     _routePath = Uri.parse(navStack.last.path);
-    repository.lastNavStack = navStack;
     notifyListeners();
+  }
+
+  // == История: назад/вперёд. ==
+
+  /// «Назад»: курсор сдвигается, запись уходит в ветку «вперёд».
+  /// В начале истории - выход из приложения (D3).
+  void historyBack() {
+    if (canGoBack) {
+      _forward.insert(0, navStack.removeLast());
+      if (_forward.length > kMaxForwardEntries) {
+        // Лимит «вперёд»: самые далёкие записи ветки теряются.
+        _forward.removeLast();
+      }
+      _routePath = Uri.parse(navStack.last.path);
+      _persist();
+      notifyListeners();
+      return;
+    }
+    unawaited(SystemNavigator.pop());
+  }
+
+  /// «Вперёд»: ближайшая запись ветки возвращается под курсор.
+  void historyForward() {
+    if (!canGoForward) return;
+    navStack.add(_forward.removeAt(0));
+    if (navStack.length > kMaxBackEntries + 1) {
+      // Лимит «назад»: самые старые записи теряются.
+      navStack.removeAt(0);
+    }
+    _routePath = Uri.parse(navStack.last.path);
+    _persist();
+    notifyListeners();
+  }
+
+  /// Системный «назад» = история назад (§3). Модальные листы и диалоги
+  /// перехватывают back раньше делегата штатно, до каркаса не доходит.
+  @override
+  Future<bool> popRoute() async {
+    if (canGoBack) {
+      historyBack();
+      return true;
+    }
+    // В начале истории «назад» выходит из приложения (D3).
+    await SystemNavigator.pop();
+    return true;
+  }
+
+  // == История: «открыть экран». ==
+
+  /// «Открыть экран» (§3): запись встаёт после курсора, ветка «вперёд»
+  /// срезается. Единый путь переходов: pushNamed, прыжок вкладкой,
+  /// внешние цели ([openExternalEntry]).
+  void openScreen(NavStackEntry entry, {Uri? routePath}) {
+    _forward.clear();
+    navStack.add(entry);
+    if (navStack.length > kMaxBackEntries + 1) {
+      navStack.removeAt(0);
+    }
+    _routePath = routePath ?? Uri.parse(entry.path);
+    _persist();
+    notifyListeners();
+  }
+
+  /// «Открыть экран» для внешних целей - диплинк и тап по уведомлению (D8):
+  /// цель ложится поверх головы истории, «назад» возвращает на страницу,
+  /// что была в голове. Один вход внешней навигации.
+  void openExternalEntry(NavStackEntry entry, {Uri? routePath}) =>
+      openScreen(entry, routePath: routePath);
+
+  /// Прыжок вкладкой - тоже запись истории (D9): чужая вкладка - её последнее
+  /// место (ближайшая запись этой вкладки позади курсора; нет - корень),
+  /// своя - корень. «Назад» отменяет прыжок, «вперёд» возвращает.
+  void selectTab(String tabId) {
+    final tab = NavTabs.byId(tabId);
+    if (tab == null || !tab.visible || navStack.isEmpty) return;
+    final head = navStack.last;
+    if (currentTabId == tabId) {
+      // Своя вкладка: в корне этой вкладки - прыжок не спамит историю.
+      if (head.path == tab.rootPath && head.args.isEmpty) return;
+      openScreen(NavStackEntry(tab.rootPath, {}, tab: tabId));
+      return;
+    }
+    // Чужая вкладка: последнее место позади курсора.
+    for (var i = navStack.length - 2; i >= 0; i--) {
+      final entry = navStack[i];
+      if ((entry.tab ?? NavTabs.idOfPath(entry.path)) == tabId) {
+        final target = entry.copy()..tab = tabId;
+        openScreen(target);
+        return;
+      }
+    }
+    openScreen(NavStackEntry(tab.rootPath, {}, tab: tabId));
   }
 
   @override
   Widget build(BuildContext context) {
-    return AppNavigator(
-      key: navigatorKey,
-      pages: [
-        for (var i = 0; i < navStack.length; i++)
-          MaterialPage(
-            key: ObjectKey(navStack[i]),
-            child: Function.apply(
-              _routes[navStack[i].path] ?? unknownRoute.constructor,
-              [repository],
-              _routes[navStack[i].path] != null ?
-                navStack[i].args.map((key, value) => MapEntry(Symbol(key), value)) :
-                unknownRoute.args.map((key, value) => MapEntry(Symbol(key), value))
+    // Стек навигатора - окно последних kMountedPages записей ветки «назад»
+    // (§3): возврат по смонтированным мгновенный, глубже - пересоздание.
+    final first =
+        navStack.length > kMountedPages ? navStack.length - kMountedPages : 0;
+    return AppShell(
+      repository: repository,
+      selectedTabId: currentTabId,
+      onTabSelected: selectTab,
+      child: AppNavigator(
+        key: navigatorKey,
+        pages: [
+          for (var i = first; i < navStack.length; i++)
+            MaterialPage(
+              key: ObjectKey(navStack[i]),
+              child: Function.apply(
+                _routes[navStack[i].path] ?? unknownRoute.constructor,
+                [repository],
+                _routes[navStack[i].path] != null ?
+                  navStack[i].args.map((key, value) => MapEntry(Symbol(key), value)) :
+                  unknownRoute.args.map((key, value) => MapEntry(Symbol(key), value))
+              )
             )
-          )
-      ],
-      onDidRemovePage: handlePageRemoved,
+        ],
+        onDidRemovePage: handlePageRemoved,
+      ),
     );
   }
 
@@ -216,22 +440,54 @@ AppRouterDelegate({
       _routePath = path;
       return;
     }
-    // Ссылка строит свежий стек: восстановленный splash'ем уже не применяется.
-    _pendingRestoredStack = null;
     if (repository.myId == null) {
       // Нет пользователя: сначала логин, цель ссылки применится после входа.
       _pendingLink = entry;
       navStack
         ..clear()
         ..add(NavStackEntry(loginRoutePath, {}));
-    } else {
-      // Переход по ссылке строит свежий стек от целевой страницы.
-      navStack
-        ..clear()
-        ..add(entry);
+      _forward.clear();
+      _routePath = path;
+      notifyListeners();
+      return;
     }
-    _routePath = path;
-    notifyListeners();
+    // Тёплое приложение: цель ложится поверх головы истории (D8). Ссылка,
+    // пришедшая до применения восстановленного splash'ем стека, применяется
+    // поверх него самой заменой стека.
+    if (_pendingRestoredStack != null) {
+      _pendingLink = entry;
+      _routePath = path;
+      notifyListeners();
+    } else {
+      openExternalEntry(entry, routePath: path);
+    }
+  }
+
+  // Разбор именованного маршрута: последний сегмент вложенного пути - id,
+  // query-параметры - аргументы.
+  ({NavStackEntry entry, Uri uri}) _parseRouteName(
+    String routeName,
+    Object? arguments,
+  ) {
+    final uri = Uri.parse(routeName);
+    final symbolArguments = (arguments ?? Map<String, dynamic>()) as Map<String, dynamic>;
+
+    // Достаем идентификатор из маршрута
+    final id = uri.path.split('/').last;
+    final rootRoute = uri.path.substring(0, uri.path.lastIndexOf('/'));
+    var rootPath = uri.path;
+    if (rootRoute.isNotEmpty) {
+      symbolArguments['id'] = id;
+      rootPath = rootRoute;
+    }
+
+    // Достаем параметры
+    if (uri.hasQuery) symbolArguments.addAll(uri.queryParameters);
+
+    return (
+      entry: NavStackEntry(rootPath, symbolArguments, tab: _inheritTab(rootPath)),
+      uri: uri,
+    );
   }
 
   Future<T?> pushNamed<T extends Object?>(
@@ -241,31 +497,10 @@ AppRouterDelegate({
     // Сюда перенаправляется PushNamed из навигатора (или его состояния),
     // чтобы тут можно было занавигироваться в декларативном режиме,
     // но по именованному линку
+    final parsed = _parseRouteName(routeName, arguments);
 
-    final uri = Uri.parse(routeName);
-    
-    final symbolArguments = (arguments ?? Map<String, dynamic>()) as Map<String, dynamic>;
-
-    // Достаем идентификатор из маршрута
-    final id = uri.path.split('/').last;
-    final rootRoute = uri.path.substring(0, uri.path.lastIndexOf('/'));
-    if (rootRoute.isNotEmpty) {
-      symbolArguments['id'] = id;
-      routeName = rootRoute;
-    }
-
-    // Достаем параметры
-    if (uri.hasQuery) symbolArguments.addAll(uri.queryParameters);
-
-    // Правим стек навигатора
-    navStack.add(NavStackEntry(routeName, symbolArguments));
-
-    // Сохраняем историю переходов каждый раз при новом переходе
-    // Кажется, что это расточительно, но как можно это сделать оптимальнее пока не понятно
-    repository.lastNavStack = navStack;
-
-    _routePath = uri;
-    notifyListeners();
+    // «Открыть экран»: ветка «вперёд» срезается, запись - в историю.
+    openScreen(parsed.entry, routePath: parsed.uri);
 
     return null;
   }
@@ -292,26 +527,64 @@ AppRouterDelegate({
       final target = _pendingLink!;
       _pendingLink = null;
       navStack.removeLast();
-      return pushNamed(target.path, arguments: target.args);
+      openScreen(target);
+      return null;
     }
-    navStack.removeLast();
+    // Замена головы (логин -> целевой экран): запись подменяется, история
+    // до неё сохраняется.
+    if (navStack.isNotEmpty) navStack.removeLast();
     return pushNamed(routeName, arguments: arguments);
   }
 
+  /// Выход (§3, D3): корень [login], история стёрта - заодно чужая история
+  /// при смене пользователя. Заменяет pushNamedAndRemoveUntil(Login).
+  void logout() {
+    repository.myId = null;
+    navStack
+      ..clear()
+      ..add(NavStackEntry(loginRoutePath, {}));
+    _forward.clear();
+    _persist();
+    notifyListeners();
+  }
+
+  /// Восстановление сохранённой истории (splash, шаг 32): /splash и пути вне
+  /// таблицы маршрутов выбрасываются (§5 миграции), ветка «вперёд» читается
+  /// из своей записи, курсор - на голове ветки «назад».
   replaceNavigationStack(List<NavStackEntry> newNavStack) {
-    // Подменяем всю историю переходов кроме текущей страницы
-    navStack = newNavStack;
+    // Когда чистить нечего, список сохраняется как есть (identity-потребители).
+    final needsCleaning = newNavStack.any(
+      (e) => e.path == initialRoute.path || !_routes.containsKey(e.path),
+    );
+    navStack = needsCleaning
+        ? [
+            for (final e in newNavStack)
+              if (e.path != initialRoute.path && _routes.containsKey(e.path)) e,
+          ]
+        : newNavStack;
+    _forward
+      ..clear()
+      ..addAll(_readForwardBranch());
+    // Первый вход при пустой истории - «Сводка» (D2).
+    if (navStack.isEmpty && repository.myId != null && _pendingLink == null) {
+      final dashboard = NavTabs.byId('dashboard');
+      if (dashboard != null) {
+        navStack.add(NavStackEntry(dashboard.rootPath, {}, tab: dashboard.id));
+      }
+    }
     // Держим маршрут-конфигурацию согласованной с восстановленным стеком,
     // иначе после восстановления URL/глубокие ссылки остаются на '/splash'.
-    if (navStack.isNotEmpty) {
-      _routePath = Uri.parse(navStack.last.path);
-    }
-    // Ссылка, пришедшая на холодном старте, ложится поверх восстановленного стека.
+    // Ссылка, пришедшая на холодном старте, ложится поверх восстановленного
+    // стека.
     if (_pendingLink != null && repository.myId != null) {
       navStack.add(_pendingLink!);
       _pendingLink = null;
+    }
+    if (navStack.isNotEmpty) {
       _routePath = Uri.parse(navStack.last.path);
     }
+    // Восстановленная история переписывается в актуальном формате.
+    _persist();
     notifyListeners();
   }
 

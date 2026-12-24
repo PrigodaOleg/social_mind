@@ -75,14 +75,16 @@ void main() {
       );
     });
 
-    test('logged in: fresh stack with /invitations and d arg', () async {
+    test('logged in: target lands on top of the history head (D8)', () async {
       delegate.repository = _testRepository(userId: 'u1');
 
       // Как в DeepLinkHandler: ссылка преобразуется до setNewRoutePath.
       await delegate.setNewRoutePath(mapInvitationLinkToRouterUri(Uri.parse('kinnee://join?d=abc123'))!);
 
-      expect(delegate.navStack.single.path, '/invitations');
-      expect(delegate.navStack.single.args['d'], 'abc123');
+      expect(delegate.navStack.last.path, '/invitations');
+      expect(delegate.navStack.last.args['d'], 'abc123');
+      // «Назад» вернёт на страницу, что была в голове истории.
+      expect(delegate.canGoBack, isTrue);
     });
 
     test('logged out: login first, deferred target applied after login', () async {
@@ -221,7 +223,7 @@ void main() {
 
       // Диалога domainJoin больше нет: приглашение в домен живёт по инбоксу
       // и индексу (D10 дизайн-дока шага 30), не по QR-ссылке.
-      expect(find.text('Join the group?'), findsNothing);
+      expect(find.text('Join a shared domain?'), findsNothing);
       expect(find.text('QR code is not recognized'), findsOneWidget);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);

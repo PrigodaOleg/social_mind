@@ -16,6 +16,15 @@ class AppLocalizationsRu extends AppLocalizations {
   String get homePageName => 'Доска';
 
   @override
+  String get navTabTimeline => 'Расписание';
+
+  @override
+  String get navTabDashboard => 'Сводка';
+
+  @override
+  String get navTabMore => 'Ещё';
+
+  @override
   String get userProfilePageName => 'Профиль пользователя';
 
   @override
@@ -510,6 +519,14 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get pushTaskCompletedNoActor => 'Задача выполнена';
+
+  @override
+  String pushTaskUncompletedBody(String actor) {
+    return '$actor: задача снова в работе';
+  }
+
+  @override
+  String get pushTaskUncompletedNoActor => 'Задача снова в работе';
 
   @override
   String get syncBlockedAuthTitle => 'Изменения не синхронизируются';

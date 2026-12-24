@@ -1,6 +1,9 @@
 ﻿{
     "applicationTitle": "Kinnee",
     "homePageName": "Home",
+    "navTabTimeline": "Schedule",
+    "navTabDashboard": "Summary",
+    "navTabMore": "More",
     "taskListPageName": "Tasks",
     "taskListsPageName": "Task lists",
     "taskListSyncPendingHint": "This list is not on this device yet — it will arrive with sync",
@@ -197,6 +200,15 @@
         }
     },
     "pushTaskCompletedNoActor": "Task completed",
+    "pushTaskUncompletedBody": "{actor}: reopened a task",
+    "@pushTaskUncompletedBody": {
+        "placeholders": {
+            "actor": {
+                "type": "String"
+            }
+        }
+    },
+    "pushTaskUncompletedNoActor": "Task reopened",
     "syncBlockedAuthTitle": "Changes are not syncing",
     "syncBlockedAuthBody": "Saved on this device only: sign-in to the remote storage failed. Sign out and sign in again with the correct secret.",
     "syncBlockedDismiss": "Dismiss",

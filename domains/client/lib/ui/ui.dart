@@ -2,6 +2,7 @@
 
 export 'l10n/app_localizations.dart';
 export 'theme/app_theme.dart';
+export 'app_shell.dart';
 export 'deep_links.dart';
 export 'pages/home.dart';
 export 'pages/task_list.dart';
