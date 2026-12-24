@@ -13,6 +13,7 @@ class TaskListTile extends StatelessWidget {
     this.onTitleTapOutside,
     this.onDetails,
     this.detailsTooltip,
+    this.detailsKey,
     this.executorName,
     this.backgroundColor,
     this.pending = false,
@@ -29,6 +30,9 @@ class TaskListTile extends StatelessWidget {
   final VoidCallback? onTitleTapOutside;
   final VoidCallback? onDetails;
   final String? detailsTooltip;
+
+  /// Ключ кнопки деталей (lib/ui/keys.dart) — для Patrol-тестов.
+  final Key? detailsKey;
   final String? executorName;
   final Color? backgroundColor;
 
@@ -99,6 +103,7 @@ class TaskListTile extends StatelessWidget {
             ),
           if (onDetails != null)
             IconButton(
+              key: detailsKey,
               tooltip: detailsTooltip,
               icon: const Icon(Icons.tune_outlined, size: 20),
               // Компактная кнопка: min 40x40 у IconButton держит высоту тайла.

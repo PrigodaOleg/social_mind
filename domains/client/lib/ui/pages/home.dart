@@ -62,11 +62,13 @@ class HomeView extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           _BoardTile(
+            key: UiKeys.homeTaskListsTile,
             icon: Icons.task_alt,
             label: l.taskListsPageName,
             onTap: () => n.pushNamed(TaskListsPage.routeName),
           ),
           _BoardTile(
+            key: UiKeys.homeDomainsTile,
             icon: Icons.group_work,
             label: l.domainListPageName,
             onTap: () => n.pushNamed(DomainListPage.routeName),
@@ -87,6 +89,7 @@ class HomeView extends StatelessWidget {
             onTap: () => n.pushNamed(UserProfilePage.routeName),
           ),
           _BoardTile(
+            key: UiKeys.homeInvitationsTile,
             icon: Icons.person_add_alt,
             label: l.invitationsPageTitle,
             onTap: () => n.pushNamed(InvitationPage.routeName),
@@ -98,6 +101,7 @@ class HomeView extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           _BoardTile(
+            key: UiKeys.homeLogoutTile,
             icon: Icons.exit_to_app,
             label: l.boardExit,
             destructive: true,
@@ -125,6 +129,7 @@ class HomeView extends StatelessWidget {
 /// чипе, подпись, шеврон. Никаких теней и сиреневой тонировки Material.
 class _BoardTile extends StatelessWidget {
   const _BoardTile({
+    super.key,
     required this.icon,
     required this.label,
     required this.onTap,

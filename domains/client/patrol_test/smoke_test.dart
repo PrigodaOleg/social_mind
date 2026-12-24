@@ -1,0 +1,221 @@
+// Первый Patrol-сценарий-эталон (шаг 38): знакомство -> общий домен ->
+// список задач -> задача -> уведомление -> тап по уведомлению -> подсветка.
+//
+// Одно устройство, одна пара свежих prod-аккаунтов на прогон: устройство
+// A показывает QR (payload тест передает партнеру сам — так пара не зависит
+// от камеры и расположения устройств, уточнение раздела 9 дизайна шага 38),
+// устройство B вводит payload руками в то же поле, что и живой пользователь.
+//
+// Уведомление — уровень P0 дизайна: локальный показ тем же API, что
+// реальный пуш (PushNotificationService.showEvent + payload из
+// encodePushDataPayload), БЕЗ релея/FCM. Живой пуш (релей) этому сценарию
+// не гейтит и не нужен: тап, диплинк /tasklist/<id>?highlightTaskId= и
+// пульс-подсветка — продуктовые (шаг 36).
+//
+// Тег smoke: джоба CI patrol-test гоняет именно его.
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:kinnee/notifications/push_notification_service.dart';
+import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/ui/keys.dart';
+import 'package:patrol/patrol.dart';
+import 'package:uuid/uuid.dart';
+
+import 'common.dart';
+
+void main() {
+  patrolTest(
+    'smoke: acquaintance -> shared domain -> task list -> task -> notification tap',
+    timeout: const Timeout(Duration(minutes: 25)),
+    tags: ['smoke', 'android'],
+    ($) async {
+      // Свежие аккаунты на каждый прогон: прод-бэкенд (решение 3),
+      // коллизии регистраций исключены длиной суффикса.
+      final runId = const Uuid().v4().substring(0, 12);
+      final aName = 'PatrolA-$runId';
+      final bName = 'PatrolB-$runId';
+      final aSecret = 'patrol-secret-A-$runId';
+      final bSecret = 'patrol-secret-B-$runId';
+      final listTitle = 'Patrol list $runId';
+      final taskTitle = 'Patrol task $runId';
+      final notificationTitle = 'Patrol notification $runId';
+
+      final repo = Repository.instance;
+
+      // ------------------------------------------------- Фаза 1: A (QR) --
+      await startApp($);
+      final aId = await registerNewUser($, name: aName, secret: aSecret);
+
+      await $(UiKeys.homeInvitationsTile).tap();
+      await $(UiKeys.invitationsShowMyQrButton).tap();
+      // QR на экране — payload тот же, что и в QR: строим продуктовой
+      // функцией (детерминирован от me) и отдаем «партнеру».
+      final payload = InvitationService(repo).acquaintanceQrPayload();
+      expect(
+        InvitationService.parseAcquaintanceQr(payload),
+        isNotNull,
+        reason: 'QR payload must be parseable: $payload',
+      );
+      await logout($);
+
+      // --------------------------------- Фаза 2: B (ввод payload руками) --
+      final bId = await registerNewUser($, name: bName, secret: bSecret);
+      await $(UiKeys.homeInvitationsTile).tap();
+      await $(UiKeys.invitationsPayloadField).enterText(payload);
+      await $(UiKeys.invitationsSendAcquaintanceButton).tap();
+      // Честный исход отправки (P0-8): галочка появляется только после
+      // подтверждения записи сервером.
+      await $(Icons.check_circle)
+          .waitUntilVisible(timeout: const Duration(seconds: 120));
+      await logout($);
+
+      // ---------------- Фаза 3: A (принять, домен, список, задача) --------
+      await loginExistingUser($, id: aId, secret: aSecret);
+      await $(UiKeys.homeInvitationsTile).tap();
+      await $(UiKeys.invitationsRefreshButton).tap();
+      await $(UiKeys.invitationsAcceptButton)
+          .waitUntilVisible(timeout: const Duration(seconds: 120));
+      await $(UiKeys.invitationsAcceptButton).tap();
+
+      // Общий домен создан (модель уровня).
+      String? domainId;
+      final gotDomain = await waitFor(
+        $,
+        () async {
+          final me = repo.me;
+          if (me.domainsIds.isEmpty) return false;
+          final domain = await repo.getModelNow<Domain>(me.domainsIds.first);
+          if (domain == null) return false;
+          domainId = domain.id;
+          return domain.participantsIds.contains(aId) &&
+              domain.participantsIds.contains(bId);
+        },
+        timeout: const Duration(seconds: 120),
+      );
+      expect(gotDomain, isTrue, reason: 'shared domain was not created');
+
+      // Домен -> список задач -> задача с исполнителем B.
+      await $(UiKeys.homeDomainsTile).tap();
+      await $(UiKeys.domainListCard).tap();
+      await $(UiKeys.domainAddTaskListTile).tap();
+      await $(UiKeys.newTaskListNameField).enterText(listTitle);
+      await $(UiKeys.newTaskListCreateButton).tap();
+
+      // Страница списка открылась автоматически; список в домене (модель).
+      String? listId;
+      final gotList = await waitFor(
+        $,
+        () async {
+          final domain = await repo.getModelNow<Domain>(domainId!);
+          final taskListChild = domain?.children.entries
+              .where((e) => e.value == 'TaskList')
+              .map((e) => e.key)
+              .firstOrNull;
+          if (taskListChild == null) return false;
+          final list = await repo.getModelNow<TaskList>(taskListChild);
+          if (list == null) return false;
+          listId = list.id;
+          return list.title == listTitle;
+        },
+        timeout: const Duration(seconds: 60),
+      );
+      expect(gotList, isTrue, reason: 'task list was not created in domain');
+
+      await $(UiKeys.taskListAddTaskFab).tap();
+      // Новая задача — единственный TextField страницы, фокус сразу.
+      await $(TextField).enterText(taskTitle);
+      // Название сохраняется по IME done (TaskSubmitionRequested).
+      await $.tester.testTextInput.receiveAction(TextInputAction.done);
+      await $.pump();
+
+      String? taskId;
+      final gotTask = await waitFor(
+        $,
+        () async {
+          final list = await repo.getModelNow<TaskList>(listId!);
+          final taskChild = list?.children.entries
+              .where((e) => e.value == 'Task')
+              .map((e) => e.key)
+              .firstOrNull;
+          if (taskChild == null) return false;
+          final task = await repo.getModelNow<Task>(taskChild);
+          if (task == null) return false;
+          taskId = task.id;
+          return task.title == taskTitle;
+        },
+        timeout: const Duration(seconds: 60),
+      );
+      expect(gotTask, isTrue, reason: 'task was not created');
+
+      // Назначить исполнителя B в шторке деталей.
+      await $(UiKeys.taskDetailsButton).tap();
+      // Чип исполнителя — имя B; его User-модель должна доехать по подписке.
+      await $(bName).waitUntilVisible(timeout: const Duration(seconds: 120));
+      await $(bName).tap();
+      await $(UiKeys.taskDetailsSaveButton).tap();
+
+      final assigned = await waitFor(
+        $,
+        () async {
+          final task = await repo.getModelNow<Task>(taskId!);
+          return task?.executorId == bId;
+        },
+        timeout: const Duration(seconds: 60),
+      );
+      expect(assigned, isTrue, reason: 'executor was not assigned');
+      await logout($);
+
+      // --------------------------------- Фаза 4: B (вход и уведомление) --
+      await loginExistingUser($, id: bId, secret: bSecret);
+      await $(UiKeys.homeInvitationsTile).tap();
+      await $(UiKeys.invitationsRefreshButton).tap();
+      // domainJoin-приглашение в инбоксе B.
+      await $(UiKeys.invitationsAcceptButton)
+          .waitUntilVisible(timeout: const Duration(seconds: 120));
+      await $(UiKeys.invitationsAcceptButton).tap();
+
+      // Задача доехала до B (синк кластера домена).
+      final taskArrived = await waitFor(
+        $,
+        () async {
+          final task = await repo.getModelNow<Task>(taskId!);
+          return task != null && task.executorId == bId;
+        },
+        timeout: const Duration(seconds: 180),
+      );
+      expect(taskArrived, isTrue,
+          reason: 'assigned task did not reach B through sync');
+
+      // P0-уведомление: локальный показ тем же API, что и реальный пуш,
+      // с тем же payload (kind/modelId/domainId/taskListId), что кладет
+      // релей в data FCM. Без релея — детерминированно (решение 6).
+      await PushNotificationService.instance.showEvent(
+        title: notificationTitle,
+        body: taskTitle,
+        payload: PushNotificationService.encodePushDataPayload({
+          'kind': 'task_assigned',
+          'modelId': taskId,
+          'domainId': domainId,
+          'actorId': aId,
+          'taskListId': listId,
+        }),
+      );
+      await $.pump();
+
+      // Killer use case Patrol: сворачиваем приложение, открываем шторку,
+      // тапаем по системному уведомлению.
+      await $.platform.mobile.pressHome();
+      await $.platform.mobile.openNotifications();
+      await $.platform.mobile.tapOnNotificationBySelector(
+        Selector(textContains: notificationTitle),
+      );
+
+      // Диплинк /tasklist/<id>?highlightTaskId=<taskId> (шаг 36): список
+      // открыт, тайл задачи пульсирует подсветкой (2.5 с от открытия).
+      await $(UiKeys.taskTileHighlight)
+          .waitUntilVisible(timeout: const Duration(seconds: 20));
+      expect($(taskTitle).visible, isTrue,
+          reason: 'highlighted task tile must show the task title');
+    },
+  );
+}

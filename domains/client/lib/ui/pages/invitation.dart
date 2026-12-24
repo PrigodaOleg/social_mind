@@ -172,6 +172,7 @@ class _InvitationViewState extends State<InvitationView> {
                       Text(l.invitationsAcquaintanceHint),
                       const SizedBox(height: 8),
                       ElevatedButton(
+                        key: UiKeys.invitationsShowMyQrButton,
                         onPressed: () => b.add(const AcquaintanceQrGenerated()),
                         child: Text(l.invitationsShowMyQr),
                       ),
@@ -197,6 +198,7 @@ class _InvitationViewState extends State<InvitationView> {
                       Text(l.invitationsSendByQrTitle),
                       const SizedBox(height: 8),
                       TextField(
+                        key: UiKeys.invitationsPayloadField,
                         controller: _qrInputController,
                         decoration: InputDecoration(
                           labelText: l.invitationsQrDataLabel,
@@ -209,6 +211,7 @@ class _InvitationViewState extends State<InvitationView> {
                         runSpacing: 8,
                         children: [
                           ElevatedButton(
+                            key: UiKeys.invitationsSendAcquaintanceButton,
                             onPressed: () => _dispatchParsed(_qrInputController.text),
                             child: Text(l.invitationsSendAcquaintance),
                           ),
@@ -268,6 +271,7 @@ class _InvitationViewState extends State<InvitationView> {
                       Text(l.invitationsIncomingTitle),
                       const SizedBox(height: 8),
                       ElevatedButton(
+                        key: UiKeys.invitationsRefreshButton,
                         onPressed: () => b.add(const IncomingInvitationsRefreshRequested()),
                         child: Text(l.invitationsRefresh),
                       ),
@@ -336,6 +340,7 @@ class _InvitationViewState extends State<InvitationView> {
                                     spacing: 8,
                                     children: [
                                       ElevatedButton(
+                                        key: UiKeys.invitationsAcceptButton,
                                         onPressed: () => b.add(IncomingInvitationAccepted(item.invitation.id)),
                                         child: Text(l.invitationsAccept),
                                       ),

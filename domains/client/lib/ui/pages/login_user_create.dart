@@ -1,6 +1,7 @@
 import 'package:kinnee/repository/repository.dart';
 import 'package:flutter/material.dart';
 
+import '../keys.dart';
 import '../l10n/app_localizations.dart';
 import '../theme/app_theme.dart';
 
@@ -120,6 +121,7 @@ class CreateUserPageState extends State<StatefulWidget> {
               ),
               const SizedBox(height: 12),
               TextField(
+                key: UiKeys.createUserNameField,
                 autofocus: true,
                 decoration: const InputDecoration(
                   hintText: 'Please input your name',
@@ -133,6 +135,7 @@ class CreateUserPageState extends State<StatefulWidget> {
               ),
               const SizedBox(height: 12),
               TextField(
+                key: UiKeys.createUserSecretField,
                 decoration: const InputDecoration(
                   hintText: 'Please input your secret',
                   labelText: 'Secret'
@@ -213,6 +216,7 @@ class CreateUserPageState extends State<StatefulWidget> {
                   ),
                   const SizedBox(width: 8),
                   FilledButton.icon(
+                    key: UiKeys.createUserFinishButton,
                     icon: const Icon(Icons.check),
                     onPressed: _tryFinish,
                     label: Text(l.loginNewUserButtonText),

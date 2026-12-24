@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../keys.dart';
 import '../l10n/app_localizations.dart';
 import 'package:kinnee/repository/repository.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -63,6 +64,7 @@ class SaveUserCredentialsPage extends StatelessWidget {
                 ),
                 const Spacer(),
                 IconButton(
+                  key: UiKeys.saveCredentialsContinueButton,
                   onPressed: () => n.pop(true),
                   icon: const Icon(Icons.arrow_forward))
               ],

@@ -48,3 +48,8 @@ app.*.map.json
 *.isar
 *.isar-lck
 google-services.json
+
+# Patrol: генерируется patrol_cli при `patrol build/test`; секреты прогона
+# (см. документацию Patrol) — в репозиторий не попадают.
+patrol_test/test_bundle.dart
+.patrol.env

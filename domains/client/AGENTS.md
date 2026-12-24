@@ -67,6 +67,18 @@
   из скрытого `.dart_tool/` не выгрузить без `include-hidden-files: true` в
   upload-artifact@v4.
 - Стиль: `flutter_test`, `group('...', () { test('...', () async {...}); });`.
+- Patrol-тесты (`patrol_test/`, шаг 38) — UI-сценарии с нативными взаимодействиями
+  (шторка, нативные диалоги): селекторы только по `Key` из `lib/ui/keys.dart`,
+  пара `patrol 4.12.0`/`patrol_cli 4.10.0` запинена (рассинхрон роняет сборку),
+  нативная часть Android — 4 строки в `android/app/build.gradle` + `MainActivityTest.java`
+  (оркестратор и PatrolJUnitRunner — только androidTest, публикаемый APK не меняется);
+  POST_NOTIFICATIONS выдается `UiAutomation`-грантом в `MainActivityTest` ДО старта
+  Dart-теста (пересоздание `MainActivity` на живом диалоге убивает изолят — adb-grant
+  до прогона не помогает, `patrol test` переустанавливает пакет). Запуск —
+  `tool/run_patrol_smoke.sh` / `make patrol-smoke` (прод-бэкенд, свежие аккаунты),
+  CI — джоба `patrol-test`. `pumpAndSettle` не завершается на Lottie-сплэше и пульсе
+  подсветки — `$.pump(...)` + `waitUntilVisible`. Детали и гочи — `docs/ai/05-build.md`,
+  «Patrol-тесты».
 - Новый тест — файл `test/<name>_test.dart`, импорт кода через `package:kinnee/...`.
 - Widget-тесты с кириллическими подписями: в `flutter test` текст набран квадратным тестовым шрифтом (глиф = 1em), поэтому на ширине телефона подписи переполняют `Row`/`DropdownButton` (`RenderFlex overflowed` — тест падает ещё до expect-ов), хотя на устройстве помещаются. Рабочая пара: ширина экрана 800 + `tester.platformDispatcher.textScaleFactorTestValue = 0.75` (пример — `test/login_sheet_keyboard_test.dart`).
 - Widget-тесты навигации (`AppRouterDelegate` + `MaterialApp.router`, пример — `test/notification_tap_test.dart`): после `setNewRoutePath`/`replaceNavigationStack`/`pushNamed` нужен `tester.pumpAndSettle()` — один `pump()` дерево Navigator'а не обновляет (страничные переходы в нескольких кадрах). Делегат хранит в `navStack` КОРНЕВОЙ маршрут (`'/tasklist'`), а id из вложенного пути (`'/tasklist/<id>'`) живёт в `args['id']` — assert'ы по `navStack.last.path` писать на корень. Синтетические страницы — лямбды-конструкторы вида `(Repository r, {String? id}) => Text('page:$id')`, репозиторий — на стабе `LocalStorage` (в интерфейсе без дефолта только `getImage` — его перекрыть).

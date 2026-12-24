@@ -81,6 +81,7 @@ class DomainListView extends StatelessWidget {
                     itemBuilder: (context, index) {
                       final domain = domains[index];
                       return _DomainCard(
+                        key: UiKeys.domainListCard,
                         title: domain.title,
                         pending: pendingIds.contains(domain.id),
                         pendingTooltip: l.taskNotConfirmedTooltip,
@@ -116,6 +117,7 @@ class DomainListView extends StatelessWidget {
 /// Карточка домена в стиле таймлайна: тонкая рамка, иконка в чипе, шеврон.
 class _DomainCard extends StatelessWidget {
   const _DomainCard({
+    super.key,
     required this.title,
     required this.onTap,
     this.pending = false,

@@ -371,8 +371,14 @@ class PushNotificationService {
     ),
   );
 
-  /// Показ локального уведомления (для событий, обнаруженных по подписке на реестры).
-  Future<void> showEvent({required String title, required String body}) async {
-    await _showLocalNotification(title: title, body: body);
+  /// Показ локального уведомления (для событий, обнаруженных по подписке на
+  /// реестры). [payload] - данные события для тапа (см. encodePushDataPayload
+  /// и handleNotificationTap): без него тап просто открывает приложение.
+  Future<void> showEvent({
+    required String title,
+    required String body,
+    String? payload,
+  }) async {
+    await _showLocalNotification(title: title, body: body, payload: payload);
   }
 }

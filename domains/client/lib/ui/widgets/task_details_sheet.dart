@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:kinnee/repository/models/models.dart';
+import '../keys.dart';
 import '../l10n/app_localizations.dart';
 
 /// Результат редактирования деталей задачи: исполнитель, дедлайн и время
@@ -251,6 +252,7 @@ class _TaskDetailsSheetState extends State<_TaskDetailsSheet> {
             SizedBox(
               width: double.infinity,
               child: TextButton(
+                key: UiKeys.taskDetailsSaveButton,
                 onPressed: () {
                   widget.onSave(TaskDetailsResult(
                     executorId: _executorId,
