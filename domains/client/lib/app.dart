@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'ui/ui.dart';
 import 'ui/navigation.dart';
+import 'ui/theme/app_preferences.dart';
 import 'repository/repository.dart';
 import 'notifications/push_notification_service.dart';
 import 'notifications/push_intent_publisher.dart';
@@ -71,6 +72,14 @@ class _AppState extends State<App> {
     } catch (error) {
       print('Repository init failed: $error');
     }
+    // Персональные настройки устройства (тема, язык, шаг 43): OperationalBox
+    // готов к чтению после init() - до этого приложение работает с
+    // умолчаниями (тема и язык «как в системе»).
+    try {
+      await AppPreferences.load(repository.localStorage);
+    } catch (error) {
+      print('App preferences load failed: $error');
+    }
     // Нет локального пользователя - на дефолтный маршрут логина; сохраненный
     // стек (в т.ч. с других устройств) восстановится после входа.
     if (repository.myId == null) {
@@ -134,23 +143,32 @@ class _AppState extends State<App> {
         UserProfilePage.routeName: UserProfilePage.new,
         InvitationPage.routeName: InvitationPage.new,
         NotificationsPage.routeName: NotificationsPage.new,
-        LifeTimelinePage.routeName: LifeTimelinePage.new
+        LifeTimelinePage.routeName: LifeTimelinePage.new,
+        SettingsPage.routeName: SettingsPage.new
       });
   }
 
   // This widget is the root of your application.
   @override
   Widget build(BuildContext context) {
-    return MaterialApp.router(
-      onGenerateTitle: (context) =>
-          AppLocalizations.of(context).applicationTitle,
-      theme: AppTheme.light(),
-      darkTheme: AppTheme.dark(),
-      // Тёмная тема таймлайна давно написана — включаем её по системной
-      // настройке для всего приложения (решение по рестайлу).
-      themeMode: ThemeMode.system,
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
+    // Тема и язык (шаг 43): значения живут в AppPreferences (OperationalBox,
+    // per-device); переключение на странице настроек уведомляет слушателей
+    // и MaterialApp перестраивается с новой темой без перезапуска.
+    return ListenableBuilder(
+      listenable: Listenable.merge(
+          [AppPreferences.themeMode, AppPreferences.locale]),
+      builder: (context, _) => MaterialApp.router(
+        onGenerateTitle: (context) =>
+            AppLocalizations.of(context).applicationTitle,
+        theme: AppTheme.light(),
+        darkTheme: AppTheme.dark(),
+        // Тёмная тема таймлайна давно написана. Умолчание — «как в системе»;
+        // пользователь переключает явно на странице настроек (шаг 43).
+        themeMode: AppPreferences.themeMode.value,
+        // null = язык системы (localeResolutionCallback ниже).
+        locale: AppPreferences.locale.value,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
       // Единая точка амбиентного индикатора сетевой работы
       // (docs/ai/11-ui-background-work.md): одна вставка над Navigator'ом
       // покрывает все экраны - Scaffold'ы каждого экрана не оборачиваем.
@@ -172,7 +190,8 @@ class _AppState extends State<App> {
         return const Locale('en');
       },
       routerDelegate: _routerDelegate,
-      routeInformationParser: AppRouteInformationParser(),
+        routeInformationParser: AppRouteInformationParser(),
+        ),
     );
   }
 }

@@ -222,5 +222,21 @@
     "syncActivityDeferred": "Sync deferred",
     "syncActivityError": "Sync error",
     "taskNotConfirmedTooltip": "Change not confirmed by the server yet",
-    "acquaintanceQrFillProfile": "Fill in your name in the profile to show your acquaintance QR code"
+    "acquaintanceQrFillProfile": "Fill in your name in the profile to show your acquaintance QR code",
+    "settingsPageName": "Settings",
+    "settingsSectionTheme": "Theme",
+    "themeLight": "Light",
+    "themeDark": "Dark",
+    "themeSystem": "System",
+    "settingsSectionLanguage": "Language",
+    "languageSystem": "System",
+    "languageRussian": "Русский",
+    "languageEnglish": "English",
+    "settingsSectionStorages": "Remote storages",
+    "settingsStoragesEmpty": "No remote storages yet — they are connected at sign-in",
+    "settingsStorageDisabled": "disabled",
+    "settingsSectionAbout": "About",
+    "settingsAboutApp": "App",
+    "settingsAboutVersion": "Version",
+    "settingsAboutBuild": "Build"
 }
