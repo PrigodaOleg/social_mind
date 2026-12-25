@@ -637,6 +637,11 @@ Isar НЕ мигрирует старые БД: `Isar.open` падает (`no su
 - Роутинг/маршруты → добавлять страницу в таблицу `routes` в `lib/app.dart`. Каркас (нижний бар вкладок, реестр `NavTabs`) — `lib/ui/app_shell.dart`; история переходов с веткой «вперёд» (курсор, метки вкладок, `openExternalEntry`, выход) — `lib/ui/navigation.dart`, принцип — `docs/ai/04-navigation.md` («Каркас и история переходов»).
 - **AppNavigatorState переопределяет pushNamed/pushReplacementNamed/pushNamedAndRemoveUntil** — прочие штатные методы NavigatorState (`popAndPushNamed` и прочие `*_until`) не переопределены и в router-режиме (`pages:` без `onGenerateRoute`) кидают null-check в `_routeNamed`; стектрейс `_routeNamed` — признак такого вызова, стек менять через `replaceNavigationStack` (регресс — `test/app_navigator_logout_test.dart`). С шага 32 у `AppNavigatorState` есть и API истории (`historyBack/Forward`, `selectNavTab`, `logout`) — выход через `logout()`, он стирает историю и ветку «вперёд».
 - Локализация → строки в `lib/ui/l10n/app_en.arb` и `app_ru.arb`.
+- **`DateFormat` вне таймлайна — сам вызывает `initializeDateFormatting(locale)`**
+  (`package:intl/date_symbol_data_local.dart`, образец — `week_strip.dart`):
+  данные локалей intl грузит первым построенный таймлайн, любой другой экран
+  с `DateFormat` (метки дедлайнов в списке задач, `taskDueLabel`), открытый
+  до таймлайна, падает `LocaleDataException` (шаг 33).
 - **Никаких хардкодов видимых пользователю строк поверх локали** (fallback-заголовки
   уведомлений, имена Android-каналов, действия): только ARB + `flutter gen-l10n`.
   Вне виджетов (сервисы, фоновая изоляция) локаль выбирается по

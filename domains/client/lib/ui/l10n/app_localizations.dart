@@ -509,6 +509,12 @@ abstract class AppLocalizations {
   /// **'Назначить'**
   String get taskDetailsAssign;
 
+  /// No description provided for @taskTileYou.
+  ///
+  /// In ru, this message translates to:
+  /// **'Вы'**
+  String get taskTileYou;
+
   /// No description provided for @taskDetailsDeadline.
   ///
   /// In ru, this message translates to:

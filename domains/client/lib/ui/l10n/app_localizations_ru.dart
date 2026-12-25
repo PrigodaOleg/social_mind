@@ -236,6 +236,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get taskDetailsAssign => 'Назначить';
 
   @override
+  String get taskTileYou => 'Вы';
+
+  @override
   String get taskDetailsDeadline => 'Дедлайн';
 
   @override
