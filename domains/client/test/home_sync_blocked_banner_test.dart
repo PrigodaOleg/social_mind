@@ -73,7 +73,8 @@ void main() {
     final remote = _NoAccountRemoteStorage();
     final repo = _repository(remote);
     await _pumpHome(tester, repo);
-    expect(find.text(repo.me.id), findsOneWidget);
+    // Серый UUID убран с главного экрана (D6): якорь — шапка «Сводки».
+    expect(find.byKey(HomePage.headerKey), findsOneWidget);
     expect(find.byType(MaterialBanner), findsNothing);
 
     // Правка сохранена локально (local-first), транспорт её не подтвердил.

@@ -13,9 +13,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get applicationTitle => 'Kinnee';
 
   @override
-  String get homePageName => 'Home';
-
-  @override
   String get navTabTimeline => 'Schedule';
 
   @override
@@ -41,10 +38,29 @@ class AppLocalizationsEn extends AppLocalizations {
   String get taskListDefaultName => 'New task list';
 
   @override
-  String get domainListPageName => 'Domains';
+  String get domainListPageName => 'Groups';
 
   @override
-  String get boardExit => 'Sign out';
+  String get dashboardAllGroups => 'All groups';
+
+  @override
+  String get dashboardEmptyGroups => 'No groups yet — meet by QR code';
+
+  @override
+  String get dashboardMoreMenu => 'More';
+
+  @override
+  String get menuNotificationRules => 'Notification rules';
+
+  @override
+  String get signOutAction => 'Sign out';
+
+  @override
+  String get signOutConfirmTitle => 'Sign out?';
+
+  @override
+  String get signOutConfirmBody =>
+      'You will need your ID and secret to sign in again.';
 
   @override
   String get domainListEmpty => 'Nobody here yet. Tap + to add a domain';
@@ -53,7 +69,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get renameDomain => 'Rename';
 
   @override
-  String get newDomainDialogTitle => 'New domain';
+  String get newDomainDialogTitle => 'New group';
 
   @override
   String get domainName => 'Name';
@@ -217,6 +233,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get taskDetailsAssign => 'Assign';
 
   @override
+  String get taskTileYou => 'You';
+
+  @override
   String get taskDetailsDeadline => 'Deadline';
 
   @override
@@ -242,7 +261,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get userProjectionDescription =>
-      'A user projection is not a real user, but an entity that plays the user\'s role. Technically, you can do everything with it that you can do with a user: assign tasks, invite to domains, etc. However, the real person is only indirectly connected to their projection. If there is a communication channel with the real person, the projection\'s context can be delivered through it. If the real person exists as a user in the database, the context can be passed to them directly.';
+      'A user projection is not a real user, but an entity that plays the user\'s role. Technically, you can do everything with it that you can do with a user: assign tasks, invite to groups, etc. However, the real person is only indirectly connected to their projection. If there is a communication channel with the real person, the projection\'s context can be delivered through it. If the real person exists as a user in the database, the context can be passed to them directly.';
 
   @override
   String get invitationsPageTitle => 'Invitations and acquaintances';
@@ -373,7 +392,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get invitationsConfirmDomainJoinTitle => 'Join a shared domain?';
+  String get invitationsConfirmDomainJoinTitle => 'Join a shared group?';
+
+  @override
+  String get invitationsConfirmDomainJoinBody =>
+      'This is not a new acquaintance: this code carries an invitation to join a shared group.';
 
   @override
   String get domainInviteAction => 'Invite to group';
@@ -459,20 +482,17 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get notificationsAllDomains => 'all domains';
+  String get notificationsAllDomains => 'all groups';
 
   @override
   String notificationsDomainsCount(int count) {
-    return '$count domains';
+    return '$count groups';
   }
 
   @override
   String notificationsFrom(String actor) {
     return 'from $actor';
   }
-
-  @override
-  String get lifeTimelineTitle => 'Life & Energy';
 
   @override
   String get lifeTimelineModePersonal => 'Personal';

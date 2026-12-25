@@ -2,6 +2,8 @@ import 'dart:async' as async;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:intl/date_symbol_data_local.dart';
+import 'package:intl/intl.dart';
 import 'package:kinnee/state/task_list/task_list.dart';
 import 'package:kinnee/repository/repository.dart';
 import 'package:kinnee/ui/widgets/task_details_sheet.dart';
@@ -173,7 +175,11 @@ class _TaskListViewState extends State<TaskListView> {
                       child: TaskListTile(
                         title: task.title,
                         value: task.isCompleted,
-                        executorName: bloc.userName(task.executorId),
+                        executorName: _executorLabel(bloc, l, task),
+                        dueAt: task.dueAt,
+                        dueLabel: task.dueAt == null
+                            ? null
+                            : taskDueLabel(task.dueAt!, l.localeName),
                         backgroundColor: palette.card,
                         pending: pendingIds.contains(task.id),
                         pendingTooltip: l.taskNotConfirmedTooltip,
@@ -182,6 +188,11 @@ class _TaskListViewState extends State<TaskListView> {
                                 task: task, isComplited: value)),
                         onTitleSubmitted: (value) => bloc.add(
                             TaskSubmitionRequested(task: task, submittedText: value)),
+                        // «Назначить» - явная точка входа с тайла (P1-8):
+                        // та же шторка деталей с пикером исполнителя, что
+                        // открывается иконкой деталей.
+                        onAssign: () => _openTaskDetails(context, bloc, task),
+                        assignTooltip: l.taskDetailsAssign,
                         onDetails: () => _openTaskDetails(context, bloc, task),
                         detailsTooltip: l.taskListOpenDetails,
                       ),
@@ -220,6 +231,18 @@ class _TaskListViewState extends State<TaskListView> {
         },
       ),
     );
+  }
+
+  /// Подпись исполнителя на тайле (P1-1): своё имя — «Вы» (ARB), чужое —
+  /// из карточки профиля участника домена; пока профиль не приехал —
+  /// плейсхолдер «Исполнитель» (taskDetailsExecutor). Пустая строка —
+  /// исполнитель не назначен.
+  String _executorLabel(TaskListBloc bloc, AppLocalizations l, Task task) {
+    final executorId = task.executorId;
+    if (executorId.isEmpty) return '';
+    if (executorId == bloc.selfUserId) return l.taskTileYou;
+    final name = bloc.userName(executorId);
+    return name.isNotEmpty ? name : l.taskDetailsExecutor;
   }
 
   /// Шторка деталей задачи: исполнитель (участники домена списка), дедлайн,
@@ -281,6 +304,18 @@ class _TaskListViewState extends State<TaskListView> {
     if (result == null || result.isEmpty) return;
     bloc.add(TaskListTitleChanged(result));
   }
+}
+
+/// Компактная метка дедлайна на тайле (P1-6): «5 фев»; если время задано
+/// (не полночь) — «5 фев · 14:00». Формат времени совпадает с шторкой
+/// деталей (HH:mm, табличные цифры задаёт тайл).
+/// initializeDateFormatting — как в week_strip.dart: список задач можно
+/// открыть до таймлайна, данные локали intl никто другой мог не грузить.
+String taskDueLabel(DateTime due, String locale) {
+  initializeDateFormatting(locale);
+  final date = DateFormat('d MMM', locale).format(due);
+  if (due.hour == 0 && due.minute == 0) return date;
+  return '$date · ${DateFormat('HH:mm').format(due)}';
 }
 
 class _EditSettingsDialog extends StatefulWidget {
