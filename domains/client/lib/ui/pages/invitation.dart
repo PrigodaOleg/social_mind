@@ -220,6 +220,7 @@ class _InvitationViewState extends State<InvitationView> {
                         Padding(
                           padding: const EdgeInsets.only(top: 8),
                           child: Row(
+                            key: Keys.invitationSendOutcomeRow,
                             children: [
                               Icon(
                                 state.lastSendOutcome == InvitationSendOutcome.sent

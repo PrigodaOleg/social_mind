@@ -27,12 +27,16 @@ void main() {
       await loginBlankUser($);
       final repo = Repository.instance;
 
+      // Хранилища создаются в фоне после входа: без них отправка знакомства
+      // не доезжает до remote (см. sendAcquaintanceWithRetry).
+      await waitForStoragesReady($);
+
       // Знакомство: payload инициатора - руками в поле «Данные QR-кода».
       await openInvitations($);
-      await $(Keys.invitationQrDataField)
-          .enterText(String.fromEnvironment('PAIR_PAYLOAD'));
-      await $(Keys.invitationSendAcquaintanceButton)
-          .tap(settlePolicy: SettlePolicy.trySettle);
+      await sendAcquaintanceWithRetry(
+        $,
+        String.fromEnvironment('PAIR_PAYLOAD'),
+      );
 
       // Инициатор принимает знакомство и создаёт общий домен - нам прилетает
       // domainJoin. Принимаем (кворум из одного согласия - создатель).

@@ -10,7 +10,9 @@
 // --dart-define=PAIR_PAYLOAD, поэтому сборки строго последовательны.
 //
 // Константы-маркеры ниже общие для обеих ролей (один код - один бандл).
-import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart'
+    show Timeout, fail, expect, isNotEmpty, isNotNull, find;
 import 'package:patrol/patrol.dart';
 
 import 'package:kinnee/repository/repository.dart';
@@ -66,6 +68,40 @@ Future<void> waitForStoragesReady(PatrolIntegrationTester $) async {
     () => Repository.instance.connectedStorages.isNotEmpty,
     timeout: const Duration(minutes: 2),
   );
+}
+
+/// Отправить знакомство с ретраем: хранилища создаются в фоне после входа,
+/// и ранняя отправка молча не доезжает до remote (исход «ошибка» в строке
+/// P0-8). Крутим «Отправить знакомство», пока строка исхода не покажет
+/// успешную отправку (ферма 25.12: приглашение из преждевременной отправки
+/// так и не появилось в инбоксе инициатора).
+Future<void> sendAcquaintanceWithRetry(
+  PatrolIntegrationTester $,
+  String payload,
+) async {
+  await $(Keys.invitationQrDataField).enterText(payload);
+  final deadline = DateTime.now().add(const Duration(minutes: 3));
+  while (true) {
+    await $(Keys.invitationSendAcquaintanceButton)
+        .tap(settlePolicy: SettlePolicy.trySettle);
+    // Строка исхода появляется после попытки (успех или ошибка).
+    final waitStart = DateTime.now();
+    while (!$(Keys.invitationSendOutcomeRow).exists &&
+        DateTime.now().difference(waitStart) < const Duration(seconds: 15)) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      await $.pump();
+    }
+    if ($(Keys.invitationSendOutcomeRow)
+        .$(find.byIcon(Icons.check_circle))
+        .exists) {
+      return;
+    }
+    if (DateTime.now().isAfter(deadline)) {
+      fail('Знакомство не отправилось за 3 минуты: исход отправки не успешный');
+    }
+    await Future<void>.delayed(const Duration(seconds: 5));
+    await $.pump();
+  }
 }
 
 /// Ждать входящее приглашение (знакомство или domainJoin): синк привозит его

@@ -86,4 +86,9 @@ class Keys {
 
   /// «Принять» входящее приглашение (знакомство или вход в домен).
   static const invitationAcceptButton = Key('invitation_accept_button');
+
+  /// Строка честного исхода отправки знакомства (P0-8): сценарий партнёра
+  /// ретраит отправку, пока исход не станет успешным (хранилища создаются
+  /// в фоне после входа - ранняя отправка молча не доезжает до remote).
+  static const invitationSendOutcomeRow = Key('invitation_send_outcome_row');
 }
