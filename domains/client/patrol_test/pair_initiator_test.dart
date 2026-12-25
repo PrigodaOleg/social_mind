@@ -16,7 +16,7 @@ import 'pair_body.dart';
 
 void main() {
   patrolTest(
-    'pair/initiator: знакомство → домен → пуш task_assigned → тап → подсветка → выполнить → снять',
+    'pair initiator: знакомство → домен → пуш task_assigned → тап → подсветка → выполнить → снять',
     ($) async {
       await launchApp($);
       await loginBlankUser($);

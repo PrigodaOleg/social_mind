@@ -19,7 +19,7 @@ import 'pair_body.dart';
 
 void main() {
   patrolTest(
-    'pair/partner: знакомство по payload → domainJoin → список → задача → назначить → два пуша → тапы → подсветки',
+    'pair partner: знакомство по payload → domainJoin → список → задача → назначить → два пуша → тапы → подсветки',
     ($) async {
       final initiatorId = parsePairPayload();
 
