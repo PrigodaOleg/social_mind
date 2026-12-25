@@ -115,9 +115,29 @@ Future<void> loginExistingUser(
 
 /// Выход через плитку «Выход» на доске.
 Future<void> logout(PatrolIntegrationTester $) async {
+  // Дебаунс синка — 5 с: дождаться пустой исходящей очереди ДО выхода,
+  // иначе неуспех(шие) правки этого пользователя уезжают в очереди СЛЕДУЮЩЕЙ
+  // сессии (очередь синка глобальна на процесс; чужая User-модель
+  // отвергается правилами и откатывает всю пачку — найдено сценарием 25.12).
+  await waitFor($, () async => Repository.instance.pendingChangesCount == 0,
+      timeout: const Duration(seconds: 30));
   await $(UiKeys.homeLogoutTile).tap();
   await $(UiKeys.loginNewUserButton)
       .waitUntilVisible(timeout: const Duration(seconds: 60));
+}
+
+/// Соединение, закрытое SDK за простой (idle 60 с без подписок), оживает
+/// только киком (goOnline + listen-проба). Перед нативными действиями,
+/// требующими транспорта (тап по pending-приглашению = raw-запись),
+/// убеждаемся в готовности и будим хранилища.
+Future<void> ensureRemoteReady(PatrolIntegrationTester $) async {
+  final repo = Repository.instance;
+  if (await remoteReady(repo)) return;
+  repo.wakeRemoteStorages();
+  if (!await waitFor($, () => remoteReady(repo),
+      timeout: const Duration(seconds: 30))) {
+    fail('patrol: remote storage did not wake before the tap');
+  }
 }
 
 /// Вернуться на доску с вложенного экрана (системный back): страницы

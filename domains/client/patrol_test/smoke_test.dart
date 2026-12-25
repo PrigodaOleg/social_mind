@@ -106,20 +106,22 @@ void main() {
       // domainJoin-приглашение в инбоксе B; карточка может быть ниже
       // первого экрана ListView — scrollTo перед тапом (не hit-testable
       // за пределами вьюпорта, 25.12).
-      // Присоединение на CI-эмуляторе может не доехать за один тап
-      // (латентность до прода выше фермы): guard идемпотентности продукта
-      // разрешает повтор — если join не завершился, кнопка остаётся у
-      // pending-приглашения. До 3 попыток с паузой на синк.
+      // Присоединение: тап в КАЖДОЙ попытке (попытка без тапа длиной в
+      // idle-окно SDK оставляла транспорт отключенным — canReadIncoming
+      // ложь, bloc молча отдавал «offline», 25.12). Перед тапом будим
+      // транспорт; guard идемпотентности продукта разрешает повтор,
+      // если join не завершился (кнопка остается у pending-приглашения).
       var bJoined = false;
       for (var attempt = 0; attempt < 3 && !bJoined; attempt++) {
-        if (attempt > 0 && $(UiKeys.invitationsAcceptButton).exists) {
+        await ensureRemoteReady($);
+        if ($(UiKeys.invitationsAcceptButton).exists) {
           await $(UiKeys.invitationsAcceptButton).scrollTo();
           await $(UiKeys.invitationsAcceptButton).tap();
         }
         bJoined = await waitFor(
           $,
           () async => Repository.instance.me.domainsIds.contains(domainId),
-          timeout: const Duration(seconds: 90),
+          timeout: const Duration(seconds: 40),
         );
       }
       expect(bJoined, isTrue, reason: 'B did not join the shared domain');
