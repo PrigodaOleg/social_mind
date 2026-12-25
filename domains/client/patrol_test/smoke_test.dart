@@ -17,6 +17,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kinnee/notifications/push_notification_service.dart';
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/ui/pages/home.dart';
 import 'package:kinnee/ui/keys.dart';
 import 'package:patrol/patrol.dart';
 import 'package:uuid/uuid.dart';
@@ -43,7 +44,7 @@ void main() {
       await startApp($);
       final aId = await registerNewUser($, name: aName, secret: aSecret);
 
-      await $(UiKeys.homeInvitationsTile).tap();
+      await $(HomePage.emptyGroupsKey).tap();
       await $(UiKeys.invitationsShowMyQrButton).tap();
       // QR на экране — payload тот же, что и в QR: строим продуктовой
       // функцией (детерминирован от me) и отдаем «партнеру».
@@ -59,7 +60,7 @@ void main() {
 
       // --------------------------------- Фаза 2: B (ввод payload руками) --
       final bId = await registerNewUser($, name: bName, secret: bSecret);
-      await $(UiKeys.homeInvitationsTile).tap();
+      await $(HomePage.emptyGroupsKey).tap();
       await $(UiKeys.invitationsPayloadField).enterText(payload);
       await $(UiKeys.invitationsSendAcquaintanceButton).tap();
       // Честный исход отправки (P0-8): галочка появляется только после
@@ -71,7 +72,7 @@ void main() {
 
       // ---------------- Фаза 3: A (принять знакомство -> домен) -----------
       await loginExistingUser($, id: aId, secret: aSecret);
-      await $(UiKeys.homeInvitationsTile).tap();
+      await $(HomePage.emptyGroupsKey).tap();
       await $(UiKeys.invitationsRefreshButton).tap();
       // scrollTo: карточка может быть ниже первого экрана ListView.
       await $(UiKeys.invitationsAcceptButton).scrollTo();
@@ -101,7 +102,7 @@ void main() {
       // деталей строится из MemberProfile B — маскированной копии профиля
       // в домене, которую публикует только сам B при входе (экспонирование).
       await loginExistingUser($, id: bId, secret: bSecret);
-      await $(UiKeys.homeInvitationsTile).tap();
+      await $(HomePage.emptyGroupsKey).tap();
       await $(UiKeys.invitationsRefreshButton).tap();
       // domainJoin-приглашение в инбоксе B; карточка может быть ниже
       // первого экрана ListView — scrollTo перед тапом (не hit-testable
@@ -135,8 +136,8 @@ void main() {
       final syncListenerId =
           Repository.instance.addSyncListener((id, item) {}, (a, b) {});
       Repository.instance.getModel<User>(bId, syncListenerId);
-      await $(UiKeys.homeDomainsTile).tap();
-      await $(UiKeys.domainListCard).tap();
+      // Плитка группы на «Сводке» открывает содержимое домена напрямую.
+      await $(HomePage.groupKey(domainId!)).tap();
       await $(UiKeys.domainAddTaskListTile).tap();
       await $(UiKeys.newTaskListNameField).enterText(listTitle);
       await $(UiKeys.newTaskListCreateButton).tap();

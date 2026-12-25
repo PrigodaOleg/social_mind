@@ -50,15 +50,10 @@ class UiKeys {
     'kinnee_login_existing_submit_button',
   );
 
-  // -- Доска (home) ----------------------------------------------------------
-  /// Плитка «Домены».
-  static const homeDomainsTile = Key('kinnee_home_domains_tile');
-
-  /// Плитка «Знакомства».
-  static const homeInvitationsTile = Key('kinnee_home_invitations_tile');
-
-  /// Плитка «Выход».
-  static const homeLogoutTile = Key('kinnee_home_logout_tile');
+  // -- Доска/Сводка ----------------------------------------------------------
+  // Плитки «Сводки» имеют собственные ключи main (HomePage.emptyGroupsKey /
+  // groupKey(domainId) / taskListsKey / headerKey / moreMenuKey), выход —
+  // UserProfilePage.signOutKey; сценарий patrol пользуется ими напрямую.
 
   // -- Знакомства ------------------------------------------------------------
   /// Кнопка «Показать мой QR».
@@ -88,9 +83,6 @@ class UiKeys {
   );
 
   // -- Домены и списки задач -------------------------------------------------
-  /// Карточка домена в списке доменов (индексируется при нескольких).
-  static const domainListCard = Key('kinnee_domain_list_card');
-
   /// Строка «Добавить список задач» на странице содержимого домена.
   static const domainAddTaskListTile = Key(
     'kinnee_domain_add_task_list_tile',
@@ -115,4 +107,8 @@ class UiKeys {
 
   /// Контейнер пульс-подсветки тайла задачи из тапа по уведомлению (шаг 36).
   static const taskTileHighlight = Key('kinnee_task_tile_highlight');
+
+  // -- Профиль ----------------------------------------------------------------
+  /// Подтверждение выхода в диалоге «Выйти» (шаг 32-PR2: выход из профиля).
+  static const signOutConfirmButton = Key('kinnee_sign_out_confirm_button');
 }

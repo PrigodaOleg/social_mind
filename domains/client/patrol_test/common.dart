@@ -18,6 +18,8 @@ import 'package:kinnee/firebase_options.dart';
 import 'package:kinnee/notifications/push_notification_service.dart';
 import 'package:kinnee/repository/repository.dart';
 import 'package:kinnee/ui/keys.dart';
+import 'package:kinnee/ui/pages/home.dart';
+import 'package:kinnee/ui/pages/user_profile.dart';
 import 'package:patrol/patrol.dart';
 
 /// Ожидание [predicate] с прокачкой кадров; false по таймауту.
@@ -80,8 +82,8 @@ Future<String> registerNewUser(
   await $(UiKeys.createUserFinishButton).tap();
   await $(UiKeys.saveCredentialsContinueButton).tap();
 
-  // Local-first: доска появляется сразу, учетки хранилищ — в фоне.
-  await $(UiKeys.homeInvitationsTile)
+  // Local-first: «Сводка» появляется сразу, учетки хранилищ — в фоне.
+  await $(HomePage.groupsSectionKey)
       .waitUntilVisible(timeout: const Duration(seconds: 60));
   final repo = Repository.instance;
   final ready = await waitFor($, () => remoteReady(repo),
@@ -103,7 +105,7 @@ Future<void> loginExistingUser(
   await $(UiKeys.loginExistingSecretField).enterText(secret);
   await $(UiKeys.loginExistingSubmitButton).tap();
 
-  await $(UiKeys.homeInvitationsTile)
+  await $(HomePage.groupsSectionKey)
       .waitUntilVisible(timeout: const Duration(seconds: 120));
   final repo = Repository.instance;
   final ready = await waitFor($, () => remoteReady(repo),
@@ -113,7 +115,9 @@ Future<void> loginExistingUser(
   }
 }
 
-/// Выход через плитку «Выход» на доске.
+/// Выход через профиль (шаг 32-PR2: «Выйти» переехал с доски в профиль,
+/// с диалогом подтверждения). Вызывающая сторона гарантирует, что мы на
+/// «Сводке» (после [goHome]).
 Future<void> logout(PatrolIntegrationTester $) async {
   // Дебаунс синка — 5 с: дождаться пустой исходящей очереди ДО выхода,
   // иначе неуспех(шие) правки этого пользователя уезжают в очереди СЛЕДУЮЩЕЙ
@@ -127,7 +131,12 @@ Future<void> logout(PatrolIntegrationTester $) async {
   if (pending != 0) {
     fail('patrol: sync queue not empty before logout ($pending changes left)');
   }
-  await $(UiKeys.homeLogoutTile).tap();
+  // Сводка -> Профиль (тап по шапке) -> «Выйти» -> подтверждение
+  // (шаг 32-PR2: выход переехал с доски в профиль, с диалогом).
+  await $(HomePage.headerKey).tap();
+  await $(UserProfilePage.signOutKey).scrollTo();
+  await $(UserProfilePage.signOutKey).tap();
+  await $(UiKeys.signOutConfirmButton).tap();
   await $(UiKeys.loginNewUserButton)
       .waitUntilVisible(timeout: const Duration(seconds: 60));
 }
@@ -146,18 +155,18 @@ Future<void> ensureRemoteReady(PatrolIntegrationTester $) async {
   }
 }
 
-/// Вернуться на доску с вложенного экрана (системный back): страницы
-/// вкладок не меняют стек на home — back'и до появления доски (максимум
-/// 5, глубже сценарий не уходит).
+/// Вернуться на «Сводку» с вложенного экрана (системный back): страницы
+/// вкладок не меняют стек на home — back'и до появления секции «Группы»
+/// (максимум 5, глубже сценарий не уходит).
 Future<void> goHome(PatrolIntegrationTester $) async {
   for (var i = 0; i < 5; i++) {
-    if ($(UiKeys.homeLogoutTile).exists) {
-      await $(UiKeys.homeLogoutTile)
+    if ($(HomePage.groupsSectionKey).exists) {
+      await $(HomePage.groupsSectionKey)
           .waitUntilVisible(timeout: const Duration(seconds: 15));
       return;
     }
     await $.platform.android.pressBack();
     await $.pump(const Duration(milliseconds: 500));
   }
-  fail('patrol: could not return to the board via back navigation');
+  fail('patrol: could not return to the dashboard via back navigation');
 }

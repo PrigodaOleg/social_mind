@@ -81,7 +81,6 @@ class DomainListView extends StatelessWidget {
                     itemBuilder: (context, index) {
                       final domain = domains[index];
                       return _DomainCard(
-                        key: UiKeys.domainListCard,
                         title: domain.title,
                         pending: pendingIds.contains(domain.id),
                         pendingTooltip: l.taskNotConfirmedTooltip,
