@@ -91,10 +91,10 @@ Future<void> loginAndOpenTaskList(WidgetTester tester) async {
   await tester.pumpAndSettle();
   await tester.tap(find.byIcon(Icons.arrow_forward));
   await tester.pumpAndSettle();
-  expect(find.text('Home'), findsOneWidget);
+  expect(find.byKey(HomePage.headerKey), findsOneWidget);
 
-  // Home has two Icons.task_alt (task lists and user profile) - take the first.
-  await tester.tap(find.byIcon(Icons.task_alt).first);
+  // Сводка: строка «Списки задач» (Key-якорь, шаг 32-PR2) ведёт на обзор.
+  await tester.tap(find.byKey(HomePage.taskListsKey));
   await tester.pumpAndSettle();
   expect(find.text('Task lists'), findsOneWidget);
 

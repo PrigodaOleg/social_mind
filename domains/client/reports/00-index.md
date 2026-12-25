@@ -2,6 +2,7 @@
 
 | Дата | Отчёт | Тип |
 |------|-------|-----|
+| 24.12.2026 | [32-summary.md](32-summary.md) — шаг 32-PR2: «Сводка» вместо «Доски» (шапка профиль+⋮, секции «Группы»/«Списки задач», меню ⋮), «Выйти» в профиль с диалогом (ID и секрет), серый UUID убран (D6), «Группы» в 8 пользовательских строках (D7), якоря тестов на Key+семантику, PR шага 32 | шаг 32 (PR2) |
 | 24.12.2026 | [47-profile-qr.md](47-profile-qr.md) — шаг 47 (P1-19): QR знакомства в профиле вместо захардкоженного «Hello, world» — общий виджет `AcquaintanceQr` (payload от `InvitationService.acquaintanceQrPayload`, полнота по `parseAcquaintanceQr`, неполный профиль — подсказка «заполни имя»), страница приглашений переиспользует виджет; механика знакомства и парсер не тронуты, PR #167 | шаг 47 |
 | 24.12.2026 | [44-login-unconfigured-hotfix.md](44-login-unconfigured-hotfix.md) — P0-хотфикс: после #117 вход существующего пользователя валил на сборках без APPWRITE_PROJECT_ID (дефолтные настройки включают Appwrite, init false = провал всего логина); фикс — RemoteStorage.initUnconfigured, «нет конфигурации сборки» = skip без вали логина (tryLogin + initRemoteStorages), Appwrite и Supabase помечают ветку отсутствующего ключа | внеочередной хотфикс |
 | 24.12.2026 | [41-transport-contract-pass.md](41-transport-contract-pass.md) — контракт-пасс Supabase/Firestore по образцу Appwrite (#117): запись «подтверждено или исключение», чтения null≠ошибка, isReady/connection/authLogin, deletions, коллизии (условный UPDATE / runTransaction), saveRawChild, тесты 35+31 на подставных SDK | шаг 41 |
