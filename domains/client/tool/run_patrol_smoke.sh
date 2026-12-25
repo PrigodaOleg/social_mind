@@ -53,10 +53,6 @@ fi
 # adb в PATH для patrol_cli: package:adb спавнит 'adb' из PATH, а на CI
 # platform-tools живут только в $ANDROID_HOME/platform-tools (кейс прогона
 # 25.12: сборка ок, фаза исполнения — AdbExecutableNotFound).
-_SDK="$(find_android_sdk)"
-if [ -n "$_SDK" ] && [ -x "$_SDK/platform-tools/adb" ]; then
-  export PATH="$PATH:$_SDK/platform-tools"
-fi
 
 AVD_NAME="${AVD_NAME:-closers-patrol}"
 ANDROID_SYSTEM_IMAGE="${ANDROID_SYSTEM_IMAGE:-system-images;android-34;google_apis;x86_64}"
@@ -87,6 +83,14 @@ shutdown_emulator() {
     kill "$EMULATOR_PID" 2>/dev/null || true
   fi
 }
+
+# adb в PATH для patrol_cli: package:adb спавнит 'adb' из PATH, а на CI
+# platform-tools живут только в $ANDROID_HOME/platform-tools (кейс прогона
+# 25.12: сборка ок, фаза исполнения — AdbExecutableNotFound).
+_SDK="$(find_android_sdk)"
+if [ -n "$_SDK" ] && [ -x "$_SDK/platform-tools/adb" ]; then
+  export PATH="$PATH:$_SDK/platform-tools"
+fi
 
 if [ -z "$SERIAL" ]; then
   # Эмулятор: создать при необходимости и загрузить (та же схема, что в
