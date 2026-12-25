@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:kinnee/state/state.dart';
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/ui/keys.dart';
 import '../ui.dart';
 
 
@@ -50,6 +51,7 @@ class DomainListView extends StatelessWidget {
               title: Text(l.domainListPageName),
             ),
             floatingActionButton: FloatingActionButton(
+              key: Keys.domainCreateFab,
               onPressed: () async {
                 // Имя задаётся при создании (P0-5), не захардкожено.
                 final name = await showDomainNameDialog(
@@ -81,6 +83,7 @@ class DomainListView extends StatelessWidget {
                     itemBuilder: (context, index) {
                       final domain = domains[index];
                       return _DomainCard(
+                        key: Keys.domainCard(domain.id),
                         title: domain.title,
                         pending: pendingIds.contains(domain.id),
                         pendingTooltip: l.taskNotConfirmedTooltip,
@@ -116,6 +119,7 @@ class DomainListView extends StatelessWidget {
 /// Карточка домена в стиле таймлайна: тонкая рамка, иконка в чипе, шеврон.
 class _DomainCard extends StatelessWidget {
   const _DomainCard({
+    super.key,
     required this.title,
     required this.onTap,
     this.pending = false,

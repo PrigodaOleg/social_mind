@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../l10n/app_localizations.dart';
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/ui/keys.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../theme/app_theme.dart';
 
@@ -63,6 +64,7 @@ class SaveUserCredentialsPage extends StatelessWidget {
                 ),
                 const Spacer(),
                 IconButton(
+                  key: Keys.loginSaveCredentialsSkip,
                   onPressed: () => n.pop(true),
                   icon: const Icon(Icons.arrow_forward))
               ],

@@ -1,0 +1,106 @@
+// Тело сценария «пара» (шаг 38, теги farm/pair/push): знакомство вводом
+// payload руками, общий домен, список задач, задача, «назначить», живые пуши
+// через прод-релей с тапом по системному уведомлению и подсветкой задачи.
+//
+// Роли - отдельными entrypoint-файлами (pair_initiator_test.dart /
+// pair_partner_test.dart): оба процесса делят kernel-кэш, роль через
+// dart-define разъехаться не может (как в integration_test/acquaintance_*).
+// Payload знакомства инициатор печатает в лог строкой PATROL_PAYLOAD=... -
+// обвязка tool/run_patrol_pair.sh передаёт его партнёру через
+// --dart-define=PAIR_PAYLOAD, поэтому сборки строго последовательны.
+//
+// Константы-маркеры ниже общие для обеих ролей (один код - один бандл).
+import 'package:flutter_test/flutter_test.dart';
+import 'package:patrol/patrol.dart';
+
+import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/repository/repository/invitations.dart';
+import 'package:kinnee/ui/keys.dart';
+import 'package:kinnee/ui/pages/home.dart' show HomePage;
+
+import 'common.dart';
+
+/// Имя списка задач в общем домене (партнёр вводит в диалоге).
+const pairListTitle = 'Patrol pair list';
+
+/// Название задачи-маркера: оно же заголовок системных уведомлений -
+/// селектор шторки у обеих ролей.
+const pairTaskTitle = 'Patrol pair task';
+
+/// Ожидание живого пуша (релей + FCM): 60-90 с по сценарию.
+const pairPushWait = Duration(seconds: 90);
+
+/// Ожидание чужих действий по знакомству/домену. Партнёрская сборка
+/// стартует после строки PATROL_PAYLOAD в логе инициатора (последовательные
+/// Gradle-сборки - AGENTS.md), поэтому ожидание инициатора должно
+/// перекрывать сборку и вход партнёра - минуты, а не секунды.
+const pairCounterpartWait = Duration(minutes: 6);
+
+/// Таймаут всего patrolTest пары: два ожидания пушей + два встречных
+/// ожидания + UI-действия. Дефолтный 10-минутный тестовый таймаут
+/// флакует на холодных сборках.
+const pairTestTimeout = Timeout(Duration(minutes: 25));
+
+/// Проверить, что PAIR_PAYLOAD передан и разбирается (роль партнёра).
+String parsePairPayload() {
+  const payload = String.fromEnvironment('PAIR_PAYLOAD');
+  expect(payload, isNotEmpty,
+      reason: 'PAIR_PAYLOAD не задан: партнёр собирается обвязкой '
+          'tool/run_patrol_pair.sh после появления PATROL_PAYLOAD в логе '
+          'инициатора');
+  final parsed = InvitationService.parseAcquaintanceQr(payload);
+  expect(parsed, isNotNull,
+      reason: 'PAIR_PAYLOAD не разобрался как payload знакомства');
+  expect(parsed!.storageKey, isNotEmpty,
+      reason: 'payload без storageKey: инициатор напечатал его до готовности '
+          'хранилищ (см. waitForStoragesReady)');
+  return parsed.userId;
+}
+
+/// Фоновое создание хранилищ после входа (initRemoteStorages +
+/// createUserRemoteStorages против прода): payload знакомства несёт
+/// storageKey инициатора - печатать его можно только после готовности.
+Future<void> waitForStoragesReady(PatrolIntegrationTester $) async {
+  await waitForValue(
+    $,
+    () => Repository.instance.connectedStorages.isNotEmpty,
+    timeout: const Duration(minutes: 2),
+  );
+}
+
+/// Ждать входящее приглашение (знакомство или domainJoin): синк привозит его
+/// в фоне, список входящих обновляется по кнопке «Обновить» - тапаем её в
+/// цикле, пока не появится кнопка «Принять».
+Future<void> waitForIncomingInvitation(
+  PatrolIntegrationTester $, {
+  Duration timeout = pairCounterpartWait,
+}) async {
+  final deadline = DateTime.now().add(timeout);
+  while (true) {
+    await $.pump();
+    if ($(Keys.invitationAcceptButton).exists) return;
+    if ($(Keys.invitationRefreshButton).exists) {
+      await $(Keys.invitationRefreshButton)
+          .tap(settlePolicy: SettlePolicy.trySettle);
+    }
+    if (DateTime.now().isAfter(deadline)) {
+      fail('Входящее приглашение не появилось за $timeout');
+    }
+    await Future<void>.delayed(const Duration(seconds: 3));
+  }
+}
+
+/// Открыть общий домен плиткой группы на «Сводке» (шаг 32-PR2: строка
+/// группы ведёт прямо в домен; id из дерева связей - знакомство создаёт
+/// ровно один общий домен, персональных доменов у «пустого пользователя»
+/// нет).
+Future<String> openSharedDomain(PatrolIntegrationTester $, Repository repo) async {
+  final domainId = await waitForValue($, () => firstSharedDomainId(repo),
+      timeout: pairCounterpartWait);
+  await openDashboard($);
+  await $(HomePage.groupKey(domainId))
+      .waitUntilVisible(timeout: const Duration(seconds: 30));
+  await $(HomePage.groupKey(domainId))
+      .tap(settlePolicy: SettlePolicy.trySettle);
+  return domainId;
+}

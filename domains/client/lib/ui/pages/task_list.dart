@@ -6,6 +6,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
 import 'package:kinnee/state/task_list/task_list.dart';
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/ui/keys.dart';
 import 'package:kinnee/ui/widgets/task_details_sheet.dart';
 import 'package:kinnee/ui/widgets/sync_pending_watcher.dart';
 import 'package:kinnee/ui/widgets/task_list_tile.dart';
@@ -173,6 +174,9 @@ class _TaskListViewState extends State<TaskListView> {
                         side: BorderSide(color: palette.border),
                       ),
                       child: TaskListTile(
+                        key: Keys.taskTile(task.id),
+                        checkboxKey: Keys.taskCheckbox(task.id),
+                        detailsButtonKey: Keys.taskDetailsButton(task.id),
                         title: task.title,
                         value: task.isCompleted,
                         executorName: _executorLabel(bloc, l, task),
@@ -223,6 +227,7 @@ class _TaskListViewState extends State<TaskListView> {
                   },
                 ),
           floatingActionButton: FloatingActionButton(
+            key: Keys.taskCreateFab,
             tooltip: l.addTaskHint,
             onPressed: () => bloc.add(const TaskAddRequested()),
             child: const Icon(Icons.add_task),

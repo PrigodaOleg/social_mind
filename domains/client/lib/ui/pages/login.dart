@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:kinnee/notifications/push_notification_service.dart';
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/ui/keys.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
@@ -72,6 +73,7 @@ class LoginPage extends StatelessWidget {
                   children: [
                     FilledButton(
                       // Blank
+                      key: Keys.loginBlankUserButton,
                       onPressed: () async {
                         User blankUser = User(name: '');
                         bool? isPerformed = await showModalBottomSheet(

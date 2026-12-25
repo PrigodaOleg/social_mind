@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'package:kinnee/ui/keys.dart';
 import 'package:kinnee/ui/l10n/app_localizations.dart';
 
 /// Диалог ввода имени домена — общий для создания и переименования
@@ -62,6 +63,7 @@ class _DomainNameDialogState extends State<_DomainNameDialog> {
       content: Form(
         key: _formKey,
         child: TextFormField(
+          key: Keys.dialogNameField,
           controller: _controller,
           autofocus: true,
           decoration: InputDecoration(labelText: l.domainName),
@@ -76,7 +78,10 @@ class _DomainNameDialogState extends State<_DomainNameDialog> {
         TextButton(
             onPressed: () => Navigator.pop(context),
             child: Text(l.cancel)),
-        FilledButton(onPressed: _submit, child: Text(l.save)),
+        FilledButton(
+            key: Keys.dialogSaveButton,
+            onPressed: _submit,
+            child: Text(l.save)),
       ],
     );
   }

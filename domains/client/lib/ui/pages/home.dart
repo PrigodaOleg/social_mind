@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/ui/keys.dart';
 import '../ui.dart';
 
 
@@ -202,6 +203,7 @@ class _DashboardHeader extends StatelessWidget {
                   icon: Icons.contacts, label: l.contactListPageName),
             ),
             PopupMenuItem(
+              key: Keys.dashboardInvitationsMenuItem,
               value: InvitationPage.routeName,
               child: _MenuRow(
                   icon: Icons.person_add_alt, label: l.invitationsPageTitle),

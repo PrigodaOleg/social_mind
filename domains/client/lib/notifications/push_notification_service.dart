@@ -375,4 +375,19 @@ class PushNotificationService {
   Future<void> showEvent({required String title, required String body}) async {
     await _showLocalNotification(title: title, body: body);
   }
+
+  /// Показ локального уведомления с payload-ом события - ТОЛЬКО для
+  /// Patrol-тестов (patrol_test/notification_tap_test.dart: уведомление →
+  /// тап по системному уведомлению → маршрутизация с подсветкой задачи).
+  /// Прод-код уведомления с payload показывает через [_handlePushMessage] и
+  /// [showPushFromBackground]; тест строит payload сам
+  /// (encodeNotificationPayload), поэтому prod-логика не меняется.
+  @visibleForTesting
+  Future<void> showNotificationForTest({
+    required String title,
+    required String body,
+    required String payload,
+  }) async {
+    await _showLocalNotification(title: title, body: body, payload: payload);
+  }
 }

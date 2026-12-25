@@ -6,6 +6,7 @@ import 'package:pretty_qr_code/pretty_qr_code.dart';
 
 import 'package:kinnee/state/state.dart';
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/ui/keys.dart';
 import '../ui.dart';
 import '../widgets.dart';
 
@@ -161,6 +162,7 @@ class _InvitationViewState extends State<InvitationView> {
                       Text(l.invitationsAcquaintanceHint),
                       const SizedBox(height: 8),
                       ElevatedButton(
+                        key: Keys.invitationShowMyQrButton,
                         onPressed: () => b.add(const AcquaintanceQrGenerated()),
                         child: Text(l.invitationsShowMyQr),
                       ),
@@ -188,6 +190,7 @@ class _InvitationViewState extends State<InvitationView> {
                       Text(l.invitationsSendByQrTitle),
                       const SizedBox(height: 8),
                       TextField(
+                        key: Keys.invitationQrDataField,
                         controller: _qrInputController,
                         decoration: InputDecoration(
                           labelText: l.invitationsQrDataLabel,
@@ -200,6 +203,7 @@ class _InvitationViewState extends State<InvitationView> {
                         runSpacing: 8,
                         children: [
                           ElevatedButton(
+                            key: Keys.invitationSendAcquaintanceButton,
                             onPressed: () => _dispatchParsed(_qrInputController.text),
                             child: Text(l.invitationsSendAcquaintance),
                           ),
@@ -259,6 +263,7 @@ class _InvitationViewState extends State<InvitationView> {
                       Text(l.invitationsIncomingTitle),
                       const SizedBox(height: 8),
                       ElevatedButton(
+                        key: Keys.invitationRefreshButton,
                         onPressed: () => b.add(const IncomingInvitationsRefreshRequested()),
                         child: Text(l.invitationsRefresh),
                       ),
@@ -347,6 +352,7 @@ class _InvitationViewState extends State<InvitationView> {
                                     spacing: 8,
                                     children: [
                                       ElevatedButton(
+                                        key: Keys.invitationAcceptButton,
                                         onPressed: () => b.add(IncomingInvitationAccepted(item.invitation.id)),
                                         child: Text(l.invitationsAccept),
                                       ),

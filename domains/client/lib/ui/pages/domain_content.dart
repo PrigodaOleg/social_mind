@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:kinnee/repository/repository.dart';
 import 'package:kinnee/state/state.dart';
+import 'package:kinnee/ui/keys.dart';
 import '../ui.dart';
 
 class DomainContentPage extends StatelessWidget {
@@ -57,6 +58,7 @@ class DomainContentView extends StatelessWidget {
         content: Form(
           key: formKey,
           child: TextFormField(
+            key: Keys.dialogNameField,
             controller: controller,
             autofocus: true,
             decoration: InputDecoration(labelText: l.taskListName),
@@ -76,6 +78,7 @@ class DomainContentView extends StatelessWidget {
               onPressed: () => Navigator.pop(dialogContext, false),
               child: Text(l.cancel)),
           FilledButton(
+              key: Keys.dialogSaveButton,
               onPressed: () {
                 if (formKey.currentState?.validate() ?? false) {
                   Navigator.pop(dialogContext, true);
@@ -277,6 +280,7 @@ class DomainContentView extends StatelessWidget {
                   ),
               const SizedBox(height: 8),
               _ContentTile(
+                key: Keys.domainAddTaskListTile,
                 icon: Icons.playlist_add,
                 title: l.addTaskList,
                 highlighted: true,
@@ -470,6 +474,7 @@ class _MemberChip extends StatelessWidget {
 /// иконка в чипе, шеврон. [highlighted] — строка действия («добавить»).
 class _ContentTile extends StatelessWidget {
   const _ContentTile({
+    super.key,
     required this.icon,
     required this.title,
     required this.onTap,

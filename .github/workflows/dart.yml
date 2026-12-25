@@ -391,6 +391,126 @@ jobs:
           if-no-files-found: ignore
 
 
+  # Patrol smoke (шаг 38): нативная интеграция уведомлений - локальное
+  # уведомление с payload, тап по системному уведомлению в шторке, список
+  # задач с подсветкой (patrol_test/notification_tap_test.dart). Джоба
+  # continue-on-error, пока не докажет стабильность (снять после двух недель
+  # зелёного - решение шага 38); живой пуш в CI не гоняется (только smoke),
+  # гейт пуша - на ферме, два зелёных прогона подряд. Подготовка эмулятора
+  # дублирует e2e-android осознанно (рефакторинг флакущей джобы не входит в
+  # шаг). Бэкенд приложения - прод со свежими аккаунтами: lib/ не умеет
+  # useEmulator (эмуляторы Firebase поддерживают только integration_test-харнессы).
+  patrol-android:
+    # см. комментарий к job build: тяжёлые джобы — только прекоммит (PR) и вручную
+    if: github.event_name != 'push'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 'Set up JDK 21'
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: '21'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('domains/client/android/**/*.gradle', 'domains/client/android/gradle*', 'domains/client/pubspec.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install Android SDK components
+        working-directory: ./domains/client
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          for i in 1 2 3; do
+            if "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "platform-tools" \
+              "system-images;android-34;google_apis;x86_64" > /dev/null; then
+              echo "SDK components installed (attempt $i)"
+              exit 0
+            fi
+            echo "::warning::sdkmanager failed (attempt $i), retrying..."
+            sleep 10
+          done
+          echo "::error::sdkmanager failed after 3 attempts"
+          exit 1
+
+      - name: Install dependencies
+        working-directory: ./domains/client
+        run: flutter pub get
+
+      - name: Generate google-services.json
+        working-directory: ./domains/client
+        run: echo '{"project_info":{"project_number":"${{ secrets.CLOSERS_PROJECT_NUMBER }}","project_id":"${{ secrets.CLOSERS_PROJECT_ID }}","storage_bucket":"${{ secrets.CLOSERS_PROJECT_ID }}.appspot.com"},"client":[{"client_info":{"mobilesdk_app_id":"${{ secrets.CLOSERS_ANDROID_APP_ID }}","android_client_info":{"package_name":"app.kinnee.mobile"}},"oauth_client":[],"api_key":[{"current_key":"${{ secrets.CLOSERS_ANDROID_API_KEY }}"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],"configuration_version":"1"}' >> android/app/google-services.json
+
+      - name: Warm up Gradle dependencies
+        working-directory: ./domains/client
+        run: |
+          delays=(30 60 90 120 120 120)
+          for i in "${!delays[@]}"; do
+            n=$((i+1))
+            if flutter build apk --debug; then
+              echo "Gradle dependencies resolved (attempt $n)"
+              exit 0
+            fi
+            echo "::warning::gradle warm-up failed (attempt $n), retrying in ${delays[$i]}s..."
+            sleep "${delays[$i]}"
+          done
+          echo "::error::gradle warm-up failed after ${#delays[@]} attempts"
+          exit 1
+
+      - name: Install patrol_cli
+        run: flutter pub global activate patrol_cli 4.10.0
+
+      - name: Run patrol smoke
+        working-directory: ./domains/client
+        # Собственный таймаут степа: healthy прогон (сборка тестового бандла
+        # + тест) ~10-15 мин; зависший тест не должен съедать таймаут джобы -
+        # иначе upload логов не выполнится.
+        timeout-minutes: 25
+        env:
+          # Бэкенд приложения - прод (свежие аккаунты, решение шага 38).
+          CLOSERS_ANDROID_API_KEY: ${{ secrets.CLOSERS_ANDROID_API_KEY }}
+          CLOSERS_ANDROID_APP_ID: ${{ secrets.CLOSERS_ANDROID_APP_ID }}
+          CLOSERS_PROJECT_ID: ${{ secrets.CLOSERS_PROJECT_ID }}
+          CLOSERS_PROJECT_NUMBER: ${{ secrets.CLOSERS_PROJECT_NUMBER }}
+          CLOSERS_DATABASE_URL: ${{ secrets.CLOSERS_DATABASE_URL }}
+        run: |
+          chmod +x tool/run_patrol_smoke.sh
+          tool/run_patrol_smoke.sh
+
+      - name: Upload patrol logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: patrol-android-logs
+          include-hidden-files: true
+          path: |
+            ./domains/client/.dart_tool/patrol_smoke.log
+            ./domains/client/.dart_tool/patrol_smoke_emulator.log
+          if-no-files-found: ignore
+
+
   # E2E-проверка работоспособности web-версии: собираем web-бандл, раздаём
   # его локально и в headless Chrome убеждаемся, что приложение проходит
   # splash-экран и показывает LoginPage (регрессия «зависания на splash»).

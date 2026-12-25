@@ -47,4 +47,12 @@ app.*.map.json
 # Local debug artifacts
 *.isar
 *.isar-lck
+
+# Patrol (patrol_cli): собранный тестовый бандл и локальное окружение прогонов
+patrol_test/test_bundle.dart
+.patrol.env
+
+# Patrol-прогоны на ферме: патченный прод google-services.json (см.
+# tool/run_patrol_pair.sh) — оригинал хранится вне репозитория
+android/app/google-services.json.bak-patrol
 google-services.json

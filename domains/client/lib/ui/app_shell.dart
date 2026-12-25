@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/ui/keys.dart';
 
 import 'l10n/app_localizations.dart';
 import 'theme/app_theme.dart';
@@ -134,6 +135,7 @@ class NavTabBar extends StatelessWidget {
               for (final tab in left)
                 Expanded(
                   child: _NavTabButton(
+                    key: Keys.navTab(tab.id),
                     tab: tab,
                     label: NavTabs.label(l, tab),
                     selected: tab.id == selectedTabId,
@@ -155,6 +157,7 @@ class NavTabBar extends StatelessWidget {
               for (final tab in right)
                 Expanded(
                   child: _NavTabButton(
+                    key: Keys.navTab(tab.id),
                     tab: tab,
                     label: NavTabs.label(l, tab),
                     selected: tab.id == selectedTabId,
@@ -173,6 +176,7 @@ class NavTabBar extends StatelessWidget {
 /// Кнопка вкладки: иконка + подпись, выбранная - акцентом (стиль _DockTab).
 class _NavTabButton extends StatelessWidget {
   const _NavTabButton({
+    super.key,
     required this.tab,
     required this.label,
     required this.selected,

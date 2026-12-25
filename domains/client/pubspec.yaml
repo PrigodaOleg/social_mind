@@ -114,6 +114,12 @@ dev_dependencies:
   # ui
   flutter_gen: ^5.1.1
 
+  # Patrol e2e: интеграция с нативным UI (шторка уведомлений, тап по
+  # системному уведомлению). Пин без caret: patrol_cli сверяет пару
+  # версий по pubspec.lock. Ниже 4.12.0 не опускаться: первая версия
+  # без импорта package:flutter/material.dart (deprecated с Flutter 3.47).
+  patrol: 4.12.0
+
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
 # The following section is specific to Flutter packages.
@@ -170,3 +176,13 @@ dependency_overrides:
       url: https://github.com/ThexXTURBOXx/flutter_web_auth_2.git
       ref: 6.1.0
       path: flutter_web_auth_2_desktop_webview_stub
+
+# Конфигурация Patrol (читается patrol_cli при сборке тестового бандла):
+# app_name - отображаемое имя приложения (как CFBundleDisplayName в
+# ios/Runner/Info.plist); package/bundle id - по applicationId приложения.
+patrol:
+  app_name: Kinnee
+  android:
+    package_name: app.kinnee.mobile
+  ios:
+    bundle_id: app.kinnee.mobile

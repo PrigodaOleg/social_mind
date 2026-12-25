@@ -161,3 +161,27 @@
 
 ### Офлайн-первый логин
 - Hashed_password (выведен из секрета) персистится ДО `createUserAndAuth` (сеть могла упасть), а `authRemoteStorages` при `user-not-found` создает учетку тем же паролем — иначе пользователь, созданный офлайн, навсегда остается без аутентификации RTDB: строгие правила БД режут и синк, и запись push_tokens (кейс 12.12, P20: логин при выключенном Wi-Fi).
+
+### Patrol-тесты (нативные e2e, шаг 38)
+
+- Что это: `patrol_test/` — нативная автоматизация (шторка, тап по системному
+  уведомлению, `pressHome`), чего не умеет `integration_test`. Существующие
+  сьюты остаются в `integration_test/` (перенос — отдельное решение).
+- Версии: `patrol: 4.12.0` (pubspec, пин) + `patrol_cli 4.10.0`
+  (`flutter pub global activate patrol_cli 4.10.0`; PATH добавляет
+  `~/.pub-cache/bin`). Пара сверяется CLI по `pubspec.lock`.
+- Запуск: `make test-patrol-smoke` (одно устройство/AVD;
+  `tool/run_patrol_smoke.sh`) и `make test-patrol-pair` (два устройства фермы,
+  прод, живые пуши; `tool/run_patrol_pair.sh`). CI — джоба `patrol-android`
+  (`continue-on-error`, тег `smoke`).
+- Бэкенд — прод со свежими аккаунтами (решение шага 38): приложение не умеет
+  useEmulator; dart-define `CLOSERS_*` берут из канонического
+  google-services.json (по умолчанию `~/google-services.json`, env
+  `GOOGLE_SERVICES_JSON`). Скрипты патчат `package_name` → `app.kinnee.mobile`,
+  временно кладут файл в `android/app/` и возвращают прежний.
+- Нативные правки: только `android/app/build.gradle` (instrumentation runner,
+  оркестратор `ANDROIDX_TEST_ORCHESTRATOR`, `androidTestUtil`) и
+  `android/app/src/androidTest/.../MainActivityTest.java`. Release-строки
+  (`testBuildType`, `releaseImplementation project(":patrol")`) не добавлять —
+  в публикуемый APK Patrol не попадает. iOS — таргет `RunnerUITests` (PR2).
+- Правила фермы и грабли — `AGENTS.md`, раздел «Patrol-тесты».

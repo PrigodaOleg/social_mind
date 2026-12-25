@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:kinnee/repository/models/models.dart';
+import 'package:kinnee/ui/keys.dart';
 import '../l10n/app_localizations.dart';
 
 /// Результат редактирования деталей задачи: исполнитель, дедлайн и время
@@ -160,6 +161,7 @@ class _TaskDetailsSheetState extends State<_TaskDetailsSheet> {
               children: [
                 for (final u in widget.candidates)
                   FilterChip(
+                    key: Keys.taskExecutorChip(u.id),
                     label: Text(_userName(u)),
                     selected: _executorId == u.id,
                     onSelected: (_) => setState(() {
@@ -251,6 +253,7 @@ class _TaskDetailsSheetState extends State<_TaskDetailsSheet> {
             SizedBox(
               width: double.infinity,
               child: TextButton(
+                key: Keys.taskDetailsSaveButton,
                 onPressed: () {
                   widget.onSave(TaskDetailsResult(
                     executorId: _executorId,

@@ -626,6 +626,54 @@ Isar НЕ мигрирует старые БД: `Isar.open` падает (`no su
 `_ready` (деградация в офлайн). Утилиты — `web_idb_web.dart`/`web_idb_stub.dart`
 (условный импорт: `package:web` ломает VM-тесты через dart:js_interop).
 
+### Patrol-тесты (шаг 38)
+
+Нативные e2e (`patrol_test/`): то, что integration_test не умеет — шторка,
+тап по системному уведомлению, подсветка задачи из тапа. Пара версий пинится:
+`patrol: 4.12.0` (pubspec, без caret) + `patrol_cli 4.10.0`
+(`flutter pub global activate patrol_cli 4.10.0`, `PATH="$PATH:$HOME/.pub-cache/bin"`).
+Ниже 4.12.0 patrol не опускать: первая версия без импорта material (deprecated
+с Flutter 3.47).
+
+- Каталоги/теги: тесты в `patrol_test/` (не в `integration_test/` — `patrol test`
+  без `--target` собрал бы в бандл не-Patrol сьюты); теги `smoke` (одно
+  устройство, CI), `farm`/`pair`/`push` (пара на ферме), `spike`
+  (интеграционный спайк). Роли пары — отдельными entrypoint-файлами
+  (`pair_initiator_test.dart`/`pair_partner_test.dart`): роль через dart-define
+  нельзя (общий kernel-кэш).
+- Ключи: только `Key` из `lib/ui/keys.dart` (состав — виджеты сценария шага 38);
+  текст — для системного UI (заголовок уведомления = title задачи, селектор
+  `Selector(textContains:)`). В `lib/` ключи без рефакторинга виджетов.
+- Команды: `make test-patrol-smoke` (одно устройство/AVD,
+  `tool/run_patrol_smoke.sh`), `make test-patrol-pair` (два устройства, прод,
+  `tool/run_patrol_pair.sh`), CI — джоба `patrol-android` (continue-on-error).
+  Тест руками: `patrol test --target patrol_test/notification_tap_test.dart
+  --tags smoke -d <serial>`.
+- Бэкенд — ПРОД со свежими аккаунтами (решение шага 38): `lib/` не умеет
+  useEmulator (эмуляторы Firebase — только integration_test-харнессы).
+  dart-define `CLOSERS_*` — из канонического google-services.json
+  (`~/google-services.json`, `GOOGLE_SERVICES_JSON`); файл патчится
+  package_name=app.kinnee.mobile и временно кладётся в `android/app/`
+  (скрипты возвращают прежний).
+- Нативные правки (единственные, кроме них `android/` и `ios/` не трогать):
+  `testInstrumentationRunner`/`testOptions`/`androidTestUtil` в
+  `android/app/build.gradle` + `MainActivityTest.java` (androidTest source
+  set). Строки `testBuildType` и `releaseImplementation project(":patrol")`
+  НЕ добавлять — они кладут Patrol в публикуемый APK.
+- Правила фермы: экран будить (`KEYCODE_WAKEUP` + свайп), на прогон
+  `stay_on_while_plugged_in=7`, после — `0`; `POST_NOTIFICATIONS` выдавать
+  `pm grant` фоновым циклом с момента старта — диалог разрешения пересоздаёт
+  `MainActivity` и изолят теста гибнет (диагностика 16.12); сборки пары —
+  строго последовательно (партнёр стартует после строки `PATROL_PAYLOAD=...`
+  в логе инициатора).
+- Грабли: splash с Lottie и пульс подсветки задачи — бесконечные анимации,
+  `SettlePolicy.trySettle` вместо жёсткого settle; `waitUntilVisible` вместо
+  pump-цепочек; id моделей UI не отдаёт — брать из дерева связей репозитория
+  (`me.children` → `TaskList.tasks` → `Task`, `me.domainsIds` →
+  `domain.children`); «Пустой пользователь» без имени — общий домен
+  называется «Знакомство с» (артефакт `Знакомство с ${name}` при пустом
+  имени), чип исполнителя искать по id пользователя из payload, не по имени.
+
 ## 4. Правила правки кода
 
 - Модели данных → `lib/repository/models/` (новый файл — `part of 'models.dart'`, см. `user.dart`, `task.dart`).

@@ -5,6 +5,8 @@ import 'package:kinnee/ui/theme/app_theme.dart';
 class TaskListTile extends StatelessWidget {
   const TaskListTile({
     super.key,
+    this.checkboxKey,
+    this.detailsButtonKey,
     required this.title,
     required this.value,
     required this.onValueChanged,
@@ -25,6 +27,10 @@ class TaskListTile extends StatelessWidget {
     this.pending = false,
     this.pendingTooltip,
   });
+
+  /// Ключ чекбокса и кнопки деталей (Patrol-тесты: действия над задачей).
+  final Key? checkboxKey;
+  final Key? detailsButtonKey;
 
   final String title;
   final bool value;
@@ -92,6 +98,7 @@ class TaskListTile extends StatelessWidget {
       child: Row(
         children: <Widget>[
           Checkbox(
+            key: checkboxKey,
             value: value,
             // Компактный чекбокс: стандартный тап-таргет 40px разувеличивает тайл.
             materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -180,6 +187,7 @@ class TaskListTile extends StatelessWidget {
             ),
           if (onDetails != null)
             IconButton(
+              key: detailsButtonKey,
               tooltip: detailsTooltip,
               icon: const Icon(Icons.tune_outlined, size: 20),
               // Компактная кнопка: min 40x40 у IconButton держит высоту тайла.

@@ -2,6 +2,7 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:kinnee/state/state.dart';
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/ui/keys.dart';
 import '../ui.dart';
 
 class TaskListsPage extends StatelessWidget {
@@ -43,6 +44,7 @@ class TaskListsView extends StatelessWidget {
               title: Text(l.taskListsPageName),
             ),
             floatingActionButton: FloatingActionButton(
+              key: Keys.taskListCreateFab,
               onPressed: () {
                 context.read<TaskListsBloc>().add(
                   TaskListCreationRequested(l.taskListDefaultName)
@@ -69,6 +71,7 @@ class TaskListsView extends StatelessWidget {
                     itemBuilder: (context, index) {
                       final list = lists[index];
                       return _TaskListCard(
+                        key: Keys.taskListCard(list.id),
                         palette: palette,
                         title: list.title,
                         onTap: () =>
@@ -86,6 +89,7 @@ class TaskListsView extends StatelessWidget {
 /// Карточка списка задач в стиле таймлайна: тонкая рамка, иконка, шеврон.
 class _TaskListCard extends StatelessWidget {
   const _TaskListCard({
+    super.key,
     required this.palette,
     required this.title,
     required this.onTap,
