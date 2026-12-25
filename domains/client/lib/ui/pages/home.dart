@@ -62,7 +62,6 @@ class HomeView extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           _BoardTile(
-            key: UiKeys.homeTaskListsTile,
             icon: Icons.task_alt,
             label: l.taskListsPageName,
             onTap: () => n.pushNamed(TaskListsPage.routeName),

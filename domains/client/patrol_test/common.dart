@@ -121,6 +121,12 @@ Future<void> logout(PatrolIntegrationTester $) async {
   // отвергается правилами и откатывает всю пачку — найдено сценарием 25.12).
   await waitFor($, () async => Repository.instance.pendingChangesCount == 0,
       timeout: const Duration(seconds: 30));
+  // Таймаут очереди — не повод продолжать: неуспех(шие) правки уехали бы в
+  // следующую сессию (очередь глобальна), ломая её синк чужими моделями.
+  final pending = Repository.instance.pendingChangesCount;
+  if (pending != 0) {
+    fail('patrol: sync queue not empty before logout ($pending changes left)');
+  }
   await $(UiKeys.homeLogoutTile).tap();
   await $(UiKeys.loginNewUserButton)
       .waitUntilVisible(timeout: const Duration(seconds: 60));

@@ -51,9 +51,6 @@ class UiKeys {
   );
 
   // -- Доска (home) ----------------------------------------------------------
-  /// Плитка «Списки задач».
-  static const homeTaskListsTile = Key('kinnee_home_task_lists_tile');
-
   /// Плитка «Домены».
   static const homeDomainsTile = Key('kinnee_home_domains_tile');
 
