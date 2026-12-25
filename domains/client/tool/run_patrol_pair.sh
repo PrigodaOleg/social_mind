@@ -240,11 +240,21 @@ INIT_LOG=.dart_tool/patrol_pair_initiator.log
 PARTNER_LOG=.dart_tool/patrol_pair_partner.log
 rm -f "$INIT_LOG" "$PARTNER_LOG"
 
+# Инкрементальная ловушка (память «stale kernel», ферма 25.12): подряд
+# идущие patrol-сборки ролей в одном дереве отдали партнёру СТАРОЕ ядро -
+# dart-define PAIR_PAYLOAD пуст (зонд PATROL_FIELD_LEN=0), при этом
+# CLOSERS_* работали (те же значения у обеих ролей). Чистим kernel-кэши
+# flutter перед КАЖДОЙ сборкой роли; gradle-зависимости остаются тёплыми.
+clear_flutter_kernel_cache() {
+  rm -rf .dart_tool/flutter_build build/app/intermediates/flutter >/dev/null 2>&1 || true
+}
+
 echo "== Initiator build+test on $INITIATOR_SERIAL =="
 # Буфер logcat держит PATROL_PAYLOAD прошлых прогонов (пользователь при
 # каждой установке свежий) - чистим до старта, иначе обвязка схватит
 # протухший payload.
 "$ADB" -s "$INITIATOR_SERIAL" logcat -c >/dev/null 2>&1 || true
+clear_flutter_kernel_cache
 patrol test \
   --target patrol_test/pair_initiator_test.dart \
   -d "$INITIATOR_SERIAL" \
@@ -274,6 +284,8 @@ if [ -z "$PAYLOAD" ]; then
 fi
 
 echo "== Partner build+test on $PARTNER_SERIAL (payload received) =="
+# Свежее ядро: см. clear_flutter_kernel_cache (stale kernel без PAIR_PAYLOAD).
+clear_flutter_kernel_cache
 PARTNER_RC=0
 patrol test \
   --target patrol_test/pair_partner_test.dart \
