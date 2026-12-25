@@ -237,15 +237,26 @@ PARTNER_LOG=.dart_tool/patrol_pair_partner.log
 rm -f "$INIT_LOG" "$PARTNER_LOG"
 
 echo "== Initiator build+test on $INITIATOR_SERIAL =="
+# Буфер logcat держит PATROL_PAYLOAD прошлых прогонов (пользователь при
+# каждой установке свежий) - чистим до старта, иначе обвязка схватит
+# протухший payload.
+"$ADB" -s "$INITIATOR_SERIAL" logcat -c >/dev/null 2>&1 || true
 patrol test \
   --target patrol_test/pair_initiator_test.dart \
   -d "$INITIATOR_SERIAL" \
   "${PROD_DEFINES[@]}" >"$INIT_LOG" 2>&1 &
 INIT_PID=$!
 
+# PATROL_PAYLOAD инициатор печатает из тестового изолята. patrol test НЕ
+# прокидывает Dart-print'ы в свой stdout (ферма 25.12: строка есть в logcat
+# устройства, в логе CLI её нет) - опрашиваем ОБА источника: лог CLI и
+# logcat инициатора.
 PAYLOAD=""
 for i in $(seq 1 1800); do
-  PAYLOAD="$(grep -m1 -o 'PATROL_PAYLOAD=.*' "$INIT_LOG" 2>/dev/null | cut -d= -f2- || true)"
+  PAYLOAD="$(grep -m1 -o 'PATROL_PAYLOAD=.*' "$INIT_LOG" 2>/dev/null | cut -d= -f2- | tr -d '\r' || true)"
+  if [ -z "$PAYLOAD" ]; then
+    PAYLOAD="$("$ADB" -s "$INITIATOR_SERIAL" logcat -d 2>/dev/null | grep -m1 -o 'PATROL_PAYLOAD=.*' | cut -d= -f2- | tr -d '\r' || true)"
+  fi
   [ -n "$PAYLOAD" ] && break
   if ! kill -0 "$INIT_PID" 2>/dev/null; then break; fi
   sleep 1
