@@ -70,6 +70,10 @@ if [ -z "$ADB" ]; then
   echo "ERROR: adb not found." >&2
   exit 1
 fi
+# patrol_cli зовёт adb из PATH (finalizer/установка): platform-tools должны
+# быть на PATH, иначе CI-раннер падает AdbExecutableNotFound (джоба
+# patrol-android, 25.12). Добавление идемпотентно для локального PATH.
+PATH="$(dirname "$ADB"):$PATH"
 
 # patrol_cli - глобально через `flutter pub global activate patrol_cli 4.10.0`
 # (пара версий patrol/patrol_cli сверяется CLI по pubspec.lock).

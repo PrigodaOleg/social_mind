@@ -63,6 +63,10 @@ fi
 
 ADB="$(find_adb)"
 [ -n "$ADB" ] || { echo "ERROR: adb not found." >&2; exit 1; }
+# patrol_cli зовёт adb из PATH (finalizer/установка): platform-tools должны
+# быть на PATH, иначе CI-раннер падает AdbExecutableNotFound (джоба
+# patrol-android, 25.12). Добавление идемпотентно для локального PATH.
+PATH="$(dirname "$ADB"):$PATH"
 
 PATH="$HOME/.pub-cache/bin:$PATH"
 command -v patrol >/dev/null 2>&1 || {
