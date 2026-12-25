@@ -19,9 +19,20 @@ class DomainContentPage extends StatelessWidget {
           onPressed: () => n.pushNamed(DomainListPage.routeName),
           child: const Text('Domains'));
     }
-    return BlocProvider(
-      create: (_) => DomainContentBloc(repository: repository, domainId: id!)
-        ..add(const DomainContentInitRequested()),
+    return MultiBlocProvider(
+      providers: [
+        BlocProvider(
+          create: (_) => DomainContentBloc(repository: repository, domainId: id!)
+            ..add(const DomainContentInitRequested()),
+        ),
+        // Приглашения домена (шаг 30): список предложений, приглашение
+        // контакта, голос и отзыв. Свой экземпляр bloc - состояние
+        // приглашений не делится с экраном «Приглашения».
+        BlocProvider(
+          create: (_) => InvitationBloc(repository: repository)
+            ..add(DomainProposalsRefreshRequested(id!)),
+        ),
+      ],
       child: DomainContentView(repository),
     );
   }
@@ -84,11 +95,57 @@ class DomainContentView extends StatelessWidget {
     }
   }
 
+  /// Пригласить контакт в домен (шаг 30): пикер моих контактов без
+  /// участников и pending-приглашённых; исход отправки - BlocListener
+  /// по lastSendOutcome.
+  Future<void> _invite(BuildContext context, Domain domain, Repository repository) async {
+    final l = AppLocalizations.of(context);
+    final candidates =
+        await InvitationService(repository).inviteCandidates(domain.id);
+    if (!context.mounted) return;
+    if (candidates.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l.domainInviteNoCandidates)),
+      );
+      return;
+    }
+    final picked = await showContactPickerDialog(
+      context,
+      contacts: {for (final contact in candidates) contact.id: contact},
+    );
+    if (picked is! Contact || !context.mounted) return;
+    context.read<InvitationBloc>().add(
+          DomainInvitationCreated(domain: domain, contact: picked),
+        );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     final n = Navigator.of(context);
-    return BlocBuilder<DomainContentBloc, DomainContentState>(
+    return BlocListener<InvitationBloc, InvitationState>(
+      // Исход приглашения в домен (шаг 30): честная обратная связь
+      // (P0-8) - «не отправлено» не должно теряться молча.
+      listenWhen: (previous, current) =>
+          previous.lastSendOutcome != current.lastSendOutcome ||
+          previous.error != current.error,
+      listener: (context, state) {
+        final messenger = ScaffoldMessenger.of(context);
+        if (state.error != null) {
+          messenger.showSnackBar(
+            SnackBar(content: Text(_invitationErrorText(state.error!, l))),
+          );
+          return;
+        }
+        if (state.lastSendOutcome == null) return;
+        final text = switch (state.lastSendOutcome!) {
+          InvitationSendOutcome.sent => l.domainInviteSent,
+          InvitationSendOutcome.offline => l.invitationsSendFailedOffline,
+          InvitationSendOutcome.failed => l.invitationsSendFailed,
+        };
+        messenger.showSnackBar(SnackBar(content: Text(text)));
+      },
+      child: BlocBuilder<DomainContentBloc, DomainContentState>(
       builder: (context, state) {
         final domain = state.domain;
         // Пока я не разобрался, что делать, мы пришли в это окно по прямой
@@ -106,6 +163,10 @@ class DomainContentView extends StatelessWidget {
             actions: [
               PopupMenuButton<String>(
                 onSelected: (value) async {
+                  if (value == 'invite') {
+                    await _invite(context, domain, repository);
+                    return;
+                  }
                   if (value != 'rename') return;
                   final name = await showDomainNameDialog(
                     context,
@@ -116,6 +177,8 @@ class DomainContentView extends StatelessWidget {
                   bloc.add(DomainRenamed(name));
                 },
                 itemBuilder: (_) => [
+                  PopupMenuItem(
+                      value: 'invite', child: Text(l.domainInviteAction)),
                   PopupMenuItem(
                       value: 'rename', child: Text(l.renameDomain)),
                 ],
@@ -150,6 +213,51 @@ class DomainContentView extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
               ],
+              // Приглашения домена (шаг 30): pending-предложения -
+              // согласовать («все согласны»), моё - отозвать. Пушей нет:
+              // список обновляется при открытии экрана и после действий.
+              BlocBuilder<InvitationBloc, InvitationState>(
+                builder: (context, invitationState) {
+                  if (invitationState.domainProposals.isEmpty) {
+                    return const SizedBox.shrink();
+                  }
+                  final service = InvitationService(repository);
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        l.domainInvitationsTitle,
+                        style: TextStyle(
+                          color: TimelinePalette.of(Theme.of(context).brightness)
+                              .textSecondary,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      for (final proposal in invitationState.domainProposals)
+                        _ProposalTile(
+                          proposal: proposal,
+                          inviterName: _memberName(service, proposal.invitation.description,
+                              proposal.invitation.originatorId),
+                          inviteeName: _memberName(service, proposal.invitation.inviteeName,
+                              proposal.invitation.inviteeId),
+                          onVote: (approved) => context.read<InvitationBloc>().add(
+                                DomainProposalVoted(
+                                  proposal: proposal,
+                                  domain: domain,
+                                  approved: approved,
+                                ),
+                              ),
+                          onWithdraw: () => context.read<InvitationBloc>().add(
+                                DomainInvitationWithdrawn(proposal.invitation),
+                              ),
+                        ),
+                      const SizedBox(height: 16),
+                    ],
+                  );
+                },
+              ),
               Text(
                 l.tasksListsTitle,
                 style: TextStyle(
@@ -181,7 +289,115 @@ class DomainContentView extends StatelessWidget {
           ),
         );
       },
+      ),
     );
+  }
+}
+
+/// Приглашение в домен: предложение на согласование (шаг 30). Карточка
+/// «кто кого приглашает» + кнопки: моё pending - «Отозвать», чужое без
+/// моего голоса - «Согласен»/«Не согласен», остальное - статус.
+class _ProposalTile extends StatelessWidget {
+  const _ProposalTile({
+    required this.proposal,
+    required this.inviterName,
+    required this.inviteeName,
+    required this.onVote,
+    required this.onWithdraw,
+  });
+
+  final DomainProposal proposal;
+  final String inviterName;
+  final String inviteeName;
+  final ValueChanged<bool> onVote;
+  final VoidCallback onWithdraw;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final t = Theme.of(context);
+    final invitation = proposal.invitation;
+    final Widget action;
+    if (proposal.authoredByMe) {
+      // Моё предложение: автоголос автора уже стоит в approvals - «Отозвать»
+      // (пока pending; решённое предложение не показывается вовсе).
+      action = TextButton(
+        onPressed: onWithdraw,
+        child: Text(l.domainInviteWithdraw),
+      );
+    } else if (!proposal.votedByMe) {
+      action = Wrap(
+        spacing: 8,
+        children: [
+          ElevatedButton(
+            onPressed: () => onVote(true),
+            child: Text(l.domainInviteApprove),
+          ),
+          TextButton(
+            onPressed: () => onVote(false),
+            child: Text(l.domainInviteReject),
+          ),
+        ],
+      );
+    } else {
+      action = Text(
+        _proposalStatusLabel(invitation.status, l),
+        style: t.textTheme.bodySmall
+            ?.copyWith(color: t.colorScheme.onSurfaceVariant),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            l.domainInviteProposal(inviterName, inviteeName),
+            style: t.textTheme.titleSmall,
+          ),
+          const SizedBox(height: 4),
+          action,
+        ],
+      ),
+    );
+  }
+}
+
+/// Имя для карточки предложения: снимок из записи приглашения, затем
+/// контакт, затем честный userId.
+String _memberName(InvitationService service, String snapshot, String userId) {
+  final name = snapshot.trim();
+  if (name.isNotEmpty) return name;
+  return service.contactNameFor(userId) ?? userId;
+}
+
+String _proposalStatusLabel(InvitationStatus status, AppLocalizations l) {
+  switch (status) {
+    case InvitationStatus.pending:
+      return l.invitationsStatusPending;
+    case InvitationStatus.approved:
+      return l.invitationsStatusApproved;
+    case InvitationStatus.declined:
+      return l.invitationsStatusDeclined;
+    case InvitationStatus.accepted:
+      return l.invitationsStatusAccepted;
+    case InvitationStatus.canceled:
+      return l.invitationsStatusCanceled;
+  }
+}
+
+String _invitationErrorText(InvitationUiError error, AppLocalizations l) {
+  switch (error) {
+    case InvitationUiError.invalidQr:
+      return l.invitationsErrorInvalidQr;
+    case InvitationUiError.invitationNotFound:
+      return l.invitationsErrorNotFound;
+    case InvitationUiError.sendFailed:
+      return l.invitationsSendFailed;
+    case InvitationUiError.offline:
+      return l.invitationsErrorOffline;
+    case InvitationUiError.generic:
+      return l.invitationsErrorGeneric;
   }
 }
 
