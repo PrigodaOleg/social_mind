@@ -50,6 +50,14 @@ if ! command -v patrol >/dev/null 2>&1; then
   exit 1
 fi
 
+# adb в PATH для patrol_cli: package:adb спавнит 'adb' из PATH, а на CI
+# platform-tools живут только в $ANDROID_HOME/platform-tools (кейс прогона
+# 25.12: сборка ок, фаза исполнения — AdbExecutableNotFound).
+_SDK="$(find_android_sdk)"
+if [ -n "$_SDK" ] && [ -x "$_SDK/platform-tools/adb" ]; then
+  export PATH="$PATH:$_SDK/platform-tools"
+fi
+
 AVD_NAME="${AVD_NAME:-closers-patrol}"
 ANDROID_SYSTEM_IMAGE="${ANDROID_SYSTEM_IMAGE:-system-images;android-34;google_apis;x86_64}"
 ANDROID_DEVICE_PROFILE="${ANDROID_DEVICE_PROFILE:-pixel_5}"
