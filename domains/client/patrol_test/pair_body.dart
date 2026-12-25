@@ -62,11 +62,17 @@ String parsePairPayload() {
 /// Фоновое создание хранилищ после входа (initRemoteStorages +
 /// createUserRemoteStorages против прода): payload знакомства несёт
 /// storageKey инициатора - печатать его можно только после готовности.
+/// Строгий признак - canReadRegistries (authLogin + .info/connected):
+/// connectedStorages.isNotEmpty истин уже до init/auth, а raw-запись
+/// знакомства без готового транспорта молча не доезжает (ферма 25.12).
 Future<void> waitForStoragesReady(PatrolIntegrationTester $) async {
   await waitForValue(
     $,
-    () => Repository.instance.connectedStorages.isNotEmpty,
-    timeout: const Duration(minutes: 2),
+    () => Repository.instance.connectedStorages.values
+            .any((storage) => storage.canReadRegistries)
+        ? true
+        : null,
+    timeout: const Duration(minutes: 3),
   );
 }
 
@@ -80,6 +86,15 @@ Future<void> sendAcquaintanceWithRetry(
   String payload,
 ) async {
   await $(Keys.invitationQrDataField).enterText(payload);
+  // Зонд (диагностика фермы 25.12): текст поля обязан совпасть с payload
+  // дословно - расхождение даёт parse-null в bloc без единой печати и без
+  // строки исхода (SnackBar «QR-код не распознан»).
+  final fieldText =
+      $.tester.widget<TextField>($(Keys.invitationQrDataField)).controller?.text ?? '';
+  // ignore: avoid_print
+  print('PATROL_FIELD_LEN=${fieldText.length} (payload ${payload.length})');
+  expect(fieldText, payload,
+      reason: 'enterText не положил payload в поле дословно');
   final deadline = DateTime.now().add(const Duration(minutes: 3));
   while (true) {
     await $(Keys.invitationSendAcquaintanceButton)
@@ -87,7 +102,7 @@ Future<void> sendAcquaintanceWithRetry(
     // Строка исхода появляется после попытки (успех или ошибка).
     final waitStart = DateTime.now();
     while (!$(Keys.invitationSendOutcomeRow).exists &&
-        DateTime.now().difference(waitStart) < const Duration(seconds: 15)) {
+        DateTime.now().difference(waitStart) < const Duration(seconds: 45)) {
       await Future<void>.delayed(const Duration(milliseconds: 500));
       await $.pump();
     }
