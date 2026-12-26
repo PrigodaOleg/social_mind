@@ -169,29 +169,29 @@ class _AppState extends State<App> {
         locale: AppPreferences.locale.value,
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-      // Единая точка амбиентного индикатора сетевой работы
-      // (docs/ai/11-ui-background-work.md): одна вставка над Navigator'ом
-      // покрывает все экраны - Scaffold'ы каждого экрана не оборачиваем.
-      builder: (context, child) => Stack(
-        children: [
-          child ?? const SizedBox.shrink(),
-          SyncActivityIndicator(repository: _routerDelegate.repository),
-        ],
-      ),
-      // Браузеры могут отдавать локали без языка (und/ничего) или локали,
-      // не входящие в supportedLocales с непарсимым для Intl кодом —
-      // intl.Intl.canonicalizedLocale бросает RangeError и приложение
-      // остаётся на splash-экране. Фолбэк на английский решает это.
-      localeResolutionCallback: (locale, supportedLocales) {
-        if (locale == null) return const Locale('en');
-        for (final supported in supportedLocales) {
-          if (supported.languageCode == locale.languageCode) return supported;
-        }
-        return const Locale('en');
-      },
-      routerDelegate: _routerDelegate,
-        routeInformationParser: AppRouteInformationParser(),
+        // Единая точка амбиентного индикатора сетевой работы
+        // (docs/ai/11-ui-background-work.md): одна вставка над Navigator'ом
+        // покрывает все экраны - Scaffold'ы каждого экрана не оборачиваем.
+        builder: (context, child) => Stack(
+          children: [
+            child ?? const SizedBox.shrink(),
+            SyncActivityIndicator(repository: _routerDelegate.repository),
+          ],
         ),
+        // Браузеры могут отдавать локали без языка (und/ничего) или локали,
+        // не входящие в supportedLocales с непарсимым для Intl кодом —
+        // intl.Intl.canonicalizedLocale бросает RangeError и приложение
+        // остаётся на splash-экране. Фолбэк на английский решает это.
+        localeResolutionCallback: (locale, supportedLocales) {
+          if (locale == null) return const Locale('en');
+          for (final supported in supportedLocales) {
+            if (supported.languageCode == locale.languageCode) return supported;
+          }
+          return const Locale('en');
+        },
+        routerDelegate: _routerDelegate,
+        routeInformationParser: AppRouteInformationParser(),
+      ),
     );
   }
 }

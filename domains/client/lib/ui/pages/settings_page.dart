@@ -178,7 +178,10 @@ class _StoragesSection extends StatelessWidget {
         storages = Map<String, dynamic>.from(
           me.settings.getDeep('remote_storages', defaultValue: {}) as Map,
         );
-      } catch (_) {
+      } on StateError {
+        // Документированный контракт me: пользователь не найден локально —
+        // секция честно показывает пустое состояние. Прочие ошибки не
+        // глотаются (падение видно в тестах/логах, а не «навсегда пусто»).
         storages = {};
       }
     }
@@ -202,31 +205,32 @@ class _StoragesSection extends StatelessWidget {
               : Column(
                   children: [
                     for (final entry in storages.entries)
-                      () {
-                        // ВАЖНО: isRemoteStorageEnabled ждёт ПОЛНЫЕ
-                        // настройки пользователя, а не карту remote_storages
-                        // (как на экране входа).
-                        final enabled = me == null
-                            ? false
-                            : Repository.isRemoteStorageEnabled(
-                                me.settings,
-                                entry.key,
-                              );
-                        final instance =
-                            (entry.value is Map ? entry.value['instance'] : null)
-                                ?.toString() ??
-                            '-';
-                        return _InfoRow(
-                          label: entry.key,
-                          value: enabled
-                              ? instance
-                              : '$instance · ${l.settingsStorageDisabled}',
-                        );
-                      }(),
+                      _storageRow(context, me, entry),
                   ],
                 ),
         ),
       ],
+    );
+  }
+
+  /// Строка одного хранилища: инстанс, у выключенного — пометка.
+  Widget _storageRow(
+    BuildContext context,
+    User? me,
+    MapEntry<String, dynamic> entry,
+  ) {
+    final l = AppLocalizations.of(context);
+    // ВАЖНО: isRemoteStorageEnabled ждёт ПОЛНЫЕ настройки пользователя,
+    // а не карту remote_storages (как на экране входа).
+    final enabled = me == null
+        ? false
+        : Repository.isRemoteStorageEnabled(me.settings, entry.key);
+    final instance =
+        (entry.value is Map ? entry.value['instance'] : null)?.toString() ??
+            '-';
+    return _InfoRow(
+      label: entry.key,
+      value: enabled ? instance : '$instance · ${l.settingsStorageDisabled}',
     );
   }
 }

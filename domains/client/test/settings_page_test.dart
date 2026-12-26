@@ -21,13 +21,14 @@ Repository _repo({
   Map<String, dynamic>? remoteStorages,
 }) {
   final storage = FakeLocalStorage();
-  final user = User(id: 'me', name: 'Маша');
+  final id = userId ?? 'me';
+  final user = User(id: id, name: 'Маша');
   if (remoteStorages != null) {
     user.settings['remote_storages'] = remoteStorages;
   }
   // Синхронная посадка модели в память (storeItem асинхронный, а настройки
   // страницы читаются на сборку — грабли AGENTS «живой Repository»).
-  storage.storedModels[user.id] = user;
+  storage.storedModels[id] = user;
   final repo = Repository(localStorage: storage);
   repo.knownRemoteStorages.clear();
   repo.myId = userId;
