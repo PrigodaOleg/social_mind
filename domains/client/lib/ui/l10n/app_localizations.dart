@@ -101,12 +101,6 @@ abstract class AppLocalizations {
   /// **'Близкие'**
   String get applicationTitle;
 
-  /// No description provided for @homePageName.
-  ///
-  /// In ru, this message translates to:
-  /// **'Доска'**
-  String get homePageName;
-
   /// No description provided for @navTabTimeline.
   ///
   /// In ru, this message translates to:
@@ -158,14 +152,50 @@ abstract class AppLocalizations {
   /// No description provided for @domainListPageName.
   ///
   /// In ru, this message translates to:
-  /// **'Близкие'**
+  /// **'Группы'**
   String get domainListPageName;
 
-  /// No description provided for @boardExit.
+  /// No description provided for @dashboardAllGroups.
+  ///
+  /// In ru, this message translates to:
+  /// **'Все группы'**
+  String get dashboardAllGroups;
+
+  /// No description provided for @dashboardEmptyGroups.
+  ///
+  /// In ru, this message translates to:
+  /// **'Групп пока нет — познакомьтесь по QR-коду'**
+  String get dashboardEmptyGroups;
+
+  /// No description provided for @dashboardMoreMenu.
+  ///
+  /// In ru, this message translates to:
+  /// **'Ещё'**
+  String get dashboardMoreMenu;
+
+  /// No description provided for @menuNotificationRules.
+  ///
+  /// In ru, this message translates to:
+  /// **'Правила уведомлений'**
+  String get menuNotificationRules;
+
+  /// No description provided for @signOutAction.
   ///
   /// In ru, this message translates to:
   /// **'Выйти'**
-  String get boardExit;
+  String get signOutAction;
+
+  /// No description provided for @signOutConfirmTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Выйти?'**
+  String get signOutConfirmTitle;
+
+  /// No description provided for @signOutConfirmBody.
+  ///
+  /// In ru, this message translates to:
+  /// **'Для повторного входа понадобятся ID и секрет.'**
+  String get signOutConfirmBody;
 
   /// No description provided for @domainListEmpty.
   ///
@@ -182,7 +212,7 @@ abstract class AppLocalizations {
   /// No description provided for @newDomainDialogTitle.
   ///
   /// In ru, this message translates to:
-  /// **'Новый домен'**
+  /// **'Новая группа'**
   String get newDomainDialogTitle;
 
   /// No description provided for @domainName.
@@ -251,17 +281,47 @@ abstract class AppLocalizations {
   /// **'Существующий пользователь'**
   String get loginExistingUserButtonText;
 
-  /// No description provided for @loginAddStorageHintText.
+  /// No description provided for @loginHomeStorageLabel.
   ///
   /// In ru, this message translates to:
-  /// **'Добавить удаленное хранилище'**
-  String get loginAddStorageHintText;
+  /// **'Домашнее хранилище'**
+  String get loginHomeStorageLabel;
 
-  /// No description provided for @loginStorageDisabled.
+  /// No description provided for @loginHomeStorageHint.
   ///
   /// In ru, this message translates to:
-  /// **'отключено'**
-  String get loginStorageDisabled;
+  /// **'Здесь будут храниться ваши данные'**
+  String get loginHomeStorageHint;
+
+  /// No description provided for @loginStorageNameFirebase.
+  ///
+  /// In ru, this message translates to:
+  /// **'Firebase'**
+  String get loginStorageNameFirebase;
+
+  /// No description provided for @loginStorageNameAppwrite.
+  ///
+  /// In ru, this message translates to:
+  /// **'Appwrite'**
+  String get loginStorageNameAppwrite;
+
+  /// No description provided for @loginStorageNameSupabase.
+  ///
+  /// In ru, this message translates to:
+  /// **'Supabase'**
+  String get loginStorageNameSupabase;
+
+  /// No description provided for @loginStorageNotOffered.
+  ///
+  /// In ru, this message translates to:
+  /// **'пока не включено — после строгих правил и проверки доступности из РФ'**
+  String get loginStorageNotOffered;
+
+  /// No description provided for @loginStorageNoPushes.
+  ///
+  /// In ru, this message translates to:
+  /// **'без push-уведомлений'**
+  String get loginStorageNoPushes;
 
   /// No description provided for @loginExistingUserActionLabel.
   ///
@@ -479,6 +539,12 @@ abstract class AppLocalizations {
   /// **'Назначить'**
   String get taskDetailsAssign;
 
+  /// No description provided for @taskTileYou.
+  ///
+  /// In ru, this message translates to:
+  /// **'Вы'**
+  String get taskTileYou;
+
   /// No description provided for @taskDetailsDeadline.
   ///
   /// In ru, this message translates to:
@@ -530,7 +596,7 @@ abstract class AppLocalizations {
   /// No description provided for @userProjectionDescription.
   ///
   /// In ru, this message translates to:
-  /// **'Проекция пользователя - это не настоящий пользователь, а некоторая сущность, которая выполняет роль пользователя. Технически с ней можно делать все то же самое, что с пользователем: назначать задачи, приглашать в домены... Однако реальный человек связан со своей проекцией только косвенно. Если существует канал связи с реальным человеком, то по нему можно попытаться доставить контекст проекции. Реальный человек существует как пользователь в базе, то контекст проекции можно передать ему непосредственно.'**
+  /// **'Проекция пользователя - это не настоящий пользователь, а некоторая сущность, которая выполняет роль пользователя. Технически с ней можно делать все то же самое, что с пользователем: назначать задачи, приглашать в группы... Однако реальный человек связан со своей проекцией только косвенно. Если существует канал связи с реальным человеком, то по нему можно попытаться доставить контекст проекции. Реальный человек существует как пользователь в базе, то контекст проекции можно передать ему непосредственно.'**
   String get userProjectionDescription;
 
   /// No description provided for @invitationsPageTitle.
@@ -770,8 +836,14 @@ abstract class AppLocalizations {
   /// No description provided for @invitationsConfirmDomainJoinTitle.
   ///
   /// In ru, this message translates to:
-  /// **'Вход в общий домен?'**
+  /// **'Вход в общую группу?'**
   String get invitationsConfirmDomainJoinTitle;
+
+  /// No description provided for @invitationsConfirmDomainJoinBody.
+  ///
+  /// In ru, this message translates to:
+  /// **'Это не новое знакомство: так передают приглашение войти в общую группу.'**
+  String get invitationsConfirmDomainJoinBody;
 
   /// No description provided for @domainInviteAction.
   ///
@@ -920,13 +992,13 @@ abstract class AppLocalizations {
   /// No description provided for @notificationsAllDomains.
   ///
   /// In ru, this message translates to:
-  /// **'все домены'**
+  /// **'все группы'**
   String get notificationsAllDomains;
 
   /// No description provided for @notificationsDomainsCount.
   ///
   /// In ru, this message translates to:
-  /// **'{count} доменов'**
+  /// **'{count} групп'**
   String notificationsDomainsCount(int count);
 
   /// No description provided for @notificationsFrom.
@@ -934,12 +1006,6 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'от {actor}'**
   String notificationsFrom(String actor);
-
-  /// No description provided for @lifeTimelineTitle.
-  ///
-  /// In ru, this message translates to:
-  /// **'Life & Energy'**
-  String get lifeTimelineTitle;
 
   /// No description provided for @lifeTimelineModePersonal.
   ///

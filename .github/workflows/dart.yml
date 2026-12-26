@@ -136,7 +136,11 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-      
+        # fetch-depth: 0 — тэги нужны tool/release_version.sh (versionName из
+        # тэга vX.Y.Z; тэг = точка выката, docs/ai/05-build.md «Релизные версии»).
+        with:
+          fetch-depth: 0
+
       - name: 'Set up JDK 21'
         uses: 'actions/setup-java@v4'
         with:
@@ -203,17 +207,59 @@ jobs:
           echo "::error::gradle warm-up failed after ${#delays[@]} attempts"
           exit 1
 
+      # versionName/versionCode — единый источник для всех витрин (шаг 50):
+      # tool/release_version.sh, монотонный versionCode (минуты эпохи),
+      # versionName из тэга vX.Y.Z. ОДИН вызов скрипта: NAME/CODE/FLAGS
+      # гарантированно из одной минуты (у трёх вызовов date +%s разъехались бы).
+      - name: Resolve release version
+        working-directory: ./domains/client
+        run: |
+          out="$(tool/release_version.sh)"
+          name="$(printf '%s\n' "$out" | sed -n 's/^NAME=//p')"
+          code="$(printf '%s\n' "$out" | sed -n 's/^CODE=//p')"
+          echo "Release version: name=$name code=$code"
+          {
+            echo "RELEASE_VERSION_NAME=$name"
+            echo "RELEASE_VERSION_CODE=$code"
+            echo "RELEASE_VERSION_FLAGS=--build-name=$name --build-number=$code"
+          } >> "$GITHUB_ENV"
+
       - name: 'Build APK'
         working-directory: ./domains/client
         id: 'build'
         run: |
           flutter build apk \
           --split-per-abi \
+          $RELEASE_VERSION_FLAGS \
           --dart-define CLOSERS_PROJECT_ID=${{ secrets.CLOSERS_PROJECT_ID }} \
           --dart-define CLOSERS_PROJECT_NUMBER=${{ secrets.CLOSERS_PROJECT_NUMBER }} \
           --dart-define CLOSERS_ANDROID_API_KEY=${{ secrets.CLOSERS_ANDROID_API_KEY }} \
           --dart-define CLOSERS_ANDROID_APP_ID=${{ secrets.CLOSERS_ANDROID_APP_ID }} \
           --dart-define CLOSERS_DATABASE_URL=${{ secrets.CLOSERS_DATABASE_URL }}
+
+      # AAB для Google Play (внутренний трек): та же версия, что у APK, —
+      # сборка идёт после APK с тёплым Gradle-кешем, лишней джобы не нужно.
+      - name: 'Build App Bundle'
+        working-directory: ./domains/client
+        run: |
+          flutter build appbundle \
+          --release \
+          $RELEASE_VERSION_FLAGS \
+          --dart-define CLOSERS_PROJECT_ID=${{ secrets.CLOSERS_PROJECT_ID }} \
+          --dart-define CLOSERS_PROJECT_NUMBER=${{ secrets.CLOSERS_PROJECT_NUMBER }} \
+          --dart-define CLOSERS_ANDROID_API_KEY=${{ secrets.CLOSERS_ANDROID_API_KEY }} \
+          --dart-define CLOSERS_ANDROID_APP_ID=${{ secrets.CLOSERS_ANDROID_APP_ID }} \
+          --dart-define CLOSERS_DATABASE_URL=${{ secrets.CLOSERS_DATABASE_URL }}
+
+      - name: Verify AAB exists
+        working-directory: ./domains/client
+        run: |
+          aab="$(ls build/app/outputs/bundle/release/*.aab)"
+          [ -n "$aab" ] || { echo "::error::AAB не собран"; exit 1; }
+          # Только факт и размер артефакта; versionCode/versionName внутри бандла
+          # проверяется bundletool'ом локально (aapt2 на .aab не работает).
+          ls -l build/app/outputs/bundle/release/*.aab
+          echo "AAB: $(echo "$aab" | head -n 1)"
 
       - name: 'Build web app'
         run: |
@@ -244,6 +290,13 @@ jobs:
         with:
           name: 'Kinnee'
           path: './domains/client/build/app/outputs/flutter-apk/'
+
+      - name: 'Upload AAB'
+        uses: 'actions/upload-artifact@v4'
+        with:
+          name: 'Kinnee-AAB'
+          path: './domains/client/build/app/outputs/bundle/release/*.aab'
+          if-no-files-found: error
 
   # Деплой Pages: deploy-pages.yml собирает web-бандл заново при push в main
   # и деплоит его же в одном ране (без cross-run артефактов — см. памятку в
@@ -388,6 +441,141 @@ jobs:
             /tmp/closers_e2e_emulator.log
             ./domains/client/.dart_tool/firebase_emulator/firebase.log
             ./domains/client/.dart_tool/android_e2e_*
+          if-no-files-found: ignore
+
+
+  # Patrol smoke-сценарий (patrol_test/smoke_test.dart): знакомство ->
+  # общий домен -> список -> задача -> локальное уведомление -> тап ->
+  # подсветка, на android-эмуляторе против ПРОД-бэкенда со свежими
+  # аккаунтами (решения шага 38: №3 прод, №5 джоба сразу). Живой пуш
+  # (релей/FCM) в CI не гоняется — только тег smoke (уточнения раздела 9).
+  # POST_NOTIFICATIONS выдается внутри прогона (MainActivityTest через
+  # UiAutomation до старта Dart-теста — гонка 16.12).
+  patrol-test:
+    # см. комментарий к job build: тяжёлые джобы — только прекоммит (PR) и вручную
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 'Set up JDK 21'
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: '21'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Пин версии: поднимается осознанно, вместе с pubspec.lock и floor
+          # sdk в domains/client/pubspec.yaml (см. AGENTS.md «Версии Flutter»).
+          flutter-version: 3.50.2
+
+      # Кеш Gradle общий с e2e-android/build (restore-keys догревает от
+      # последнего main-скоупед кеша cache-keeper'а).
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('domains/client/android/**/*.gradle', 'domains/client/android/gradle*', 'domains/client/pubspec.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install Android SDK components
+        working-directory: ./domains/client
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          # sdkmanager иногда падает при скачивании (обрыв сети/CDN —
+          # "Error reading Zip content from a SeekableByteChannel"),
+          # поэтому делаем до 3 попыток с небольшим ожиданием.
+          for i in 1 2 3; do
+            if "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "platform-tools" \
+              "system-images;android-34;google_apis;x86_64" > /dev/null; then
+              echo "SDK components installed (attempt $i)"
+              exit 0
+            fi
+            echo "::warning::sdkmanager failed (attempt $i), retrying..."
+            sleep 10
+          done
+          echo "::error::sdkmanager failed after 3 attempts"
+          exit 1
+
+      # Пин patrol_cli = паре patrol 4.12.0 в pubspec.yaml (шаг 38 D1):
+      # рассинхрон пары роняет сборку тестов (test_bundle.dart).
+      - name: Install patrol_cli
+        run: |
+          dart pub global activate patrol_cli 4.10.0
+          echo "$HOME/.pub-cache/bin" >> "$GITHUB_PATH"
+
+      - name: Install dependencies
+        working-directory: ./domains/client
+        run: flutter pub get
+
+      - name: Generate google-services.json
+        working-directory: ./domains/client
+        # NB: ключ обязан называться именно firebase_url (не database_url),
+        # и URL обязан быть продовым europe-west1: нативный FirebaseApp
+        # [DEFAULT] создаётся FirebaseInitProvider с databaseURL отсюда,
+        # Dart-инициализация поверх него падает duplicate-app и глотается —
+        # без firebase_url RTDB уходит на US-инстанс ("Database lives in a
+        # different region"), синк не готов, сценарий падает на регистрации
+        # (тот же кейс, что в джобе build).
+        run: echo '{"project_info":{"project_number":"${{ secrets.CLOSERS_PROJECT_NUMBER }}","project_id":"${{ secrets.CLOSERS_PROJECT_ID }}","storage_bucket":"${{ secrets.CLOSERS_PROJECT_ID }}.appspot.com","firebase_url":"${{ secrets.CLOSERS_DATABASE_URL }}"},"client":[{"client_info":{"mobilesdk_app_id":"${{ secrets.CLOSERS_ANDROID_APP_ID }}","android_client_info":{"package_name":"app.kinnee.mobile"}},"oauth_client":[],"api_key":[{"current_key":"${{ secrets.CLOSERS_ANDROID_API_KEY }}"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],"configuration_version":"1"}' >> android/app/google-services.json
+
+      # Прогрев как в e2e-android: Maven Central троттлит раннеры (HTTP 429),
+      # patrol test сборку androidTest делает тем же Gradle.
+      - name: Warm up Gradle dependencies
+        working-directory: ./domains/client
+        run: |
+          delays=(30 60 90 120 120 120)
+          for i in "${!delays[@]}"; do
+            n=$((i+1))
+            if flutter build apk --debug; then
+              echo "Gradle dependencies resolved (attempt $n)"
+              exit 0
+            fi
+            echo "::warning::gradle warm-up failed (attempt $n), retrying in ${delays[$i]}s..."
+            sleep "${delays[$i]}"
+          done
+          echo "::error::gradle warm-up failed after ${#delays[@]} attempts"
+          exit 1
+
+      # Свой таймаут степа (как в e2e-android): зависший прогон убивается
+      # здесь, а не таймаутом всей джобы — иначе артефакт логов не соберется.
+      - name: Run patrol smoke test
+        working-directory: ./domains/client
+        timeout-minutes: 35
+        env:
+          CLOSERS_PROJECT_ID: ${{ secrets.CLOSERS_PROJECT_ID }}
+          CLOSERS_PROJECT_NUMBER: ${{ secrets.CLOSERS_PROJECT_NUMBER }}
+          CLOSERS_ANDROID_API_KEY: ${{ secrets.CLOSERS_ANDROID_API_KEY }}
+          CLOSERS_ANDROID_APP_ID: ${{ secrets.CLOSERS_ANDROID_APP_ID }}
+          CLOSERS_DATABASE_URL: ${{ secrets.CLOSERS_DATABASE_URL }}
+        run: |
+          chmod +x tool/run_patrol_smoke.sh
+          tool/run_patrol_smoke.sh
+
+      - name: Upload patrol logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: patrol-test-logs
+          include-hidden-files: true
+          path: |
+            /tmp/closers_patrol_emulator.log
+            /tmp/closers_patrol_logcat.log
+            ./domains/client/build/app/reports/androidTests*
+            ./domains/client/patrol_test/screenshots/**
           if-no-files-found: ignore
 
 

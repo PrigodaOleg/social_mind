@@ -74,6 +74,13 @@ class LoginPage extends StatelessWidget {
                       // Blank
                       onPressed: () async {
                         User blankUser = User(name: '');
+                        // «Дом» нового пользователя явный (шаг 40 v1):
+                        // RTDB по умолчанию; выбор - на экранах создания
+                        // и входа, у Blank user его нет.
+                        Repository.applyHomeStorage(
+                          blankUser,
+                          Repository.defaultHomeStorageType,
+                        );
                         bool? isPerformed = await showModalBottomSheet(
                           context: context,
                           isScrollControlled: true,
@@ -98,6 +105,7 @@ class LoginPage extends StatelessWidget {
                     ),
                     FilledButton.tonal(
                       // Existing
+                      key: UiKeys.loginExistingUserButton,
                       onPressed: () async {
                         User? tryingUser = await showModalBottomSheet(
                           context: context,
@@ -120,6 +128,7 @@ class LoginPage extends StatelessWidget {
                     ),
                     FilledButton.tonal(
                       // New
+                      key: UiKeys.loginNewUserButton,
                       onPressed: () async {
                         User? tryingUser = await showModalBottomSheet(
                           context: context,

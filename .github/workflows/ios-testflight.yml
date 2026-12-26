@@ -30,6 +30,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        # fetch-depth: 0 — тэги для tool/release_version.sh (versionName из тэга).
+        with:
+          fetch-depth: 0
 
       - uses: subosito/flutter-action@v2
         with:
@@ -40,6 +43,16 @@ jobs:
       - name: Install dependencies
         working-directory: domains/client
         run: flutter pub get
+
+      # Единая версия витрин (шаг 50): versionName из тэга vX.Y.Z (тэг = точка
+      # выката), монотонный versionCode — минуты эпохи. --numeric: App Store
+      # Connect принимает CFBundleShortVersionString только из цифр и точек.
+      - name: Resolve release version
+        working-directory: domains/client
+        run: |
+          flags="$(tool/release_version.sh --flutter --numeric)"
+          echo "Release version flags: $flags"
+          echo "RELEASE_VERSION_FLAGS=$flags" >> "$GITHUB_ENV"
 
       - name: Set up App Store Connect API key
         env:
@@ -56,7 +69,7 @@ jobs:
         working-directory: domains/client
         run: |
           flutter build ios --release --no-codesign \
-            --build-number=${{ github.run_number }} \
+            $RELEASE_VERSION_FLAGS \
             --dart-define=CLOSERS_PROJECT_ID=${{ secrets.CLOSERS_PROJECT_ID }} \
             --dart-define=CLOSERS_PROJECT_NUMBER=${{ secrets.CLOSERS_PROJECT_NUMBER }} \
             --dart-define=CLOSERS_DATABASE_URL=${{ secrets.CLOSERS_DATABASE_URL }} \

@@ -13,9 +13,6 @@ class AppLocalizationsRu extends AppLocalizations {
   String get applicationTitle => 'Близкие';
 
   @override
-  String get homePageName => 'Доска';
-
-  @override
   String get navTabTimeline => 'Расписание';
 
   @override
@@ -41,10 +38,30 @@ class AppLocalizationsRu extends AppLocalizations {
   String get taskListDefaultName => 'Новый список задач';
 
   @override
-  String get domainListPageName => 'Близкие';
+  String get domainListPageName => 'Группы';
 
   @override
-  String get boardExit => 'Выйти';
+  String get dashboardAllGroups => 'Все группы';
+
+  @override
+  String get dashboardEmptyGroups =>
+      'Групп пока нет — познакомьтесь по QR-коду';
+
+  @override
+  String get dashboardMoreMenu => 'Ещё';
+
+  @override
+  String get menuNotificationRules => 'Правила уведомлений';
+
+  @override
+  String get signOutAction => 'Выйти';
+
+  @override
+  String get signOutConfirmTitle => 'Выйти?';
+
+  @override
+  String get signOutConfirmBody =>
+      'Для повторного входа понадобятся ID и секрет.';
 
   @override
   String get domainListEmpty =>
@@ -54,7 +71,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get renameDomain => 'Переименовать';
 
   @override
-  String get newDomainDialogTitle => 'Новый домен';
+  String get newDomainDialogTitle => 'Новая группа';
 
   @override
   String get domainName => 'Название';
@@ -91,10 +108,26 @@ class AppLocalizationsRu extends AppLocalizations {
   String get loginExistingUserButtonText => 'Существующий пользователь';
 
   @override
-  String get loginAddStorageHintText => 'Добавить удаленное хранилище';
+  String get loginHomeStorageLabel => 'Домашнее хранилище';
 
   @override
-  String get loginStorageDisabled => 'отключено';
+  String get loginHomeStorageHint => 'Здесь будут храниться ваши данные';
+
+  @override
+  String get loginStorageNameFirebase => 'Firebase';
+
+  @override
+  String get loginStorageNameAppwrite => 'Appwrite';
+
+  @override
+  String get loginStorageNameSupabase => 'Supabase';
+
+  @override
+  String get loginStorageNotOffered =>
+      'пока не включено — после строгих правил и проверки доступности из РФ';
+
+  @override
+  String get loginStorageNoPushes => 'без push-уведомлений';
 
   @override
   String get loginExistingUserActionLabel => 'Введите ваш ID';
@@ -219,6 +252,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get taskDetailsAssign => 'Назначить';
 
   @override
+  String get taskTileYou => 'Вы';
+
+  @override
   String get taskDetailsDeadline => 'Дедлайн';
 
   @override
@@ -244,7 +280,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get userProjectionDescription =>
-      'Проекция пользователя - это не настоящий пользователь, а некоторая сущность, которая выполняет роль пользователя. Технически с ней можно делать все то же самое, что с пользователем: назначать задачи, приглашать в домены... Однако реальный человек связан со своей проекцией только косвенно. Если существует канал связи с реальным человеком, то по нему можно попытаться доставить контекст проекции. Реальный человек существует как пользователь в базе, то контекст проекции можно передать ему непосредственно.';
+      'Проекция пользователя - это не настоящий пользователь, а некоторая сущность, которая выполняет роль пользователя. Технически с ней можно делать все то же самое, что с пользователем: назначать задачи, приглашать в группы... Однако реальный человек связан со своей проекцией только косвенно. Если существует канал связи с реальным человеком, то по нему можно попытаться доставить контекст проекции. Реальный человек существует как пользователь в базе, то контекст проекции можно передать ему непосредственно.';
 
   @override
   String get invitationsPageTitle => 'Приглашения и знакомства';
@@ -376,7 +412,11 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String get invitationsConfirmDomainJoinTitle => 'Вход в общий домен?';
+  String get invitationsConfirmDomainJoinTitle => 'Вход в общую группу?';
+
+  @override
+  String get invitationsConfirmDomainJoinBody =>
+      'Это не новое знакомство: так передают приглашение войти в общую группу.';
 
   @override
   String get domainInviteAction => 'Пригласить в группу';
@@ -462,20 +502,17 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String get notificationsAllDomains => 'все домены';
+  String get notificationsAllDomains => 'все группы';
 
   @override
   String notificationsDomainsCount(int count) {
-    return '$count доменов';
+    return '$count групп';
   }
 
   @override
   String notificationsFrom(String actor) {
     return 'от $actor';
   }
-
-  @override
-  String get lifeTimelineTitle => 'Life & Energy';
 
   @override
   String get lifeTimelineModePersonal => 'Лично';

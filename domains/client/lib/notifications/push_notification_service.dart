@@ -63,10 +63,18 @@ class PushNotificationService {
       onDidReceiveNotificationResponse: handleNotificationTap,
     );
 
-    // Разрешение на уведомления на Android 13+ (POST_NOTIFICATIONS)
+    // Разрешение на уведомления на Android 13+ (POST_NOTIFICATIONS).
+    // Запрос - только когда право еще НЕ выдано: повторный request при
+    // выданном праве (patrol-грант в MainActivityTest, adb pm grant) гонка
+    // с системой - колбэк диалога не приходит и future не завершается
+    // никогда (A15, 25.12: тест замирал молча на initLocalNotifications).
+    // Пользователю лишний запрос тоже не нужен.
     if (!kIsWeb && Platform.isAndroid) {
       final androidPlugin = _localNotifications.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
-      await androidPlugin?.requestNotificationsPermission();
+      final granted = await androidPlugin?.areNotificationsEnabled() ?? true;
+      if (!granted) {
+        await androidPlugin?.requestNotificationsPermission();
+      }
       // Имя канала показывается в системных настройках: после смены языка
       // устройства оно должно обновиться. Важность и звук канала неизменяемы,
       // а имя система обновляет при повторном createNotificationChannel -
@@ -168,6 +176,19 @@ class PushNotificationService {
   /// Вызывается из App.locateUser после repository.init и из экрана логина
   /// (fire-and-forget - старт приложения и вход не ждут сеть).
   Future<void> initOnLogin(Repository repository) async {
+    // Пуши - только при «доме» RTDB (шаг 40 v1, D11): релей читает
+    // push_intents/push_tokens только RTDB проекта Firebase. При не-RTDB
+    // «доме» пуши выключены (подпись в пикере экрана входа) - и при старте
+    // (App.locateUser), и после входа (LoginPage). Легаси с пустым
+    // storageKey не трогаются (D5): поведение как раньше.
+    final homeKey =
+        repository.myId == null ? '' : repository.me.storageKey;
+    if (homeKey.isNotEmpty && homeKey != Repository.defaultHomeStorageType) {
+      print(
+        'Push notifications are disabled for non-RTDB home storage: $homeKey',
+      );
+      return;
+    }
     // Слушатель возврата сети регистрируется ДО инициализации: офлайн она
     // занимает до 40 с (таймауты провайдеров), и событие, пришедшее в этом
     // окне, иначе терялось бы. При офлайн-логине провайдеры остаются без
@@ -371,8 +392,14 @@ class PushNotificationService {
     ),
   );
 
-  /// Показ локального уведомления (для событий, обнаруженных по подписке на реестры).
-  Future<void> showEvent({required String title, required String body}) async {
-    await _showLocalNotification(title: title, body: body);
+  /// Показ локального уведомления (для событий, обнаруженных по подписке на
+  /// реестры). [payload] - данные события для тапа (см. encodePushDataPayload
+  /// и handleNotificationTap): без него тап просто открывает приложение.
+  Future<void> showEvent({
+    required String title,
+    required String body,
+    String? payload,
+  }) async {
+    await _showLocalNotification(title: title, body: body, payload: payload);
   }
 }

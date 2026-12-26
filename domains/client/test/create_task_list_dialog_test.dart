@@ -77,16 +77,17 @@ Future<void> loginAndOpenDomain(WidgetTester tester) async {
   await tester.pumpAndSettle();
   await tester.tap(find.byIcon(Icons.arrow_forward));
   await tester.pumpAndSettle();
-  expect(find.text('Home'), findsOneWidget);
+  expect(find.byKey(HomePage.headerKey), findsOneWidget);
 
-  await tester.tap(find.byIcon(Icons.group_work));
+  await tester.tap(find.byKey(HomePage.allGroupsKey));
   await tester.pumpAndSettle();
 
   await tester.tap(find.byIcon(Icons.add));
   await tester.pumpAndSettle();
   // Шаг 25: имя домена вводится в диалоге. Вводим «New domain», чтобы
-  // не менять последующие ожидания хелпера (заголовок диалога - тоже
-  // «New domain», поэтому ждём исчезновения диалога по кнопке Save).
+  // не менять последующие ожидания хелпера (после шага 32-PR2 заголовок
+  // диалога - «New group», введённое имя домена - «New domain», поэтому
+  // find.text('New domain') находит только тайл домена).
   await tester.enterText(find.byType(TextFormField), 'New domain');
   await tester.tap(find.text('Save'));
   await tester.pumpAndSettle();

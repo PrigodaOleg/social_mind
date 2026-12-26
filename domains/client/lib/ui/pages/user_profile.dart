@@ -3,15 +3,22 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:kinnee/state/state.dart';
 import 'package:kinnee/state/user_profile/user_profile.dart';
+import '../navigation.dart';
 import '../widgets/profile_item_tile.dart';
 import '../theme/app_theme.dart';
 import '../widgets.dart';
+import '../keys.dart';
 import '../l10n/app_localizations.dart';
+import 'login.dart';
 import 'package:kinnee/repository/repository.dart';
 import 'package:image_picker/image_picker.dart';
 
 class UserProfilePage extends StatelessWidget {
   static const routeName = '/user_profile';
+
+  /// Якорь тестов «Выйти» (шаг 32-PR2: действие переехало с Доски в профиль,
+  /// D6/§2 дизайн-дока).
+  static const signOutKey = Key('profileSignOut');
 
   const UserProfilePage(this.repository, {super.key, this.id});
   final Repository repository;
@@ -24,13 +31,53 @@ class UserProfilePage extends StatelessWidget {
         repository: repository,
         userId: id ?? repository.myId ?? '',
       )..add(const ProfilePageStateInitRequested()),
-      child: const UserProfileView(),
+      child: UserProfileView(repository: repository),
     );
   }
 }
 
 class UserProfileView extends StatelessWidget {
-  const UserProfileView({super.key});
+  const UserProfileView({super.key, required this.repository});
+
+  final Repository repository;
+
+  // «Выйти» через делегат (шаг 32): корень [login], история стёрта (D3) —
+  // без removeUntil копились дубли Home после «выйти → войти». Вне каркаса
+  // (изолированные тесты) — прежний путь (регресс #153: у
+  // AppNavigatorState перекрыты не все штатные методы навигатора).
+  void _confirmSignOut(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final nav = Navigator.of(context);
+    showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(l.signOutConfirmTitle),
+        content: Text(l.signOutConfirmBody),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(l.cancel),
+          ),
+          TextButton(
+            key: UiKeys.signOutConfirmButton,
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: TextButton.styleFrom(
+              foregroundColor: TimelinePalette.error,
+            ),
+            child: Text(l.signOutAction),
+          ),
+        ],
+      ),
+    ).then((confirmed) {
+      if (confirmed != true) return;
+      if (nav is AppNavigatorState) {
+        nav.logout();
+      } else {
+        repository.myId = null;
+        nav.pushNamedAndRemoveUntil(LoginPage.routeName, (route) => false);
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -159,8 +206,20 @@ class UserProfileView extends StatelessWidget {
                             left: 10,
                             right: 10,
                             bottom: MediaQuery.of(context).padding.bottom),
-                        itemCount: state.userProfileRecords.length,
+                        // Последняя строка - «Выйти» (редкое действие вглубь,
+                        // реш. №3): после записей профиля, с подтверждением.
+                        itemCount: state.userProfileRecords.length + 1,
                         itemBuilder: (context, index) {
+                          if (index == state.userProfileRecords.length) {
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 8, top: 16),
+                              child: _SignOutTile(
+                                key: UserProfilePage.signOutKey,
+                                label: l.signOutAction,
+                                onTap: () => _confirmSignOut(context),
+                              ),
+                            );
+                          }
                           final visibleListElements = state.userProfileRecords;
                           final record = visibleListElements[index];
                           return Padding(
@@ -213,6 +272,59 @@ class UserProfileView extends StatelessWidget {
         padding: EdgeInsets.zero,
         icon: Icon(icon, size: 20, color: iconColor),
         onPressed: onPressed,
+      ),
+    );
+  }
+}
+
+/// Строка «Выйти» (шаг 32-PR2): разрушительное действие в конце профиля,
+/// стиль таймлайна без теней.
+class _SignOutTile extends StatelessWidget {
+  const _SignOutTile({
+    super.key,
+    required this.label,
+    required this.onTap,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = TimelinePalette.of(Theme.of(context).brightness);
+    return Semantics(
+      button: true,
+      label: label,
+      child: Material(
+        color: palette.card,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: palette.border),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            child: Row(
+              children: [
+                const Icon(Icons.exit_to_app,
+                    size: 20, color: TimelinePalette.error),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: const TextStyle(
+                      color: TimelinePalette.error,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

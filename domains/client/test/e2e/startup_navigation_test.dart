@@ -70,9 +70,10 @@ void main() {
     await tester.tap(find.byIcon(Icons.arrow_forward));
     await tester.pumpAndSettle();
 
-    // Оказались на HomePage: в списке виден id пользователя.
-    expect(find.text('Home'), findsOneWidget);
-    expect(find.text(repo.me.id), findsOneWidget);
+    // Оказались на «Сводке»: шапка каркаса на месте (D6 — серый UUID
+    // с главного экрана убран, ID виден только в профиле).
+    expect(find.byKey(HomePage.headerKey), findsOneWidget);
+    expect(find.text(repo.me.id), findsNothing);
     expect(tester.takeException(), isNull);
 
     // Стек навигации после замен не испорчен (регрессия на двойное удаление).

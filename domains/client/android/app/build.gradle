@@ -75,6 +75,16 @@ android {
         versionName flutterVersionName
         multiDexEnabled true
         manifestPlaceholders += [rustoreProjectId: rustoreProjectId]
+        // Patrol (UI-тесты, patrol_test/): инструментация и изоляция тестов.
+        // Строки касаются только androidTest — публикуемое приложение не
+        // меняется (шаг 38, раздел 2 дифф-списка).
+        testInstrumentationRunner "pl.leancode.patrol.PatrolJUnitRunner"
+        testInstrumentationRunnerArguments clearPackageData: "true"
+    }
+
+    // Patrol: каждый тест в изоляции (androidx.test orchestrator).
+    testOptions {
+        execution "ANDROIDX_TEST_ORCHESTRATOR"
     }
 
     buildTypes {
@@ -103,4 +113,8 @@ dependencies {
     // (Room 2.7). (2) R8 full mode в release срезает no-arg конструктор
     // WorkDatabase_Impl - см. proguard-rules.pro.
     implementation("androidx.work:work-runtime-ktx:2.11.2")
+
+    // Patrol: orchestrator androidTest-прогонов (изоляция тестов, см.
+    // testOptions выше). androidTestUtil не попадает в публикуемый APK.
+    androidTestUtil "androidx.test:orchestrator:1.5.1"
 }
