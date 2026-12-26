@@ -394,6 +394,10 @@ class MeshStorage {
 
   Stream<List<MeshPeerInfo>> get peers => _peersCtl.stream;
   Stream<MeshAnnouncement> get announces => _announcesCtl.stream;
+  /// Поток входящих пакетов. Информационный: пакет попадает в него ДО
+  /// решения поставщика, среди событий бывают и отвергнутые — истина о
+  /// приёме только у `MeshEnvelopeProvider.onPackage`/ACK (потребителям
+  /// PR 2/3: не применять пакет по событию повторно).
   Stream<MeshPackageFrame> get packages => _packagesCtl.stream;
   Stream<MeshConnectionEvent> get connection => _connectionCtl.stream;
   Stream<MeshPairingRequest> get pairingRequests => _pairingRequestsCtl.stream;
@@ -599,6 +603,9 @@ class MeshStorage {
     }
 
     final waiter = _AckWaiter(ready.length);
+    // Ошибка «все пиры отказали» может завершить completer до того, как
+    // ниже встанет await: без слушателя это unhandled zone error.
+    waiter.completer.future.ignore();
     _acks[package.ref] = waiter;
     var failures = 0;
     for (final entry in ready) {
@@ -636,6 +643,12 @@ class MeshStorage {
     String? deviceId,
   }) async {
     final entry = await _entryForRead(deviceId);
+    if (entry.tails.containsKey(registryId)) {
+      // Ответ Tail матчится по rid без ref: параллельные запросы одного
+      // rid неразличимы на проводе — второй запрос отклоняется.
+      throw const MeshUnavailable(
+          MeshUnavailable.rejected, 'tail pull already in progress');
+    }
     final request =
         MeshTailRequestData(registryId: registryId, from: from, to: to);
     final completer = Completer<MeshTailData>();
@@ -1025,6 +1038,11 @@ class MeshStorage {
     MeshPeerRecord peer, {
     required bool helloSent,
   }) async {
+    if (!_started) {
+      // stop() во время in-flight connect/handshake: сессию не аттачим.
+      unawaited(session.close());
+      throw const MeshUnavailable(MeshUnavailable.notReady);
+    }
     final peerId = peer.keys.deviceId;
     final old = _sessions[peerId];
     if (old != null) {
@@ -1033,17 +1051,28 @@ class MeshStorage {
     final entry = _SessionEntry(session, peer, helloSent: helloSent);
     _sessions[peerId] = entry;
 
+    // Слушатели замкнуты на СВОЙ entry: при замене живой сессии новой
+    // (встречные wake(), маяк+wake, повторное сопряжение) отложенный
+    // onDone/onError старой не вычищает новую.
     session.frames.listen((frame) => _dispatch(entry, frame),
         onError: (Object e) {
           meshLog('mesh frames error', e);
-          _dropSession(peerId, code: MeshUnavailable.peerLeft);
+          _dropSessionFor(entry, code: MeshUnavailable.peerLeft);
         },
-        onDone: () => _dropSession(peerId, code: MeshUnavailable.peerLeft));
+        onDone: () => _dropSessionFor(entry, code: MeshUnavailable.peerLeft));
     session.faults.listen((fault) {
       meshLog('mesh session fault', fault);
-      _dropSession(peerId, code: MeshUnavailable.peerLeft);
+      _dropSessionFor(entry, code: MeshUnavailable.peerLeft);
     });
     return entry;
+  }
+
+  /// Дроп сессии её собственным слушателем: guard «этот entry ещё жив?».
+  void _dropSessionFor(_SessionEntry entry, {required String code}) {
+    if (_sessions[entry.peer.keys.deviceId] != entry) {
+      return; // сессия уже заменена новой — stale-слушатель
+    }
+    _dropSession(entry.peer.keys.deviceId, code: code);
   }
 
   Future<void> _sendHello(_SessionEntry entry) async {
@@ -1054,7 +1083,7 @@ class MeshStorage {
           .toFrame());
     } on Object catch (e) {
       meshLog('mesh hello send failed', e);
-      _dropSession(entry.peer.keys.deviceId, code: MeshUnavailable.peerLeft);
+      _dropSessionFor(entry, code: MeshUnavailable.peerLeft);
       throw const MeshUnavailable(MeshUnavailable.peerLeft);
     }
   }
@@ -1112,7 +1141,7 @@ class MeshStorage {
         meshLog('mesh peer error', data?.code);
         if (!entry.helloReceived) {
           // Отказ до hello (наш запрос отклонён пиром) — сессия бесполезна.
-          _dropSession(entry.peer.keys.deviceId, code: MeshUnavailable.rejected);
+          _dropSessionFor(entry, code: MeshUnavailable.rejected);
           return;
         }
         _failEntry(entry, MeshUnavailable.rejected);
@@ -1127,20 +1156,20 @@ class MeshStorage {
   void _onHello(_SessionEntry entry, MeshFrame frame) {
     final data = MeshHelloData.tryParse(frame);
     if (data == null) {
-      _dropSession(entry.peer.keys.deviceId, code: MeshUnavailable.rejected);
+      _dropSessionFor(entry, code: MeshUnavailable.rejected);
       return;
     }
     final peerId = entry.peer.keys.deviceId;
     if (data.device.userId != _userId) {
       // v1 — только свои устройства (D2/2.4).
       meshLog('mesh hello from foreign user, closing');
-      _dropSession(peerId, code: MeshUnavailable.rejected);
+      _dropSessionFor(entry, code: MeshUnavailable.rejected);
       return;
     }
     if (data.device.deviceId != peerId) {
       // Личность в Hello обязана совпадать с канальной.
       meshLog('mesh hello identity mismatch');
-      _dropSession(peerId, code: MeshUnavailable.rejected);
+      _dropSessionFor(entry, code: MeshUnavailable.rejected);
       return;
     }
     final wasConnected = entry.helloReceived;
@@ -1274,6 +1303,11 @@ class MeshStorage {
         throw const MeshUnavailable(
             MeshUnavailable.rejected, 'pinned keys mismatch');
       }
+      if (!_started) {
+        // stop() во время handshake.
+        await hs.session.close();
+        throw const MeshUnavailable(MeshUnavailable.notReady);
+      }
       final entry = await _attach(hs.session, record, helloSent: true);
       await _sendHello(entry);
       await _awaitHello(entry);
@@ -1289,7 +1323,7 @@ class MeshStorage {
     try {
       await entry.helloWaiter.future.timeout(config.pushTimeout);
     } on TimeoutException {
-      _dropSession(peerId, code: MeshUnavailable.timeout);
+      _dropSessionFor(entry, code: MeshUnavailable.timeout);
       throw const MeshUnavailable(MeshUnavailable.timeout, 'no hello');
     }
     if (!_sessions.containsKey(peerId)) {
