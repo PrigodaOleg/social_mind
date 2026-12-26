@@ -133,7 +133,55 @@ class AppLocalizationsEn extends AppLocalizations {
   String get loginNewUserButtonText => 'New user';
 
   @override
-  String get loginBlankUserButtonText => 'Blank user';
+  String get loginBlankUserButtonText => 'Try it out';
+
+  @override
+  String get loginMergeDataLabel => 'Merge previous user\'s data';
+
+  @override
+  String get loginMergeDataHint =>
+      'Domains and task lists created under the temporary user will join this account';
+
+  @override
+  String get loginStorageModalTooltip => 'Storage settings';
+
+  @override
+  String get loginStorageModalTitle => 'Storages';
+
+  @override
+  String get loginStorageModalHint =>
+      'Applies to the user you create or log in with';
+
+  @override
+  String get loginStorageUsedLabel => 'Storages in use';
+
+  @override
+  String get loginStorageConnectionLabel => 'Connection settings';
+
+  @override
+  String get loginStorageInstanceLabel => 'Project / instance';
+
+  @override
+  String get loginStorageKeyLabel => 'Access key (anon key)';
+
+  @override
+  String get loginStorageModalDone => 'Done';
+
+  @override
+  String get profileConvertAction => 'Make a regular user';
+
+  @override
+  String get profileConvertHint =>
+      'Your data stays. The account is created in your home storage with these credentials.';
+
+  @override
+  String get profileConvertNameLabel => 'Name';
+
+  @override
+  String get profileConvertSecretLabel => 'Secret';
+
+  @override
+  String get profileConvertDone => 'User is now a regular one';
 
   @override
   String get loginSaveCredentialsTitle => 'Save user id?';

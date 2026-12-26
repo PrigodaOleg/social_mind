@@ -86,8 +86,8 @@ Future<void> loginAndOpenTaskList(WidgetTester tester) async {
   final (delegate, repo) = buildHarness();
   await pumpHarness(tester, delegate);
 
-  expect(find.text('Blank user'), findsOneWidget);
-  await tester.tap(find.text('Blank user'));
+  expect(find.text('Try it out'), findsOneWidget);
+  await tester.tap(find.text('Try it out'));
   await tester.pumpAndSettle();
   await tester.tap(find.byIcon(Icons.arrow_forward));
   await tester.pumpAndSettle();

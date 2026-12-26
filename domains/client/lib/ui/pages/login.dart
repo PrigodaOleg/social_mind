@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
 import '../ui.dart';
+import 'login_storage_draft.dart';
+import 'login_storage_modal.dart';
 import 'login_user_create.dart';
 import 'login_user_existing.dart';
 import 'login_user_save_credentials.dart';
@@ -22,6 +24,15 @@ import 'login_user_save_credentials.dart';
 // то ему нужно предложить залогиниться путем ввода ID.
 // Итого, эта страница должна предлагать перейти на страницу создания нового пользователя
 // или предложить залогиниться с текущим. Никакой стейт ей не нужен.
+//
+// Шаг 52 (редизайн v2): лист входа - быстрые действия (три точки входа
+// столбцом) + незаметная кнопка хранилищ в углу: «Попробовать» (временный
+// пользователь без учётных данных), «Войти» (существующий, со слиянием
+// данных временного - опционально), «Создать пользователя». Выбор «дома»
+// и креды подключения - в тихой модалке ([LoginStorageModalPage]), выбор
+// применяется к создаваемому пользователю (входящий существующий использует
+// свои сохраненные настройки). Черновик выбора - [LoginStorageDraft], состояние
+// уровня UI: репозиторий его не хранит.
 class LoginPage extends StatelessWidget {
   static const routeName = '/login';
   final Repository repository;
@@ -30,7 +41,16 @@ class LoginPage extends StatelessWidget {
   /// умолчанию - [PushNotificationService.initOnLogin]; в тестах подменяется
   /// шпионом, чтобы не поднимать плагины).
   final Future<void> Function(Repository repository)? onLoggedIn;
-  const LoginPage(this.repository, {super.key, this.onLoggedIn});
+
+  /// Черновик выбора хранилищ (тихая модалка). Явный экземпляр - для тестов
+  /// (проверяют применение выбора к создаваемому пользователю).
+  final LoginStorageDraft storageDraft;
+  LoginPage(
+    this.repository, {
+    super.key,
+    this.onLoggedIn,
+    LoginStorageDraft? storageDraft,
+  }) : storageDraft = storageDraft ?? LoginStorageDraft();
 
   @override
   Widget build(BuildContext context) {
@@ -38,49 +58,42 @@ class LoginPage extends StatelessWidget {
     final l = AppLocalizations.of(context);
     final palette = TimelinePalette.of(Theme.of(context).brightness);
     return Scaffold(
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  l.loginHelloLabel,
-                  style: TextStyle(
-                    color: palette.textPrimary,
-                    fontSize: 24,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  l.loginActionLabel,
-                  style: TextStyle(
-                    color: palette.textSecondary,
-                    fontSize: 14,
-                  ),
-                ),
-                const SizedBox(height: 24),
-                // Wrap вместо Row: три кнопки не влезают в строку на узких экранах
-                // (на Samsung Galaxy A15 / 384dp Row переполнялся на 176px).
-                Wrap(
-                  spacing: 8.0,
-                  runSpacing: 8.0,
+      body: Stack(
+        children: [
+          Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    Text(
+                      l.loginHelloLabel,
+                      style: TextStyle(
+                        color: palette.textPrimary,
+                        fontSize: 24,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      l.loginActionLabel,
+                      style: TextStyle(
+                        color: palette.textSecondary,
+                        fontSize: 14,
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                    // Быстрые действия (шаг 52): три точки входа столбцом.
                     FilledButton(
-                      // Blank
+                      // Попробовать (временный пользователь)
                       onPressed: () async {
                         User blankUser = User(name: '');
-                        // «Дом» нового пользователя явный (шаг 40 v1):
-                        // RTDB по умолчанию; выбор - на экранах создания
-                        // и входа, у Blank user его нет.
-                        Repository.applyHomeStorage(
-                          blankUser,
-                          Repository.defaultHomeStorageType,
-                        );
+                        // «Дом» временного пользователя - выбор тихой
+                        // модалки хранилищ (шаг 52), RTDB по умолчанию.
+                        storageDraft.applyTo(blankUser);
                         bool? isPerformed = await showModalBottomSheet(
                           context: context,
                           isScrollControlled: true,
@@ -103,11 +116,13 @@ class LoginPage extends StatelessWidget {
                       },
                       child: Text(l.loginBlankUserButtonText)
                     ),
+                    const SizedBox(height: 8),
                     FilledButton.tonal(
-                      // Existing
                       key: UiKeys.loginExistingUserButton,
+                      // Войти (существующий пользователь; опционально -
+                      // со слиянием данных временного)
                       onPressed: () async {
-                        User? tryingUser = await showModalBottomSheet(
+                        final trying = await showModalBottomSheet<({User user, String? mergeFromUserId})>(
                           context: context,
                           isScrollControlled: true,
                           useSafeArea: true,
@@ -115,27 +130,40 @@ class LoginPage extends StatelessWidget {
                             return LoginUserExistingPage(repository);
                           }
                         );
-                        if (null != tryingUser) {
-                          repository.me = tryingUser;
-                          n.pushReplacementNamed(HomePage.routeName);
-                          // Асинхронная версия set me: сохраняет пользователя,
-                          // инициализирует и аутентифицирует удаленные хранилища -
-                          // иначе на свежем устройстве /home остается без синхронизации.
-                          unawaited(_finishLoginSetup(() => repository.asyncSetMe(tryingUser)));
-                        }
+                        if (trying == null) return;
+                        final tryingUser = trying.user;
+                        final mergeFrom = trying.mergeFromUserId;
+                        repository.me = tryingUser;
+                        n.pushReplacementNamed(HomePage.routeName);
+                        // Асинхронная версия set me: сохраняет пользователя,
+                        // инициализирует и аутентифицирует удаленные хранилища -
+                        // иначе на свежем устройстве /home остается без синхронизации.
+                        unawaited(_finishLoginSetup(() async {
+                          await repository.asyncSetMe(tryingUser);
+                          // Слияние данных временного пользователя (шаг 52):
+                          // после входа (личность хранилищ - вошедший),
+                          // пачка пишется под ним.
+                          if (mergeFrom != null) {
+                            await repository.mergeLocalUserData(mergeFrom);
+                          }
+                        }));
                       },
                       child: Text(l.loginExistingUserButtonText),
                     ),
+                    const SizedBox(height: 8),
                     FilledButton.tonal(
-                      // New
                       key: UiKeys.loginNewUserButton,
+                      // Новый пользователь
                       onPressed: () async {
                         User? tryingUser = await showModalBottomSheet(
                           context: context,
                           isScrollControlled: true,
                           useSafeArea: true,
                           builder: (BuildContext context) {
-                            return CreateUserPage(repository);
+                            return CreateUserPage(
+                              repository,
+                              draft: storageDraft,
+                            );
                           }
                         );
                         if (null == tryingUser) return;
@@ -159,12 +187,43 @@ class LoginPage extends StatelessWidget {
                       child: Text(l.loginNewUserButtonText),
                     )
                   ],
-                )
-              ],
+                ),
+              ),
             ),
           ),
-        ),
-      )
+          // Тихая кнопка хранилищ (шаг 52): мелкая, в углу листа входа.
+          // Модалка не мешает быстрым действиям: выбранный «дом» и креды
+          // применяются к создаваемому/входящему пользователю.
+          Align(
+            alignment: Alignment.topRight,
+            child: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 4, right: 8),
+                child: IconButton(
+                  tooltip: l.loginStorageModalTooltip,
+                  // Мелкая и незаметная: приглушенный цвет, малый размер.
+                  color: palette.textSecondary.withValues(alpha: 0.45),
+                  iconSize: 18,
+                  icon: const Icon(Icons.dns_outlined),
+                  onPressed: () async {
+                    await showModalBottomSheet(
+                      context: context,
+                      isScrollControlled: true,
+                      useSafeArea: true,
+                      builder: (BuildContext context) {
+                        return LoginStorageModalPage(
+                          repository,
+                          storageDraft,
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
