@@ -694,6 +694,8 @@ Isar НЕ мигрирует старые БД: `Isar.open` падает (`no su
 - `docs/ai/11-ui-background-work.md` — принципы отображения фоновой сетевой работы (сигналы `SyncActivity`/`pendingChangesCount`, амбиентный индикатор, метки «не подтверждено»); при работе с индикатором синка и статусами в UI — читать его.
 - `docs/ai/12-rfc-registry.md` — реестр архитектурных решений (RFC): один RFC = один GitHub-issue с меткой `rfc`; перед проектной работой сверяться с реестром, крупные решения оформлять по конвенции из файла.
 - `docs/ai/13-appwrite-setup.md` — настройка Appwrite для `AppwriteStorage` (`lib/remote_storage/appwrite.dart`): проект, таблицы TablesDB, Realtime, коллизии, ограничения транспорта.
+- `docs/ai/14-user-scenario-registry.md` — реестр живых прогонов; конвенция user-scenario: один прогон = один GitHub-issue с меткой `user-scenario` (устройства/сборка/шаги/наблюдения чек-боксами, находки → номера шагов роадмапа).
+- Ритуал docs: после каждого ручного прогона на устройствах оркестратор записывает user-scenario issue (конвенция — `docs/ai/14-user-scenario-registry.md`, реестр стартует с issue #155).
 
 ## 7. Доменные термины
 
