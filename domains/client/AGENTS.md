@@ -245,6 +245,14 @@
   перед действиями актёра `Repository.instance` указывает на его репозиторий
   (`Model.linkTo` сохраняет через синглтон). Trap скрипта гасит только свой
   эмулятор (PID) — `pkill -f` убивал бы эмуляторы других сеансов.
+- Инлайн `MemoryLocalStorage` collaboration-сюта НЕ ведёт очередь истории
+  (базу ребейза): tombstones удалённых ключей map-полей (`_buildMapDeletions`)
+  по пустой базе не находятся — сервер не получает `parents/<old> = null`
+  (диагностика шага 52: слияние переродительяло домен, а ссылка на прежнего
+  владельца оставалась). Сценариям с tombstones нужен стаб с очередью —
+  `test/testing/memory_local_storage.dart` (putIfAbsent-база, неразрушающее
+  чтение, `clearHistoryQueueHead` = снимок modelsMap) или подкласс с ней
+  (`MergeLocalStorage` в collaboration_emulator_test.dart).
 - Порты и namespace эмуляторов — `tool/emulator_env.sh` (его source'ят все
   харнесс-скрипты): умолчания closers-test/9099/9000/4400/5001, переопределяются
   `EMULATOR_PROJECT`/`EMULATOR_AUTH_PORT`/`EMULATOR_DB_PORT`/`EMULATOR_HUB_PORT`/
@@ -668,6 +676,12 @@ Isar НЕ мигрирует старые БД: `Isar.open` падает (`no su
   `Repository.ancestorIdOf<T>` / `findAncestor<T>` (любая глубина вложенности);
   семантика событий по типу модели - через реестр интерпретаторов
   (`PushIntentPublisher.registerInterpreter`), а не `is`-проверки в общем цикле.
+- **`User.link(to: Domain)` (override) кладет домен ТОЛЬКО в `domainsIds`,
+  `children` не трогает** (обычный `Model.link` - в children): при ручной сборке
+  домена не дублируйте явный `domainsIds.add` рядом с `link(to:)`, при приеме
+  чужих кластеров (слияние временного пользователя, шаг 52) домены кладутся в
+  `domainsIds`, списки задач - в `children` (`me.linkTo(list)` идет через
+  базовый `Model.linkTo`).
 - В проекте применяется принцип local-first: локальное хранилище — источник истины, все записи моделей сначала локально, обмен с удалёнными хранилищами — только в фоне (таймер + подписки на реестры); UI и bloc'и не должны ожидать сетевых операций. Подробно — `docs/ai/01-architecture.md` (раздел «Принцип local-first»).
 
 ## 5. Запреты (не редактировать)

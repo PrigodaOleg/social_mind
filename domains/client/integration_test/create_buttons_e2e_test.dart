@@ -181,10 +181,10 @@ void main() {
 
     // Empty Isar -> no local user -> LoginPage.
     expect(find.text('Hi there'), findsOneWidget);
-    expect(find.text('Blank user'), findsOneWidget);
+    expect(find.text('Try it out'), findsOneWidget);
 
-    // "Blank user" -> SaveUserCredentialsPage modal -> confirm (arrow_forward).
-    await tester.tap(find.text('Blank user'));
+    // "Try it out" (бывший «Blank user», шаг 52) -> SaveUserCredentialsPage modal
+    await tester.tap(find.text('Try it out'));
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.arrow_forward), findsOneWidget);
 

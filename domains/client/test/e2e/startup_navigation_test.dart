@@ -57,10 +57,10 @@ void main() {
 
     // Оказались на LoginPage.
     expect(find.text('Hi there'), findsOneWidget);
-    expect(find.text('Blank user'), findsOneWidget);
+    expect(find.text('Try it out'), findsOneWidget);
 
     // Пользователь нажимает "Blank user" -> модалка SaveUserCredentialsPage.
-    await tester.tap(find.text('Blank user'));
+    await tester.tap(find.text('Try it out'));
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.arrow_forward), findsOneWidget);
 

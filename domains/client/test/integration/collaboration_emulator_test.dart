@@ -125,6 +125,63 @@ class MemoryLocalStorage extends LocalStorage {
   }
 }
 
+// MemoryLocalStorage с per-user ящиками настроек и секретов (зеркало
+// IsarStorage) и с ОЧЕРЕДЬЮ ИСТОРИИ (базой ребейза): встроенный MemoryLocalStorage
+// очереди не ведет (tombstones удаленных ключей map-полей не считаются -
+// _buildMapDeletions по пустой базе не находит старое состояние). Сценарию
+// слияния нужны оба: вход существующим (tryLogin берет настройки из box) и
+// tombstone снятия ссылки на временного пользователя (parents/<temp> = null).
+class MergeLocalStorage extends MemoryLocalStorage {
+  final settingsByUser = <String, Map<String, dynamic>>{};
+  final secretsByUser = <String, Map<String, dynamic>>{};
+  final historyQueue = <String, Model>{};
+
+  @override
+  Map<String, dynamic>? getUserSettings(String userId) => settingsByUser[userId];
+
+  @override
+  Future<void> setUserSettings(String userId, Map<String, dynamic> settings) async {
+    settingsByUser[userId] = settings;
+  }
+
+  @override
+  Map<String, dynamic>? getUserSecrets(String userId) => secretsByUser[userId];
+
+  @override
+  Future<void> setUserSecrets(String userId, Map<String, dynamic> secrets) async {
+    secretsByUser[userId] = secrets;
+  }
+
+  @override
+  Future<int> storeItems(Map<String, dynamic> items) async {
+    // База для 3-way ребейза (зеркало test/testing/memory_local_storage.dart
+    // и IsarStorage): состояние ДО изменения, putIfAbsent - повторные записи
+    // в окне базу не затирают.
+    for (final id in items.keys) {
+      final item = items[id];
+      if (item is Model) {
+        historyQueue.putIfAbsent(id, () => modelsMap[id] ?? item);
+      }
+    }
+    return super.storeItems(items);
+  }
+
+  @override
+  Map<String, dynamic> getNextItemsFromHistoryQueue() {
+    // Неразрушающее чтение head-пакета (как в IsarStorage).
+    return Map<String, dynamic>.from(historyQueue);
+  }
+
+  @override
+  void clearHistoryQueueHead() {
+    // Слитое/отправленное состояние становится базой следующего окна.
+    for (final id in modelsMap.keys) {
+      final model = modelsMap[id];
+      if (model != null) historyQueue[id] = model;
+    }
+  }
+}
+
 // Repository that builds a real FirebaseStorage for the well-known key.
 class TestRepository extends Repository {
   TestRepository({super.localStorage, super.remoteStorages});
@@ -658,6 +715,172 @@ void main() {
       // That B cannot read A's originals is enforced by the RTDB access
       // rules, not by the client; the emulator runs the sanitized production
       // rules, whose root is still open.
+    });
+
+    test('temporary user merge: clusters re-parent to the existing account '
+        'and reach the partner device', () async {
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+
+      // Устройство A: временный пользователь («Попробовать»). Локальное
+      // хранилище - с per-user ящиками настроек (как IsarStorage): вход
+      // существующим со слиянием берет настройки из box (tryLogin).
+      final appA = await _initApp('collab-mt$stamp');
+      deviceApps.add(appA);
+      fb_auth.FirebaseAuth.instanceFor(app: appA)
+          .useAuthEmulator(emulatorHost, authPort);
+      fb_db.FirebaseDatabase.instanceFor(app: appA)
+          .useDatabaseEmulator(emulatorHost, dbPort);
+      final storageA = MergeLocalStorage();
+      final fsA = FirebaseStorage();
+      await fsA.init(appA.name);
+      final repoTemp = TestRepository(
+        localStorage: storageA,
+        remoteStorages: {'FirebaseRealtimeDatabase': fsA},
+      );
+      final tempUser = User(
+        id: 'mt$stamp',
+        name: '',
+        storageKey: 'FirebaseRealtimeDatabase',
+      );
+      await storageA.storeItems({tempUser.id: tempUser});
+      repoTemp.myId = tempUser.id;
+      await fsA.createUserAndAuth(tempUser.id, 'secret-${tempUser.id}');
+      tempUser.settings['remote_storages'] = {
+        'FirebaseRealtimeDatabase': {'instance': appA.name},
+      };
+      tempUser.secrets['remote_storages']['FirebaseRealtimeDatabase']
+          ['hashed_password'] = 'secret-${tempUser.id}';
+      await repoTemp.init();
+
+      // Устройство B: существующий пользователь. Учетка создается продуктовым
+      // путем (поздняя регистрация при первом логине) - пароль выводится
+      // scrypt из секрета и ИНСТАНСА. Инстанс у обоих устройств - проект
+      // эмулятора (в проде один инстанс на тип), поэтому вывод пароля
+      // совпадает и tryLogin устройства A подходит к этой учетке.
+      final appB = await _initApp('collab-me$stamp');
+      deviceApps.add(appB);
+      fb_auth.FirebaseAuth.instanceFor(app: appB)
+          .useAuthEmulator(emulatorHost, authPort);
+      fb_db.FirebaseDatabase.instanceFor(app: appB)
+          .useDatabaseEmulator(emulatorHost, dbPort);
+      final storageB = MergeLocalStorage();
+      final fsB = FirebaseStorage();
+      await fsB.init(appB.name);
+      final repoB = TestRepository(
+        localStorage: storageB,
+        remoteStorages: {'FirebaseRealtimeDatabase': fsB},
+      );
+      final userB = User(
+        id: 'me$stamp',
+        name: 'Existing',
+        storageKey: 'FirebaseRealtimeDatabase',
+      );
+      await storageB.storeItems({userB.id: userB});
+      repoB.myId = userB.id;
+      await storageB.setUserSettings(userB.id, {
+        'remote_storages': {
+          'FirebaseRealtimeDatabase': {'instance': project},
+        },
+      });
+      Repository.instance = repoB;
+      expect(await repoB.tryLogin(userB.id, 'secret-${userB.id}'), isTrue,
+          reason: 'поздняя регистрация создает учетку с продуктовым паролем');
+      await repoB.asyncSetMe(userB);
+      // Модель существующего - на сервере (слиянию есть что принимать),
+      // подписка на свой реестр - установлена.
+      await repoB.saveModels([userB], null, true);
+      await repoB.runSyncForTest();
+      await repoB.updateRegistryWatches();
+
+      // Временный пользователь создал домен, список задач и задачу.
+      Repository.instance = repoTemp;
+      final domain = Domain(
+        originatorId: tempUser.id,
+        title: 'Гости',
+        storageKey: 'FirebaseRealtimeDatabase',
+      );
+      // Как в продукте: User.link(to: Domain) кладет домен в domainsIds.
+      domain.link(from: tempUser);
+      tempUser.link(to: domain);
+      final list = TaskList(title: 'Покупки');
+      list.link(from: tempUser);
+      tempUser.link(to: list);
+      final task = Task(originatorId: tempUser.id, title: 'Чай');
+      list.addTask(task);
+      task.link(from: list);
+      list.link(to: task);
+      await repoTemp.saveModels([domain, list, task, tempUser], null, true);
+      await repoTemp.runSyncForTest();
+
+      // Данные временного на сервере под его учеткой.
+      final remoteB = repoB.connectedStorages['FirebaseRealtimeDatabase']!;
+      Domain? tempDomainOnServer;
+      for (var i = 0; i < 100 && tempDomainOnServer == null; i++) {
+        tempDomainOnServer = await remoteB.getItem(id: domain.id) as Domain?;
+        if (tempDomainOnServer == null) {
+          await Future.delayed(const Duration(milliseconds: 200));
+        }
+      }
+      expect(tempDomainOnServer, isNotNull,
+          reason: 'данные временного синхронизированы под его учеткой');
+      expect(tempDomainOnServer!.parents.containsKey(tempUser.id), isTrue);
+
+      // Логин существующим со слиянием на устройстве A: настройки
+      // существующего из per-user box (инстанс - проект эмулятора), личность
+      // хранилищ - вошедший (asyncSetMe), затем слияние - как в приложении.
+      await storageA.setUserSettings(userB.id, {
+        'remote_storages': {
+          'FirebaseRealtimeDatabase': {'instance': project},
+        },
+      });
+      Repository.instance = repoTemp;
+      expect(await repoTemp.tryLogin(userB.id, 'secret-${userB.id}'), isTrue,
+          reason: 'пароль выводится из секрета и инстанса - совпадает с учеткой');
+      final existingOnA = await repoTemp.getModelNow<User>(userB.id);
+      expect(existingOnA, isNotNull,
+          reason: 'модель существующего приехала с сервера');
+      await repoTemp.asyncSetMe(existingOnA!);
+
+      expect(await repoTemp.mergeLocalUserData(tempUser.id), isTrue,
+          reason: 'у временного есть свои кластеры');
+      await repoTemp.runSyncForTest();
+
+      // Сервер: домен переродитель в кластер существующего - ссылка на
+      // временного заменена (модель User пишет только владелец, в пачке
+      // слияния ее быть не могло).
+      Domain? mergedOnServer;
+      for (var i = 0; i < 100 && mergedOnServer == null; i++) {
+        final item = await remoteB.getItem(id: domain.id) as Domain?;
+        if (item != null && item.parents.containsKey(userB.id)) {
+          mergedOnServer = item;
+        } else {
+          await Future.delayed(const Duration(milliseconds: 200));
+        }
+      }
+      expect(mergedOnServer, isNotNull,
+          reason: 'домен временного переродитель в кластер существующего');
+      expect(mergedOnServer!.parents.containsKey(tempUser.id), isFalse,
+          reason: 'ссылка на временного заменена ссылкой на вошедшего');
+
+      // Партнер (устройство B существующего): транзакция слияния доезжает
+      // по подписке на реестр пользователя, переехавший кластер дочитывается
+      // по domainsIds - как в приложении (bloc'и читают getModels по списку).
+      User? delivered;
+      for (var i = 0; i < 100; i++) {
+        delivered = repoB.localStorage.getItem(id: userB.id) as User?;
+        if (delivered != null && delivered.domainsIds.contains(domain.id)) {
+          break;
+        }
+        await Future.delayed(const Duration(milliseconds: 200));
+      }
+      expect(delivered!.domainsIds, contains(domain.id),
+          reason: 'транзакция слияния доставлена партнеру по подписке реестра');
+      final seenList = await repoB.getModelNow<TaskList>(list.id);
+      expect(seenList, isNotNull, reason: 'список временного дочитан партнером');
+      expect(seenList!.parents, contains(userB.id));
+      expect(seenList.parents, isNot(contains(tempUser.id)));
+      final seenTask = await repoB.getModelNow<Task>(task.id);
+      expect(seenTask, isNotNull, reason: 'задача временного дочитана партнером');
     });
   });
 }

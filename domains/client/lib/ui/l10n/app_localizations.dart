@@ -338,8 +338,98 @@ abstract class AppLocalizations {
   /// No description provided for @loginBlankUserButtonText.
   ///
   /// In ru, this message translates to:
-  /// **'Пустой пользователь'**
+  /// **'Попробовать'**
   String get loginBlankUserButtonText;
+
+  /// No description provided for @loginMergeDataLabel.
+  ///
+  /// In ru, this message translates to:
+  /// **'Слить данные прежнего пользователя'**
+  String get loginMergeDataLabel;
+
+  /// No description provided for @loginMergeDataHint.
+  ///
+  /// In ru, this message translates to:
+  /// **'Домены и списки задач временного пользователя переедут в эту учётку'**
+  String get loginMergeDataHint;
+
+  /// No description provided for @loginStorageModalTooltip.
+  ///
+  /// In ru, this message translates to:
+  /// **'Настройки хранилищ'**
+  String get loginStorageModalTooltip;
+
+  /// No description provided for @loginStorageModalTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Хранилища'**
+  String get loginStorageModalTitle;
+
+  /// No description provided for @loginStorageModalHint.
+  ///
+  /// In ru, this message translates to:
+  /// **'Применится к пользователю, которого вы создадите или в которого войдёте'**
+  String get loginStorageModalHint;
+
+  /// No description provided for @loginStorageUsedLabel.
+  ///
+  /// In ru, this message translates to:
+  /// **'Используемые хранилища'**
+  String get loginStorageUsedLabel;
+
+  /// No description provided for @loginStorageConnectionLabel.
+  ///
+  /// In ru, this message translates to:
+  /// **'Данные подключения'**
+  String get loginStorageConnectionLabel;
+
+  /// No description provided for @loginStorageInstanceLabel.
+  ///
+  /// In ru, this message translates to:
+  /// **'Проект / инстанс'**
+  String get loginStorageInstanceLabel;
+
+  /// No description provided for @loginStorageKeyLabel.
+  ///
+  /// In ru, this message translates to:
+  /// **'Ключ доступа (anon key)'**
+  String get loginStorageKeyLabel;
+
+  /// No description provided for @loginStorageModalDone.
+  ///
+  /// In ru, this message translates to:
+  /// **'Готово'**
+  String get loginStorageModalDone;
+
+  /// No description provided for @profileConvertAction.
+  ///
+  /// In ru, this message translates to:
+  /// **'Сделать постоянным пользователем'**
+  String get profileConvertAction;
+
+  /// No description provided for @profileConvertHint.
+  ///
+  /// In ru, this message translates to:
+  /// **'Данные останутся. Учётка будет создана в домашнем хранилище с этими учётными данными.'**
+  String get profileConvertHint;
+
+  /// No description provided for @profileConvertNameLabel.
+  ///
+  /// In ru, this message translates to:
+  /// **'Имя'**
+  String get profileConvertNameLabel;
+
+  /// No description provided for @profileConvertSecretLabel.
+  ///
+  /// In ru, this message translates to:
+  /// **'Секрет'**
+  String get profileConvertSecretLabel;
+
+  /// No description provided for @profileConvertDone.
+  ///
+  /// In ru, this message translates to:
+  /// **'Пользователь теперь постоянный'**
+  String get profileConvertDone;
 
   /// No description provided for @loginSaveCredentialsTitle.
   ///

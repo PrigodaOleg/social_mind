@@ -136,7 +136,55 @@ class AppLocalizationsRu extends AppLocalizations {
   String get loginNewUserButtonText => 'Новый пользователь';
 
   @override
-  String get loginBlankUserButtonText => 'Пустой пользователь';
+  String get loginBlankUserButtonText => 'Попробовать';
+
+  @override
+  String get loginMergeDataLabel => 'Слить данные прежнего пользователя';
+
+  @override
+  String get loginMergeDataHint =>
+      'Домены и списки задач временного пользователя переедут в эту учётку';
+
+  @override
+  String get loginStorageModalTooltip => 'Настройки хранилищ';
+
+  @override
+  String get loginStorageModalTitle => 'Хранилища';
+
+  @override
+  String get loginStorageModalHint =>
+      'Применится к пользователю, которого вы создадите или в которого войдёте';
+
+  @override
+  String get loginStorageUsedLabel => 'Используемые хранилища';
+
+  @override
+  String get loginStorageConnectionLabel => 'Данные подключения';
+
+  @override
+  String get loginStorageInstanceLabel => 'Проект / инстанс';
+
+  @override
+  String get loginStorageKeyLabel => 'Ключ доступа (anon key)';
+
+  @override
+  String get loginStorageModalDone => 'Готово';
+
+  @override
+  String get profileConvertAction => 'Сделать постоянным пользователем';
+
+  @override
+  String get profileConvertHint =>
+      'Данные останутся. Учётка будет создана в домашнем хранилище с этими учётными данными.';
+
+  @override
+  String get profileConvertNameLabel => 'Имя';
+
+  @override
+  String get profileConvertSecretLabel => 'Секрет';
+
+  @override
+  String get profileConvertDone => 'Пользователь теперь постоянный';
 
   @override
   String get loginSaveCredentialsTitle => 'Сохранить ID пользователя?';

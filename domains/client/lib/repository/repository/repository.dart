@@ -2750,6 +2750,122 @@ class Repository {
     });
   }
 
+  // # Слияние кластеров локального пользователя (шаг 52).
+  //
+  // Данные-операция: локальные кластеры прежнего пользователя устройства
+  // (домены, списки задач и их модели - кластеры его User-модели)
+  // переродительяются в кластер текущего ([me]):
+  //  - домены добавляются в domainsIds текущего, списки задач - в children;
+  //  - у доменов и списков родители (User) перестраиваются: ссылка на
+  //    прежнего пользователя заменяется ссылкой на текущего. Это
+  //    обязательно для правил RTDB: parents/$pid требует родителя в той же
+  //    пачке с обратной ссылкой, а модель прежнего пользователя в пачку
+  //    попасть не может - User-модель пишет только владелец (и для ни разу
+  //    не синхронизированного прежнего её на сервере вовсе нет);
+  //  - карта домен->хранилище (шаг 11 ред. 2) перерегистрируется через
+  //    [updateRegistryWatches]: подписка берет storageKey каждой модели
+  //    заново;
+  //  - requeue + синк: пачка [домены..., списки..., текущий] уходит одним
+  //    батчем (кросс-ссылки правилами требуют одной пачки); сверка реестров
+  //    подхватывает кластеры, ни разу не подтвержденные синком, и строит
+  //    им genesis уже от текущего пользователя.
+  // Семантика аддитивности: имена и id моделей не меняются - конфликт
+  // имен означает сосуществование двух моделей, переименований нет. Модель
+  // прежнего пользователя не трогается вовсе: remote-запись ему недоступна
+  // (правила), локальная копия остается дормантной (не в очереди, не в
+  // подписках, не в сверке). Миграция между ТРАНСПОРТАМИ (домен в другом
+  // хранилище) - отдельный шаг 11: здесь домен сохраняет свой storageKey.
+
+  /// Слить локальные кластеры пользователя [fromUserId] (прежний
+  /// пользователь устройства, известный локальному хранилищу) в кластер
+  /// текущего ([me]). Вызывается после установления личности хранилищ
+  /// ([tryLogin] + [asyncSetMe]): пачка пишется под ней. Возвращает true,
+  /// если слияние было (есть что сливать). Выбор момента и показ результата
+  /// - ответственность вызывающего флоу.
+  Future<bool> mergeLocalUserData(String fromUserId) async {
+    if (myId == null) return false;
+    final from = _localStorage.getItem(id: fromUserId);
+    if (from is! User || from.id == myId) {
+      print('Merge: previous user $fromUserId is not a mergeable User model');
+      return false;
+    }
+    final current = me;
+    // Что сливать: домены прежнего пользователя, отсутствующие у текущего,
+    // и его списки задач (дети User-модели). Дубликаты пропускаются
+    // (аддитивность, идемпотентность повторного слияния).
+    final domainIds = [
+      for (final id in from.domainsIds)
+        if (!current.domainsIds.contains(id) &&
+            _localStorage.getItem(id: id) is Domain)
+          id,
+    ];
+    final listIds = [
+      for (final entry in from.children.entries)
+        if (entry.value == (TaskList).toString() &&
+            !current.children.containsKey(entry.key) &&
+            _localStorage.getItem(id: entry.key) is TaskList)
+          entry.key,
+    ];
+    if (domainIds.isEmpty && listIds.isEmpty) {
+      print('Merge: previous user $fromUserId has no own clusters - nothing to merge');
+      return false;
+    }
+    // Копии с перестроенными родителями: экземпляры из хранилища не правятся
+    // (могут уже стоять в очереди синка). Ссылка на прежнего пользователя
+    // заменяется ссылкой на текущего - иначе пачка отвергается правилами
+    // (родитель прежнего отсутствует в пачке: User пишет только владелец).
+    final mergedModels = <Model>[];
+    for (final id in domainIds) {
+      final domain = (_localStorage.getItem(id: id) as Domain).copyWith();
+      domain.parents.remove(from.id);
+      domain.parents[current.id] = current.type;
+      mergedModels.add(domain);
+    }
+    for (final id in listIds) {
+      final list = (_localStorage.getItem(id: id) as TaskList).copyWith();
+      list.parents.remove(from.id);
+      list.parents[current.id] = current.type;
+      mergedModels.add(list);
+    }
+    // Текущий пользователь принимает кластеры: домены - в domainsIds
+    // (User.link(to: Domain) в продукте тоже кладет только туда, children
+    // домены не получает), списки задач - в children (обратные ссылки
+    // для правил).
+    final mergedMe = current.copyWith(
+      domainsIds: [...current.domainsIds, ...domainIds],
+    );
+    for (final id in listIds) {
+      mergedMe.children[id] = (TaskList).toString();
+    }
+    mergedModels.add(mergedMe);
+    // Сверка реестров в начале цикла пачки: кластеры, ни разу не
+    // подтвержденные синком, получат сброс локальных строк и genesis уже
+    // от текущего пользователя. mergedMe уже принят кешем (_adoptMeIfMine
+    // внутри saveModels) - сверка увидит новые domainsIds.
+    requestRegistryReconcile();
+    // Одна пачка: правила требуют домен в той же записи, что и domainsIds
+    // текущего, и родителя в той же записи, что и parents домена.
+    await saveModels(mergedModels, null, true);
+    // Перерегистрация карты домен->хранилище (шаг 11 ред. 2): подписки
+    // реестров пересобираются по актуальным domainsIds текущего.
+    await updateRegistryWatches();
+    print(
+      'Merge: ${mergedModels.length} models of $fromUserId re-parented to ${current.id}',
+    );
+    return true;
+  }
+
+  /// Есть ли у [user] сохраненный пароль учетной записи хранилища
+  /// [storageKey] (hashed_password в секретах: пароль выводится при создании
+  /// учетки [createUserRemoteStorages] и при логине [tryLogin]). Данные-
+  /// предикат для флоу, решающих, создавать ли учетку.
+  static bool storagePasswordStored(User user, String storageKey) =>
+      storageKey.isNotEmpty &&
+      user.secrets.getDeep(
+            'remote_storages.$storageKey.hashed_password',
+          ) !=
+          null;
+
   // Хранилище считается используемым, если в его настройках нет явного
   // enabled == false (обратная совместимость: у настроек, записанных до
   // появления флага, поля нет - такие хранилища продолжают работать).

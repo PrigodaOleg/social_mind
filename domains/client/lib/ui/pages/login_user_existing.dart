@@ -15,6 +15,14 @@ import '../widgets/home_storage_picker.dart';
 /// успешного входа. Легаси-записи прочих типов не трогаются (D5).
 /// Настройки разных пользователей хранятся раздельно (per-user box
 /// в локальном хранилище).
+///
+/// Шаг 52: если у устройства есть прежний локальный пользователь с данными
+/// (например, временный «Попробовать»), предлагается слияние его кластеров
+/// (домены/списки задач) в кластер вошедшего ([Repository.mergeLocalUserData]).
+/// Выбор «дома» тихой модалки применяется к создаваемому пользователю
+/// ([LoginStorageDraft.applyTo]); для входящего существующего
+/// пользователя свой сохраненный выбор сильнее (легаси-настройки не
+/// принуждаются - включение хранилища без учётки роняет вход, урок #117).
 class LoginUserExistingPage extends StatefulWidget {
   static const routeName = '/login_user_existing';
   final Repository repository;
@@ -37,19 +45,20 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
   // экзотическими настройками - выбирает тапом).
   String? selectedHome;
 
-  /// Текущий «дом» по загруженным настройкам (см. [storagesSettings]).
-  ///
-  /// Не-offered типы (недействующие в v1) «домом» быть не могут: легаси с
-  /// включенным, например, Appwrite и выключенным RTDB показывают «ничего
-  /// не выбрано», а не выбор на погашенной строке.
+  // Слияние данных прежнего локального пользователя (шаг 52).
+  String? mergeFromUserId;
+  bool mergeRequested = false;
+
+  /// Текущий «дом» по карте remote_storages [storages]: первый включенный
+  /// OFFERED-тип каталога. null - включенных offered-типов нет (легаси с
+  /// экзотическими настройками - выбирает тапом).
   ///
   /// ВАЖНО: isRemoteStorageEnabled ждет ПОЛНЫЕ настройки пользователя
-  /// (loginSettings), а не карту remote_storages - storagesSettings здесь
-  /// уже является вложенной картой.
-  String? _currentHome() {
+  /// (loginSettings), а не карту remote_storages.
+  String? _currentHome(Map<String, dynamic> storages) {
     for (final info in widget.repository.homeStorageChoices) {
       if (!info.offered) continue;
-      if (storagesSettings.containsKey(info.type) &&
+      if (storages.containsKey(info.type) &&
           Repository.isRemoteStorageEnabled(
             widget.repository.loginSettings ?? const <String, dynamic>{},
             info.type,
@@ -60,6 +69,23 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
     return null;
   }
 
+  /// Прежний локальный пользователь устройства с данными для слияния:
+  /// последний вошедший (myId читает.getUserId() локального хранилища),
+  /// отличный от вводимого, с User-моделью в локальном хранилище.
+  String? _mergeablePreviousUser() {
+    final previous = widget.repository.myId;
+    if (previous == null || previous.isEmpty) return null;
+    if (previous == userId) return null;
+    return _isMergeable(previous) ? previous : null;
+  }
+
+  bool _isMergeable(String id) {
+    final from = widget.repository.localStorage.getItem(id: id);
+    if (from is! User) return false;
+    if (from.domainsIds.isNotEmpty) return true;
+    return from.children.values.any((t) => t == (TaskList).toString());
+  }
+
   Future<void> _onIdChanged(String value) async {
     userId = value;
     if (userId == null || userId!.isEmpty) {
@@ -67,17 +93,21 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
         settingsLoaded = false;
         storagesSettings = {};
         selectedHome = null;
+        mergeFromUserId = null;
+        mergeRequested = false;
       });
       return;
     }
     // Подтягиваем настройки пользователя из локального хранилища еще до логина.
-    final settings = widget.repository.loadUserSettings(userId!);
+    widget.repository.loadUserSettings(userId!);
     setState(() {
       settingsLoaded = true;
       storagesSettings = Map<String, dynamic>.from(
-        settings.getDeep('remote_storages', defaultValue: {}) as Map,
+        widget.repository.loginSettings?.getDeep('remote_storages', defaultValue: {}) as Map? ?? {},
       );
-      selectedHome = _currentHome();
+      selectedHome = _currentHome(storagesSettings);
+      mergeFromUserId = _mergeablePreviousUser();
+      if (mergeFromUserId == null) mergeRequested = false;
     });
   }
 
@@ -94,7 +124,10 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
     if (await widget.repository.tryLogin(userId!, secret!)) {
       User? tryingUser = await widget.repository.getModelNow<User>(userId!);
       if (tryingUser != null && mounted) {
-        Navigator.of(context).pop(tryingUser);
+        Navigator.of(context).pop((
+          user: tryingUser,
+          mergeFromUserId: mergeRequested ? mergeFromUserId : null,
+        ));
       }
     } else {
       print('login $userId failed');
@@ -140,6 +173,18 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
               onChanged: (value) => secret = value,
               onSubmitted: (_) => _tryLogin(),
             ),
+            // Слияние данных прежнего локального пользователя (шаг 52):
+            // кластеры временного переродительяются в кластер вошедшего.
+            if (mergeFromUserId != null) ...[
+              const SizedBox(height: 8),
+              SwitchListTile(
+                dense: true,
+                value: mergeRequested,
+                onChanged: (value) => setState(() => mergeRequested = value),
+                title: Text(l.loginMergeDataLabel),
+                subtitle: Text(l.loginMergeDataHint),
+              ),
+            ],
             // Выбор «дома» (шаг 40 v1): RTDB по умолчанию; Appwrite/Supabase
             // показываются недействующими, Firestore не предлагается.
             if (settingsLoaded) ...[
