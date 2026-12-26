@@ -1,0 +1,54 @@
+name: RuStore draft
+on:
+  workflow_dispatch:
+    inputs:
+      whats_new:
+        description: "Что нового (текст для тестировщиков)"
+        default: "Внутренняя сборка для ручного тестирования"
+permissions:
+  contents: read
+jobs:
+  build-and-upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.2
+          channel: stable
+      - name: Pub get
+        working-directory: ./domains/client
+        run: flutter pub get
+      - name: Google services (prod)
+        working-directory: ./domains/client
+        run: echo '{"project_info":{"project_number":"${{ secrets.CLOSERS_PROJECT_NUMBER }}","project_id":"${{ secrets.CLOSERS_PROJECT_ID }}","storage_bucket":"${{ secrets.CLOSERS_PROJECT_ID }}.appspot.com","firebase_url":"${{ secrets.CLOSERS_DATABASE_URL }}"},"client":[{"client_info":{"mobilesdk_app_id":"${{ secrets.CLOSERS_ANDROID_APP_ID }}","android_client_info":{"package_name":"app.kinnee.mobile"}},"oauth_client":[],"api_key":[{"current_key":"${{ secrets.CLOSERS_ANDROID_API_KEY }}"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],"configuration_version":"1"}' >> android/app/google-services.json
+      - name: Resolve release version
+        working-directory: ./domains/client
+        run: |
+          ./tool/release_version.sh --flutter --numeric | tee -a "$GITHUB_ENV"
+      - name: Build release APK
+        working-directory: ./domains/client
+        run: |
+          flutter build apk --release \
+            --build-name="$RELEASE_NAME" --build-number="$RELEASE_CODE" \
+            --dart-define=CLOSERS_ANDROID_API_KEY=${{ secrets.CLOSERS_ANDROID_API_KEY }} \
+            --dart-define=CLOSERS_ANDROID_APP_ID=${{ secrets.CLOSERS_ANDROID_APP_ID }} \
+            --dart-define=CLOSERS_DATABASE_URL=${{ secrets.CLOSERS_DATABASE_URL }} \
+            --dart-define=CLOSERS_PROJECT_ID=${{ secrets.CLOSERS_PROJECT_ID }} \
+            --dart-define=CLOSERS_PROJECT_NUMBER=${{ secrets.CLOSERS_PROJECT_NUMBER }}
+      - name: Upload draft to RuStore (BETA, INSTANTLY)
+        working-directory: ./domains/client
+        env:
+          RUSTORE_API_TOKEN: ${{ secrets.RUSTORE_SERVICE_TOKEN }}
+          RUSTORE_PACKAGE: ${{ secrets.RUSTORE_PROJECT_ID }}
+        run: |
+          python3 tool/rustore_draft_upload.py \
+            --apk build/app/outputs/flutter-apk/app-release.apk \
+            --testing BETA --publish INSTANTLY \
+            --whats-new "${{ github.event.inputs.whats_new }}"
