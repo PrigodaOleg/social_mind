@@ -73,7 +73,7 @@ Future<void> loginAndOpenDomain(WidgetTester tester) async {
   final (delegate, _) = buildHarness();
   await pumpHarness(tester, delegate);
 
-  await tester.tap(find.text('Blank user'));
+  await tester.tap(find.text('Try it out'));
   await tester.pumpAndSettle();
   await tester.tap(find.byIcon(Icons.arrow_forward));
   await tester.pumpAndSettle();

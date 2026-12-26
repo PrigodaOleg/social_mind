@@ -45,7 +45,7 @@ void main() {
       ),
     );
 
-    await tester.tap(find.text('Пустой пользователь'));
+    await tester.tap(find.text('Попробовать'));
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.arrow_forward));
     await tester.pumpAndSettle();

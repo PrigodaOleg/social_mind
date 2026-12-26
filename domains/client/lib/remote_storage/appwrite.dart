@@ -14,10 +14,16 @@ import 'package:kinnee/remote_storage/remote_storage.dart';
 
 /// Реализация RemoteStorage на Appwrite (TablesDB).
 /// Структура таблиц (создается настройкой проекта, см. docs/ai/13-appwrite-setup.md):
-///   kinnee.models                   (rowId = model.id, data: string - JSON)
+///   kinnee.models                   (rowId = model.id, json: string - JSON)
 ///   kinnee.registries               (rowId = registry.id, parent_id, last_idx)
-///   kinnee.registry_transactions    (rowId = md5("$registryId:$idx"), registry_id, idx, data: string - JSON)
-///   kinnee.raw_storage              (rowId = md5(path), path, data: string - JSON)
+///   kinnee.registry_transactions    (rowId = md5("$registryId:$idx"), registry_id, idx, json: string - JSON)
+///   kinnee.raw_storage              (rowId = md5(path), path, json: string - JSON)
+///
+/// JSON-колонка называется `json`, а не `data`: ответы строк Appwrite 2.8
+/// ПЛОСКИЕ (колонки верхним уровнем рядом с $id), а ключ верхнего уровня
+/// `data` в этих ответах зарезервирован под обертку атрибутов строки в
+/// моделях SDK (Row.fromMap: `data: map['data'] ?? map`) - колонка с именем
+/// `data` роняет разбор ответа (String вместо Map).
 ///
 /// Контракт транспорта («запись подтверждена сервером или брошено исключение»,
 /// см. [RemoteStorageUnavailable]) реализован по образцу FirebaseStorage:
@@ -40,7 +46,8 @@ import 'package:kinnee/remote_storage/remote_storage.dart';
 ///   между чтением и записью закрывается серверной Appwrite Function - см.
 ///   docs/ai/13-appwrite-setup.md, раздел «Коллизии».
 /// - JSON-поля хранятся как строки (jsonEncode/jsonDecode): string-атрибуты
-///   есть во всех версиях Appwrite, json-атрибуты - только в свежих.
+///   есть во всех версиях Appwrite, json-атрибуты - только в свежих. Колонка
+///   называется `json` - см. шапку класса (зарезервированное имя `data`).
 class AppwriteStorage extends RemoteStorage {
   AppwriteStorage();
 
@@ -320,22 +327,7 @@ class AppwriteStorage extends RemoteStorage {
     } catch (e) {
       throw AuthNetworkException(e.toString());
     }
-    try {
-      final session = await _withTimeout(
-        account.createEmailPasswordSession(email: email, password: password),
-        'session create',
-      );
-      _authenticated = true;
-      _authLogin = login;
-      _notifyConnectionState();
-      return session.current;
-    } on AppwriteException catch (e) {
-      throw AuthNetworkException(e.message ?? e.type ?? e.toString());
-    } on RemoteStorageUnavailable {
-      rethrow;
-    } catch (e) {
-      throw AuthNetworkException(e.toString());
-    }
+    return _startSession(login, email, password, 'session create');
   }
 
   @override
@@ -344,30 +336,68 @@ class AppwriteStorage extends RemoteStorage {
       print('AppwriteStorage: not initialized, auth skipped');
       return false;
     }
+    return _startSession(login, '$login$_emailSuffix', password, 'auth');
+  }
+
+  /// Создание сессии и фиксация доказанной личности ([_authenticated],
+  /// [_authLogin]). Персистентная сессия SDK (cookie jar переживает перезапуск
+  /// процесса) запрещает вторую сессию (`user_session_already_exists`):
+  /// личность активной сессии не доказана этим процессом - писать и читать
+  /// под ней нельзя (см. [isReady]), поэтому она удаляется и сессия создается
+  /// заново под введенными данными (логин после краша без logout).
+  Future<bool> _startSession(
+      String login, String email, String password, String what) async {
     try {
-      final session = await _withTimeout(
-        account.createEmailPasswordSession(
-          email: '$login$_emailSuffix',
-          password: password,
-        ),
-        'auth',
-      );
-      _authenticated = true;
-      _authLogin = login;
-      _notifyConnectionState();
-      return session.current;
+      return await _openSession(login, email, password, what);
     } on AppwriteException catch (e) {
-      if (e.type == 'user_invalid_credentials' ||
-          e.type == 'invalid_credentials' ||
-          e.type == 'user_not_found') {
-        throw InvalidCredentialException();
+      if (e.type != 'user_session_already_exists') {
+        if (e.type == 'user_invalid_credentials' ||
+            e.type == 'invalid_credentials' ||
+            e.type == 'user_not_found') {
+          throw InvalidCredentialException();
+        }
+        throw AuthNetworkException(e.message ?? e.type ?? e.toString());
       }
-      throw AuthNetworkException(e.message ?? e.type ?? e.toString());
+      try {
+        await _withTimeout(
+          account.deleteSession(sessionId: 'current'),
+          'session delete',
+        );
+      } catch (_) {
+        // Нет активной сессии/нет сети: повтор ниже ответит точной ошибкой.
+      }
+      try {
+        return await _openSession(login, email, password, '$what retry');
+      } on AppwriteException catch (retry) {
+        if (retry.type == 'user_invalid_credentials' ||
+            retry.type == 'invalid_credentials' ||
+            retry.type == 'user_not_found') {
+          throw InvalidCredentialException();
+        }
+        throw AuthNetworkException(
+            retry.message ?? retry.type ?? retry.toString());
+      } on RemoteStorageUnavailable {
+        rethrow;
+      } catch (e) {
+        throw AuthNetworkException(e.toString());
+      }
     } on RemoteStorageUnavailable {
       rethrow;
     } catch (e) {
       throw AuthNetworkException(e.toString());
     }
+  }
+
+  Future<bool> _openSession(
+      String login, String email, String password, String what) async {
+    final session = await _withTimeout(
+      account.createEmailPasswordSession(email: email, password: password),
+      what,
+    );
+    _authenticated = true;
+    _authLogin = login;
+    _notifyConnectionState();
+    return session.current;
   }
 
   @override
@@ -425,7 +455,10 @@ class AppwriteStorage extends RemoteStorage {
     _notifyConnectionState();
     if (!_ready) return;
     try {
-      await account.deleteSession(sessionId: 'current');
+      await _withTimeout(
+        account.deleteSession(sessionId: 'current'),
+        'session delete',
+      );
     } catch (e) {
       // Выход не должен падать: сессия без аккаунта (уже удалена, нет сети)
       // - локального состояния это не меняет.
@@ -455,7 +488,7 @@ class AppwriteStorage extends RemoteStorage {
         tables.getRow(databaseId: databaseId, tableId: 'models', rowId: id),
         'model read',
       );
-      final json = _decodeJsonField(row.data['data']);
+      final json = _decodeJsonField(row.data['json']);
       // Строка есть, а данных в ней нет (поврежденная запись): данные -
       // не транспорт. «Модели нет» - null, как и для отсутствующей строки.
       if (json == null || !json.containsKey('type')) return null;
@@ -512,7 +545,7 @@ class AppwriteStorage extends RemoteStorage {
               databaseId: databaseId,
               tableId: 'models',
               rowId: item.id,
-              data: {'data': jsonEncode(json)},
+              data: {'json': jsonEncode(json)},
             ),
             'model write',
           );
@@ -610,7 +643,7 @@ class AppwriteStorage extends RemoteStorage {
         data: {
           'registry_id': registry.id,
           'idx': lastTransactionIndex,
-          'data': jsonEncode(
+          'json': jsonEncode(
             registry.transactions[lastTransactionIndex]!.toJson(),
           ),
         },
@@ -702,7 +735,7 @@ class AppwriteStorage extends RemoteStorage {
         rethrow;
       }
       for (final row in rows.rows) {
-        final data = _decodeJsonField(row.data['data']);
+        final data = _decodeJsonField(row.data['json']);
         if (data == null) continue; // поврежденная строка: пропущена с логом
         final idx = _toInt(row.data['idx']);
         if (idx == null) continue; // без индекса строка не адресуется
@@ -751,7 +784,12 @@ class AppwriteStorage extends RemoteStorage {
       // Пустой id дал бы мусорный канал вместо подписки.
       if (id.isEmpty) continue;
       final table = Channel.tablesdb(databaseId).table('registries');
+      // Сервер 2.8 при записи через upsertRow шлет событие `.upsert`
+      // (не `.create`/`.update` - подписка на них события не доставляет,
+      // найдено интеграцией с реальным инстансом, шаг 46); create/update
+      // оставлены для вариантов записи/серверов, где upsert не используется.
       final subscription = _realtime!.subscribe([
+        table.row(id).upsert(),
         table.row(id).create(),
         table.row(id).update(),
       ]);
@@ -804,7 +842,7 @@ class AppwriteStorage extends RemoteStorage {
           databaseId: databaseId,
           tableId: 'raw_storage',
           rowId: _rowIdForKey(path),
-          data: {'path': path, 'data': jsonEncode(data)},
+          data: {'path': path, 'json': jsonEncode(data)},
         ),
         'raw write',
       );
@@ -834,7 +872,7 @@ class AppwriteStorage extends RemoteStorage {
       'raw read',
     );
     if (rows.rows.isEmpty) return null;
-    return _decodeJsonField(rows.rows.first.data['data']);
+    return _decodeJsonField(rows.rows.first.data['json']);
   }
 
   @override
@@ -898,7 +936,7 @@ class AppwriteStorage extends RemoteStorage {
         'raw read',
       );
       if (rows.rows.isNotEmpty) {
-        return _decodeJsonField(rows.rows.first.data['data']);
+        return _decodeJsonField(rows.rows.first.data['json']);
       }
     } catch (e) {
       print('AppwriteStorage: readRaw error: $e');
@@ -923,7 +961,7 @@ class AppwriteStorage extends RemoteStorage {
         'raw prefix read',
       );
       for (final row in rows.rows) {
-        final json = _decodeJsonField(row.data['data']);
+        final json = _decodeJsonField(row.data['json']);
         if (json != null) result.add(json);
       }
     } catch (e) {

@@ -17,19 +17,41 @@
 - Логин приложения конвертируется в email: `$login@a.aa` — тот же приём, что
   в SupabaseStorage/FirebaseStorage. Пароль выводится из секрета пользователя
   (scrypt, см. Repository).
+- Сессия SDK персистентна (cookie jar в documents dir) и переживает перезапуск
+  процесса; сервер запрещает вторую сессию (`user_session_already_exists`,
+  401). `auth`/`createUserAndAuth` при этом удаляют активную сессию и создают
+  новую: личность унаследованной сессии не доказана этим процессом (см.
+  «connection/isReady»). Без этого логин после краша без logout сломан до
+  перезапуска приложения.
 
 ## 3. Таблицы (TablesDB)
 
 База: `kinnee`. Все JSON-поля хранятся **строками** (string-атрибуты), т.к.
 json-атрибуты есть не во всех версиях Appwrite; декодирование — в
-`AppwriteStorage._decodeJsonField`.
+`AppwriteStorage._decodeJsonField`. Колонка называется **`json`**, а не `data`:
+ответы строк Appwrite 2.8 **плоские** (колонки верхним уровнем рядом с `$id`),
+и ключ `data` на верхнем уровне строки занят обёрткой атрибутов в моделях SDK
+(`Row.fromMap`: `data: map['data'] ?? map`) — колонка с именем `data` роняет
+разбор ответа (`String is not a subtype of Map<String, dynamic>`; найдено
+интеграцией с реальным инстансом, шаг 46). Структуру создает идемпотентный
+`test/appwrite_setup_test.dart` (управляющие REST-методы через общий
+`Client.call`: в SDK 29 их нет в сервисах, а `Client.call` сам не ставит
+заголовки `X-Appwrite-Project`/`x-appwrite-key` — их передают явно).
+
+**Первичные данные меняются только аддитивно** (см. docs/ai/01-architecture.md,
+«Эволюция схемы данных»); для Appwrite это значит: инстанс, развернутый по
+схеме до шага 46 (колонка `data`), после апгрейда клиента молча читается
+пустым (`row.data['json'] == null` → «модели нет») — setup-тест допишет
+колонку `json`, но данные не перенесет. До реальных пользователей такие
+инстансы пересоздаются (таблицы пустые — удалить и прогнать
+`test/appwrite_setup_test.dart` заново).
 
 | Таблица | Атрибуты | rowId |
 |---|---|---|
-| `models` | `data` string (JSON модели, `size >= 65536` рекомендуется) | model.id |
+| `models` | `json` string (JSON модели, `size >= 65536` рекомендуется) | model.id |
 | `registries` | `parent_id` string, `last_idx` integer | registry.id |
-| `registry_transactions` | `registry_id` string, `idx` integer, `data` string (JSON) | md5("$registryId:$idx") |
-| `raw_storage` | `path` string (unique), `data` string (JSON) | md5(path) |
+| `registry_transactions` | `registry_id` string, `idx` integer, `json` string (JSON) | md5("$registryId:$idx") |
+| `raw_storage` | `path` string (unique), `json` string (JSON) | md5(path) |
 
 Составные rowId (`registry_transactions`, `raw_storage`) — md5-хеши, т.к.
 rowId Appwrite ограничен `[a-zA-Z0-9-_]` и 36 символами. Хеш детерминированный
@@ -44,7 +66,8 @@ Permissions таблиц: любой authenticated пользователь — 
 - Realtime включен на проекте (консоль: Realtime → включить для таблиц
   `registries`).
 - `watchRegistries` подписывается на каналы
-  `tablesdb.kinnee.tables.registries.rows.<id>.create|update` (Channel builder).
+  `tablesdb.kinnee.tables.registries.rows.<id>.upsert` (+ create/update):
+  сервер 2.8 при записи через `upsertRow` шлет событие именно `.upsert`.
 - В payload события ожидается атрибут `last_idx` (int или string).
 - Отписка (`watchRegistries.onCancel`) вызывает `RealtimeSubscription.close()`:
   снимается только своя подписка, а сокет SDK закрывает сам, когда активных
@@ -80,7 +103,7 @@ upsert для self-hosted без функций.
 **Deletions и tombstones.** Форма маркеров RTDB (`{id: ''}`) - артефакт его
 способа хранения: RTDB не заменяет узел целиком, а пишет поля по ключам, и
 удалённые ключи обязаны доноситься маркерами/NULL-записями. TablesDB хранит
-модель ЦЕЛИКОМ в строке `data`, и upsert заменяет строку целиком - удалённые
+модель ЦЕЛИКОМ в строке `json`, и upsert заменяет строку целиком - удалённые
 ключи map-полей исчезают вместе с заменой. Писать маркеры `{id: ''}` в
 нативный JSON нельзя: `fromJson` моделей принимает списки только списками, а
 маркер в map-поле (`children[$key] = ''`) доехал бы до чужого устройства

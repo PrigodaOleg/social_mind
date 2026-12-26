@@ -5,6 +5,7 @@ import '../keys.dart';
 import '../l10n/app_localizations.dart';
 import '../theme/app_theme.dart';
 import '../widgets/home_storage_picker.dart';
+import 'login_storage_draft.dart';
 
 /// Экран создания нового пользователя.
 ///
@@ -14,26 +15,37 @@ import '../widgets/home_storage_picker.dart';
 /// в remote_storages остается только он, учетка создается только в «доме»
 /// (D2). Настройки и креды персистятся в локальный per-user box при логине
 /// (asyncSetMe).
+///
+/// Шаг 52: стартовый выбор «дома» - черновик тихой модалки хранилищ листа
+/// входа ([LoginStorageDraft]); в самой странице выбор можно изменить
+/// (креды черновика сильнее дефолта каталога в подзаголовке пикера).
 class CreateUserPage extends StatefulWidget {
   static const routeName = '/create_user';
   final Repository repository;
-  const CreateUserPage(this.repository, {super.key});
+
+  /// Черновик выбора хранилищ (тихая модалка листа входа); null - дефолты
+  /// каталога (страница открыта вне листа входа).
+  final LoginStorageDraft? draft;
+  const CreateUserPage(this.repository, {super.key, this.draft});
 
   @override
-  State<StatefulWidget> createState() => CreateUserPageState(repository);
+  State<StatefulWidget> createState() =>
+      CreateUserPageState(repository, draft: draft);
 }
 
 class CreateUserPageState extends State<StatefulWidget> {
   final Repository repository;
+  final LoginStorageDraft? draft;
 
-  CreateUserPageState(this.repository);
+  CreateUserPageState(this.repository, {this.draft});
 
   User? user;
   String? secret;
 
-  /// Выбранный «дом» (RTDB по умолчанию; в v1 недействующие типы
+  /// Выбранный «дом» (черновик тихой модалки; в v1 недействующие типы
   /// пикер не дает выбрать).
-  String _selectedHome = Repository.defaultHomeStorageType;
+  late String _selectedHome =
+      draft?.homeType ?? Repository.defaultHomeStorageType;
 
   void _ensureUser(String name) {
     setState(() {
@@ -143,7 +155,8 @@ class CreateUserPageState extends State<StatefulWidget> {
                 repository: repository,
                 selectedType: _selectedHome,
                 onSelect: _selectHome,
-                instanceOf: (type) => Repository.homeDefaultInstances[type],
+                // Креды черновика модалки сильнее дефолта каталога.
+                instanceOf: (type) => draft?.configOf(type)?['instance'] ?? Repository.homeDefaultInstances[type],
               ),
               const Divider(),
               Row(

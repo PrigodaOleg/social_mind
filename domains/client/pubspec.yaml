@@ -96,6 +96,10 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
 
+  # Тесты Appwrite (test/appwrite_setup_test.dart, test/integration/)
+  # подменяют путь cookie jar SDK (ClientIO.init -> path_provider).
+  path_provider_platform_interface: ^2.1.3
+
   # E2E-тесты на нативных платформах (iOS simulator / android emulator):
   #   flutter test integration_test -d <device>
   integration_test:
