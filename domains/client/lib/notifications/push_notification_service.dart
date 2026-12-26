@@ -168,6 +168,19 @@ class PushNotificationService {
   /// Вызывается из App.locateUser после repository.init и из экрана логина
   /// (fire-and-forget - старт приложения и вход не ждут сеть).
   Future<void> initOnLogin(Repository repository) async {
+    // Пуши - только при «доме» RTDB (шаг 40 v1, D11): релей читает
+    // push_intents/push_tokens только RTDB проекта Firebase. При не-RTDB
+    // «доме» пуши выключены (подпись в пикере экрана входа) - и при старте
+    // (App.locateUser), и после входа (LoginPage). Легаси с пустым
+    // storageKey не трогаются (D5): поведение как раньше.
+    final homeKey =
+        repository.myId == null ? '' : repository.me.storageKey;
+    if (homeKey.isNotEmpty && homeKey != Repository.defaultHomeStorageType) {
+      print(
+        'Push notifications are disabled for non-RTDB home storage: $homeKey',
+      );
+      return;
+    }
     // Слушатель возврата сети регистрируется ДО инициализации: офлайн она
     // занимает до 40 с (таймауты провайдеров), и событие, пришедшее в этом
     // окне, иначе терялось бы. При офлайн-логине провайдеры остаются без

@@ -281,17 +281,47 @@ abstract class AppLocalizations {
   /// **'Существующий пользователь'**
   String get loginExistingUserButtonText;
 
-  /// No description provided for @loginAddStorageHintText.
+  /// No description provided for @loginHomeStorageLabel.
   ///
   /// In ru, this message translates to:
-  /// **'Добавить удаленное хранилище'**
-  String get loginAddStorageHintText;
+  /// **'Домашнее хранилище'**
+  String get loginHomeStorageLabel;
 
-  /// No description provided for @loginStorageDisabled.
+  /// No description provided for @loginHomeStorageHint.
   ///
   /// In ru, this message translates to:
-  /// **'отключено'**
-  String get loginStorageDisabled;
+  /// **'Здесь будут храниться ваши данные'**
+  String get loginHomeStorageHint;
+
+  /// No description provided for @loginStorageNameFirebase.
+  ///
+  /// In ru, this message translates to:
+  /// **'Firebase'**
+  String get loginStorageNameFirebase;
+
+  /// No description provided for @loginStorageNameAppwrite.
+  ///
+  /// In ru, this message translates to:
+  /// **'Appwrite'**
+  String get loginStorageNameAppwrite;
+
+  /// No description provided for @loginStorageNameSupabase.
+  ///
+  /// In ru, this message translates to:
+  /// **'Supabase'**
+  String get loginStorageNameSupabase;
+
+  /// No description provided for @loginStorageNotOffered.
+  ///
+  /// In ru, this message translates to:
+  /// **'пока не включено — после строгих правил и проверки доступности из РФ'**
+  String get loginStorageNotOffered;
+
+  /// No description provided for @loginStorageNoPushes.
+  ///
+  /// In ru, this message translates to:
+  /// **'без push-уведомлений'**
+  String get loginStorageNoPushes;
 
   /// No description provided for @loginExistingUserActionLabel.
   ///
