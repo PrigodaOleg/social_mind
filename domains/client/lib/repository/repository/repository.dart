@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:kinnee/local_storage/local_storage.dart';
+import 'package:kinnee/local_storage/migrations.dart';
 import 'package:kinnee/remote_storage/remote_storage.dart';
 import 'package:flutter/widgets.dart';
 import 'package:hashlib/hashlib.dart';
@@ -534,6 +535,9 @@ class Repository {
 
   Future<void> init() async {
     await _localStorage.init();
+    // Миграции данных на устройстве — до instance, сети и таймера синка.
+    // Никогда не бросает; при упавшей миграции старт продолжается.
+    await runDataMigrations(_localStorage);
     // instance до сетевых операций: Model.linkTo/linkFrom/unlinkFrom читают
     // Repository.instance.saveModels(...), и если удаленная инициализация
     // ниже упадет, instance все равно должен быть установлен - иначе
