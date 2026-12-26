@@ -31,7 +31,14 @@ jobs:
       - name: Resolve release version
         working-directory: ./domains/client
         run: |
-          ./tool/release_version.sh --flutter --numeric | tee -a "$GITHUB_ENV"
+          out="$(./tool/release_version.sh)"
+          name="$(printf '%s\n' "$out" | sed -n 's/^NAME=//p')"
+          code="$(printf '%s\n' "$out" | sed -n 's/^CODE=//p')"
+          echo "Release version: name=$name code=$code"
+          {
+            echo "RELEASE_NAME=$name"
+            echo "RELEASE_CODE=$code"
+          } >> "$GITHUB_ENV"
       - name: Build release APK
         working-directory: ./domains/client
         run: |
