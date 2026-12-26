@@ -194,3 +194,11 @@
 - `test/integration/appwrite_storage_test.dart` — **11/11** (~10 с, свежая
   регистрация клиентским signup, 429 не встретился, админ-фолбэк не
   потребовался).
+
+## Замечания финального ревью (26.12)
+
+8. **`updateUserPassword` не покрыт фиксом сессии** (`appwrite.dart:404-445`):
+   зовёт `createEmailPasswordSession` напрямую, при живой сессии в jar сервер
+   2.8 ответит тем же `user_session_already_exists` → `AuthNetworkException`.
+   Сегодня латентно (вызовов в UI/bloc нет). Фидбек шагам 40/41: перевести на
+   общий `_startSession` (или удалять активную сессию перед сменой пароля).
