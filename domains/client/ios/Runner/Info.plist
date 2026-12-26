@@ -30,6 +30,8 @@
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Camera is used to scan QR codes of other users</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Photo library access is used to pick your profile picture</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>CFBundleURLTypes</key>
