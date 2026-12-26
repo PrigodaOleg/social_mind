@@ -7,6 +7,7 @@ import '../navigation.dart';
 import '../widgets/profile_item_tile.dart';
 import '../theme/app_theme.dart';
 import '../widgets.dart';
+import '../keys.dart';
 import '../l10n/app_localizations.dart';
 import 'login.dart';
 import 'package:kinnee/repository/repository.dart';
@@ -58,6 +59,7 @@ class UserProfileView extends StatelessWidget {
             child: Text(l.cancel),
           ),
           TextButton(
+            key: UiKeys.signOutConfirmButton,
             onPressed: () => Navigator.of(dialogContext).pop(true),
             style: TextButton.styleFrom(
               foregroundColor: TimelinePalette.error,

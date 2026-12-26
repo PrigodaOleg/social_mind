@@ -1,15 +1,19 @@
 import 'package:kinnee/repository/repository.dart';
 import 'package:flutter/material.dart';
 
+import '../keys.dart';
 import '../l10n/app_localizations.dart';
 import '../theme/app_theme.dart';
+import '../widgets/home_storage_picker.dart';
 
 /// Экран создания нового пользователя.
 ///
-/// Кроме имени и секрета пользователь выбирает, какие удаленные хранилища
-/// (из [Repository.knownRemoteStorageTypes]) использовать: выбранные
-/// хранилища и их креды записываются в settings нового пользователя
-/// и персистятся в его локальный per-user box при логине (asyncSetMe).
+/// Кроме имени и секрета пользователь выбирает «домашнее» хранилище
+/// ([HomeStoragePicker], шаг 40 v1): выбор применяется к модели сразу
+/// ([Repository.applyHomeStorage]) - User.storageKey указывает на «дом»,
+/// в remote_storages остается только он, учетка создается только в «доме»
+/// (D2). Настройки и креды персистятся в локальный per-user box при логине
+/// (asyncSetMe).
 class CreateUserPage extends StatefulWidget {
   static const routeName = '/create_user';
   final Repository repository;
@@ -27,63 +31,22 @@ class CreateUserPageState extends State<StatefulWidget> {
   User? user;
   String? secret;
 
-  // Форма добавления своего хранилища.
-  String? newStorageType;
-  final instanceController = TextEditingController();
-  final anonKeyController = TextEditingController();
-
-  Map<String, dynamic> get _storagesSettings =>
-      user == null
-          ? {}
-          : Map<String, dynamic>.from(
-              user!.settings.getDeep('remote_storages', defaultValue: {}) as Map,
-            );
-
-  @override
-  void dispose() {
-    instanceController.dispose();
-    anonKeyController.dispose();
-    super.dispose();
-  }
+  /// Выбранный «дом» (RTDB по умолчанию; в v1 недействующие типы
+  /// пикер не дает выбрать).
+  String _selectedHome = Repository.defaultHomeStorageType;
 
   void _ensureUser(String name) {
     setState(() {
       user = name.isEmpty ? null : User(name: name);
+      // Выбор «дома» применяется к модели сразу (D1-D2).
+      if (user != null) Repository.applyHomeStorage(user!, _selectedHome);
     });
   }
 
-  void _addStorage() {
-    if (user == null) return;
-    final type = newStorageType;
-    if (type == null) return;
-    // Подключать можно только известные хранилища.
-    if (!repository.knownRemoteStorageTypes.contains(type)) return;
+  void _selectHome(String type) {
     setState(() {
-      user!.settings.setDeep('remote_storages.$type', {
-        if (instanceController.text.isNotEmpty) 'instance': instanceController.text,
-        if (anonKeyController.text.isNotEmpty) 'anon_key': anonKeyController.text,
-      });
-      newStorageType = null;
-      instanceController.clear();
-      anonKeyController.clear();
-    });
-  }
-
-  void _removeStorage(String storageKey) {
-    if (user == null) return;
-    setState(() {
-      final storages = user!.settings.getDeep('remote_storages');
-      if (storages is Map) storages.remove(storageKey);
-    });
-  }
-
-  void _toggleStorage(String storageKey, bool enabled) {
-    if (user == null) return;
-    setState(() {
-      user!.settings.setDeep(
-        'remote_storages.$storageKey.enabled',
-        enabled,
-      );
+      _selectedHome = type;
+      if (user != null) Repository.applyHomeStorage(user!, type);
     });
   }
 
@@ -98,7 +61,6 @@ class CreateUserPageState extends State<StatefulWidget> {
   Widget build(BuildContext context) {
     final n = Navigator.of(context);
     final l = AppLocalizations.of(context);
-    final knownTypes = repository.knownRemoteStorageTypes;
     return Scaffold(
       body: Center(
         child: SingleChildScrollView(
@@ -120,6 +82,7 @@ class CreateUserPageState extends State<StatefulWidget> {
               ),
               const SizedBox(height: 12),
               TextField(
+                key: UiKeys.createUserNameField,
                 autofocus: true,
                 decoration: const InputDecoration(
                   hintText: 'Please input your name',
@@ -133,6 +96,7 @@ class CreateUserPageState extends State<StatefulWidget> {
               ),
               const SizedBox(height: 12),
               TextField(
+                key: UiKeys.createUserSecretField,
                 decoration: const InputDecoration(
                   hintText: 'Please input your secret',
                   labelText: 'Secret'
@@ -149,62 +113,38 @@ class CreateUserPageState extends State<StatefulWidget> {
                   });
                 },
               ),
-              // Выбор удаленных хранилищ нового пользователя (можно несколько).
-              // Чекбокс строки - использовать ли хранилище (enabled): креды
-              // сохраняются, но отключенное хранилище не синхронизируется.
+              // Выбор «дома» (шаг 40 v1): где будет жить кластер пользователя.
+              // RTDB по умолчанию; Appwrite/Supabase показываются
+              // недействующими, Firestore не предлагается.
               const Divider(),
-              for (final entry in _storagesSettings.entries)
-                () {
-                  final storageKey = entry.key;
-                  // ВАЖНО: isRemoteStorageEnabled ждет ПОЛНЫЕ настройки
-                  // пользователя (user.settings), а не карту remote_storages -
-                  // _storagesSettings здесь уже является вложенной картой.
-                  final enabled = Repository.isRemoteStorageEnabled(
-                    user!.settings,
-                    storageKey,
-                  );
-                  final instance =
-                      (entry.value is Map ? entry.value['instance'] : null)
-                          ?.toString() ??
-                      '-';
-                  return CheckboxListTile(
-                    value: enabled,
-                    onChanged: (value) =>
-                        _toggleStorage(storageKey, value ?? false),
-                    title: Text(storageKey),
-                    subtitle: Text(
-                      enabled
-                          ? instance
-                          : '$instance (${l.loginStorageDisabled})',
-                    ),
-                    secondary: IconButton(
-                      icon: const Icon(Icons.delete_outline),
-                      onPressed: () => _removeStorage(storageKey),
-                    ),
-                  );
-                }(),
-              DropdownButton<String>(
-                hint: Text(l.loginAddStorageHintText),
-                value: newStorageType,
-                items: knownTypes
-                    .map((t) => DropdownMenuItem(value: t, child: Text(t)))
-                    .toList(),
-                onChanged: (value) => setState(() => newStorageType = value),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  l.loginHomeStorageLabel,
+                  style: TextStyle(
+                    color: TimelinePalette.of(Theme.of(context).brightness)
+                        .textSecondary,
+                    fontSize: 14,
+                  ),
+                ),
               ),
-              if (newStorageType != null) ...[
-                TextField(
-                  controller: instanceController,
-                  decoration: const InputDecoration(labelText: 'Instance'),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  l.loginHomeStorageHint,
+                  style: TextStyle(
+                    color: TimelinePalette.of(Theme.of(context).brightness)
+                        .textSecondary,
+                    fontSize: 12,
+                  ),
                 ),
-                TextField(
-                  controller: anonKeyController,
-                  decoration: const InputDecoration(labelText: 'Anon key'),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.add),
-                  onPressed: _addStorage,
-                ),
-              ],
+              ),
+              HomeStoragePicker(
+                repository: repository,
+                selectedType: _selectedHome,
+                onSelect: _selectHome,
+                instanceOf: (type) => Repository.homeDefaultInstances[type],
+              ),
               const Divider(),
               Row(
                 children: [
@@ -213,6 +153,7 @@ class CreateUserPageState extends State<StatefulWidget> {
                   ),
                   const SizedBox(width: 8),
                   FilledButton.icon(
+                    key: UiKeys.createUserFinishButton,
                     icon: const Icon(Icons.check),
                     onPressed: _tryFinish,
                     label: Text(l.loginNewUserButtonText),

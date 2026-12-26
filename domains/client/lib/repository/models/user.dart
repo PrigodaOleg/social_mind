@@ -64,16 +64,17 @@ class User extends Model {
 
   Map<String, dynamic> secrets;
 
-  // Дефолтные настройки remote_storages. Используются только как стартовая
-  // заготовка для нового пользователя - теперь они перезаписываются настройками
-  // из локального хранилища (getUserSettings) и выбором на экране логина.
+  // Дефолтные настройки remote_storages: только RTDB («дом» по умолчанию,
+  // шаг 40 v1). Используются как стартовая заготовка нового пользователя и
+  // как источник дефолтного инстанса «дома» (Repository.applyHomeStorage);
+  // дальше настройки перезаписываются из локального хранилища
+  // (getUserSettings) и выбором на экране логина. Инстанса коллаборатора
+  // в дефолте больше нет (находка Н2 шага 40): Appwrite/Supabase
+  // подключаются отдельным шагом включения, конфиги - dart-define.
   static Map<String, dynamic> defaultSettings() => {
         'remote_storages': <String, dynamic>{
           'FirebaseRealtimeDatabase': <String, dynamic>{
             'instance': 'closers-cd24f'
-          },
-          'Appwrite': <String, dynamic>{
-            'instance': 'https://fra.cloud.appwrite.io/v1'
           }
         }
       };

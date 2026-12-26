@@ -31,6 +31,7 @@
 - Тяжёлые Gradle-джобы в CI — прогрев кеша Gradle + кеширование `~/.gradle` (Maven-троттлинг раннеров). Параллельные Gradle-сборки локально запрещены. Кеш скоупится по ветке: на push в main тяжёлые джобы не идут, поэтому свежий main-скоупед кеш держит ежедневный `cache-keeper.yml` (cron + workflow_dispatch, ключ побайтово как в dart.yml) — PR-ветки стартуют тёплыми, холодный старт с волной 429 больше не роняет первые джобы веток (падение e2e-android в PR #123 19.12).
 - HTTP/3 (QUIC) зоны kinnee.app выключен специально (сети РФ блокируют UDP 443) — не включать без проверки из РФ-сетей.
 - TestFlight публикуется осознанно: push в `release/testflight` или dispatch. Cloudflare Pages: проект создаётся шагом `pages project create` (см. deploy-landing.yml).
+- Релизные версии (шаг 50): единый источник — `tool/release_version.sh` (versionName из тэга `vX.Y.Z`, монотонный versionCode — минуты эпохи; тэг = точка выката), все сборки передают `--build-name/--build-number` явно; AAB — `flutter build appbundle` в джобе build; черновик RuStore — `tool/rustore_draft_upload.py` (секреты только из env). Детали и ограничения API — `docs/ai/05-build.md`, «Релизные версии и витрины».
 - iOS-джобы CI (`build-ios`, `e2e-ios-simulator`) отключены (`if: ${{ false }}`) — GitHub не выдаёт macOS-раннеры. Локально: `flutter test` (+ `test/libisar_macos.dylib`), `tool/run_firebase_emulator_tests.sh`, `make test-auth-e2e-ios`; iOS-сборка — `make ios`. Позже — свой self-hosted раннер (детали — `docs/ai/05-build.md`, «iOS-джобы CI отключены»).
 - Детали (пуши, iOS-подпись, деплои, офлайн-логин): `docs/ai/05-build.md`, раздел «CI/мерж и пуш-инфраструктура».
 
@@ -72,6 +73,28 @@
   из скрытого `.dart_tool/` не выгрузить без `include-hidden-files: true` в
   upload-artifact@v4.
 - Стиль: `flutter_test`, `group('...', () { test('...', () async {...}); });`.
+- Patrol-тесты (`patrol_test/`, шаг 38) — UI-сценарии с нативными взаимодействиями
+  (шторка, нативные диалоги): селекторы только по `Key` из `lib/ui/keys.dart`,
+  пара `patrol 4.12.0`/`patrol_cli 4.10.0` запинена (рассинхрон роняет сборку),
+  нативная часть Android — 4 строки в `android/app/build.gradle` + `MainActivityTest.java`
+  (оркестратор и PatrolJUnitRunner — только androidTest, публикуемый APK не меняется);
+  POST_NOTIFICATIONS выдается `UiAutomation`-грантом в `runDartTest` **целевому
+  пакету** (`getTargetContext()`, не `getContext()` — тот дает пакет тестов) после
+  per-test `pm clear` оркестратора: живой диалог пересоздает `MainActivity` и убивает
+  изолят, а грант из `@Parameters`/adb стирается (плюс повторный
+  `requestNotificationsPermission` под свежим грантом зависает — продукт запрашивает
+  право только при `areNotificationsEnabled() == false`). Запуск —
+  `tool/run_patrol_smoke.sh` / `make patrol-smoke` (прод-бэкенд, свежие аккаунты),
+  CI — джоба `patrol-test`.
+- Patrol-грабли: `pumpAndSettle` не завершается на Lottie-сплэше и пульсе подсветки —
+  `$.pump(...)` + `waitUntilVisible`; `enterText` по умолчанию снимает фокус
+  (`hideKeyboard: true`) — для полей с сабмитом по IME action вводить с
+  `hideKeyboard: false`, иначе `receiveAction` молча отбрасывается (PatrolBinding
+  не регистрирует testTextInput); задачи списка — в карте `TaskList.tasks` (не
+  children); чип исполнителя в шторке строится из MemberProfile партнёра — она
+  появляется только после его входа в домен; карточка ниже первого экрана ListView
+  не hit-testable — `scrollTo()` перед тапом. Детали — `docs/ai/05-build.md`,
+  «Patrol-тесты».
 - Новый тест — файл `test/<name>_test.dart`, импорт кода через `package:kinnee/...`.
 - Widget-тесты с кириллическими подписями: в `flutter test` текст набран квадратным тестовым шрифтом (глиф = 1em), поэтому на ширине телефона подписи переполняют `Row`/`DropdownButton` (`RenderFlex overflowed` — тест падает ещё до expect-ов), хотя на устройстве помещаются. Рабочая пара: ширина экрана 800 + `tester.platformDispatcher.textScaleFactorTestValue = 0.75` (пример — `test/login_sheet_keyboard_test.dart`).
 - Widget-тесты, тап по подписи из ARB: локаль раннера по умолчанию en-US — без
@@ -653,6 +676,11 @@ Isar НЕ мигрирует старые БД: `Isar.open` падает (`no su
 - Роутинг/маршруты → добавлять страницу в таблицу `routes` в `lib/app.dart`. Каркас (нижний бар вкладок, реестр `NavTabs`) — `lib/ui/app_shell.dart`; история переходов с веткой «вперёд» (курсор, метки вкладок, `openExternalEntry`, выход) — `lib/ui/navigation.dart`, принцип — `docs/ai/04-navigation.md` («Каркас и история переходов»).
 - **AppNavigatorState переопределяет pushNamed/pushReplacementNamed/pushNamedAndRemoveUntil** — прочие штатные методы NavigatorState (`popAndPushNamed` и прочие `*_until`) не переопределены и в router-режиме (`pages:` без `onGenerateRoute`) кидают null-check в `_routeNamed`; стектрейс `_routeNamed` — признак такого вызова, стек менять через `replaceNavigationStack` (регресс — `test/app_navigator_logout_test.dart`). С шага 32 у `AppNavigatorState` есть и API истории (`historyBack/Forward`, `selectNavTab`, `logout`) — выход через `logout()`, он стирает историю и ветку «вперёд».
 - Локализация → строки в `lib/ui/l10n/app_en.arb` и `app_ru.arb`.
+- **`DateFormat` вне таймлайна — сам вызывает `initializeDateFormatting(locale)`**
+  (`package:intl/date_symbol_data_local.dart`, образец — `week_strip.dart`):
+  данные локалей intl грузит первым построенный таймлайн, любой другой экран
+  с `DateFormat` (метки дедлайнов в списке задач, `taskDueLabel`), открытый
+  до таймлайна, падает `LocaleDataException` (шаг 33).
 - **Никаких хардкодов видимых пользователю строк поверх локали** (fallback-заголовки
   уведомлений, имена Android-каналов, действия): только ARB + `flutter gen-l10n`.
   Вне виджетов (сервисы, фоновая изоляция) локаль выбирается по
@@ -704,6 +732,8 @@ Isar НЕ мигрирует старые БД: `Isar.open` падает (`no su
 - `docs/ai/11-ui-background-work.md` — принципы отображения фоновой сетевой работы (сигналы `SyncActivity`/`pendingChangesCount`, амбиентный индикатор, метки «не подтверждено»); при работе с индикатором синка и статусами в UI — читать его.
 - `docs/ai/12-rfc-registry.md` — реестр архитектурных решений (RFC): один RFC = один GitHub-issue с меткой `rfc`; перед проектной работой сверяться с реестром, крупные решения оформлять по конвенции из файла.
 - `docs/ai/13-appwrite-setup.md` — настройка Appwrite для `AppwriteStorage` (`lib/remote_storage/appwrite.dart`): проект, таблицы TablesDB, Realtime, коллизии, ограничения транспорта.
+- `docs/ai/14-user-scenario-registry.md` — реестр живых прогонов; конвенция user-scenario: один прогон = один GitHub-issue с меткой `user-scenario` (устройства/сборка/шаги/наблюдения чек-боксами, находки → номера шагов роадмапа).
+- Ритуал docs: после каждого ручного прогона на устройствах оркестратор записывает user-scenario issue (конвенция — `docs/ai/14-user-scenario-registry.md`, реестр стартует с issue #155).
 
 ## 7. Доменные термины
 

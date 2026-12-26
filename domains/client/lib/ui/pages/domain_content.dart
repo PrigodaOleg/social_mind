@@ -57,6 +57,7 @@ class DomainContentView extends StatelessWidget {
         content: Form(
           key: formKey,
           child: TextFormField(
+            key: UiKeys.newTaskListNameField,
             controller: controller,
             autofocus: true,
             decoration: InputDecoration(labelText: l.taskListName),
@@ -76,6 +77,7 @@ class DomainContentView extends StatelessWidget {
               onPressed: () => Navigator.pop(dialogContext, false),
               child: Text(l.cancel)),
           FilledButton(
+              key: UiKeys.newTaskListCreateButton,
               onPressed: () {
                 if (formKey.currentState?.validate() ?? false) {
                   Navigator.pop(dialogContext, true);
@@ -277,6 +279,7 @@ class DomainContentView extends StatelessWidget {
                   ),
               const SizedBox(height: 8),
               _ContentTile(
+                key: UiKeys.domainAddTaskListTile,
                 icon: Icons.playlist_add,
                 title: l.addTaskList,
                 highlighted: true,
@@ -470,6 +473,7 @@ class _MemberChip extends StatelessWidget {
 /// иконка в чипе, шеврон. [highlighted] — строка действия («добавить»).
 class _ContentTile extends StatelessWidget {
   const _ContentTile({
+    super.key,
     required this.icon,
     required this.title,
     required this.onTap,

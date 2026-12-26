@@ -116,6 +116,7 @@ class DomainListView extends StatelessWidget {
 /// Карточка домена в стиле таймлайна: тонкая рамка, иконка в чипе, шеврон.
 class _DomainCard extends StatelessWidget {
   const _DomainCard({
+    super.key,
     required this.title,
     required this.onTap,
     this.pending = false,
