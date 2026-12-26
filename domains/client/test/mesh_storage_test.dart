@@ -1,0 +1,765 @@
+// Интеграция MeshStorage v1 (шаг 51, PR 1): два MeshStorage на
+// memory-линке в одном процессе — сопряжение (QR-оффер + подтверждение),
+// рукопожатие, квитанции (ACK), отказ несопряжённому, таймауты, peer-left,
+// неизвестный кадр, лимит кадра, stop()/wake(), сохранение идентичности.
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:kinnee/repository/mesh/mesh.dart';
+
+const _cfg = MeshStorageConfig(
+  pushTimeout: Duration(seconds: 3),
+  handshakeTimeout: Duration(seconds: 3),
+  connectTimeout: Duration(seconds: 3),
+  pairingApprovalTimeout: Duration(seconds: 5),
+);
+
+/// Поставщик конвертов-рекордер: гибкие сценарии ACK/отказа.
+class RecordingProvider implements MeshEnvelopeProvider {
+  final packages = <MeshPackageFrame>[];
+  final ackGates = <String, Completer<void>>{};
+  bool throwOnPackage = false;
+  bool hangPackages = false;
+  MeshTailData Function(MeshTailRequestData)? onTail;
+  Map<String, Map<String, dynamic>> models = {};
+  List<MeshRegistryHead> heads = const [];
+
+  @override
+  Future<void> onPackage(MeshPackageFrame package) async {
+    packages.add(package);
+    if (hangPackages) {
+      return Completer<void>().future;
+    }
+    if (throwOnPackage) {
+      throw StateError('rejected by provider');
+    }
+    final gate = ackGates[package.ref];
+    if (gate != null) {
+      await gate.future;
+    }
+  }
+
+  @override
+  Future<MeshTailData> onTailRequest(MeshTailRequestData request) async {
+    final hook = onTail;
+    if (hook == null) {
+      throw StateError('no tail');
+    }
+    return hook(request);
+  }
+
+  @override
+  Future<Map<String, Map<String, dynamic>>> onModelsRequest(
+      List<String> modelIds) async {
+    return {
+      for (final id in modelIds)
+        if (models.containsKey(id)) id: models[id]!,
+    };
+  }
+
+  @override
+  List<MeshRegistryHead> helloHeads() => heads;
+}
+
+/// Два хранилища на одной memory-сети.
+class _Fixture {
+  final net = MemoryMeshNetwork();
+  final providerA = RecordingProvider();
+  late final MeshStorage a;
+  late final MeshStorage b;
+  final MeshStorageConfig config;
+
+  _Fixture({MeshStorageConfig? config})
+      : config = config ?? _cfg {
+    a = MeshStorage(
+        link: net.bind('a'),
+        config: this.config,
+        keyStore: MemoryMeshKeyStore(),
+        peerStore: MemoryMeshPeerStore());
+    b = MeshStorage(
+        link: net.bind('b'),
+        config: this.config,
+        keyStore: MemoryMeshKeyStore(),
+        peerStore: MemoryMeshPeerStore());
+  }
+
+  Future<void> start({bool withProvider = true}) async {
+    await a.start('user-1');
+    await b.start('user-1');
+    if (withProvider) {
+      a.serve(providerA);
+    }
+  }
+
+  String get aId => a.ownDeviceId!;
+  String get bId => b.ownDeviceId!;
+
+  Future<void> pair() async {
+    final offer = await a.beginPairing(addressHost: 'a');
+    final requestFuture = a.pairingRequests.first;
+    final confirmFuture = b.confirmPairing(offer);
+    final request = await requestFuture.timeout(const Duration(seconds: 5));
+    await a.approvePairing(request.device.deviceId);
+    await confirmFuture.timeout(const Duration(seconds: 5));
+    await _waitReady(b, const Duration(seconds: 5));
+    await _waitReady(a, const Duration(seconds: 5));
+  }
+
+  Future<void> dispose() async {
+    await a.dispose();
+    await b.dispose();
+  }
+}
+
+Future<void> _waitReady(MeshStorage storage, Duration timeout) async {
+  final deadline = DateTime.now().add(timeout);
+  while (!storage.hasReadyPeer) {
+    if (DateTime.now().isAfter(deadline)) {
+      fail('peer did not become ready');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+}
+
+void main() {
+  group('сопряжение (QR-оффер + подтверждение)', () {
+    test('пара устройств сопрягается и готова: hello пройден', () async {
+      final f = _Fixture();
+      try {
+        await f.start();
+        final events = <MeshConnectionEvent>[];
+        f.a.connection.listen(events.add);
+        await f.pair();
+
+        final aPeers = f.a.peersSnapshot;
+        expect(aPeers, hasLength(1));
+        expect(aPeers.single.deviceId, f.bId);
+        expect(aPeers.single.connected, isTrue);
+        expect(aPeers.single.userId, 'user-1');
+        expect(f.b.peersSnapshot.single.deviceId, f.aId);
+
+        await _waitEvent(events, MeshConnectionState.connected);
+        expect(f.a.hasReadyPeer, isTrue);
+        expect(f.b.hasReadyPeer, isTrue);
+      } finally {
+        await f.dispose();
+      }
+    });
+
+    test('сопряжение между разными пользователями отвергается (v1 — свои)',
+        () async {
+      final f = _Fixture();
+      try {
+        await f.start();
+        final offer = await f.a.beginPairing(addressHost: 'a');
+        final forged = MeshPairingOffer(
+          userId: 'another-user',
+          device: offer.device,
+          keys: offer.keys,
+          address: offer.address,
+        );
+        await expectLater(
+          f.b.confirmPairing(forged),
+          throwsA(isA<MeshUnavailable>()
+              .having((e) => e.code, 'code', MeshUnavailable.rejected)),
+        );
+        expect(f.a.peersSnapshot, isEmpty);
+        expect(f.b.peersSnapshot, isEmpty);
+      } finally {
+        await f.dispose();
+      }
+    });
+
+    test('несопряжённому устройству — error rejected, сессия закрывается',
+        () async {
+      final f = _Fixture();
+      try {
+        await f.start(withProvider: false);
+        // Сопряжение НЕ начато: рукопожатие пройдёт, но дальше — отказ.
+        final clientLink = f.net.bind('c');
+        await clientLink.start();
+        final identity = await MeshIdentity.generate();
+        final conn = await clientLink
+            .connect(const MeshLinkEndpoint('a'), timeout: _cfg.connectTimeout);
+        final channel = MeshRawChannel(conn);
+        final hs = await MeshHandshake.initiator(channel, identity,
+            timeout: _cfg.handshakeTimeout);
+        final errorFuture = hs.session.frames
+            .firstWhere((fr) => fr.type == kFrameError)
+            .timeout(const Duration(seconds: 5));
+        final error = MeshErrorData.tryParse(await errorFuture)!;
+        expect(error.code, MeshUnavailable.rejected);
+        // Полезной нагрузки несопряжённому нет: никаких hello/tail.
+        expect(f.a.peersSnapshot, isEmpty);
+        await hs.session.close();
+      } finally {
+        await f.dispose();
+      }
+    });
+
+    test('отказ в сопряжении: отклонение запроса закрывает канал', () async {
+      final f = _Fixture();
+      try {
+        await f.start();
+        await f.a.beginPairing(addressHost: 'a');
+        final requestFuture = f.a.pairingRequests.first;
+        final outcome = _pairingOutcome(f, 'user-1');
+        final request = await requestFuture.timeout(const Duration(seconds: 5));
+        await f.a.rejectPairing(request.device.deviceId);
+        await expectLater(
+          outcome,
+          throwsA(isA<MeshUnavailable>()
+              .having((e) => e.code, 'code', MeshUnavailable.rejected)),
+        );
+        expect(f.a.peersSnapshot, isEmpty);
+      } finally {
+        await f.dispose();
+      }
+    });
+
+    test('идентичность переживает пересоздание хранилища (seeds в store)',
+        () async {
+      final f = _Fixture();
+      try {
+        final keyStore = MemoryMeshKeyStore();
+        final s1 = MeshStorage(
+            link: f.net.bind('p1'), config: _cfg, keyStore: keyStore);
+        await s1.start('user-1');
+        final id1 = s1.ownDeviceId;
+        await s1.dispose();
+
+        final s2 = MeshStorage(
+            link: f.net.bind('p2'), config: _cfg, keyStore: keyStore);
+        await s2.start('user-1');
+        expect(s2.ownDeviceId, id1);
+        await s2.dispose();
+      } finally {
+        await f.dispose();
+      }
+    });
+  });
+
+  group('push/ACK (доставлено или исключение, D3)', () {
+    test('пакет доезжает, пир отвечает квитанцией', () async {
+      final f = _Fixture();
+      try {
+        await f.start();
+        await f.pair();
+        final seen = <MeshPackageFrame>[];
+        f.a.packages.listen(seen.add);
+
+        final ack = await f.b.push(
+          MeshPackageFrame(
+            deviceId: f.bId,
+            seq: 1,
+            ref: 'p-1',
+            edits: [
+              {'id': 'm1', 'json': {'v': 1}},
+            ],
+            deletes: const [],
+          ),
+          deviceId: f.aId,
+        );
+        expect(ack.ref, 'p-1');
+        expect(f.providerA.packages, hasLength(1));
+        expect(f.providerA.packages.single.ref, 'p-1');
+        expect(f.providerA.packages.single.deviceId, f.bId);
+        expect(seen.single.ref, 'p-1');
+      } finally {
+        await f.dispose();
+      }
+    });
+
+    test('без поставщика конвертов — rejected', () async {
+      final f = _Fixture();
+      try {
+        await f.start(withProvider: false);
+        await f.pair();
+        await expectLater(
+          f.b.push(_package(f.bId, 'p-2'), deviceId: f.aId),
+          throwsA(isA<MeshUnavailable>()
+              .having((e) => e.code, 'code', MeshUnavailable.rejected)),
+        );
+      } finally {
+        await f.dispose();
+      }
+    });
+
+    test('провайдер бросил — rejected', () async {
+      final f = _Fixture();
+      try {
+        await f.start();
+        await f.pair();
+        f.providerA.throwOnPackage = true;
+        await expectLater(
+          f.b.push(_package(f.bId, 'p-3'), deviceId: f.aId),
+          throwsA(isA<MeshUnavailable>()
+              .having((e) => e.code, 'code', MeshUnavailable.rejected)),
+        );
+      } finally {
+        await f.dispose();
+      }
+    });
+
+    test('зависший приём — timeout', () async {
+      final f = _Fixture(
+          config: const MeshStorageConfig(
+        pushTimeout: Duration(milliseconds: 300),
+        handshakeTimeout: Duration(seconds: 3),
+        connectTimeout: Duration(seconds: 3),
+        pairingApprovalTimeout: Duration(seconds: 5),
+      ));
+      try {
+        await f.start();
+        await f.pair();
+        f.providerA.hangPackages = true;
+        final sw = Stopwatch()..start();
+        await expectLater(
+          f.b.push(_package(f.bId, 'p-4'), deviceId: f.aId),
+          throwsA(isA<MeshUnavailable>()
+              .having((e) => e.code, 'code', MeshUnavailable.timeout)),
+        );
+        expect(sw.elapsed, lessThan(const Duration(seconds: 2)));
+      } finally {
+        await f.dispose();
+      }
+    });
+
+    test('обрыв сессии при ожидании квитанции — peer-left', () async {
+      final f = _Fixture();
+      try {
+        await f.start();
+        await f.pair();
+        final gate = Completer<void>();
+        f.providerA.ackGates['p-5'] = gate;
+        final pushFuture =
+            f.b.push(_package(f.bId, 'p-5'), deviceId: f.aId);
+        await _until(() => f.providerA.packages.isNotEmpty);
+        gate.complete();
+        await f.a.unpair(f.bId);
+        await expectLater(
+          pushFuture,
+          throwsA(isA<MeshUnavailable>()
+              .having((e) => e.code, 'code', MeshUnavailable.peerLeft)),
+        );
+      } finally {
+        await f.dispose();
+      }
+    });
+
+    test('несопряжённый адресат и неизвестное устройство — no-peer', () async {
+      final f = _Fixture();
+      try {
+        await f.start();
+        await f.pair();
+        await expectLater(
+          f.b.push(_package(f.bId, 'p-6'), deviceId: 'nonexistent'),
+          throwsA(isA<MeshUnavailable>()
+              .having((e) => e.code, 'code', MeshUnavailable.noPeer)),
+        );
+      } finally {
+        await f.dispose();
+      }
+    });
+
+    test('до start() и после stop() — not-ready', () async {
+      final f = _Fixture();
+      try {
+        await expectLater(
+          f.b.push(_package('x', 'p-7')),
+          throwsA(isA<MeshUnavailable>()
+              .having((e) => e.code, 'code', MeshUnavailable.notReady)),
+        );
+        await f.start();
+        await f.pair();
+        await f.b.stop();
+        await expectLater(
+          f.b.push(_package(f.bId, 'p-8')),
+          throwsA(isA<MeshUnavailable>()
+              .having((e) => e.code, 'code', MeshUnavailable.notReady)),
+        );
+      } finally {
+        await f.dispose();
+      }
+    });
+  });
+
+  group('announce / pullTail / pullModels', () {
+    test('announce доезжает до пира', () async {
+      final f = _Fixture();
+      try {
+        await f.start();
+        await f.pair();
+        final announcements = <MeshAnnouncement>[];
+        f.a.announces.listen(announcements.add);
+        await f.b.announce(const [
+          MeshRegistryHead(registryId: 'r1', lastIdx: 12, lastHash: 'h12'),
+        ]);
+        await _until(() => announcements.isNotEmpty);
+        expect(announcements.single.deviceId, f.bId);
+        expect(announcements.single.initial, isFalse);
+        expect(announcements.single.heads.single.lastIdx, 12);
+      } finally {
+        await f.dispose();
+      }
+    });
+
+    test('hello несёт головы провайдера: initial-объявление у пира',
+        () async {
+      final f = _Fixture();
+      try {
+        f.providerA.heads = const [
+          MeshRegistryHead(registryId: 'rr', lastIdx: 3),
+        ];
+        await f.start();
+        // Подписка ДО pair(): initial-объявление летит во время handshake.
+        final announcements = <MeshAnnouncement>[];
+        f.b.announces.listen(announcements.add);
+        await f.pair();
+        await _until(() =>
+            announcements.any((a) => a.initial && a.heads.isNotEmpty));
+        expect(announcements.firstWhere((a) => a.initial).deviceId, f.aId);
+      } finally {
+        await f.dispose();
+      }
+    });
+
+    test('pullTail возвращает хвост от провайдера пира', () async {
+      final f = _Fixture();
+      try {
+        await f.start();
+        await f.pair();
+        MeshTailRequestData? seenRequest;
+        f.providerA.onTail = (request) {
+          seenRequest = request;
+          return const MeshTailData(
+            registryId: 'r1',
+            transactions: [
+              {'idx': 0, 't': {'i': 0}},
+              {'idx': 1, 't': {'i': 1}},
+            ],
+            models: {
+              'm1': {'json': {'k': 1}},
+            },
+          );
+        };
+        final tail =
+            await f.b.pullTail('r1', 0, null, deviceId: f.aId);
+        expect(tail.registryId, 'r1');
+        expect(tail.transactions, hasLength(2));
+        expect(tail.models.keys, ['m1']);
+        expect(seenRequest!.registryId, 'r1');
+        expect(seenRequest!.from, 0);
+        expect(seenRequest!.to, isNull);
+      } finally {
+        await f.dispose();
+      }
+    });
+
+    test('pullTail без провайдера — rejected', () async {
+      final f = _Fixture();
+      try {
+        await f.start(withProvider: false);
+        await f.pair();
+        await expectLater(
+          f.b.pullTail('r1', 0, null, deviceId: f.aId),
+          throwsA(isA<MeshUnavailable>()
+              .having((e) => e.code, 'code', MeshUnavailable.rejected)),
+        );
+      } finally {
+        await f.dispose();
+      }
+    });
+
+    test('pullModels — адресные чтения', () async {
+      final f = _Fixture();
+      try {
+        await f.start();
+        await f.pair();
+        f.providerA.models = {
+          'm1': {'json': {'a': 1}},
+          'm2': {'json': {'b': 2}},
+        };
+        final models =
+            await f.b.pullModels(['m1', 'missing'], deviceId: f.aId);
+        expect(models.keys, ['m1']);
+        expect(models['m1'], {'json': {'a': 1}});
+      } finally {
+        await f.dispose();
+      }
+    });
+  });
+
+  group('жизненный цикл (D10)', () {
+    test('unpair: запись удалена, сессия разорвана, у пира отключение',
+        () async {
+      final f = _Fixture();
+      try {
+        await f.start();
+        await f.pair();
+        final aDisconnected = <MeshConnectionEvent>[];
+        f.a.connection.listen(aDisconnected.add);
+        await f.b.unpair(f.aId);
+        expect(f.b.peersSnapshot, isEmpty);
+        await _until(() => f.a.peersSnapshot.single.connected == false);
+        await _until(() => aDisconnected.any((e) =>
+            e.deviceId == f.bId &&
+            e.state == MeshConnectionState.disconnected));
+      } finally {
+        await f.dispose();
+      }
+    });
+
+    test('wake переподключает пиры после перезапуска обеих сторон', () async {
+      final f = _Fixture();
+      try {
+        final keyStoreA = MemoryMeshKeyStore();
+        final peerStoreA = MemoryMeshPeerStore();
+        final keyStoreB = MemoryMeshKeyStore();
+        final peerStoreB = MemoryMeshPeerStore();
+
+        final a1 = MeshStorage(
+            link: f.net.bind('wa'),
+            config: _cfg,
+            keyStore: keyStoreA,
+            peerStore: peerStoreA);
+        final b1 = MeshStorage(
+            link: f.net.bind('wb'),
+            config: _cfg,
+            keyStore: keyStoreB,
+            peerStore: peerStoreB);
+        a1.serve(f.providerA);
+        await a1.start('user-1');
+        await b1.start('user-1');
+        final offer = await a1.beginPairing(addressHost: 'wa');
+        final requestFuture = a1.pairingRequests.first;
+        final confirm = b1.confirmPairing(offer);
+        final request = await requestFuture.timeout(const Duration(seconds: 5));
+        await a1.approvePairing(request.device.deviceId);
+        await confirm.timeout(const Duration(seconds: 5));
+        await _waitReady(b1, const Duration(seconds: 5));
+
+        await a1.dispose();
+        await b1.dispose();
+
+        // Перезапуск: те же сторы, новые экземпляры, тот же адрес памяти.
+        final a2 = MeshStorage(
+            link: f.net.bind('wa'),
+            config: _cfg,
+            keyStore: keyStoreA,
+            peerStore: peerStoreA);
+        final b2 = MeshStorage(
+            link: f.net.bind('wb'),
+            config: _cfg,
+            keyStore: keyStoreB,
+            peerStore: peerStoreB);
+        a2.serve(f.providerA);
+        await a2.start('user-1');
+        await b2.start('user-1');
+        expect(b2.hasReadyPeer, isFalse);
+        await b2.wake();
+        await _waitReady(b2, const Duration(seconds: 5));
+        expect(b2.hasReadyPeer, isTrue);
+        expect(b2.peersSnapshot.single.deviceId, a2.ownDeviceId);
+        await a2.dispose();
+        await b2.dispose();
+      } finally {
+        await f.dispose();
+      }
+    });
+
+    test('stop() закрывает сессии и сообщает отключение', () async {
+      final f = _Fixture();
+      try {
+        await f.start();
+        await f.pair();
+        final aDisconnected = <MeshConnectionEvent>[];
+        f.a.connection.listen(aDisconnected.add);
+        await f.b.stop();
+        await _until(() =>
+            aDisconnected.any((e) => e.state == MeshConnectionState.disconnected));
+        expect(f.a.peersSnapshot.single.connected, isFalse);
+      } finally {
+        await f.dispose();
+      }
+    });
+  });
+
+  group('приём на уровне хранилища: неизвестный кадр и лимит', () {
+    test('неизвестный тип кадра игнорируется, канал живёт, пакет доезжает',
+        () async {
+      final f = _Fixture();
+      try {
+        await f.start();
+        await f.a.beginPairing(addressHost: 'a');
+        final client = _RawClientAgainst(f.a, 'a', 'user-1');
+        await client.pair();
+
+        // Неизвестный тип — диспетчер обязан его проигнорировать.
+        await client.session.send(const MeshFrame('zeta-future', 1, {'x': 1}));
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+
+        // Канал жив: пакет доезжает и получает квитанцию.
+        final ack = await client.sendPackageAwaitAck(const MeshPackageFrame(
+          deviceId: 'raw',
+          seq: 1,
+          ref: 'raw-1',
+          edits: [],
+          deletes: [],
+        ));
+        expect(ack.stringField('ref'), 'raw-1');
+        expect(f.providerA.packages.single.ref, 'raw-1');
+        expect(f.a.peersSnapshot.single.connected, isTrue);
+      } finally {
+        await f.dispose();
+      }
+    });
+
+    test('кадр с длиной больше лимита — канал рвётся, пир отключается',
+        () async {
+      final f = _Fixture();
+      try {
+        await f.start();
+        await f.a.beginPairing(addressHost: 'a');
+        final client = _RawClientAgainst(f.a, 'a', 'user-1');
+        await client.pair();
+
+        final overflow = Uint8List(4);
+        ByteData.view(overflow.buffer)
+            .setUint32(0, kMeshMaxFrameBytes + 1, Endian.big);
+        await client.session.channel.sendRaw(overflow);
+
+        final deadline = DateTime.now().add(const Duration(seconds: 5));
+        while (f.a.peersSnapshot.single.connected) {
+          if (DateTime.now().isAfter(deadline)) {
+            fail('peer was not dropped after oversized frame');
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        expect(client.session.isClosed, isTrue);
+      } finally {
+        await f.dispose();
+      }
+    });
+
+    test('hello чужого пользователя — сессия разрывается (v1 — свои, D2)',
+        () async {
+      final f = _Fixture();
+      try {
+        await f.start();
+        await f.a.beginPairing(addressHost: 'a');
+        final client = _RawClientAgainst(f.a, 'a', 'user-1');
+        await client.pair();
+        // Сопряжение прошло (same userId), но hello врёт про пользователя.
+        await client.session.send(MeshHelloData(
+          device: client.deviceFor('someone-else'),
+        ).toFrame());
+        final deadline = DateTime.now().add(const Duration(seconds: 5));
+        while (!client.session.isClosed) {
+          if (DateTime.now().isAfter(deadline)) {
+            fail('session was not closed after foreign hello');
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        expect(f.a.peersSnapshot.single.connected, isFalse);
+      } finally {
+        await f.dispose();
+      }
+    });
+  });
+}
+
+MeshPackageFrame _package(String deviceId, String ref) => MeshPackageFrame(
+      deviceId: deviceId,
+      seq: 1,
+      ref: ref,
+      edits: const [],
+      deletes: const [],
+    );
+
+Future<void> _until(bool Function() condition,
+    [Duration timeout = const Duration(seconds: 5)]) async {
+  final deadline = DateTime.now().add(timeout);
+  while (!condition()) {
+    if (DateTime.now().isAfter(deadline)) {
+      fail('condition not met in time');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
+}
+
+Future<void> _waitEvent(
+    List<MeshConnectionEvent> events, MeshConnectionState state) async {
+  await _until(() => events.any((e) => e.state == state));
+}
+
+/// Сырой клиент против конкретного хранилища: рукопожатие, кадры, ожидание
+/// решения сопряжения (pairAccept или error).
+Future<void> _pairingOutcome(_Fixture f, String userId) async {
+  final identity = await MeshIdentity.generate();
+  final pub = await identity.publicKey;
+  final device = MeshDeviceInfo(
+      deviceId: pub.deviceId, userId: userId, name: 'client');
+  final conn = await f.b.link!
+      .connect(const MeshLinkEndpoint('a'), timeout: _cfg.connectTimeout);
+  final channel = MeshRawChannel(conn);
+  final hs =
+      await MeshHandshake.initiator(channel, identity, timeout: _cfg.handshakeTimeout);
+  final outcome = hs.session.frames
+      .firstWhere((fr) =>
+          fr.type == kFramePairAccept || fr.type == kFrameError)
+      .timeout(const Duration(seconds: 5));
+  await hs.session.send(MeshPairRequestData(device: device).toFrame());
+  final frame = await outcome;
+  if (frame.type == kFrameError) {
+    await hs.session.close();
+    throw const MeshUnavailable(MeshUnavailable.rejected);
+  }
+  await hs.session.close();
+}
+
+/// Сырой клиент против конкретного хранилища: сопрягается как настоящее
+/// устройство, затем шлёт произвольные кадры.
+class _RawClientAgainst {
+  final MeshStorage target;
+  final String linkName;
+  final String userId;
+  late final MeshIdentity identity;
+  late final MeshSession session;
+  late final MeshDeviceInfo device;
+
+  _RawClientAgainst(this.target, this.linkName, this.userId);
+
+  Future<void> pair() async {
+    identity = await MeshIdentity.generate();
+    final pub = await identity.publicKey;
+    device = MeshDeviceInfo(
+        deviceId: pub.deviceId, userId: userId, name: 'raw-client');
+    final conn = await target.link!
+        .connect(MeshLinkEndpoint(linkName), timeout: _cfg.connectTimeout);
+    final channel = MeshRawChannel(conn);
+    final hs = await MeshHandshake.initiator(channel, identity,
+        timeout: _cfg.handshakeTimeout);
+    session = hs.session;
+    final requestFuture = target.pairingRequests.first;
+    await session.send(MeshPairRequestData(device: device).toFrame());
+    await requestFuture.timeout(const Duration(seconds: 5));
+    await target.approvePairing(device.deviceId);
+    await session.frames
+        .firstWhere((f) => f.type == kFramePairAccept)
+        .timeout(const Duration(seconds: 5));
+  }
+
+  MeshDeviceInfo deviceFor(String helloUserId) => MeshDeviceInfo(
+      deviceId: device.deviceId, userId: helloUserId, name: device.name);
+
+  Future<MeshFrame> sendPackageAwaitAck(MeshPackageFrame package) async {
+    final ackFuture = session.frames
+        .firstWhere(
+            (f) => f.type == kFrameAck && f.fields['ref'] == package.ref)
+        .timeout(const Duration(seconds: 5));
+    await session.send(package.toFrame());
+    return ackFuture;
+  }
+}

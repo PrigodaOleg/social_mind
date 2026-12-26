@@ -1,0 +1,1396 @@
+/// MeshStorage v1 (шаг 51) — p2p канал доставки конвертов между своими
+/// устройствами. НЕ адаптер `RemoteStorage` (решение пользователя 24.12):
+/// вне `_remoteStorages`, готовность по-кластерно, свой жизненный цикл.
+///
+/// Контракт (D3): доставлено или исключение. Квитанция — только после
+/// того, как пир принял конверт (верхний слой — записал в Isar) и ответил
+/// ACK; иначе [MeshUnavailable]: `no-peer`, `not-ready`, `peer-left`,
+/// `timeout`, `rejected`. «Доставлено пиром» ≠ «подтверждено».
+///
+/// Слои: [MeshLink] — байтовый канал (mesh_link.dart), протокол — кадры
+/// с типом и версией (mesh_protocol.dart), криптография — mesh_secure.dart.
+/// Файл не импортирует `remote_storage` и не разбирает модели (D1/D11):
+/// конверты — непрозрачный канонический JSON того же формата, что едет
+/// в облако.
+///
+/// Доверие (сопряжение) — здесь, идентичность (ключи) — в mesh_secure
+/// (раздел 10: сущности разные). Отправитель фильтрует, получатель
+/// валидирует (D8).
+library;
+
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'mesh_link.dart';
+import 'mesh_protocol.dart';
+import 'mesh_secure.dart';
+
+/// Конфиг таймаутов. Значения по умолчанию согласованы с крючками
+/// репозитория (раздел 2.3: таймаут 10 с).
+class MeshStorageConfig {
+  final Duration pushTimeout;
+  final Duration handshakeTimeout;
+  final Duration connectTimeout;
+  final Duration pairingApprovalTimeout;
+
+  const MeshStorageConfig({
+    this.pushTimeout = const Duration(seconds: 10),
+    this.handshakeTimeout = const Duration(seconds: 5),
+    this.connectTimeout = const Duration(seconds: 5),
+    this.pairingApprovalTimeout = const Duration(seconds: 120),
+  });
+}
+
+/// «Доставлено или исключение» (D3).
+class MeshUnavailable implements Exception {
+  static const String noPeer = 'no-peer';
+  static const String notReady = 'not-ready';
+  static const String peerLeft = 'peer-left';
+  static const String timeout = 'timeout';
+  static const String rejected = 'rejected';
+
+  final String code;
+  final String? message;
+
+  const MeshUnavailable(this.code, [this.message]);
+
+  @override
+  String toString() =>
+      'MeshUnavailable($code)${message == null ? '' : ': $message'}';
+}
+
+/// Публичный снимок пира для UI/настроек.
+class MeshPeerInfo {
+  final String deviceId;
+  final String userId;
+  final String name;
+  final String fingerprint;
+  final bool connected;
+  final DateTime? lastSeenAt;
+
+  const MeshPeerInfo({
+    required this.deviceId,
+    required this.userId,
+    required this.name,
+    required this.fingerprint,
+    required this.connected,
+    this.lastSeenAt,
+  });
+}
+
+/// Запись о сопряжённом устройстве (доверие). Ключи — идентичность,
+/// beaconKey — попарный секрет маяка, addresses — известные конечные точки.
+class MeshPeerRecord {
+  final MeshIdentityPublic keys;
+  final String userId;
+  final String name;
+  final Uint8List? beaconKey;
+  final List<MeshLinkEndpoint> addresses;
+  DateTime? lastSeenAt;
+
+  MeshPeerRecord({
+    required this.keys,
+    required this.userId,
+    required this.name,
+    this.beaconKey,
+    List<MeshLinkEndpoint>? addresses,
+    this.lastSeenAt,
+  }) : addresses = addresses ?? const <MeshLinkEndpoint>[];
+
+  MeshPeerInfo info({required bool connected}) => MeshPeerInfo(
+        deviceId: keys.deviceId,
+        userId: userId,
+        name: name,
+        fingerprint: keys.fingerprint,
+        connected: connected,
+        lastSeenAt: lastSeenAt,
+      );
+}
+
+/// Хранилище ключей идентичности (D6: per-user секреты; физическая посадка
+/// через getUserSecrets/setUserSecrets — PR 2).
+abstract class MeshKeyStore {
+  Future<MeshIdentitySeeds?> loadIdentity();
+  Future<void> saveIdentity(MeshIdentitySeeds seeds);
+}
+
+class MemoryMeshKeyStore implements MeshKeyStore {
+  MeshIdentitySeeds? _seeds;
+
+  @override
+  Future<MeshIdentitySeeds?> loadIdentity() async => _seeds;
+
+  @override
+  Future<void> saveIdentity(MeshIdentitySeeds seeds) async {
+    _seeds = seeds;
+  }
+}
+
+/// Хранилище списка сопряжённых устройств (в v1 локальный; общий список
+/// через облако — v2, D6).
+abstract class MeshPeerStore {
+  Future<List<MeshPeerRecord>> loadPeers();
+  Future<void> savePeers(List<MeshPeerRecord> peers);
+}
+
+class MemoryMeshPeerStore implements MeshPeerStore {
+  List<MeshPeerRecord>? _peers;
+
+  @override
+  Future<List<MeshPeerRecord>> loadPeers() async => _peers ?? const [];
+
+  @override
+  Future<void> savePeers(List<MeshPeerRecord> peers) async {
+    _peers = List.of(peers);
+  }
+}
+
+/// Поставщик конвертов (раздел 2.3, «Релея, отдача»). Репозиторий
+/// регистрирует его в PR 2/3: хвост — из строк реестра, модели — из Isar.
+///
+/// Контракт ACK (D3): [onPackage] отвечает успехом ТОЛЬКО после того,
+/// как конверт принят к надёжному локальному хранению (для получателя —
+/// записан в Isar). Бросок любого исключения = отказ (`rejected`).
+abstract class MeshEnvelopeProvider {
+  /// Хвост реестра с моделями: `Tail{rid, txs[], models{}}`.
+  Future<MeshTailData> onTailRequest(MeshTailRequestData request);
+
+  /// Адресные чтения моделей (repository :3303-3334).
+  Future<Map<String, Map<String, dynamic>>> onModelsRequest(
+      List<String> modelIds);
+
+  /// Принять пакет пересылки. Успех = конверт надёжно принят (D3).
+  Future<void> onPackage(MeshPackageFrame package);
+
+  /// Головы для `Hello` (объявления о подтверждённых головах).
+  List<MeshRegistryHead> helloHeads() => const [];
+}
+
+/// QR-оффер сопряжения (D6): `type: 'meshPair'` несёт публичные ключи
+/// и адрес. Не вписан в парсер приглашений — свой маршрут (шаг 11/47, PR 2).
+class MeshPairingOffer {
+  static const String type = 'meshPair';
+  static const int version = 1;
+
+  final String userId;
+  final MeshDeviceInfo device;
+  final MeshIdentityPublic keys;
+  final MeshLinkEndpoint? address;
+
+  const MeshPairingOffer({
+    required this.userId,
+    required this.device,
+    required this.keys,
+    this.address,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'type': type,
+        'v': version,
+        'userId': userId,
+        'device': device.toJson(),
+        'keys': keys.toB64(),
+        if (address != null)
+          'addr': {'h': address!.host, 'p': address!.port},
+      };
+
+  /// Строгий разбор: неизвестный type отвергается потребителем
+  /// (как в invitations.dart).
+  static MeshPairingOffer? tryParse(Map<String, dynamic> json) {
+    if (json['type'] != type) return null;
+    if (json['v'] != version) return null;
+    final userId = json['userId'];
+    final deviceJson = json['device'];
+    final keysJson = json['keys'];
+    if (userId is! String ||
+        userId.isEmpty ||
+        deviceJson is! Map<String, dynamic> ||
+        keysJson is! Map<String, dynamic>) {
+      return null;
+    }
+    final device = MeshDeviceInfo.tryParse(deviceJson);
+    if (device == null) return null;
+    MeshIdentityPublic keys;
+    try {
+      keys = MeshIdentityPublic.fromB64(keysJson);
+    } on FormatException {
+      return null;
+    }
+    MeshLinkEndpoint? address;
+    final addr = json['addr'];
+    if (addr is Map<String, dynamic>) {
+      final h = addr['h'];
+      final p = addr['p'];
+      if (h is String && h.isNotEmpty && p is int) {
+        address = MeshLinkEndpoint(h, p);
+      }
+    }
+    return MeshPairingOffer(
+        userId: userId, device: device, keys: keys, address: address);
+  }
+}
+
+/// Входящий запрос сопряжения — «первое устройство подтверждает на экране».
+class MeshPairingRequest {
+  final MeshDeviceInfo device;
+  final DateTime receivedAt;
+
+  const MeshPairingRequest({required this.device, required this.receivedAt});
+}
+
+/// Событие подключения/отключения пира.
+enum MeshConnectionState { connected, disconnected }
+
+class MeshConnectionEvent {
+  final String deviceId;
+  final MeshConnectionState state;
+  final String? code;
+
+  const MeshConnectionEvent({
+    required this.deviceId,
+    required this.state,
+    this.code,
+  });
+}
+
+/// Объявление пира о головах (аналог `watchRegistries` — 2.7): и
+/// `Hello{heads[]}`, и `Announce{heads[]}`.
+class MeshAnnouncement {
+  final String deviceId;
+  final List<MeshRegistryHead> heads;
+  final bool initial;
+
+  const MeshAnnouncement({
+    required this.deviceId,
+    required this.heads,
+    required this.initial,
+  });
+}
+
+/// Ожидание квитанции broadcast-пуша: квитанция от любого пира завершает
+/// ожидание успехом; отказ завершает ошибкой, когда не осталось пиров,
+/// которые ещё могут ответить.
+class _AckWaiter {
+  final Completer<MeshAckData> completer = Completer<MeshAckData>();
+  int remaining;
+
+  _AckWaiter(this.remaining);
+
+  bool get isCompleted => completer.isCompleted;
+
+  void ack(MeshAckData data) {
+    if (!completer.isCompleted) completer.complete(data);
+  }
+
+  void peerLost(String code) {
+    remaining--;
+    if (remaining <= 0 && !completer.isCompleted) {
+      completer.completeError(MeshUnavailable(code));
+    }
+  }
+}
+
+class _PendingPairing {
+  final MeshPairingRequest request;
+  final Completer<bool> decision = Completer<bool>();
+  final Completer<MeshPeerInfo> result = Completer<MeshPeerInfo>();
+
+  _PendingPairing(this.request) {
+    // Таймаут/отклонение без вызвавшего approve/reject — не ошибка zone.
+    result.future.ignore();
+  }
+}
+
+class _SessionEntry {
+  final MeshSession session;
+  final MeshPeerRecord peer;
+  bool helloSent;
+  bool helloReceived = false;
+  final Completer<void> helloWaiter = Completer<void>();
+  final Map<String, _AckWaiter> acks = {};
+  final Map<String, Completer<MeshTailData>> tails = {};
+  final Map<String, Completer<MeshModelsData>> models = {};
+
+  _SessionEntry(this.session, this.peer, {required this.helloSent}) {
+    // Ошибка дропа сессии (peer-left/rejected) не должна всплывать в zone,
+    // если её никто не ждёт; ожидающий _awaitHello получает её отдельно.
+    helloWaiter.future.ignore();
+  }
+}
+
+/// MeshStorage v1.
+///
+/// Жизненный цикл привязан к пользователю (D10): [start] после логина при
+/// включённой настройке, [stop] на выходе. Сбои mesh — только в лог (D12),
+/// облачный цикл не зависит от mesh (D4/D9).
+class MeshStorage {
+  final MeshStorageConfig config;
+  final MeshLink? link;
+  final MeshBeacon? beacon;
+  final MeshKeyStore keyStore;
+  final MeshPeerStore peerStore;
+
+  final Map<String, MeshPeerRecord> _peers = {};
+  final Map<String, _SessionEntry> _sessions = {};
+  final Map<String, _AckWaiter> _acks = {};
+  final Map<String, _PendingPairing> _pendingPairings = {};
+  MeshPairingOffer? _pairingOffer;
+  MeshEnvelopeProvider? _provider;
+
+  MeshIdentity? _identity;
+  MeshIdentityPublic? _ownKeys;
+  String? _userId;
+  bool _started = false;
+  int _ref = 0;
+  StreamSubscription<MeshLinkConnection>? _incomingSub;
+  StreamSubscription<MeshBeaconSighting>? _beaconSub;
+  Timer? _beaconLabelsTimer;
+
+  final StreamController<List<MeshPeerInfo>> _peersCtl =
+      StreamController<List<MeshPeerInfo>>.broadcast();
+  final StreamController<MeshAnnouncement> _announcesCtl =
+      StreamController<MeshAnnouncement>.broadcast();
+  final StreamController<MeshPackageFrame> _packagesCtl =
+      StreamController<MeshPackageFrame>.broadcast();
+  final StreamController<MeshConnectionEvent> _connectionCtl =
+      StreamController<MeshConnectionEvent>.broadcast();
+  final StreamController<MeshPairingRequest> _pairingRequestsCtl =
+      StreamController<MeshPairingRequest>.broadcast();
+
+  MeshStorage({
+    this.link,
+    this.beacon,
+    MeshKeyStore? keyStore,
+    MeshPeerStore? peerStore,
+    this.config = const MeshStorageConfig(),
+  })  : keyStore = keyStore ?? MemoryMeshKeyStore(),
+        peerStore = peerStore ?? MemoryMeshPeerStore();
+
+  // -- Состояние ----------------------------------------------------------
+
+  bool get isStarted => _started;
+  String? get ownUserId => _userId;
+  String? get ownDeviceId => _ownKeys?.deviceId;
+
+  /// Текущие сопряжённые устройства.
+  List<MeshPeerInfo> get peersSnapshot {
+    final list = <MeshPeerInfo>[];
+    for (final record in _peers.values) {
+      list.add(record.info(
+          connected: _sessions.containsKey(record.keys.deviceId)));
+    }
+    return list;
+  }
+
+  /// Готовность «есть аутентифицированный пир» (D9).
+  bool get hasReadyPeer => _sessions.values.any((e) => e.helloReceived);
+
+  /// Готовность по-кластерно (D9): есть ли готовый пир для контейнера.
+  /// В v1 все кластеры устройства едут всем своим пирам (D2), поэтому ответ
+  /// совпадает с [hasReadyPeer]; в PR 2 сюда встаёт фильтр отправителя.
+  bool isReadyFor(String containerId) => hasReadyPeer;
+
+  // -- Потоки -------------------------------------------------------------
+
+  Stream<List<MeshPeerInfo>> get peers => _peersCtl.stream;
+  Stream<MeshAnnouncement> get announces => _announcesCtl.stream;
+  Stream<MeshPackageFrame> get packages => _packagesCtl.stream;
+  Stream<MeshConnectionEvent> get connection => _connectionCtl.stream;
+  Stream<MeshPairingRequest> get pairingRequests => _pairingRequestsCtl.stream;
+
+  // -- Жизненный цикл (D10) -----------------------------------------------
+
+  /// Запускает mesh под пользователем. Идемпотентно.
+  Future<void> start(String userId) async {
+    if (_started) return;
+    if (userId.isEmpty) {
+      throw ArgumentError.value(userId, 'userId', 'must not be empty');
+    }
+    _userId = userId;
+    _identity = await _loadOrCreateIdentity();
+    _ownKeys = await _identity!.publicKey;
+
+    final loaded = await peerStore.loadPeers();
+    _peers
+      ..clear()
+      ..addEntries(loaded.map((p) => MapEntry(p.keys.deviceId, p)));
+
+    _started = true;
+
+    if (link != null) {
+      await link!.start();
+      _incomingSub = link!.incoming.listen(_handleIncoming);
+    }
+    await _startBeacon();
+    _emitPeers();
+    meshLog('mesh started (${link?.name ?? 'no-link'}), '
+        'device ${ownDeviceId?.substring(0, 8)}');
+  }
+
+  Future<MeshIdentity> _loadOrCreateIdentity() async {
+    final saved = await keyStore.loadIdentity();
+    if (saved != null) {
+      return MeshIdentity.fromSeeds(saved);
+    }
+    final identity = await MeshIdentity.generate();
+    await keyStore.saveIdentity(await identity.seeds);
+    return identity;
+  }
+
+  Future<void> _startBeacon() async {
+    final b = beacon;
+    if (b == null) return;
+    final port = link?.listenPort;
+    if (port != null && port != 0) {
+      b.tcpPort = port;
+    }
+    try {
+      await b.start();
+    } on Object catch (e) {
+      // Маяк может не подняться (права, сеть) — адрес из QR остаётся
+      // запасным путём (раздел «Риски»). mesh без маяка работает.
+      meshLog('mesh beacon failed to start', e);
+      return;
+    }
+    await _updateBeaconLabels();
+    _beaconLabelsTimer = Timer.periodic(
+        const Duration(minutes: 1), (_) => unawaited(_updateBeaconLabels()));
+    _beaconSub = b.received.listen(_onBeaconReceived);
+  }
+
+  /// Метки на текущий и следующий интервал (стык ротации).
+  Future<void> _updateBeaconLabels() async {
+    final b = beacon;
+    if (b == null) return;
+    final interval =
+        meshBeaconIntervalIndex(DateTime.now().millisecondsSinceEpoch);
+    final labels = <String>[];
+    for (final record in _peers.values) {
+      final key = record.beaconKey;
+      if (key == null) continue;
+      labels.add(await meshBeaconLabel(key, interval));
+      labels.add(await meshBeaconLabel(key, interval + 1));
+    }
+    b.labels = labels;
+  }
+
+  void _onBeaconReceived(MeshBeaconSighting sighting) {
+    if (!_started) return;
+    // Сопоставление метки с попарным ключом: маяк не раскрывает личность.
+    unawaited(_matchBeacon(sighting.sourceAddress, sighting.payload));
+  }
+
+  Future<void> _matchBeacon(
+      String sourceAddress, MeshBeaconPayload payload) async {
+    if (!_started) return;
+    final interval =
+        meshBeaconIntervalIndex(DateTime.now().millisecondsSinceEpoch);
+    for (final record in _peers.values) {
+      final key = record.beaconKey;
+      if (key == null) continue;
+      if (_sessions.containsKey(record.keys.deviceId)) continue;
+      for (final delta in [interval, interval + 1]) {
+        final label = await meshBeaconLabel(key, delta);
+        if (payload.labels.contains(label)) {
+          final endpoint = MeshLinkEndpoint(sourceAddress, payload.tcpPort);
+          unawaited(
+              _connectPeer(record, hint: endpoint).then((_) {}, onError: (Object e) {
+            meshLog('mesh beacon connect failed', e);
+          }));
+          return;
+        }
+      }
+    }
+  }
+
+  /// Останавливает mesh: сессии, маяк, линк. Ожидающие операции получают
+  /// `peer-left`/`not-ready`. Ключи и сопряжения сохраняются (D10).
+  Future<void> stop() async {
+    if (!_started) return;
+    _started = false;
+    _pairingOffer = null;
+    for (final pending in _pendingPairings.values) {
+      if (!pending.decision.isCompleted) pending.decision.complete(false);
+      if (!pending.result.isCompleted) {
+        pending.result
+            .completeError(const MeshUnavailable(MeshUnavailable.notReady));
+      }
+    }
+    _pendingPairings.clear();
+    for (final deviceId in List<String>.of(_sessions.keys)) {
+      _dropSession(deviceId, code: MeshUnavailable.peerLeft);
+    }
+    _failAllAcks(const MeshUnavailable(MeshUnavailable.peerLeft));
+    _beaconLabelsTimer?.cancel();
+    _beaconLabelsTimer = null;
+    await _beaconSub?.cancel();
+    _beaconSub = null;
+    await beacon?.stop();
+    await _incomingSub?.cancel();
+    _incomingSub = null;
+    await link?.stop();
+    meshLog('mesh stopped');
+  }
+
+  /// Догон по LAN (D10): `wakeRemoteStorages()` и onResume вызывают [wake].
+  /// Discovery (маяк) и hello к известным пирам; ошибки только в лог.
+  Future<void> wake() async {
+    if (!_started) return;
+    for (final record in List<MeshPeerRecord>.of(_peers.values)) {
+      if (_sessions.containsKey(record.keys.deviceId)) continue;
+      try {
+        await _connectPeer(record);
+      } on Object catch (e) {
+        meshLog('mesh wake connect failed', e);
+      }
+    }
+    await _updateBeaconLabels();
+  }
+
+  // -- Поставщик конвертов -------------------------------------------------
+
+  void serve(MeshEnvelopeProvider? provider) => _provider = provider;
+
+  // -- Прикладные операции -------------------------------------------------
+
+  /// Объявляет пирам головы (релея, исходящая — 2.3). Консультативно:
+  /// расхождение получатель игнорирует, квитанция не нужна.
+  Future<void> announce(List<MeshRegistryHead> heads) async {
+    if (!_started) {
+      throw const MeshUnavailable(MeshUnavailable.notReady);
+    }
+    final frame = MeshAnnounceData(heads: heads).toFrame();
+    for (final entry in _readyEntries()) {
+      try {
+        await entry.session.send(frame);
+      } on Object catch (e) {
+        meshLog('mesh announce failed', e);
+      }
+    }
+  }
+
+  /// Отправляет пакет пересылки (D4) и ждёт квитанцию (D3).
+  ///
+  /// `deviceId == null` — всем готовым пирам, достаточно одной квитанции.
+  /// `package.ref` обязан быть уникальным в рамках отправителя — по нему
+  /// матчится `Ack{ref}` (и идемпотентность приёма у получателя, 2.5).
+  Future<MeshAckData> push(
+    MeshPackageFrame package, {
+    String? deviceId,
+  }) async {
+    if (package.ref.isEmpty) {
+      throw ArgumentError.value(package.ref, 'package.ref', 'must not be empty');
+    }
+    if (!_started) {
+      throw const MeshUnavailable(MeshUnavailable.notReady);
+    }
+    final ready = _readyEntries(deviceId: deviceId);
+    if (ready.isEmpty && deviceId != null) {
+      // Пир известен, но не подключён — одна попытка подключения (v1).
+      final record = _peers[deviceId];
+      if (record == null) {
+        throw const MeshUnavailable(
+            MeshUnavailable.noPeer, 'device is not paired');
+      }
+      ready.add(await _connectPeer(record));
+    }
+    if (ready.isEmpty) {
+      throw const MeshUnavailable(MeshUnavailable.noPeer);
+    }
+
+    final waiter = _AckWaiter(ready.length);
+    _acks[package.ref] = waiter;
+    var failures = 0;
+    for (final entry in ready) {
+      entry.acks[package.ref] = waiter;
+      try {
+        await entry.session.send(package.toFrame());
+      } on Object {
+        failures++;
+        entry.acks.remove(package.ref);
+        waiter.peerLost(MeshUnavailable.peerLeft);
+      }
+    }
+    if (failures == ready.length) {
+      _acks.remove(package.ref);
+      throw const MeshUnavailable(MeshUnavailable.peerLeft);
+    }
+    try {
+      return await waiter.completer.future.timeout(config.pushTimeout);
+    } on TimeoutException {
+      throw const MeshUnavailable(MeshUnavailable.timeout);
+    } finally {
+      _acks.remove(package.ref);
+      for (final entry in ready) {
+        entry.acks.remove(package.ref);
+      }
+    }
+  }
+
+  /// Запрашивает хвост реестра у пира (`TailRequest{rid, from, to}`).
+  /// Без deviceId — первому готовому пиру.
+  Future<MeshTailData> pullTail(
+    String registryId,
+    int from,
+    int? to, {
+    String? deviceId,
+  }) async {
+    final entry = await _entryForRead(deviceId);
+    final request =
+        MeshTailRequestData(registryId: registryId, from: from, to: to);
+    final completer = Completer<MeshTailData>();
+    entry.tails[registryId] = completer;
+    try {
+      await entry.session.send(request.toFrame());
+      return await completer.future.timeout(config.pushTimeout);
+    } on TimeoutException {
+      throw const MeshUnavailable(MeshUnavailable.timeout);
+    } on MeshUnavailable {
+      rethrow;
+    } on Object {
+      throw const MeshUnavailable(MeshUnavailable.peerLeft);
+    } finally {
+      entry.tails.remove(registryId);
+    }
+  }
+
+  /// Адресное чтение моделей у пира.
+  Future<Map<String, Map<String, dynamic>>> pullModels(
+    List<String> modelIds, {
+    String? deviceId,
+  }) async {
+    final entry = await _entryForRead(deviceId);
+    final ref = 'm${++_ref}';
+    final request = MeshModelsRequestData(modelIds: modelIds, ref: ref);
+    final completer = Completer<MeshModelsData>();
+    entry.models[ref] = completer;
+    try {
+      await entry.session.send(request.toFrame());
+      return (await completer.future.timeout(config.pushTimeout)).models;
+    } on TimeoutException {
+      throw const MeshUnavailable(MeshUnavailable.timeout);
+    } on MeshUnavailable {
+      rethrow;
+    } on Object {
+      throw const MeshUnavailable(MeshUnavailable.peerLeft);
+    } finally {
+      entry.models.remove(ref);
+    }
+  }
+
+  Future<_SessionEntry> _entryForRead(String? deviceId) async {
+    if (!_started) {
+      throw const MeshUnavailable(MeshUnavailable.notReady);
+    }
+    var entries = _readyEntries(deviceId: deviceId);
+    if (entries.isEmpty && deviceId != null) {
+      final record = _peers[deviceId];
+      if (record != null) {
+        final entry = await _connectPeer(record);
+        entries = [entry];
+      }
+    }
+    if (entries.isEmpty) {
+      throw const MeshUnavailable(MeshUnavailable.noPeer);
+    }
+    return entries.first;
+  }
+
+  List<_SessionEntry> _readyEntries({String? deviceId}) {
+    final entries = <_SessionEntry>[];
+    for (final entry in _sessions.values) {
+      if (!entry.helloReceived) continue;
+      if (deviceId != null && entry.peer.keys.deviceId != deviceId) continue;
+      entries.add(entry);
+    }
+    return entries;
+  }
+
+  // -- Сопряжение (D6) -----------------------------------------------------
+
+  /// Первое устройство: создаёт QR-оффер (`type: 'meshPair'`) и разрешает
+  /// входящие запросы сопряжения до [cancelPairing]/[stop]. Адрес в оффер
+  /// попадает, если передан [addressHost] (порт по умолчанию — порт
+  /// слушателя LAN-линка); без адреса сопряжение возможно только при
+  /// работающем маяке или по адресам пиров.
+  Future<MeshPairingOffer> beginPairing({
+    String? name,
+    String? addressHost,
+    int? addressPort,
+  }) async {
+    if (!_started || _identity == null || _userId == null) {
+      throw const MeshUnavailable(MeshUnavailable.notReady);
+    }
+    final keys = _ownKeys!;
+    final device = MeshDeviceInfo(
+      deviceId: keys.deviceId,
+      userId: _userId!,
+      name: name ?? 'device-${keys.deviceId.substring(0, 6)}',
+    );
+    MeshLinkEndpoint? address;
+    if (addressHost != null) {
+      final port = addressPort ?? link?.listenPort ?? 0;
+      address = MeshLinkEndpoint(addressHost, port);
+    }
+    _pairingOffer = MeshPairingOffer(
+        userId: _userId!, device: device, keys: keys, address: address);
+    return _pairingOffer!;
+  }
+
+  /// Второе устройство: подключается по офферу из QR, представляется,
+  /// ждёт подтверждения на первом устройстве.
+  Future<MeshPeerInfo> confirmPairing(MeshPairingOffer offer) async {
+    if (!_started || _identity == null || _userId == null) {
+      throw const MeshUnavailable(MeshUnavailable.notReady);
+    }
+    if (link == null) {
+      throw const MeshUnavailable(MeshUnavailable.notReady, 'no link');
+    }
+    if (offer.userId != _userId) {
+      // v1 — только свои устройства (D2); партнёры — v2.
+      throw const MeshUnavailable(MeshUnavailable.rejected,
+          'pairing across users is not allowed in v1');
+    }
+    final address = offer.address;
+    if (address == null) {
+      throw ArgumentError.value(offer, 'offer', 'no address in offer');
+    }
+    final conn = await link!
+        .connect(address, timeout: config.connectTimeout)
+        .catchError((Object _) {
+      throw const MeshUnavailable(MeshUnavailable.noPeer);
+    });
+    final channel = MeshRawChannel(conn);
+    MeshHandshakeResult hs;
+    try {
+      hs = await MeshHandshake.initiator(channel, _identity!,
+          timeout: config.handshakeTimeout);
+    } on MeshHandshakeException catch (e) {
+      await channel.close();
+      throw MeshUnavailable(
+          e.code == kHandshakeTimeoutCode
+              ? MeshUnavailable.timeout
+              : MeshUnavailable.rejected,
+          'handshake: ${e.code}');
+    } on Object catch (e) {
+      await channel.close();
+      throw MeshUnavailable(MeshUnavailable.rejected, 'handshake failed: $e');
+    }
+    try {
+      final peerId = hs.peerIdentity.deviceId;
+      final known = _peers[peerId];
+      if (known != null) {
+        if (!_identityEquals(known.keys, hs.peerIdentity)) {
+          throw const MeshUnavailable(
+              MeshUnavailable.rejected, 'pinned keys mismatch');
+        }
+        final entry = await _attach(hs.session, known, helloSent: true);
+        await _sendHello(entry);
+        await _awaitHello(entry);
+        return known.info(connected: true);
+      }
+      await hs.session
+          .send(MeshPairRequestData(device: _ownDevice()).toFrame());
+      final acceptFrame = await _firstFrame(hs.session,
+          const {kFramePairAccept}, config.pairingApprovalTimeout);
+      if (acceptFrame == null) {
+        throw const MeshUnavailable(
+            MeshUnavailable.rejected, 'pairing was not confirmed');
+      }
+      final accept = MeshPairAcceptData.tryParse(acceptFrame);
+      if (accept == null) {
+        throw const MeshUnavailable(
+            MeshUnavailable.rejected, 'bad pairAccept');
+      }
+      final beaconKey = await hs.session.beaconKey();
+      final record = MeshPeerRecord(
+        keys: hs.peerIdentity,
+        userId: accept.device.userId,
+        name: accept.device.name,
+        beaconKey: beaconKey,
+        addresses: [address],
+        lastSeenAt: DateTime.now(),
+      );
+      _peers[peerId] = record;
+      unawaited(_persistPeers());
+      final entry = await _attach(hs.session, record, helloSent: true);
+      await _sendHello(entry);
+      await _awaitHello(entry);
+      unawaited(_updateBeaconLabels());
+      _emitPeers();
+      return record.info(connected: true);
+    } on Object {
+      await hs.session.close();
+      rethrow;
+    }
+  }
+
+  /// Первое устройство: подтверждает входящий запрос (D6 — «первое
+  /// подтверждает на экране»).
+  Future<MeshPeerInfo> approvePairing(String deviceId) async {
+    final pending = _pendingPairings[deviceId];
+    if (pending == null) {
+      throw ArgumentError.value(deviceId, 'deviceId', 'no pending pairing');
+    }
+    pending.decision.complete(true);
+    return pending.result.future;
+  }
+
+  /// Первое устройство: отклоняет входящий запрос.
+  Future<void> rejectPairing(String deviceId) async {
+    final pending = _pendingPairings[deviceId];
+    if (pending == null) {
+      throw ArgumentError.value(deviceId, 'deviceId', 'no pending pairing');
+    }
+    pending.decision.complete(false);
+    try {
+      await pending.result.future;
+    } on Object {
+      // ожидаемо: отклонённый запрос завершается ошибкой rejected
+    }
+  }
+
+  /// «Забыть устройство» (D6): ключ удаляется на данном устройстве,
+  /// сессия рвётся. В v1 отзыв — руками на каждом устройстве.
+  Future<void> unpair(String deviceId) async {
+    if (_sessions.containsKey(deviceId)) {
+      _dropSession(deviceId, code: MeshUnavailable.rejected);
+    }
+    final existed = _peers.remove(deviceId) != null;
+    if (existed) {
+      unawaited(_persistPeers());
+      unawaited(_updateBeaconLabels());
+      _emitPeers();
+    }
+  }
+
+  void cancelPairing() {
+    _pairingOffer = null;
+  }
+
+  // -- Входящие соединения ---------------------------------------------------
+
+  Future<void> _handleIncoming(MeshLinkConnection conn) async {
+    final channel = MeshRawChannel(conn);
+    MeshHandshakeResult hs;
+    try {
+      hs = await MeshHandshake.responder(channel, _identity!,
+          timeout: config.handshakeTimeout);
+    } on MeshHandshakeException catch (e) {
+      meshLog('mesh incoming handshake failed', e);
+      await channel.close();
+      return;
+    } on Object catch (e) {
+      meshLog('mesh incoming failed', e);
+      await channel.close();
+      return;
+    }
+    try {
+      await _afterHandshake(hs);
+    } on Object catch (e) {
+      meshLog('mesh incoming session failed', e);
+      final pending = _pendingPairings.remove(hs.peerIdentity.deviceId);
+      if (pending != null && !pending.result.isCompleted) {
+        pending.result.completeError(const MeshUnavailable(
+            MeshUnavailable.peerLeft, 'connection lost during pairing'));
+      }
+      await hs.session.close();
+    }
+  }
+
+  Future<void> _afterHandshake(MeshHandshakeResult hs) async {
+    final peerId = hs.peerIdentity.deviceId;
+    if (peerId == ownDeviceId) {
+      // Самосоединение — не заводим.
+      await hs.session.close();
+      return;
+    }
+    final known = _peers[peerId];
+    if (known != null) {
+      if (!_identityEquals(known.keys, hs.peerIdentity)) {
+        meshLog('mesh pinned keys mismatch for $peerId');
+        await _rejectWith(hs.session, MeshUnavailable.rejected);
+        return;
+      }
+      await _attach(hs.session, known, helloSent: false);
+      return;
+    }
+    if (_pairingOffer != null) {
+      await _incomingPairing(hs);
+      return;
+    }
+    // Несопряжённому — ошибка и закрытие: ни ответа, ни полезной нагрузки
+    // (раздел 2.4).
+    meshLog('mesh rejected unpaired peer');
+    await _rejectWith(hs.session, MeshUnavailable.rejected);
+  }
+
+  Future<void> _incomingPairing(MeshHandshakeResult hs) async {
+    final session = hs.session;
+    final peerId = hs.peerIdentity.deviceId;
+    final reqFrame = await _firstFrame(session, const {kFramePairRequest},
+        config.pairingApprovalTimeout);
+    MeshPairRequestData? req;
+    if (reqFrame != null) req = MeshPairRequestData.tryParse(reqFrame);
+    if (req == null ||
+        req.device.deviceId != peerId ||
+        req.device.userId != _userId) {
+      await _rejectWith(session, MeshUnavailable.rejected);
+      return;
+    }
+    final pending = _PendingPairing(MeshPairingRequest(
+        device: req.device, receivedAt: DateTime.now()));
+    _pendingPairings[peerId] = pending;
+    if (!_pairingRequestsCtl.isClosed) {
+      _pairingRequestsCtl.add(pending.request);
+    }
+    bool approved;
+    try {
+      approved =
+          await pending.decision.future.timeout(config.pairingApprovalTimeout);
+    } on TimeoutException {
+      approved = false;
+    }
+    _pendingPairings.remove(peerId);
+    if (!approved) {
+      if (!pending.result.isCompleted) {
+        pending.result.completeError(
+            const MeshUnavailable(MeshUnavailable.rejected, 'declined'));
+      }
+      await _rejectWith(session, MeshUnavailable.rejected);
+      return;
+    }
+    if (!_started || _userId == null) {
+      if (!pending.result.isCompleted) {
+        pending.result
+            .completeError(const MeshUnavailable(MeshUnavailable.notReady));
+      }
+      await session.close();
+      return;
+    }
+    final beaconKey = await session.beaconKey();
+    final record = MeshPeerRecord(
+      keys: hs.peerIdentity,
+      userId: req.device.userId,
+      name: req.device.name,
+      beaconKey: beaconKey,
+      lastSeenAt: DateTime.now(),
+    );
+    _peers[peerId] = record;
+    unawaited(_persistPeers());
+    await session.send(MeshPairAcceptData(device: _ownDevice()).toFrame());
+    await _attach(session, record, helloSent: false);
+    if (!pending.result.isCompleted) {
+      pending.result.complete(record.info(connected: true));
+    }
+    unawaited(_updateBeaconLabels());
+    _emitPeers();
+    meshLog('mesh paired with ${req.device.name}');
+  }
+
+  Future<void> _rejectWith(MeshSession session, String code) async {
+    try {
+      await session.send(MeshErrorData(code: code).toFrame());
+    } on Object {
+      // пир уже ушёл
+    }
+    await session.close();
+  }
+
+  /// Первый кадр заданного типа. `null` = неожиданный кадр/таймаут/закрытие.
+  Future<MeshFrame?> _firstFrame(
+      MeshSession session, Set<String> types, Duration timeout) async {
+    final completer = Completer<MeshFrame?>();
+    late StreamSubscription<MeshFrame> sub;
+    sub = session.frames.listen((frame) {
+      if (!completer.isCompleted) {
+        completer.complete(types.contains(frame.type) ? frame : null);
+      }
+      sub.cancel();
+    }, onError: (Object e) {
+      if (!completer.isCompleted) completer.complete(null);
+    }, onDone: () {
+      if (!completer.isCompleted) completer.complete(null);
+    });
+    return completer.future.timeout(timeout, onTimeout: () {
+      unawaited(sub.cancel());
+      return null;
+    });
+  }
+
+  // -- Сессии ---------------------------------------------------------------
+
+  Future<_SessionEntry> _attach(
+    MeshSession session,
+    MeshPeerRecord peer, {
+    required bool helloSent,
+  }) async {
+    final peerId = peer.keys.deviceId;
+    final old = _sessions[peerId];
+    if (old != null) {
+      _dropSession(peerId, code: MeshUnavailable.peerLeft);
+    }
+    final entry = _SessionEntry(session, peer, helloSent: helloSent);
+    _sessions[peerId] = entry;
+
+    session.frames.listen((frame) => _dispatch(entry, frame),
+        onError: (Object e) {
+          meshLog('mesh frames error', e);
+          _dropSession(peerId, code: MeshUnavailable.peerLeft);
+        },
+        onDone: () => _dropSession(peerId, code: MeshUnavailable.peerLeft));
+    session.faults.listen((fault) {
+      meshLog('mesh session fault', fault);
+      _dropSession(peerId, code: MeshUnavailable.peerLeft);
+    });
+    return entry;
+  }
+
+  Future<void> _sendHello(_SessionEntry entry) async {
+    try {
+      await entry.session.send(MeshHelloData(
+              device: _ownDevice(),
+              heads: _provider?.helloHeads() ?? const [])
+          .toFrame());
+    } on Object catch (e) {
+      meshLog('mesh hello send failed', e);
+      _dropSession(entry.peer.keys.deviceId, code: MeshUnavailable.peerLeft);
+      throw const MeshUnavailable(MeshUnavailable.peerLeft);
+    }
+  }
+
+  void _dispatch(_SessionEntry entry, MeshFrame frame) {
+    if (frame.version != kMeshProtocolVersion) {
+      // Чужая версия кадра — игнор, как неизвестный тип (раздел 10).
+      meshLog('mesh ignored frame version ${frame.version}');
+      return;
+    }
+    switch (frame.type) {
+      case kFrameHello:
+        _onHello(entry, frame);
+        return;
+      case kFrameAnnounce:
+        final data = MeshAnnounceData.tryParse(frame);
+        if (data != null) {
+          _announcesCtl.addSafe(MeshAnnouncement(
+            deviceId: entry.peer.keys.deviceId,
+            heads: data.heads,
+            initial: false,
+          ));
+        }
+        return;
+      case kFrameTailRequest:
+        unawaited(_onTailRequest(entry, frame));
+        return;
+      case kFrameTail:
+        final data = MeshTailData.tryParse(frame);
+        if (data != null) {
+          entry.tails.remove(data.registryId)?.complete(data);
+        }
+        return;
+      case kFrameModelsRequest:
+        unawaited(_onModelsRequest(entry, frame));
+        return;
+      case kFrameModels:
+        final data = MeshModelsData.tryParse(frame);
+        if (data != null) {
+          entry.models.remove(data.ref)?.complete(data);
+        }
+        return;
+      case kFramePackage:
+        unawaited(_onPackage(entry, frame));
+        return;
+      case kFrameAck:
+        final data = MeshAckData.tryParse(frame);
+        if (data != null) {
+          _acks.remove(data.ref)?.ack(data);
+          entry.acks.remove(data.ref);
+        }
+        return;
+      case kFrameError:
+        final data = MeshErrorData.tryParse(frame);
+        meshLog('mesh peer error', data?.code);
+        if (!entry.helloReceived) {
+          // Отказ до hello (наш запрос отклонён пиром) — сессия бесполезна.
+          _dropSession(entry.peer.keys.deviceId, code: MeshUnavailable.rejected);
+          return;
+        }
+        _failEntry(entry, MeshUnavailable.rejected);
+        return;
+      default:
+        // Неизвестный тип кадра игнорируется, канал живёт (раздел 10).
+        meshLog('mesh ignored unknown frame type: ${frame.type}');
+        return;
+    }
+  }
+
+  void _onHello(_SessionEntry entry, MeshFrame frame) {
+    final data = MeshHelloData.tryParse(frame);
+    if (data == null) {
+      _dropSession(entry.peer.keys.deviceId, code: MeshUnavailable.rejected);
+      return;
+    }
+    final peerId = entry.peer.keys.deviceId;
+    if (data.device.userId != _userId) {
+      // v1 — только свои устройства (D2/2.4).
+      meshLog('mesh hello from foreign user, closing');
+      _dropSession(peerId, code: MeshUnavailable.rejected);
+      return;
+    }
+    if (data.device.deviceId != peerId) {
+      // Личность в Hello обязана совпадать с канальной.
+      meshLog('mesh hello identity mismatch');
+      _dropSession(peerId, code: MeshUnavailable.rejected);
+      return;
+    }
+    final wasConnected = entry.helloReceived;
+    entry.helloReceived = true;
+    entry.peer.lastSeenAt = DateTime.now();
+    if (!entry.helloWaiter.isCompleted) entry.helloWaiter.complete();
+    if (!wasConnected) {
+      _connectionCtl.addSafe(MeshConnectionEvent(
+          deviceId: peerId, state: MeshConnectionState.connected));
+      _emitPeers();
+    }
+    // Ответное hello: представиться, если мы принимающая сторона.
+    if (!entry.helloSent) {
+      entry.helloSent = true;
+      unawaited(_sendHello(entry).then((_) {}, onError: (Object e) {
+        meshLog('mesh hello reply failed', e);
+      }));
+    }
+    if (data.heads.isNotEmpty) {
+      _announcesCtl.addSafe(MeshAnnouncement(
+          deviceId: peerId, heads: data.heads, initial: true));
+    }
+    unawaited(_persistPeers());
+  }
+
+  Future<void> _onTailRequest(_SessionEntry entry, MeshFrame frame) async {
+    final request = MeshTailRequestData.tryParse(frame);
+    if (request == null || _provider == null) {
+      await _sendError(entry, MeshUnavailable.rejected);
+      return;
+    }
+    try {
+      final tail =
+          await _provider!.onTailRequest(request).timeout(config.pushTimeout);
+      await entry.session.send(tail.toFrame());
+    } on Object catch (e) {
+      meshLog('mesh tail request failed', e);
+      await _sendError(entry, MeshUnavailable.rejected);
+    }
+  }
+
+  Future<void> _onModelsRequest(_SessionEntry entry, MeshFrame frame) async {
+    final request = MeshModelsRequestData.tryParse(frame);
+    if (request == null || _provider == null) {
+      await _sendError(entry, MeshUnavailable.rejected);
+      return;
+    }
+    try {
+      final models = await _provider!
+          .onModelsRequest(request.modelIds)
+          .timeout(config.pushTimeout);
+      await entry.session
+          .send(MeshModelsData(ref: request.ref, models: models).toFrame());
+    } on Object catch (e) {
+      meshLog('mesh models request failed', e);
+      await _sendError(entry, MeshUnavailable.rejected);
+    }
+  }
+
+  Future<void> _onPackage(_SessionEntry entry, MeshFrame frame) async {
+    final package = MeshPackageFrame.tryParse(frame);
+    if (package == null) {
+      await _sendError(entry, MeshUnavailable.rejected);
+      return;
+    }
+    if (!_packagesCtl.isClosed) _packagesCtl.add(package);
+    final provider = _provider;
+    if (provider == null) {
+      await _sendError(entry, MeshUnavailable.rejected);
+      return;
+    }
+    try {
+      await provider.onPackage(package).timeout(config.pushTimeout);
+      await entry.session.send(MeshAckData(ref: package.ref).toFrame());
+    } on Object catch (e) {
+      meshLog('mesh package rejected', e);
+      await _sendError(entry, MeshUnavailable.rejected);
+    }
+  }
+
+  Future<void> _sendError(_SessionEntry entry, String code) async {
+    try {
+      await entry.session.send(MeshErrorData(code: code).toFrame());
+    } on Object {
+      // пир ушёл
+    }
+  }
+
+  // -- Исходящие подключения ---------------------------------------------------
+
+  Future<_SessionEntry> _connectPeer(MeshPeerRecord record,
+      {MeshLinkEndpoint? hint}) async {
+    final lnk = link;
+    if (lnk == null || !_started) {
+      throw const MeshUnavailable(MeshUnavailable.notReady);
+    }
+    final peerId = record.keys.deviceId;
+    final existing = _sessions[peerId];
+    if (existing != null && existing.helloReceived) return existing;
+
+    final endpoints = <MeshLinkEndpoint>[
+      if (hint != null) hint,
+      ...record.addresses.where((a) => a != hint),
+    ];
+    if (endpoints.isEmpty) {
+      throw const MeshUnavailable(MeshUnavailable.noPeer, 'no addresses');
+    }
+    Object? lastError;
+    for (final endpoint in endpoints) {
+      MeshLinkConnection conn;
+      try {
+        conn = await lnk.connect(endpoint, timeout: config.connectTimeout);
+      } on Object catch (e) {
+        lastError = e;
+        continue;
+      }
+      final channel = MeshRawChannel(conn);
+      MeshHandshakeResult hs;
+      try {
+        hs = await MeshHandshake.initiator(channel, _identity!,
+            timeout: config.handshakeTimeout);
+      } on Object catch (e) {
+        await channel.close();
+        lastError = e;
+        continue;
+      }
+      if (!_identityEquals(hs.peerIdentity, record.keys)) {
+        // Ключи не совпали с закреплёнными — это не наш пир.
+        meshLog('mesh pinned keys mismatch on connect to $peerId');
+        await _rejectWith(hs.session, MeshUnavailable.rejected);
+        throw const MeshUnavailable(
+            MeshUnavailable.rejected, 'pinned keys mismatch');
+      }
+      final entry = await _attach(hs.session, record, helloSent: true);
+      await _sendHello(entry);
+      await _awaitHello(entry);
+      return entry;
+    }
+    meshLog('mesh connect failed', lastError);
+    throw const MeshUnavailable(MeshUnavailable.noPeer);
+  }
+
+  Future<void> _awaitHello(_SessionEntry entry) async {
+    if (entry.helloReceived) return;
+    final peerId = entry.peer.keys.deviceId;
+    try {
+      await entry.helloWaiter.future.timeout(config.pushTimeout);
+    } on TimeoutException {
+      _dropSession(peerId, code: MeshUnavailable.timeout);
+      throw const MeshUnavailable(MeshUnavailable.timeout, 'no hello');
+    }
+    if (!_sessions.containsKey(peerId)) {
+      throw const MeshUnavailable(MeshUnavailable.peerLeft);
+    }
+  }
+
+  // -- Служебное ---------------------------------------------------------------
+
+  MeshDeviceInfo _ownDevice() {
+    final keys = _ownKeys!;
+    return MeshDeviceInfo(
+      deviceId: keys.deviceId,
+      userId: _userId!,
+      name: 'device-${keys.deviceId.substring(0, 6)}',
+    );
+  }
+
+  bool _identityEquals(MeshIdentityPublic a, MeshIdentityPublic b) {
+    return _listEquals(a.ed25519, b.ed25519) &&
+        _listEquals(a.x25519, b.x25519);
+  }
+
+  bool _listEquals(List<int> a, List<int> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  void _dropSession(String deviceId, {required String code}) {
+    final entry = _sessions.remove(deviceId);
+    if (entry == null) return;
+    entry.helloReceived = false;
+    _failEntry(entry, code);
+    if (!entry.helloWaiter.isCompleted) {
+      entry.helloWaiter.completeError(MeshUnavailable(code));
+    }
+    unawaited(entry.session.close());
+    _connectionCtl.addSafe(MeshConnectionEvent(
+        deviceId: deviceId,
+        state: MeshConnectionState.disconnected,
+        code: code));
+    _emitPeers();
+  }
+
+  void _failEntry(_SessionEntry entry, String code) {
+    for (final ref in List<String>.of(entry.acks.keys)) {
+      entry.acks.remove(ref);
+      _acks[ref]?.peerLost(code);
+    }
+    for (final completer in entry.tails.values) {
+      if (!completer.isCompleted) {
+        completer.completeError(MeshUnavailable(code));
+      }
+    }
+    entry.tails.clear();
+    for (final completer in entry.models.values) {
+      if (!completer.isCompleted) {
+        completer.completeError(MeshUnavailable(code));
+      }
+    }
+    entry.models.clear();
+  }
+
+  void _failAllAcks(MeshUnavailable error) {
+    for (final waiter in _acks.values) {
+      if (!waiter.isCompleted) waiter.completer.completeError(error);
+    }
+    _acks.clear();
+  }
+
+  Future<void> _persistPeers() async {
+    try {
+      await peerStore.savePeers(List.of(_peers.values));
+    } on Object catch (e) {
+      meshLog('mesh peer store save failed', e);
+    }
+  }
+
+  void _emitPeers() {
+    if (_peersCtl.isClosed) return;
+    _peersCtl.addSafe(peersSnapshot);
+  }
+
+  /// Закрытие хранилища (тесты): stop + закрытие потоков.
+  Future<void> dispose() async {
+    await stop();
+    await _peersCtl.close();
+    await _announcesCtl.close();
+    await _packagesCtl.close();
+    await _connectionCtl.close();
+    await _pairingRequestsCtl.close();
+  }
+}
+
+/// Потоки хранилища переживают dispose подписчиков: add после close не роняет.
+extension _MeshControllerSafe<T> on StreamController<T> {
+  void addSafe(T value) {
+    if (!isClosed) add(value);
+  }
+}
