@@ -3008,23 +3008,20 @@ group('Полировка 13: групповой Сжатый = личные п�
       (tester) async {
     await pumpView(tester);
     final state = tester.state(find.byType(LifeTimelineView)) as dynamic;
-    // Пятница текущей недели: известный состав занятости.
+    // Пятница текущей недели: известный состав занятости (спортзал,
+    // фокус-блок, ужин — без репетиции). Демо-граф строится относительно
+    // СЕГОДНЯ (demo_graph.dart, ветки isToday) и на «сегодня» добавляет
+    // коллизии 14:00–17:00 (обед/звонок/закупка) и репетицию с дорогой
+    // 18:20–21:30 — когда пятница и есть сегодня (тест падал по пятницам),
+    // смотрим СРЕДУ той же недели: состав в демо-графе тот же, но день
+    // не сегодняшний. Детали — docs/ai/10-timeline.md, «Тест-гочи».
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final monday = today.subtract(Duration(days: today.weekday - 1));
-    final friday = monday.add(const Duration(days: 4));
-    // Датозависимость (найдено 25.12, в пятницу): демо-граф строит занятость
-    // относительно СЕГОДНЯ — когда просматриваемый день и есть сегодня,
-    // «сегодняшние» задачи влезают в его окна (план-гэпы meal/rest) и
-    // ожидание слитных общих окон ломается. Шва часов у экрана нет
-    // (DateTime.now() по всему виду) — до введения тестового шва времени
-    // проверка в этот день недели пропускается (отдельный шаг).
-    if (today == friday) {
-      debugPrint('SKIP: viewed day == today, demo graph leaks today tasks '
-          '(date-dependent, см. отчёт шага 49)');
-      return;
-    }
-    state.debugSetViewedDay(friday);
+    final viewed = today.weekday == DateTime.friday
+        ? monday.add(const Duration(days: 2))
+        : monday.add(const Duration(days: 4));
+    state.debugSetViewedDay(viewed);
     await openBandPage(tester);
     // Дать баллистике свайпов дойти до idle: пока Scrollable isScrolling,
     // ЖИВАЯ канва тоже под IgnorePointer(ignoring), и фильтр «тапабельного»
@@ -3041,8 +3038,8 @@ group('Полировка 13: групповой Сжатый = личные п�
     // 9:50–11:00 (спортзал+recovery Димы), 13:00–17:30 (фокус-блок),
     // 18:45–24:00 (ужин). Ночь до 9:50 занята сном/залом у кого-то.
     TimeRange tr(double h1, double h2) => TimeRange(
-          start: friday.add(Duration(minutes: (h1 * 60).round())),
-          end: friday.add(Duration(minutes: (h2 * 60).round())),
+          start: viewed.add(Duration(minutes: (h1 * 60).round())),
+          end: viewed.add(Duration(minutes: (h2 * 60).round())),
         );
     expect(common.map((r) => (r.start, r.end)), [
       (tr(9 + 50 / 60, 11).start, tr(9 + 50 / 60, 11).end),

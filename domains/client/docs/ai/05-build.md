@@ -55,6 +55,13 @@
   секретов, артефакт туда-сюда не передаётся.
 - Веб-сборка в CI использует `CLOSERS_WEB_API_KEY`/`CLOSERS_WEB_APP_ID`/`CLOSERS_WEB_MEASUREMENT_ID` (+ `CLOSERS_PROJECT_ID`/`CLOSERS_PROJECT_NUMBER`/`CLOSERS_DATABASE_URL`) — тот же набор, что читает `DefaultFirebaseOptions.web` в `lib/firebase_options.dart`; обе сборки (dart.yml и deploy-pages.yml) проверяют `AIzaSy` в бандле, чтобы пустые секреты роняли джобу, а не выкладывали нерабочее приложение.
 
+## Релизные версии и витрины (шаг 50)
+
+- **Единый источник версии — `tool/release_version.sh`** (bash): `versionName` из git-тэга `vX.Y.Z` на HEAD (тэг = точка выката; без тэга — `<база из pubspec>-dev.<короткий sha>`), `versionCode` — минуты эпохи `floor(unix / 60)`: монотонный без счётчиков и состояния (~30 млн на 12.2026, потолок Google Play 2.1e9 через ~3900 лет), одинаковый на всех трёх витринах. Коллизия возможна только у двух сборок в одну минуту — повторить сборку через минуту. Воспроизводимая сборка: `RELEASE_BUILD_CODE=N`. Режимы: без флага (`NAME=/CODE=`), `--flutter` (`--build-name=X --build-number=Y`), `--flutter --numeric` (только цифры и точки — требование App Store Connect к CFBundleShortVersionString), `--json`. Требует полного fetch (`fetch-depth: 0`), иначе тэг не виден.
+- **Все сборки передают флаги версии явно**: CI (dart.yml `build`: APK и AAB — шаг «Resolve release version»), TestFlight (ios-testflight.yml, `--flutter --numeric`, вместо прежнего `run_number`), локально — `make build-apk` / `make build-aab`. Число в pubspec (`1.0.0+1`) — только база dev-versionName; build-номер pubspec больше нигде не используется. AAB-джоба: `flutter build appbundle` в джобе `build` после APK (тёплый Gradle-кеш), артефакт `Kinnee-AAB` (`build/app/outputs/bundle/release/*.aab`).
+- **RuStore: черновик бета-версии через Public (S2S) API — `tool/rustore_draft_upload.py`** (python3 stdlib + openssl): токен `POST /public/auth/` (RSA-SHA512 подпись keyId+timestamp; ключ Publish API из RuStore Консоли), `POST /public/v1/application/<pkg>/version` (BETA-черновик; RuStore сам удаляет прежний черновик), загрузка APK (`.../version/<id>/apk?isMainApk=true`). Секреты ТОЛЬКО из env: `RUSTORE_API_TOKEN` либо `RUSTORE_KEY_ID` + `RUSTORE_PRIVATE_KEY_B64`/`RUSTORE_PRIVATE_KEY_FILE`; ключ/токен/подпись не печатаются. `--check-auth` — проверка ключа без мутаций, `--dry-run` — без сети. Локально: `make rustore-draft APK=… [WHATS_NEW=…]`. Ограничения API: нужен ключ Publish API (Инструменты → S2S API; это НЕ push-токен `RUSTORE_SERVICE_TOKEN`), у приложения должна быть активная версия (первый черновик — руками через консоль), файл становится виден в консоли только после отправки на модерацию.
+- **Гейт выката** (решение шага 50): зелёный CI + user-scenario прогон на ферме (реестр #155) + чек-лист пользователя (reports/50-release-infra.md). Автоматизацию витрин (Play upload через service account, TestFlight при живом macOS-раннере) включать после первых ручных выкатов.
+
 ## Кодогенерация
 
 - Зависимость на генератор объявлена, но команда его запуска (`dart run build_runner build`) не встречается ни в одном файле репозитория: `build_runner: ^2.4.9` — `pubspec.yaml:89` (dev-зависимость), файл `build.yaml` (конфигурация `build_runner`) отсутствует.
@@ -164,7 +171,10 @@ UI-тесты пользовательских сценариев с натив�
 ### iOS TestFlight
 - Публикуется ОСОЗНАННО, не на каждый мерж в main (решение 11.12): `ios-testflight.yml` срабатывает только на push в `release/testflight` или ручной dispatch (ветка в UI — должна содержать файл воркфлоу, т.е. браться от свежего main). Публикация готовой фичи: мерж `main -> release/testflight` или dispatch.
 - Секреты: `APPSTORE_ISSUER_ID` / `APPSTORE_KEY_ID` / `APPSTORE_P8_BASE64` + `CLOSERS_IOS_*`; подпись облачная (API key, роль «Администратор» — «Менеджер приложения» не может создать distribution-сертификат), `-allowProvisioningUpdates`; заливка — fastlane pilot (`ios/fastlane/Fastfile`, каталог именно fastlane).
-- Краш iOS-приложения на устройстве: смотри `build_version` в `.ips` — локальный билд получает номер из pubspec (1.0.0+1 → «1»), CI-билд — run_number воркфлоу. Так различают, ЧЕЙ билд упал.
+- Краш iOS-приложения на устройстве: смотри `build_version` в `.ips` — релизные сборки
+  (make build-ipa, CI, TestFlight) получают номер из `tool/release_version.sh` (минуты эпохи),
+  сборки БЕЗ флагов версии (`flutter run`, `make ios`) — из pubspec (1.0.0+1 → «1»). Так
+  различают, ЧЕЙ билд упал.
 - Debug-сборка Xcode 16+ НЕ запускается с иконки (без отладчика): Swift-код вынесен в `Runner.debug.dylib`, краш `swift_getObjectType` в `GeneratedPluginRegistrant` (кейс 12.12). На устройство «для пользования» — только Release (`flutter build ios --release` + ios-deploy) или TestFlight; debug — только под flutter run/attach.
 
 ### Пуши (foreground-семантика по платформам)
