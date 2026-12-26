@@ -13,6 +13,11 @@
   `pubspec.yaml` (>=3.13.0). Подъём версии — осознанный шаг: обновить
   `flutter-version` во всех воркфлоу, floor в pubspec, прогнать `flutter pub
   upgrade`, закоммитить новый `pubspec.lock` и прогнать тесты локально.
+- Flutter 3.50 формально депрекировал in-SDK `package:flutter/material.dart`
+  (замена — standalone `package:material_ui`; info `deprecated_member_use`,
+  522+ таких info в нетронутых файлах репо). Миграция — единый общерепозиторный
+  PR с `dart fix` (новая зависимость в pubspec), по одному файлу не чинить и
+  не считать такие info регрессией своего PR.
 - Установка зависимостей: `flutter pub get` — `.github/workflows/dart.yml:40`
 - Тесты: `flutter test` — `.github/workflows/dart.yml:56`
 - Сборка APK: `flutter build apk --split-per-abi --dart-define ...` — `.github/workflows/dart.yml:66-72`
