@@ -202,3 +202,36 @@
    2.8 ответит тем же `user_session_already_exists` → `AuthNetworkException`.
    Сегодня латентно (вызовов в UI/bloc нет). Фидбек шагам 40/41: перевести на
    общий `_startSession` (или удалять активную сессию перед сменой пароля).
+
+## CI после merge с main (26.12, продолжение)
+
+Первый прогон PR (head ce4df96): build/build-linux/build-windows/e2e-android/
+e2e-web/patrol-test упали, PR DIRTY (main ушёл на шаги 43/173/RFC-доки).
+
+Диагноз 18 «упавших тестов» build-джоб: **не тесты и не код PR** — 17
+тестовых файлов падали на ЗАГРУЗКЕ (`❌ loading … (failed)`) с ошибкой
+компиляции `lib/ui/pages/login_user_existing.dart:126 — The getter 'UiKeys'
+isn't defined`. Коммит `1bfecf3` (#171, Patrol) внёс в этот файл использования
+`UiKeys.loginExisting*` **без импорта** `../keys.dart`; импорт появился только
+в `953bbc1` (#175). Ветка PR была ответвлена от 1bfecf3 и наследовала сломанный
+файл; на CI pull_request прогоняется merge PR с main — на момент прогона main
+ещё не содержал #175, merge-ссылка осталась сломанной. Каскад: e2e-web
+(компиляция web), e2e-android и patrol-test — та же компиляция после Gradle.
+Собственно 18-й «тест» — артефакт буферизации github-репортера (имена падений
+в логе не печатаются, известно по AGENTS.md).
+
+Сделано: `git merge origin/main` (конфликт — только строка отчёта 43 в
+индексе, код не пересекался), push dfe2cf9. Проверка связи с #164
+(initUnconfigured): #164 был в базе ветки, логика tryLogin/initRemoteStorages
+PR не трогает, `init` AppwriteStorage сбрасывает `initUnconfigured` первой
+строкой по контракту; login-тесты полного сьюта на merge-коммите зелёные.
+
+Локальная верификация merge-коммита (dfe2cf9): полный `flutter test` —
+**1018 passed / 0 failed / 16 skipped** (CI-сумма 856 была меньше локальной
+1034 именно из-за 17 несгруженных файлов).
+
+**CI на merge-коммите (run 51955090928, head dfe2cf9) — зелёный целиком**:
+build, build-linux, build-windows, e2e-android, e2e-linux, e2e-web,
+firebase-rules-compat, patrol-test, supabase-tests — pass; build-ios/
+e2e-ios-simulator отключены, deploy-rules — не main. Итоговый статус тестов
+против реального инстанса: **setup 1/1, интеграция 11/11** (26.12), unit 32/32.
