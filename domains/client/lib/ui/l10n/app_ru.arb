@@ -263,5 +263,21 @@
     "syncActivityDeferred": "Синхронизация отложена",
     "syncActivityError": "Ошибка синхронизации",
     "taskNotConfirmedTooltip": "Правка ещё не подтверждена сервером",
-    "acquaintanceQrFillProfile": "Заполните имя в профиле, чтобы показать QR-код знакомства"
+    "acquaintanceQrFillProfile": "Заполните имя в профиле, чтобы показать QR-код знакомства",
+    "settingsPageName": "Настройки",
+    "settingsSectionTheme": "Тема",
+    "themeLight": "Светлая",
+    "themeDark": "Тёмная",
+    "themeSystem": "Системная",
+    "settingsSectionLanguage": "Язык",
+    "languageSystem": "Системный",
+    "languageRussian": "Русский",
+    "languageEnglish": "English",
+    "settingsSectionStorages": "Удалённые хранилища",
+    "settingsStoragesEmpty": "Пока нет подключённых хранилищ — подключаются при входе",
+    "settingsStorageDisabled": "отключено",
+    "settingsSectionAbout": "О приложении",
+    "settingsAboutApp": "Приложение",
+    "settingsAboutVersion": "Версия",
+    "settingsAboutBuild": "Сборка"
 }

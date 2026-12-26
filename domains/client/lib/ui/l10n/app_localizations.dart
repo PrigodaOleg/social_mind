@@ -1150,6 +1150,102 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'Заполните имя в профиле, чтобы показать QR-код знакомства'**
   String get acquaintanceQrFillProfile;
+
+  /// No description provided for @settingsPageName.
+  ///
+  /// In ru, this message translates to:
+  /// **'Настройки'**
+  String get settingsPageName;
+
+  /// No description provided for @settingsSectionTheme.
+  ///
+  /// In ru, this message translates to:
+  /// **'Тема'**
+  String get settingsSectionTheme;
+
+  /// No description provided for @themeLight.
+  ///
+  /// In ru, this message translates to:
+  /// **'Светлая'**
+  String get themeLight;
+
+  /// No description provided for @themeDark.
+  ///
+  /// In ru, this message translates to:
+  /// **'Тёмная'**
+  String get themeDark;
+
+  /// No description provided for @themeSystem.
+  ///
+  /// In ru, this message translates to:
+  /// **'Системная'**
+  String get themeSystem;
+
+  /// No description provided for @settingsSectionLanguage.
+  ///
+  /// In ru, this message translates to:
+  /// **'Язык'**
+  String get settingsSectionLanguage;
+
+  /// No description provided for @languageSystem.
+  ///
+  /// In ru, this message translates to:
+  /// **'Системный'**
+  String get languageSystem;
+
+  /// No description provided for @languageRussian.
+  ///
+  /// In ru, this message translates to:
+  /// **'Русский'**
+  String get languageRussian;
+
+  /// No description provided for @languageEnglish.
+  ///
+  /// In ru, this message translates to:
+  /// **'English'**
+  String get languageEnglish;
+
+  /// No description provided for @settingsSectionStorages.
+  ///
+  /// In ru, this message translates to:
+  /// **'Удалённые хранилища'**
+  String get settingsSectionStorages;
+
+  /// No description provided for @settingsStoragesEmpty.
+  ///
+  /// In ru, this message translates to:
+  /// **'Пока нет подключённых хранилищ — подключаются при входе'**
+  String get settingsStoragesEmpty;
+
+  /// No description provided for @settingsStorageDisabled.
+  ///
+  /// In ru, this message translates to:
+  /// **'отключено'**
+  String get settingsStorageDisabled;
+
+  /// No description provided for @settingsSectionAbout.
+  ///
+  /// In ru, this message translates to:
+  /// **'О приложении'**
+  String get settingsSectionAbout;
+
+  /// No description provided for @settingsAboutApp.
+  ///
+  /// In ru, this message translates to:
+  /// **'Приложение'**
+  String get settingsAboutApp;
+
+  /// No description provided for @settingsAboutVersion.
+  ///
+  /// In ru, this message translates to:
+  /// **'Версия'**
+  String get settingsAboutVersion;
+
+  /// No description provided for @settingsAboutBuild.
+  ///
+  /// In ru, this message translates to:
+  /// **'Сборка'**
+  String get settingsAboutBuild;
 }
 
 class _AppLocalizationsDelegate

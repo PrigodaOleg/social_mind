@@ -2040,18 +2040,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         final aLayout = pillTarget[aKey] ?? overrides[aKey]!;
         final bLayout = pillTarget[bKey] ?? overrides[bKey]!;
         final pairColor = collisionZoneColor([
-          domainColorFor(
-            prevRef.model,
-            resolved.domainsById,
-            TimelinePalette.accent,
-            domainIds: prevRef.domainIds,
-          ),
-          domainColorFor(
-            ref.model,
-            resolved.domainsById,
-            TimelinePalette.accent,
-            domainIds: ref.domainIds,
-          ),
+          _nodeColor(prevRef, resolved),
+          _nodeColor(ref, resolved),
         ]);
         if (bPrep != null &&
             bPrep.duration > Duration.zero &&
@@ -2533,12 +2523,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         refs: _visibleDayRefs(resolved),
         dayStart: dayStart,
         pxPerHour: _pxPerHour,
-        colorFor: (ref) => domainColorFor(
-          ref.model,
-          resolved.domainsById,
-          TimelinePalette.accent,
-          domainIds: ref.domainIds,
-        ),
+        colorFor: (ref) => _nodeColor(ref, resolved),
       );
       collisionZones = layout.zones;
       packExtra = layout.extraHeight;
@@ -3853,12 +3838,12 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                   for (final ref in dayRefs)
                     (
                       ref.timeRange!,
-                      domainColorFor(ref.model, resolved.domainsById,
-                          TimelinePalette.accent,
-                          domainIds: ref.domainIds),
-                      badgeIconFor(ref.model),
+                      _nodeColor(ref, resolved),
+                      _threadIcon(ref, masked: false),
                     ),
                 ],
+                // «Нужен исполнитель» — ореол вокруг пилюли.
+                attentionKeys: _attentionKeys(dayRefs),
                 // Мини-капсулы prep-буферов на оси — тот же цвет события.
                 // Второй TimeRange — диапазон события: prep-капсула читает
                 // упакованную геометрию по range-ключу своего события.
@@ -3873,9 +3858,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                           end: ref.timeRange!.start,
                         ),
                         ref.timeRange!,
-                        domainColorFor(ref.model, resolved.domainsById,
-                            TimelinePalette.accent,
-                            domainIds: ref.domainIds),
+                        _nodeColor(ref, resolved),
                       ),
                 ],
                 // Зоны пересечения пилюль (движок коллизий «Шкалы»):
@@ -4308,12 +4291,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           SlotVisibility.full;
       final color = masked
           ? palette.textSecondary
-          : domainColorFor(
-              ref.model,
-              resolved.domainsById,
-              TimelinePalette.accent,
-              domainIds: ref.domainIds,
-            );
+          : _nodeColor(ref, resolved);
       for (var k = 0; k + 1 < threadIdx.length; k++) {
         sharedLinks.add(ThreadPillLink(
           fromX: threadCenter(threadIdx[k]),
@@ -4409,6 +4387,12 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                   ),
                   capsules: threads.capsByUser[participants[i].id] ?? const [],
                   hatchColor: palette.textSecondary.withValues(alpha: 0.35),
+                  // «Нужен исполнитель» — ореол вокруг пилюли этой нити.
+                  attentionKeys: _attentionKeys([
+                    for (final ref in resolved.schedulables)
+                      if (_nodeOnThread(ref, participants[i].id))
+                        if (_refOnDay(ref, dayStart, dayEnd)) ref,
+                  ]),
                   nowMoment: now,
                   // Пер-нитный маппер: пилюли этой нити едут по растяжкам
                   // ЕЁ пар (общий маппер тянул растяжку чужой пары на все
@@ -4440,11 +4424,15 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                     for (final ref in resolved.schedulables)
                       if (_nodeOnThread(ref, participants[i].id))
                         if (_refOnDay(ref, dayStart, dayEnd))
-                          slotVisibilityFor(ref,
-                                      domainId: _pageDomainOf(resolved)?.id ?? '') ==
-                                  SlotVisibility.full
-                              ? badgeIconFor(ref.model)
-                              : Icons.visibility_off_outlined,
+                          _threadIcon(
+                            ref,
+                            masked: slotVisibilityFor(
+                                      ref,
+                                      domainId: _pageDomainOf(resolved)?.id ??
+                                          '',
+                                    ) !=
+                                    SlotVisibility.full,
+                          ),
                   ],
                   // Мини-капсулы prep-буферов — на ВСЕХ нитях (device-
                   // фидбек: «все prep пилюли отображались всегда,
@@ -4628,6 +4616,36 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   static bool _nodeOnThread(SchedulableRef ref, String userId) =>
       ref.onThread(userId);
 
+  /// Цвет ноды на канве: «нужен исполнитель» (время стоит, исполнитель не
+  /// назван) - янтарь статусной палитры (нужно действие - как голод и
+  /// дедлайн ближе суток), прочее - цвет домена.
+  static Color _nodeColor(SchedulableRef ref, ResolvedContext resolved) =>
+      ref.needsExecutor
+          ? TimelinePalette.statusHunger
+          : domainColorFor(
+              ref.model,
+              resolved.domainsById,
+              TimelinePalette.accent,
+              domainIds: ref.domainIds,
+            );
+
+  /// Иконка пилюли нити: скрытая - «глаз закрыт», «нужен исполнитель» -
+  /// поручение, прочее - иконка события.
+  static IconData _threadIcon(SchedulableRef ref, {required bool masked}) =>
+      masked
+          ? Icons.visibility_off_outlined
+          : ref.needsExecutor
+              ? Icons.assignment_ind_outlined
+              : badgeIconFor(ref.model);
+
+  /// Range-ключи пилюль «нужен исполнитель» среди [refs] - для ореола.
+  static Set<String> _attentionKeys(Iterable<SchedulableRef> refs) => {
+        for (final ref in refs)
+          if (ref.needsExecutor)
+            TimelineCoordinateMapper.keyForRange(
+                CompressOrigin.event, ref.timeRange!),
+      };
+
   /// Событие попадает на канву рассматриваемого дня: окно резолвера
   /// ([dayStart]−4ч..+28ч) шире суток, и без этого фильтра события соседних
   /// суток рисовались пилюлями на ЧУЖИХ местах — layoutForRange отдаёт
@@ -4746,12 +4764,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         if (!_refOnDay(ref, dayStart, dayEnd)) continue;
         final tr = ref.timeRange!;
         busy.add(ref.occupiedRange);
-        final color = domainColorFor(
-          ref.model,
-          resolved.domainsById,
-          TimelinePalette.accent,
-          domainIds: ref.domainIds,
-        );
+        final color = _nodeColor(ref, resolved);
         final masked = slotVisibilityFor(
               ref,
               domainId: _pageDomainOf(resolved)?.id ?? '',
@@ -4909,12 +4922,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
           prep != null ? prep.duration.inMinutes / 60.0 * _pxPerHour : 0.0;
       final prepTop = hasPrep ? top - (layout.prepHeight ?? prepPx) : top;
       final prepHeight = top - prepTop;
-      final accent = domainColorFor(
-        ref.model,
-        resolved.domainsById,
-        TimelinePalette.accent,
-        domainIds: ref.domainIds,
-      );
+      final accent = _nodeColor(ref, resolved);
       cards.add(
         Positioned(
           left: cardsLeft,
@@ -4960,6 +4968,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                         palette: palette,
                         usersById: resolved.usersById,
                         showTime: height >= 44,
+                        attention: ref.needsExecutor,
                         // Тап всегда открывает шторку деталей — разворот
                         // карточки по тапу больше не нужен (device-фидбек).
                         onTap: () => _showEventDetails(ref, resolved),
@@ -7350,8 +7359,10 @@ class _EventBlock extends StatelessWidget {
         : top;
     final prepHeight = top - prepTop;
 
-    final domainColor =
-        domainColorFor(node.model, domainsById, TimelinePalette.accent,
+    // «Нужен исполнитель» — янтарь статусной палитры вместо цвета домена.
+    final domainColor = node.needsExecutor
+        ? TimelinePalette.statusHunger
+        : domainColorFor(node.model, domainsById, TimelinePalette.accent,
             domainIds: node.domainIds);
     final accent = domainColor;
     final masked = visibility != null && visibility != SlotVisibility.full;
@@ -7415,6 +7426,7 @@ class _EventBlock extends StatelessWidget {
                       palette: palette,
                       usersById: usersById,
                       showTime: height >= 44,
+                      attention: node.needsExecutor,
                       onTap: onTap,
                       policy: node.asSchedulable.notificationPolicy,
                       onPolicyTap: onNotificationTap,
@@ -7531,6 +7543,7 @@ class _EventCard extends StatelessWidget {
     this.onTap,
     this.policy,
     this.onPolicyTap,
+    this.attention = false,
     this.flushBottom = false,
   });
 
@@ -7542,6 +7555,11 @@ class _EventCard extends StatelessWidget {
   final VoidCallback? onTap;
   final NotificationPolicy? policy;
   final VoidCallback? onPolicyTap;
+
+  /// «Нужен исполнитель»: время стоит, исполнитель не назван. Карточка
+  /// подчёркнута янтарем статусной палитры, справа - значок поручения
+  /// вместо пустого места аватаров.
+  final bool attention;
 
   /// Визуальная стыковка с нижним коллайдером: нижний margin 3 → 0
   /// («карточки коллизий вплотную»). Иначе геометрическая стыковка
@@ -7568,7 +7586,11 @@ class _EventCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: palette.card,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: palette.border),
+          // «Нужен исполнитель»: рамка янтарем статусной палитры.
+          border: Border.all(
+            color: attention ? TimelinePalette.statusHunger : palette.border,
+            width: attention ? 1.5 : 1,
+          ),
         ),
         child: Row(
           children: [
@@ -7654,6 +7676,13 @@ class _EventCard extends StatelessWidget {
             if (participants.isNotEmpty) ...[
               const SizedBox(width: 8),
               _AvatarStack(users: participants, palette: palette),
+            ] else if (attention) ...[
+              const SizedBox(width: 8),
+              const Icon(
+                Icons.assignment_ind_outlined,
+                size: 20,
+                color: TimelinePalette.statusHunger,
+              ),
             ],
           ],
         ),

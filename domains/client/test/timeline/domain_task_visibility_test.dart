@@ -3,9 +3,11 @@
 // рисовалась серым «Занят • Личное время»).
 import 'package:kinnee/repository/models/models.dart';
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/timeline/coordinate_mapper.dart';
 import 'package:kinnee/timeline/graph_resolver.dart';
 import 'package:kinnee/timeline/schedule_engine.dart';
 import 'package:kinnee/ui/l10n/app_localizations.dart';
+import 'package:kinnee/ui/theme/app_theme.dart' show TimelinePalette;
 import 'package:kinnee/ui/timeline/life_timeline_screen.dart';
 import 'package:kinnee/ui/timeline/timeline_painters.dart';
 import 'package:flutter/material.dart';
@@ -13,7 +15,12 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../testing/memory_local_storage.dart';
 
-const _domainId = 'domain-1';
+// Цвет домена по id (`domainColor`): id подобран так, чтобы цвет не
+// совпадал с янтарём статусной палитры (0xFFFF9F0A — он же оранжевый в
+// палитре доменов): иначе проверки «броской» пилюли по цвету проходили бы
+// случайно. Для оранжевых доменов пилюлю «нужен исполнитель» отличают
+// ореол, значок и рамка карточки.
+const _domainId = 'dom-home';
 const _daughter = 'daughter';
 const _yogaId = 'event-daughter-yoga';
 
@@ -89,7 +96,29 @@ List<Model> buildDomainTaskGraph(String meId, {required DateTime today}) {
     timeRange: TimeRange(start: at(19), end: at(20)),
     participantIds: [meId, _daughter],
   );
+  // Необработанная: ни исполнителя, ни времени - на таймлайне её нет.
+  final raw = Task(id: 'task-raw', title: 'Черновик', originatorId: meId);
+  // Назначенная, но без времени: ждёт своего окна, на таймлайне её нет.
+  final later = Task(
+    id: 'task-later',
+    title: 'Позвонить завтра',
+    originatorId: meId,
+    executorId: _daughter,
+    participantIds: const [_daughter],
+  );
+  // Общее событие «+» (у событий исполнителя нет): «парные» пилюли по
+  // участникам, без «нужен исполнитель».
+  final walk = TimelineEvent(
+    id: 'event-walk',
+    title: 'Прогулка',
+    originatorId: _daughter,
+    timeRange: TimeRange(start: at(20), end: at(21)),
+    participantIds: [meId, _daughter],
+  )..parents[_domainId] = 'Domain';
+  domain.children[walk.id] = walk.type;
   list
+    ..addTask(raw)
+    ..addTask(later)
     ..addTask(flowers)
     ..addTask(tickets)
     ..addTask(call)
@@ -111,7 +140,21 @@ List<Model> buildDomainTaskGraph(String meId, {required DateTime today}) {
   );
   domain.children[copy.id] = copy.type;
 
-  return [me, domain, profile, list, flowers, tickets, call, homework, shared, copy];
+  return [
+    me,
+    domain,
+    profile,
+    list,
+    flowers,
+    tickets,
+    call,
+    homework,
+    shared,
+    raw,
+    later,
+    walk,
+    copy,
+  ];
 }
 
 /// Фейковый Repository на памяти (как в life_timeline_screen_test.dart).
@@ -140,6 +183,17 @@ List<T> pagePainters<T>(WidgetTester tester) {
       ))
       .where((el) => _inCurrentPage(el, viewportW))
       .map((el) => (el.widget as CustomPaint).painter as T)
+      .toList();
+}
+
+/// Виджеты типа [T] на текущей странице пейджера.
+List<T> pageWidgets<T extends Widget>(WidgetTester tester) {
+  final viewportW =
+      tester.view.physicalSize.width / tester.view.devicePixelRatio;
+  return tester
+      .elementList(find.byType(T))
+      .where((el) => _inCurrentPage(el, viewportW))
+      .map((el) => el.widget as T)
       .toList();
 }
 
@@ -342,6 +396,84 @@ void main() {
     });
   });
 
+  group('три состояния дела на таймлайне', () {
+    late ResolvedContext group;
+    late ResolvedContext personal;
+    setUpAll(() {
+      group = overview(fullGraph());
+      personal = resolverFor(fullGraph())
+          .resolve(mode: TimelineMode.personalFocus, focusUserId: 'me');
+    });
+    Set<String> ids(ResolvedContext r) =>
+        r.schedulables.map((x) => x.model.id).toSet();
+
+    test('исполнитель назван — его нить, не «нужен исполнитель»', () {
+      final ref = refOf(group, 'task-flowers');
+      expect(ref.needsExecutor, isFalse);
+      expect(ref.onThread(_daughter), isTrue);
+      expect(ref.onThread('me'), isFalse);
+    });
+
+    test('исполнителя нет, время стоит, участников нет — «нужен '
+        'исполнитель» на нити зрителя', () {
+      final ref = refOf(group, 'task-tickets');
+      expect(ref.needsExecutor, isTrue);
+      expect(ref.onThread('me'), isTrue);
+      expect(ref.onThread(_daughter), isFalse);
+    });
+
+    test('исполнителя нет, время и участники есть — «нужен исполнитель» '
+        'на нитях участников', () {
+      final ref = refOf(group, 'task-shared');
+      expect(ref.needsExecutor, isTrue);
+      expect(ref.onThread('me'), isTrue);
+      expect(ref.onThread(_daughter), isTrue);
+    });
+
+    test('исполнителя нет и времени нет — необработанная, на таймлайне '
+        'её нет (в любом режиме и без окна)', () {
+      expect(ids(group), isNot(contains('task-raw')));
+      expect(ids(personal), isNot(contains('task-raw')));
+    });
+
+    test('назначенная без времени тоже не на таймлайне', () {
+      expect(ids(group), isNot(contains('task-later')));
+      expect(ids(personal), isNot(contains('task-later')));
+    });
+
+    test('личный день: «нужен исполнитель» приходит и туда', () {
+      expect(refOf(personal, 'task-tickets').needsExecutor, isTrue);
+      expect(refOf(personal, 'task-shared').needsExecutor, isTrue);
+    });
+
+    test('обратные: копия «Занят», событие «+», своё дело — без «нужен '
+        'исполнитель»', () {
+      // У копии исполнитель стёрт маскировкой — она остаётся маской.
+      final copy = refOf(group, _copyIdOf());
+      expect(copy.executorId, '');
+      expect(copy.needsExecutor, isFalse);
+      expect(slotVisibilityFor(copy, domainId: _domainId),
+          SlotVisibility.busyOnly);
+      // Событие «+» с участниками и без исполнителя — «парные» пилюли.
+      final walk = refOf(group, 'event-walk');
+      expect(walk.needsExecutor, isFalse);
+      expect(walk.onThread('me'), isTrue);
+      expect(walk.onThread(_daughter), isTrue);
+      // Своя задача без исполнителя (личный список) — не «нужен
+      // исполнитель»: она моя по построению.
+      final mine = SchedulableRef(
+        Task(
+          id: 'task-mine',
+          title: 'Своё',
+          originatorId: 'me',
+          timeRange: TimeRange(start: at(12), end: at(13)),
+        ),
+        ownerUserId: 'me',
+      );
+      expect(mine.needsExecutor, isFalse);
+    });
+  });
+
   group('личный день — только свои дела', () {
     late Set<String> ids;
     setUpAll(() {
@@ -473,6 +605,30 @@ void main() {
       expect(daughters.any((c) => c.$1 == sharedRange), isTrue,
           reason: 'общее дело без исполнителя — «парные» пилюли остаются');
 
+      // «Нужен исполнитель» (время стоит, исполнитель не назван): янтарь
+      // статусной палитры, ореол и значок поручения вместо иконки события.
+      final ticketsCapsule = mine.firstWhere((c) => c.$1 == ticketsRange);
+      expect(ticketsCapsule.$2, TimelinePalette.statusHunger,
+          reason: 'броская пилюля — янтарь, новых цветов нет');
+      final ticketsKey = TimelineCoordinateMapper.keyForRange(
+          CompressOrigin.event, ticketsRange);
+      expect(threads[0].attentionKeys, contains(ticketsKey),
+          reason: 'вокруг пилюли — ореол');
+      expect(threads[0].icons[mine.indexOf(ticketsCapsule)],
+          Icons.assignment_ind_outlined);
+      final flowersKey = TimelineCoordinateMapper.keyForRange(
+          CompressOrigin.event, flowersRange);
+      expect(threads[1].attentionKeys, isNot(contains(flowersKey)),
+          reason: 'у задачи с исполнителем ореола нет');
+      expect(flowersPill.single.$2, isNot(TimelinePalette.statusHunger));
+      // Карточка на моей странице (общая задача стоит на моей нити):
+      // значок поручения справа.
+      expect(
+        pageWidgets<Icon>(tester).any((w) => w.icon == Icons.assignment_ind_outlined),
+        isTrue,
+        reason: 'карточка «нужен исполнитель» подчёркнута значком поручения',
+      );
+
       // Карточки: заголовок только на странице исполнителя.
       expect(pageTexts(tester), isNot(contains('Полить цветы')),
           reason: 'на странице мамы нет карточки задачи дочери');
@@ -504,6 +660,26 @@ void main() {
           reason: 'мама — прежний исполнитель в списке участников, не исполнитель');
       expect(texts, contains('Убрать квартиру'),
           reason: 'общее дело без исполнителя — на месте у обоих');
+      expect(texts, isNot(contains('Черновик')),
+          reason: 'необработанная задача (нет времени) — не на таймлайне');
+      // «Нужен исполнитель» и в личном дне: янтарь, значок поручения, ореол.
+      final now = DateTime.now();
+      final ticketsRange = TimeRange(
+          start: DateTime(now.year, now.month, now.day, 11),
+          end: DateTime(now.year, now.month, now.day, 12));
+      final axis = pagePainters<LifeAxisPainter>(tester).first;
+      final pill = axis.pills.firstWhere((p) => p.$1 == ticketsRange);
+      expect(pill.$2, TimelinePalette.statusHunger);
+      expect(pill.$3, Icons.assignment_ind_outlined);
+      expect(
+        axis.attentionKeys,
+        contains(TimelineCoordinateMapper.keyForRange(
+            CompressOrigin.event, ticketsRange)),
+      );
+      expect(
+        pageWidgets<Icon>(tester).any((w) => w.icon == Icons.assignment_ind_outlined),
+        isTrue,
+      );
     });
   });
 }

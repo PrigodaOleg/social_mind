@@ -560,6 +560,7 @@ class LifeAxisPainter extends CustomPainter {
     this.widthFree = 5.0,
     this.widthBusy = 5.0,
     this.pills = const [],
+    this.attentionKeys = const {},
     this.prepPills = const [],
     this.threadStops = const [],
     this.collisionZones = const [],
@@ -583,6 +584,10 @@ class LifeAxisPainter extends CustomPainter {
   /// Пилюли событий на оси (Pill Nodes, стиль Structured): диапазон, цвет
   /// и иконка события — рисуется в верхней «головке» капсулы.
   final List<(TimeRange, Color, IconData?)> pills;
+
+  /// Range-ключи пилюль «нужен исполнитель» (время стоит, исполнитель не
+  /// назван): вокруг такой пилюли — янтарный ореол статусной палитры.
+  final Set<String> attentionKeys;
 
   /// Мини-капсулы prep-буферов на оси (ширина 24, обводка без заливки):
   /// (диапазон prep, диапазон СОБЫТИЯ, цвет). Диапазон события нужен для
@@ -843,6 +848,19 @@ class LifeAxisPainter extends CustomPainter {
         icon: icon,
         zones: ownZones,
       );
+      // «Нужен исполнитель»: ореол вокруг пилюли — броско и без новых
+      // цветов (янтарь статусной палитры = нужно действие).
+      final pillKey = TimelineCoordinateMapper.keyForRange(
+        CompressOrigin.event,
+        range,
+      );
+      if (attentionKeys.contains(pillKey)) {
+        final halo = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5
+          ..color = TimelinePalette.statusHunger.withValues(alpha: 0.6);
+        canvas.drawRRect(pillRectByKey[pillKey]!.inflate(3), halo);
+      }
       // Диапазон НАРИСОВАННОЙ пилюли (клампы учтены) — для меток времени.
       drawnPills.add((top: top, bottom: top + height));
     }
@@ -1075,7 +1093,9 @@ class LifeAxisPainter extends CustomPainter {
       !identical(threadStops, oldDelegate.threadStops) ||
       !identical(mapper, oldDelegate.mapper) ||
       !identical(slots, oldDelegate.slots) ||
-      !identical(timeLabels, oldDelegate.timeLabels);
+      !identical(timeLabels, oldDelegate.timeLabels) ||
+      attentionKeys.length != oldDelegate.attentionKeys.length ||
+      !attentionKeys.containsAll(oldDelegate.attentionKeys);
 }
 
 /// Пунктирная рамка (prep-буферы, тихие плашки).
@@ -1204,6 +1224,7 @@ class ParticipantThreadPainter extends CustomPainter {
     required this.stops,
     required this.capsules,
     this.hatchColor,
+    this.attentionKeys = const {},
     this.nowMoment,
     this.mapper,
     this.columnCenterX = 0,
@@ -1229,6 +1250,10 @@ class ParticipantThreadPainter extends CustomPainter {
   /// если задан [hatchColor].
   final List<(TimeRange, Color, bool masked, String key)> capsules;
   final Color? hatchColor;
+
+  /// Range-ключи пилюль «нужен исполнитель» (время стоит, исполнитель не
+  /// назван): вокруг такой пилюли — янтарный ореол статусной палитры.
+  final Set<String> attentionKeys;
 
   /// Момент «сейчас»: до него нить сплошная (факт), после - пунктир
   /// (прогноз). null - рисуется целиком сплошной.
@@ -1442,6 +1467,16 @@ class ParticipantThreadPainter extends CustomPainter {
           capsule.color = color.withValues(alpha: 0.85);
           canvas.drawRRect(rrect, capsule);
           capsule.style = PaintingStyle.fill;
+          if (attentionKeys.contains(key)) {
+            // «Нужен исполнитель»: ореол вокруг пилюли — броско и без
+            // новых цветов (янтарь статусной палитры = нужно действие).
+            capsule.style = PaintingStyle.stroke;
+            capsule.strokeWidth = 1.5;
+            capsule.color =
+                TimelinePalette.statusHunger.withValues(alpha: 0.6);
+            canvas.drawRRect(rrect.inflate(3), capsule);
+            capsule.style = PaintingStyle.fill;
+          }
         }
         // Иконка в верхней «головке» пилюли: у обычной — белая иконка
         // активности, у скрытой — серая «глаз закрыт» (скрыто/недоступно).
@@ -1656,7 +1691,9 @@ class ParticipantThreadPainter extends CustomPainter {
       !identical(mapper, oldDelegate.mapper) ||
       !identical(collisionZones, oldDelegate.collisionZones) ||
       threadBottom != oldDelegate.threadBottom ||
-      maskedColor != oldDelegate.maskedColor;
+      maskedColor != oldDelegate.maskedColor ||
+      attentionKeys.length != oldDelegate.attentionKeys.length ||
+      !attentionKeys.containsAll(oldDelegate.attentionKeys);
 }
 
 /// Горизонтальная связка пилюль ОДНОГО общего события (participantIds > 1)
@@ -1974,7 +2011,11 @@ class WeekDayPainter extends CustomPainter {
         final top = timeToY(dayStart, tr.start, pxPerHour);
         final h = (timeToY(dayStart, tr.end, pxPerHour) - top)
             .clamp(3.0, double.infinity);
-        final color = domainColor(ref.model.id);
+        // «Нужен исполнитель» заметно и в недельном виде: янтарь
+        // статусной палитры вместо цвета блока.
+        final color = ref.needsExecutor
+            ? TimelinePalette.statusHunger
+            : domainColor(ref.model.id);
         block.color = color.withValues(alpha: 0.30);
         canvas.drawRRect(
           RRect.fromRectAndRadius(
