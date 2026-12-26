@@ -1303,7 +1303,11 @@ class Repository {
         if (domain is Domain) {
           final registryId = _watchRegistryIdOf(domain);
           if (registryId.isNotEmpty) {
-            userRegistries[registryId] = domain.storageKey;
+            // Адрес хранилища реестра: карта пользователя (шаг 11 ред. 2)
+            // приоритетна, легаси - Domain.storageKey. Значение - ключ
+            // подключения (тип или тип@инстанс) из _remoteStorages.
+            userRegistries[registryId] =
+                _domainStorageAddress(domainId) ?? domain.storageKey;
           }
         }
       }
@@ -1508,8 +1512,15 @@ class Repository {
         // Родитель реестра - всегда контейнер (домен или пользователь).
         // Пустой/чужой storageKey - первое подключенное хранилище (та же
         // обратная совместимость, что в _storageForModel): иначе реестры
-        // доменов с пустым storageKey вообще не читались.
-        if (parentModel is Domain) return _storageByKey(parentModel.storageKey) ?? _remoteStorages.values.firstOrNull;
+        // доменов с пустым storageKey вообще не читались. Для доменов адрес
+        // может задавать карта пользователя (шаг 11 ред. 2).
+        if (parentModel is Domain) {
+          return _storageByKey(
+                _domainStorageAddress(parentModel.id) ??
+                    parentModel.storageKey,
+              ) ??
+              _remoteStorages.values.firstOrNull;
+        }
         if (parentModel is User) return _storageByKey(parentModel.storageKey) ?? _remoteStorages.values.firstOrNull;
       }
     }
@@ -2479,8 +2490,10 @@ class Repository {
         // Строгое разрешение хранилища: пустой ключ - первое подключённое,
         // непустой неподключённый - пропустить. Чтение «не того» хранилища
         // вернуло бы «реестра нет», и кластер перезаписался бы в чужое.
+        // Адрес домена карта пользователя задаёт раньше легаси-поля
+        // (шаг 11 ред. 2); неподключённый адрес из карты - тоже skip.
         final storageKey = container is Domain
-            ? container.storageKey
+            ? (_domainStorageAddress(container.id) ?? container.storageKey)
             : container is User
                 ? container.storageKey
                 : '';
@@ -3572,17 +3585,42 @@ class Repository {
 
   // Получаем удаленное хранилище по ключу (storageKey родителя модели или
   // реестра). Если ключ пуст или хранилище не подключено, возвращаем null.
+  // Ключ (он же «адрес» в карте domainStorages) - либо тип («домашний» слот,
+  // как сегодня), либо подключение второго инстанса того же типа в формате
+  // «тип@инстанс» (шаг 11 ред. 2).
   RemoteStorage? _storageByKey(String? storageKey) {
     if (storageKey == null || storageKey.isEmpty) return null;
     final storage = _remoteStorages[storageKey];
     return storage;
   }
 
+  /// Адрес хранилища домена из карты пользователя (шаг 11 ред. 2):
+  /// me.domainStorages[domainId]. null - записи нет или она пуста (карта не
+  /// узнаёт про домен, маршрут - легаси). Безопасно до инициализации me:
+  /// маршрутизация зовётся из горячих путей синка до первого логина.
+  String? _domainStorageAddress(String domainId) {
+    if (domainId.isEmpty) return null;
+    try {
+      final address = me.domainStorages[domainId];
+      return (address == null || address.isEmpty) ? null : address;
+    } catch (_) {
+      return null;
+    }
+  }
+
   // Определяем удаленное хранилище для модели по ее родителю (домену или пользователю).
   // Модель существует ровно в одном удаленном хранилище - том, которое указано в
-  // поле storageKey родителя.
+  // поле storageKey родителя. Для доменов адрес может быть задан картой
+  // пользователя (me.domainStorages, шаг 11 ред. 2): она приоритетна, легаси
+  // Domain.storageKey - запасной маршрут. Кластер пользователя всегда
+  // маршрутизируется по его собственному storageKey - карту он не читает
+  // (User-модель и её реестр остаются в домашнем хранилище).
   RemoteStorage? _storageForModel(Model model) {
-    if (model is Domain) return _storageByKey(model.storageKey);
+    if (model is Domain) {
+      return _storageByKey(
+        _domainStorageAddress(model.id) ?? model.storageKey,
+      );
+    }
     if (model is User) return _storageByKey(model.storageKey);
     final parent = _getParent(model);
     if (parent == null) return null;

@@ -16,7 +16,8 @@ final _samples = <String, Model>{
       allowedUserIds: {'u1', 'u2'},
     ),
   ),
-  'User': User(name: 'n', domainsIds: ['d1', 'd2']),
+  'User': User(name: 'n', domainsIds: ['d1', 'd2'])
+    ..domainStorages['d1'] = 'FirebaseRealtimeDatabase',
   'Task': Task(originatorId: 'u1', participantIds: ['u1', 'u2'])
     ..notificationPolicy = NotificationPolicy(allowedDomainIds: {'d1', 'd2'}),
   'TaskList': TaskList(),

@@ -40,33 +40,45 @@ trap 'stop_own_emulator' EXIT
 wait_for_own_emulator "$FIREBASE_PID" 90 auth || exit 1
 
 # Push the production (sanitized) rules into the running emulator.
-for i in $(seq 1 10); do
-  if curl -s -X PUT -H "Authorization: Bearer owner" \
-    "http://$EMULATOR_REST_HOST:$EMULATOR_DB_PORT/.settings/rules.json?ns=$EMULATOR_PROJECT" \
-    -d @"$EMULATOR_DIR/rules.json"; then
-    echo
-    break
-  fi
-  sleep 2
+# Второй namespace (карта «домен → хранилище», шаг 11 ред. 2) живёт в ТОЙ ЖЕ
+# базе эмулятора: те же правила и чистка, что и для домашнего.
+MAP2_NS="$EMULATOR_PROJECT-map2"
+for ns in "$EMULATOR_PROJECT" "$MAP2_NS"; do
+  for i in $(seq 1 10); do
+    if curl -s -X PUT -H "Authorization: Bearer owner" \
+      "http://$EMULATOR_REST_HOST:$EMULATOR_DB_PORT/.settings/rules.json?ns=$ns" \
+      -d @"$EMULATOR_DIR/rules.json"; then
+      echo
+      break
+    fi
+    sleep 2
+  done
 done
 
 # Доступ по путям (корневые .read/.write закрыты): клиентские тесты не могут
 # чистить базу записью в корень - между сьютами её чистит харнесс через REST
 # эмулятора с токеном владельца. Каждый файл гоняется отдельно.
 clean_database() {
-  curl -s -o /dev/null -X DELETE -H "Authorization: Bearer owner" \
-    "http://$EMULATOR_REST_HOST:$EMULATOR_DB_PORT/.json?ns=$EMULATOR_PROJECT"
+  for ns in "$EMULATOR_PROJECT" "$MAP2_NS"; do
+    curl -s -o /dev/null -X DELETE -H "Authorization: Bearer owner" \
+      "http://$EMULATOR_REST_HOST:$EMULATOR_DB_PORT/.json?ns=$ns"
+  done
 }
 
 rc=0
 for test_file in \
   test/integration/firebase_emulator_test.dart \
   test/integration/collaboration_emulator_test.dart \
+  test/integration/domain_storage_map_emulator_test.dart \
   test/integration/rules_access_emulator_test.dart; do
   clean_database
   log="$EMULATOR_DIR/$(basename "$test_file").log"
+  # Второй namespace карты «домен → хранилище» (шаг 11 ред. 2) - суффикс
+  # домашнего; остальные сьюты define не читают.
   if flutter test --platform chrome "$test_file" \
-    --dart-define=RUN_EMULATOR_TESTS=true $(emulator_dart_defines) --timeout 120s 2>&1 | tee "$log"; then
+    --dart-define=RUN_EMULATOR_TESTS=true \
+    --dart-define=EMULATOR_PROJECT2="$MAP2_NS" \
+    $(emulator_dart_defines) --timeout 120s 2>&1 | tee "$log"; then
     # rc=0 бывает и у НЕ прогнавшегося сьюта: параллельный flutter test в том
     # же чекауте гонится за общей build/native_assets и молча «глотает» сьют.
     # Успех = маркер «…tests passed» в выводе (на VM это «All tests passed!»,
