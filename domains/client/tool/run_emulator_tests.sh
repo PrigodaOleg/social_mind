@@ -66,15 +66,22 @@ clean_database() {
 }
 
 rc=0
+# Порядок файлов - прежний (firebase, collaboration, rules_access), новый
+# сьют карты - последним: на CI «проглот сьюта молча» (rc=0 без маркера,
+# native_assets) дважды попал в новую ТРЕТЬЮ позицию цикла; на прежних
+# позициях существующих файлов гонка не воспроизводилась.
 for test_file in \
   test/integration/firebase_emulator_test.dart \
   test/integration/collaboration_emulator_test.dart \
-  test/integration/domain_storage_map_emulator_test.dart \
-  test/integration/rules_access_emulator_test.dart; do
+  test/integration/rules_access_emulator_test.dart \
+  test/integration/domain_storage_map_emulator_test.dart; do
   clean_database
   log="$EMULATOR_DIR/$(basename "$test_file").log"
-  # Второй namespace карты «домен → хранилище» (шаг 11 ред. 2) - суффикс
-  # домашнего; остальные сьюты define не читают.
+  # ОДИН НАБОР defines для всех файлов: второй namespace карты «домен →
+  # хранилище» (шаг 11 ред. 2) - суффикс домашнего; остальные сьюты define
+  # не читают. Смена набора defines между файлами заставляет flutter
+  # перестраивать web-сборку в середине последовательности - известная
+  # гонка «сьют проглочен молча» на CI (rc=0 без маркера, native_assets).
   if flutter test --platform chrome "$test_file" \
     --dart-define=RUN_EMULATOR_TESTS=true \
     --dart-define=EMULATOR_PROJECT2="$MAP2_NS" \
