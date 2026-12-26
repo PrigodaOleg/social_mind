@@ -97,6 +97,7 @@ jobs:
           include-hidden-files: true
           path: |
             ./domains/client/.dart_tool/firebase_emulator/firebase.log
+            ./domains/client/.dart_tool/firebase_emulator/*.log
             ./domains/client/.dart_tool/firebase_rules_compat/emulator.log
           if-no-files-found: ignore
 
