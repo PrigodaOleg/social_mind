@@ -14,7 +14,7 @@ SSH_OPTS := -i $(IMAC_KEY) -o StrictHostKeyChecking=accept-new
 # Преобразуем KEY=VALUE из build.env в аргументы --dart-define
 DART_DEFINES := $(shell [ -f "$(BUILD_ENV_FILE)" ] && sed -E 's/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$$/--dart-define \1=\2/' $(BUILD_ENV_FILE))
 
-.PHONY:all analyze build-apk test-emulator supabase-migrate build-linux build-web clean deps format help ios ios-build ios-sync secrets setup-host test test-acquaintance-e2e test-auth-e2e test-auth-e2e-android test-auth-e2e-android-debug test-auth-e2e-android-interactive test-auth-e2e-debug test-auth-e2e-interactive test-auth-e2e-ios test-auth-e2e-ios-debug test-auth-e2e-ios-interactive
+.PHONY:all analyze build-apk build-aab build-ipa test-emulator supabase-migrate build-linux build-web clean deps format help ios ios-build ios-sync release-version rustore-draft secrets setup-host test test-acquaintance-e2e test-auth-e2e test-auth-e2e-android test-auth-e2e-android-debug test-auth-e2e-android-interactive test-auth-e2e-debug test-auth-e2e-interactive test-auth-e2e-ios test-auth-e2e-ios-debug test-auth-e2e-ios-interactive
 
 help: ## Показать список целей
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
@@ -87,8 +87,20 @@ build-linux: ## Сборка под Linux
 build-web: ## Сборка web (release) с dart-define из build.env
 	flutter build web --release --base-href /social_mind/ $(DART_DEFINES)
 
-build-apk: ## Сборка APK (release, split-per-abi) с dart-define из build.env
-	flutter build apk --release --split-per-abi $(DART_DEFINES)
+build-apk: ## Сборка APK (release, split-per-abi) с dart-define из build.env; версия — tool/release_version.sh
+	flutter build apk --release --split-per-abi $$(tool/release_version.sh --flutter) $(DART_DEFINES)
+
+build-aab: ## Сборка AAB (release) для Google Play с dart-define из build.env; версия — tool/release_version.sh
+	flutter build appbundle --release $$(tool/release_version.sh --flutter) $(DART_DEFINES)
+
+build-ipa: ## Сборка IPA (release, подпись — Xcode) для ручного TestFlight-выката; версия — tool/release_version.sh --numeric
+	flutter build ipa --release --export-options-plist=ios/ExportOptions.plist $$(tool/release_version.sh --flutter --numeric) $(DART_DEFINES)
+
+release-version: ## Показать release-версию HEAD: versionName/versionCode (tool/release_version.sh)
+	tool/release_version.sh
+
+rustore-draft: ## Черновик бета-версии в RuStore: make rustore-draft APK=<путь.apk> [WHATS_NEW="..."] (секреты — RUSTORE_* в env)
+	python3 tool/rustore_draft_upload.py --apk "$(APK)" $(if $(WHATS_NEW),--whats-new "$(WHATS_NEW)",)
 
 ios-sync: ## Скопировать проект на iMac (без build-артефактов)
 	tar -C . --exclude=build --exclude=.dart_tool -cf - . | \

@@ -1,0 +1,30 @@
+# Проба выдачи macOS-раннеров GitHub.
+#
+# 11–13.12.2026 ios-testflight.yml работал на macos-latest (успехи), но
+# 17.12.2026 джобы build-ios/e2e-ios-simulator в dart.yml перестали получать
+# раннер: 15 минут тишины и «not acquired by Runner» (PR #120) — их отключили
+# через if: false. Проба отвечает на вопрос «выдаются ли раннеры сейчас»,
+# ничего не собирая и никуда не заливая: раннер acquired = их можно
+# возвращать (и запускать ios-testflight.yml), тишина ~15 минут и ошибка
+# «not acquired by Runner» = ждём self-hosted раннер.
+#
+# Запуск вручную: Actions -> macOS runner probe -> Run workflow.
+name: macOS runner probe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: macos-latest
+    # Живой фактический провал «не выдали раннер»: GitHub сам держит джобу в
+    # queued ~15 минут (несколько попыток acquire) и отменяет с аннотацией
+    # «not acquired by Runner»; timeout-minutes ограничивает только ВЫПОЛНЕНИЕ
+    # джобы (страхует зависание уже стартовавшей), на очередь не влияет.
+    timeout-minutes: 20
+    steps:
+      - name: Report runner
+        run: |
+          echo "macOS runner acquired"
+          sw_vers
+          echo "Дальше: ios-джобы dart.yml можно возвращать (см. docs/ai/05-build.md, «iOS-джобы CI отключены»)."

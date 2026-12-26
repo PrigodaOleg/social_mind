@@ -136,7 +136,11 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-      
+        # fetch-depth: 0 — тэги нужны tool/release_version.sh (versionName из
+        # тэга vX.Y.Z; тэг = точка выката, docs/ai/05-build.md «Релизные версии»).
+        with:
+          fetch-depth: 0
+
       - name: 'Set up JDK 21'
         uses: 'actions/setup-java@v4'
         with:
@@ -203,17 +207,59 @@ jobs:
           echo "::error::gradle warm-up failed after ${#delays[@]} attempts"
           exit 1
 
+      # versionName/versionCode — единый источник для всех витрин (шаг 50):
+      # tool/release_version.sh, монотонный versionCode (минуты эпохи),
+      # versionName из тэга vX.Y.Z. ОДИН вызов скрипта: NAME/CODE/FLAGS
+      # гарантированно из одной минуты (у трёх вызовов date +%s разъехались бы).
+      - name: Resolve release version
+        working-directory: ./domains/client
+        run: |
+          out="$(tool/release_version.sh)"
+          name="$(printf '%s\n' "$out" | sed -n 's/^NAME=//p')"
+          code="$(printf '%s\n' "$out" | sed -n 's/^CODE=//p')"
+          echo "Release version: name=$name code=$code"
+          {
+            echo "RELEASE_VERSION_NAME=$name"
+            echo "RELEASE_VERSION_CODE=$code"
+            echo "RELEASE_VERSION_FLAGS=--build-name=$name --build-number=$code"
+          } >> "$GITHUB_ENV"
+
       - name: 'Build APK'
         working-directory: ./domains/client
         id: 'build'
         run: |
           flutter build apk \
           --split-per-abi \
+          $RELEASE_VERSION_FLAGS \
           --dart-define CLOSERS_PROJECT_ID=${{ secrets.CLOSERS_PROJECT_ID }} \
           --dart-define CLOSERS_PROJECT_NUMBER=${{ secrets.CLOSERS_PROJECT_NUMBER }} \
           --dart-define CLOSERS_ANDROID_API_KEY=${{ secrets.CLOSERS_ANDROID_API_KEY }} \
           --dart-define CLOSERS_ANDROID_APP_ID=${{ secrets.CLOSERS_ANDROID_APP_ID }} \
           --dart-define CLOSERS_DATABASE_URL=${{ secrets.CLOSERS_DATABASE_URL }}
+
+      # AAB для Google Play (внутренний трек): та же версия, что у APK, —
+      # сборка идёт после APK с тёплым Gradle-кешем, лишней джобы не нужно.
+      - name: 'Build App Bundle'
+        working-directory: ./domains/client
+        run: |
+          flutter build appbundle \
+          --release \
+          $RELEASE_VERSION_FLAGS \
+          --dart-define CLOSERS_PROJECT_ID=${{ secrets.CLOSERS_PROJECT_ID }} \
+          --dart-define CLOSERS_PROJECT_NUMBER=${{ secrets.CLOSERS_PROJECT_NUMBER }} \
+          --dart-define CLOSERS_ANDROID_API_KEY=${{ secrets.CLOSERS_ANDROID_API_KEY }} \
+          --dart-define CLOSERS_ANDROID_APP_ID=${{ secrets.CLOSERS_ANDROID_APP_ID }} \
+          --dart-define CLOSERS_DATABASE_URL=${{ secrets.CLOSERS_DATABASE_URL }}
+
+      - name: Verify AAB exists
+        working-directory: ./domains/client
+        run: |
+          aab="$(ls build/app/outputs/bundle/release/*.aab)"
+          [ -n "$aab" ] || { echo "::error::AAB не собран"; exit 1; }
+          # Только факт и размер артефакта; versionCode/versionName внутри бандла
+          # проверяется bundletool'ом локально (aapt2 на .aab не работает).
+          ls -l build/app/outputs/bundle/release/*.aab
+          echo "AAB: $(echo "$aab" | head -n 1)"
 
       - name: 'Build web app'
         run: |
@@ -244,6 +290,13 @@ jobs:
         with:
           name: 'Kinnee'
           path: './domains/client/build/app/outputs/flutter-apk/'
+
+      - name: 'Upload AAB'
+        uses: 'actions/upload-artifact@v4'
+        with:
+          name: 'Kinnee-AAB'
+          path: './domains/client/build/app/outputs/bundle/release/*.aab'
+          if-no-files-found: error
 
   # Деплой Pages: deploy-pages.yml собирает web-бандл заново при push в main
   # и деплоит его же в одном ране (без cross-run артефактов — см. памятку в
