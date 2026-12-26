@@ -594,4 +594,53 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get acquaintanceQrFillProfile =>
       'Заполните имя в профиле, чтобы показать QR-код знакомства';
+
+  @override
+  String get settingsPageName => 'Настройки';
+
+  @override
+  String get settingsSectionTheme => 'Тема';
+
+  @override
+  String get themeLight => 'Светлая';
+
+  @override
+  String get themeDark => 'Тёмная';
+
+  @override
+  String get themeSystem => 'Системная';
+
+  @override
+  String get settingsSectionLanguage => 'Язык';
+
+  @override
+  String get languageSystem => 'Системный';
+
+  @override
+  String get languageRussian => 'Русский';
+
+  @override
+  String get languageEnglish => 'English';
+
+  @override
+  String get settingsSectionStorages => 'Удалённые хранилища';
+
+  @override
+  String get settingsStoragesEmpty =>
+      'Пока нет подключённых хранилищ — подключаются при входе';
+
+  @override
+  String get settingsStorageDisabled => 'отключено';
+
+  @override
+  String get settingsSectionAbout => 'О приложении';
+
+  @override
+  String get settingsAboutApp => 'Приложение';
+
+  @override
+  String get settingsAboutVersion => 'Версия';
+
+  @override
+  String get settingsAboutBuild => 'Сборка';
 }

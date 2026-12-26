@@ -24,4 +24,5 @@ export 'widgets/domain_name_dialog.dart';
 export 'pages/invitation.dart';
 export 'pages/notifications.dart';
 export 'pages/qr_scanner.dart';
+export 'pages/settings_page.dart';
 export 'timeline/life_timeline_screen.dart';
