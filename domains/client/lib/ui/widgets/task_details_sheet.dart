@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:kinnee/repository/models/models.dart';
+import '../keys.dart';
 import '../l10n/app_localizations.dart';
 
 /// Результат редактирования деталей задачи: исполнитель, дедлайн и время
@@ -133,7 +134,12 @@ class _TaskDetailsSheetState extends State<_TaskDetailsSheet> {
           borderRadius: BorderRadius.circular(20),
           border: Border.all(color: _colors.outlineVariant),
         ),
-        child: Column(
+        // Скролл обязателен: на компактных экранах (A15) Column с
+        // исполнителем/дедлайном/временем не влезает и переполняется
+        // (RenderFlex overflowed 12px, 25.12) - нижние чипы уходили за
+        // клип и становились недостижимыми.
+        child: SingleChildScrollView(
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -251,6 +257,7 @@ class _TaskDetailsSheetState extends State<_TaskDetailsSheet> {
             SizedBox(
               width: double.infinity,
               child: TextButton(
+                key: UiKeys.taskDetailsSaveButton,
                 onPressed: () {
                   widget.onSave(TaskDetailsResult(
                     executorId: _executorId,
@@ -275,7 +282,8 @@ class _TaskDetailsSheetState extends State<_TaskDetailsSheet> {
                 ),
               ),
             ),
-          ],
+            ],
+          ),
         ),
       ),
     );

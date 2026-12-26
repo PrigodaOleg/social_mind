@@ -639,4 +639,53 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get acquaintanceQrFillProfile =>
       'Fill in your name in the profile to show your acquaintance QR code';
+
+  @override
+  String get settingsPageName => 'Settings';
+
+  @override
+  String get settingsSectionTheme => 'Theme';
+
+  @override
+  String get themeLight => 'Light';
+
+  @override
+  String get themeDark => 'Dark';
+
+  @override
+  String get themeSystem => 'System';
+
+  @override
+  String get settingsSectionLanguage => 'Language';
+
+  @override
+  String get languageSystem => 'System';
+
+  @override
+  String get languageRussian => 'Русский';
+
+  @override
+  String get languageEnglish => 'English';
+
+  @override
+  String get settingsSectionStorages => 'Remote storages';
+
+  @override
+  String get settingsStoragesEmpty =>
+      'No remote storages yet — they are connected at sign-in';
+
+  @override
+  String get settingsStorageDisabled => 'disabled';
+
+  @override
+  String get settingsSectionAbout => 'About';
+
+  @override
+  String get settingsAboutApp => 'App';
+
+  @override
+  String get settingsAboutVersion => 'Version';
+
+  @override
+  String get settingsAboutBuild => 'Build';
 }

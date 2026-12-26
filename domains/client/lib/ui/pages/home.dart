@@ -217,6 +217,12 @@ class _DashboardHeader extends StatelessWidget {
               child: _MenuRow(
                   icon: Icons.person_outline, label: l.userProfilePageName),
             ),
+            // Шаг 43: настройки приложения (тема, язык, хранилища, о приложении).
+            PopupMenuItem(
+              value: SettingsPage.routeName,
+              child: _MenuRow(
+                  icon: Icons.settings_outlined, label: l.settingsPageName),
+            ),
           ],
         ),
       ],

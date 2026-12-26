@@ -118,6 +118,7 @@ class LoginPage extends StatelessWidget {
                     ),
                     const SizedBox(height: 8),
                     FilledButton.tonal(
+                      key: UiKeys.loginExistingUserButton,
                       // Войти (существующий пользователь; опционально -
                       // со слиянием данных временного)
                       onPressed: () async {
@@ -151,6 +152,7 @@ class LoginPage extends StatelessWidget {
                     ),
                     const SizedBox(height: 8),
                     FilledButton.tonal(
+                      key: UiKeys.loginNewUserButton,
                       // Новый пользователь
                       onPressed: () async {
                         User? tryingUser = await showModalBottomSheet(

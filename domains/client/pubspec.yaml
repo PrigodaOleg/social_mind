@@ -108,6 +108,13 @@ dev_dependencies:
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
 
+  # Patrol: UI-тесты пользовательских сценариев с нативными взаимодействиями
+  # (шторка уведомлений, нативные диалоги) — patrol_test/. Пин пары
+  # patrol/patrol_cli (4.12.0/4.10.0) осознанный (шаг 38, D1): рассинхрон
+  # пары роняет сборку тестов; 4.12.0 — первая версия без deprecated
+  # import material.dart (Flutter >= 3.32, Dart >= 3.8).
+  patrol: 4.12.0
+
   # repository
   build_runner: ^2.4.9
 
@@ -170,3 +177,13 @@ dependency_overrides:
       url: https://github.com/ThexXTURBOXx/flutter_web_auth_2.git
       ref: 6.1.0
       path: flutter_web_auth_2_desktop_webview_stub
+
+# Конфигурация Patrol (patrol_cli читает ее при `patrol build/test`).
+# Тесты живут в patrol_test/ (умолчание 4.x; non-patrol integration tests
+# остаются в integration_test - рекомендация документации Patrol, шаг 38 D2).
+patrol:
+  app_name: Kinnee
+  android:
+    package_name: app.kinnee.mobile
+  ios:
+    bundle_id: app.kinnee.mobile

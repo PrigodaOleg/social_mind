@@ -1,6 +1,7 @@
 import 'package:kinnee/repository/repository.dart';
 import 'package:flutter/material.dart';
 
+import '../keys.dart';
 import '../l10n/app_localizations.dart';
 import '../theme/app_theme.dart';
 import '../widgets/home_storage_picker.dart';
@@ -156,6 +157,7 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
             ),
             const SizedBox(height: 12),
             TextField(
+              key: UiKeys.loginExistingIdField,
               autofocus: true,
               decoration: InputDecoration(
                 hintText: l.loginPutIdHintText,
@@ -166,6 +168,7 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
             ),
             const SizedBox(height: 12),
             TextField(
+              key: UiKeys.loginExistingSecretField,
               decoration: InputDecoration(
                 hintText: l.loginPutIdHintText,
                 labelText: 'Secret',
@@ -226,6 +229,7 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
                 const BackButton(),
                 const SizedBox(width: 8),
                 FilledButton.icon(
+                  key: UiKeys.loginExistingSubmitButton,
                   onPressed: _tryLogin,
                   icon: const Icon(Icons.check),
                   label: Text(l.loginExistingUserButtonText),

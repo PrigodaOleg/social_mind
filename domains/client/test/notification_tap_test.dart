@@ -20,6 +20,7 @@ import 'package:kinnee/repository/models/models.dart';
 import 'package:kinnee/repository/repository.dart';
 import 'package:kinnee/ui/l10n/app_localizations.dart';
 import 'package:kinnee/ui/navigation.dart';
+import 'package:kinnee/ui/keys.dart';
 import 'package:kinnee/ui/pages/task_list.dart';
 
 import 'testing/memory_local_storage.dart';
@@ -411,12 +412,12 @@ void main() {
       await tester.pump(); // кадр с тайлом и подсветкой
 
       expect(find.text('Купить хлеб'), findsOneWidget);
-      expect(find.byKey(const ValueKey('task_tile_highlight')), findsOneWidget);
+      expect(find.byKey(UiKeys.taskTileHighlight), findsOneWidget);
       // D8 (шаг 32): тап ложится поверх головы истории (сплэш остаётся под ним).
       expect(delegate.navStack.last.args['highlightTaskId'], 'task-1');
 
       await tester.pump(const Duration(seconds: 3));
-      expect(find.byKey(const ValueKey('task_tile_highlight')), findsNothing,
+      expect(find.byKey(UiKeys.taskTileHighlight), findsNothing,
           reason: 'подсветка снимается таймером (~2.5 с)');
 
       // Гигиена teardown (FakeAsync: все таймеры должны истечь): 5 тиков
@@ -486,7 +487,7 @@ void main() {
         find.text('This list is not on this device yet — it will arrive with sync'),
         findsOneWidget,
       );
-      expect(find.byKey(const ValueKey('task_tile_highlight')), findsNothing);
+      expect(find.byKey(UiKeys.taskTileHighlight), findsNothing);
 
       // Задача доехала: тайл строится, подсветка начинается с этого момента.
       final task = Task(id: 'task-late', title: 'Позвонить', originatorId: 'me');
@@ -501,7 +502,7 @@ void main() {
       await tester.pump();
 
       expect(find.text('Позвонить'), findsOneWidget);
-      expect(find.byKey(const ValueKey('task_tile_highlight')), findsOneWidget);
+      expect(find.byKey(UiKeys.taskTileHighlight), findsOneWidget);
 
       // Гигиена teardown: 5 тиков истягивают и подсветку (2.5 с), и отсчёт
       // таймера синка от getModel реинициализации (FakeAsync invariant).

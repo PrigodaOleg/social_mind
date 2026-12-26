@@ -13,6 +13,11 @@
   `pubspec.yaml` (>=3.13.0). Подъём версии — осознанный шаг: обновить
   `flutter-version` во всех воркфлоу, floor в pubspec, прогнать `flutter pub
   upgrade`, закоммитить новый `pubspec.lock` и прогнать тесты локально.
+- Flutter 3.50 формально депрекировал in-SDK `package:flutter/material.dart`
+  (замена — standalone `package:material_ui`; info `deprecated_member_use`,
+  522+ таких info в нетронутых файлах репо). Миграция — единый общерепозиторный
+  PR с `dart fix` (новая зависимость в pubspec), по одному файлу не чинить и
+  не считать такие info регрессией своего PR.
 - Установка зависимостей: `flutter pub get` — `.github/workflows/dart.yml:40`
 - Тесты: `flutter test` — `.github/workflows/dart.yml:56`
 - Сборка APK: `flutter build apk --split-per-abi --dart-define ...` — `.github/workflows/dart.yml:66-72`
@@ -68,8 +73,41 @@
   из скрытого `.dart_tool/` не выгрузить без `include-hidden-files: true` в
   upload-artifact@v4.
 - Стиль: `flutter_test`, `group('...', () { test('...', () async {...}); });`.
+- Patrol-тесты (`patrol_test/`, шаг 38) — UI-сценарии с нативными взаимодействиями
+  (шторка, нативные диалоги): селекторы только по `Key` из `lib/ui/keys.dart`,
+  пара `patrol 4.12.0`/`patrol_cli 4.10.0` запинена (рассинхрон роняет сборку),
+  нативная часть Android — 4 строки в `android/app/build.gradle` + `MainActivityTest.java`
+  (оркестратор и PatrolJUnitRunner — только androidTest, публикуемый APK не меняется);
+  POST_NOTIFICATIONS выдается `UiAutomation`-грантом в `runDartTest` **целевому
+  пакету** (`getTargetContext()`, не `getContext()` — тот дает пакет тестов) после
+  per-test `pm clear` оркестратора: живой диалог пересоздает `MainActivity` и убивает
+  изолят, а грант из `@Parameters`/adb стирается (плюс повторный
+  `requestNotificationsPermission` под свежим грантом зависает — продукт запрашивает
+  право только при `areNotificationsEnabled() == false`). Запуск —
+  `tool/run_patrol_smoke.sh` / `make patrol-smoke` (прод-бэкенд, свежие аккаунты),
+  CI — джоба `patrol-test`.
+- Patrol-грабли: `pumpAndSettle` не завершается на Lottie-сплэше и пульсе подсветки —
+  `$.pump(...)` + `waitUntilVisible`; `enterText` по умолчанию снимает фокус
+  (`hideKeyboard: true`) — для полей с сабмитом по IME action вводить с
+  `hideKeyboard: false`, иначе `receiveAction` молча отбрасывается (PatrolBinding
+  не регистрирует testTextInput); задачи списка — в карте `TaskList.tasks` (не
+  children); чип исполнителя в шторке строится из MemberProfile партнёра — она
+  появляется только после его входа в домен; карточка ниже первого экрана ListView
+  не hit-testable — `scrollTo()` перед тапом. Детали — `docs/ai/05-build.md`,
+  «Patrol-тесты».
 - Новый тест — файл `test/<name>_test.dart`, импорт кода через `package:kinnee/...`.
 - Widget-тесты с кириллическими подписями: в `flutter test` текст набран квадратным тестовым шрифтом (глиф = 1em), поэтому на ширине телефона подписи переполняют `Row`/`DropdownButton` (`RenderFlex overflowed` — тест падает ещё до expect-ов), хотя на устройстве помещаются. Рабочая пара: ширина экрана 800 + `tester.platformDispatcher.textScaleFactorTestValue = 0.75` (пример — `test/login_sheet_keyboard_test.dart`).
+- Widget-тесты, тап по подписи из ARB: локаль раннера по умолчанию en-US — без
+  `tester.platformDispatcher.localesTestValue = const [Locale('ru')]` страница
+  рендерится с английскими подписями и `find.text('Тёмная')` не находится.
+- Widget-тесты и fake-таймеры ДО первого pump: `await` на `Future.delayed(Duration.zero)`
+  (любая ветка `FakeLocalStorage.setOperational/setUserSettings` — там `await Future.delayed(Duration.zero)`)
+  до первого `tester.pump*` висит вечно до 10-минутного `TimeoutException` биндинга:
+  fake_async прокручивает таймеры только в `elapse()` из `binding.pump`, `FakeAsync.run` сам их не
+  стреляет (диагностика 25.12.2026, `test/settings_page_test.dart`). Укладку теста делать синхронной
+  записью в поле фейка (`storage.operational[key] = ...`, `storage.storedModels[id] = ...`);
+  `await` тех же методов ПОСЛЕ первого pump безопасен. Незавершённые файр-энд-форжет записи
+  (`repo.myId = ...` внутри — setUserId) — не awaited и не мешают: стрельнут на первом pump.
 - Widget-тесты навигации (`AppRouterDelegate` + `MaterialApp.router`, пример — `test/notification_tap_test.dart`): после `setNewRoutePath`/`replaceNavigationStack`/`pushNamed` нужен `tester.pumpAndSettle()` — один `pump()` дерево Navigator'а не обновляет (страничные переходы в нескольких кадрах). Делегат хранит в `navStack` КОРНЕВОЙ маршрут (`'/tasklist'`), а id из вложенного пути (`'/tasklist/<id>'`) живёт в `args['id']` — assert'ы по `navStack.last.path` писать на корень. Синтетические страницы — лямбды-конструкторы вида `(Repository r, {String? id}) => Text('page:$id')`, репозиторий — на стабе `LocalStorage` (в интерфейсе без дефолта только `getImage` — его перекрыть).
 - Widget-тесты реальной страницы с живым `Repository`: тёплый тап/навигация требует `late == false`, но руками без таймера синка нельзя — `getModel` всегда зовёт `postponeSync` и роняет тест `LateInitializationError` (`_sync`). Делать полный `await repo.init()` (с `MemoryLocalStorage` и пустыми remote безопасно; `myId` null — remote-ветка пропускается) и завершать тест прогоном ≥5 с фейкового времени: FakeAsync invariant требует истечения ВСЕХ таймеров (отсчёт синка 5 тиков; `_delayedSync` сам себя не перезапускает, отсчёт завершается сам). Повторяющийся `AnimationController` (пульс подсветки) не переживает `pumpAndSettle` — кадры ждать явными `pump()`.
 - `Repository.myId` при ЧТЕНИИ падает в персистентный `getUserId()` локального хранилища (локал-фёрст: выход не стирает локальные данные — комментарий у `_resetRemoteSessions`): в widget-тесте `expect(repo.myId, isNull)` после логаута неверен — async-запись `setUserId` успевает выполниться под `pumpAndSettle`, и геттер возвращает прежнего пользователя. Корректен только в plain `test()` без pump (там нулевой таймер записи не срабатывает — так зелёный nav_shell-тест выхода) или на стабе без записи. Контракт выхода проверять по стеку делегата: `[login]`, `canGoBack/canGoForward` false, страница логина.
@@ -708,6 +746,8 @@ Isar НЕ мигрирует старые БД: `Isar.open` падает (`no su
 - `docs/ai/11-ui-background-work.md` — принципы отображения фоновой сетевой работы (сигналы `SyncActivity`/`pendingChangesCount`, амбиентный индикатор, метки «не подтверждено»); при работе с индикатором синка и статусами в UI — читать его.
 - `docs/ai/12-rfc-registry.md` — реестр архитектурных решений (RFC): один RFC = один GitHub-issue с меткой `rfc`; перед проектной работой сверяться с реестром, крупные решения оформлять по конвенции из файла.
 - `docs/ai/13-appwrite-setup.md` — настройка Appwrite для `AppwriteStorage` (`lib/remote_storage/appwrite.dart`): проект, таблицы TablesDB, Realtime, коллизии, ограничения транспорта.
+- `docs/ai/14-user-scenario-registry.md` — реестр живых прогонов; конвенция user-scenario: один прогон = один GitHub-issue с меткой `user-scenario` (устройства/сборка/шаги/наблюдения чек-боксами, находки → номера шагов роадмапа).
+- Ритуал docs: после каждого ручного прогона на устройствах оркестратор записывает user-scenario issue (конвенция — `docs/ai/14-user-scenario-registry.md`, реестр стартует с issue #155).
 
 ## 7. Доменные термины
 

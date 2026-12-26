@@ -10,6 +10,7 @@ import 'package:kinnee/ui/widgets/task_details_sheet.dart';
 import 'package:kinnee/ui/widgets/sync_pending_watcher.dart';
 import 'package:kinnee/ui/widgets/task_list_tile.dart';
 import 'package:kinnee/ui/theme/app_theme.dart';
+import '../keys.dart';
 import '../l10n/app_localizations.dart';
 
 class TaskListPage extends StatelessWidget {
@@ -195,6 +196,7 @@ class _TaskListViewState extends State<TaskListView> {
                         assignTooltip: l.taskDetailsAssign,
                         onDetails: () => _openTaskDetails(context, bloc, task),
                         detailsTooltip: l.taskListOpenDetails,
+                        detailsKey: UiKeys.taskDetailsButton,
                       ),
                     );
                     // Пульс-подсветка тайла задачи из тапа по уведомлению
@@ -223,6 +225,7 @@ class _TaskListViewState extends State<TaskListView> {
                   },
                 ),
           floatingActionButton: FloatingActionButton(
+            key: UiKeys.taskListAddTaskFab,
             tooltip: l.addTaskHint,
             onPressed: () => bloc.add(const TaskAddRequested()),
             child: const Icon(Icons.add_task),
@@ -467,7 +470,7 @@ class _HighlightBoxState extends State<_HighlightBox>
       builder: (context, child) {
         final t = Curves.easeInOut.transform(_pulse.value);
         return Container(
-          key: const ValueKey('task_tile_highlight'),
+          key: UiKeys.taskTileHighlight,
           foregroundDecoration: BoxDecoration(
             borderRadius: BorderRadius.circular(14),
             border: Border.fromBorderSide(BorderSide(
