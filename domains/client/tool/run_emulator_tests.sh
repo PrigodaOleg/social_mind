@@ -91,9 +91,22 @@ for test_file in \
     # Успех = маркер «…tests passed» в выводе (на VM это «All tests passed!»,
     # на chrome — «🎉 N tests passed.»); нет маркера — сьют не прогнался,
     # падаем, иначе параллельный сеанс «зелёный» при фактическом пропуске.
+    # Один ретрай: гонка однократная (CI, load-зависимая), второй прогон того
+    # же файла запускает сьют по-честному.
     if ! grep -q "tests passed" "$log"; then
-      echo "ERROR: flutter test отдал rc=0, но 'tests passed' в выводе нет — сьют не прогнался (лог: $log)" >&2
-      rc=1
+      echo "WARN: rc=0 без 'tests passed' — сьют не прогнался, ретрай файла" >&2
+      sleep 5
+      if flutter test --platform chrome "$test_file" \
+        --dart-define=RUN_EMULATOR_TESTS=true \
+        --dart-define=EMULATOR_PROJECT2="$MAP2_NS" \
+        $(emulator_dart_defines) --timeout 120s 2>&1 | tee "$log"; then
+        grep -q "tests passed" "$log" || {
+          echo "ERROR: ретрай отдал rc=0 без 'tests passed' — сьют не прогнался (лог: $log)" >&2
+          rc=1
+        }
+      else
+        rc=1
+      fi
     fi
   else
     rc=1
