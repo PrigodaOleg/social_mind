@@ -123,6 +123,7 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
             ),
             const SizedBox(height: 12),
             TextField(
+              key: UiKeys.loginExistingIdField,
               autofocus: true,
               decoration: InputDecoration(
                 hintText: l.loginPutIdHintText,
@@ -133,6 +134,7 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
             ),
             const SizedBox(height: 12),
             TextField(
+              key: UiKeys.loginExistingSecretField,
               decoration: InputDecoration(
                 hintText: l.loginPutIdHintText,
                 labelText: 'Secret',
@@ -181,6 +183,7 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
                 const BackButton(),
                 const SizedBox(width: 8),
                 FilledButton.icon(
+                  key: UiKeys.loginExistingSubmitButton,
                   onPressed: _tryLogin,
                   icon: const Icon(Icons.check),
                   label: Text(l.loginExistingUserButtonText),

@@ -13,6 +13,12 @@ class TaskListsBloc extends Bloc<TaskListsEvent, TaskListsState> {
      super(const TaskListsState()) {
     on<TaskListsStateInitRequested>(_onStateInit);
     on<TaskListCreationRequested>(_onCreation);
+    // Регистрация была забыта: sync-слушатель (см. _onStateInit) делает
+    // add(TaskListsSyncRequested) на каждую приехавшую/ушедшую TaskList,
+    // и без этой строки bloc v9 бросал StateError «without a registered
+    // event handler» - список «Списки задач» не обновлялся live из синка,
+    // а в Patrol-smoke исключение валило тест (шаг 38, эмулятор и A15).
+    on<TaskListsSyncRequested>(_onSync);
   }
 
   final Repository _repo;

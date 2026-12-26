@@ -105,6 +105,7 @@ class LoginPage extends StatelessWidget {
                     ),
                     FilledButton.tonal(
                       // Existing
+                      key: UiKeys.loginExistingUserButton,
                       onPressed: () async {
                         User? tryingUser = await showModalBottomSheet(
                           context: context,
@@ -127,6 +128,7 @@ class LoginPage extends StatelessWidget {
                     ),
                     FilledButton.tonal(
                       // New
+                      key: UiKeys.loginNewUserButton,
                       onPressed: () async {
                         User? tryingUser = await showModalBottomSheet(
                           context: context,

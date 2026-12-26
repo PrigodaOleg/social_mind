@@ -15,6 +15,7 @@ class TaskListTile extends StatelessWidget {
     this.onTitleTapOutside,
     this.onDetails,
     this.detailsTooltip,
+    this.detailsKey,
     this.onAssign,
     this.assignTooltip,
     this.executorName,
@@ -36,6 +37,9 @@ class TaskListTile extends StatelessWidget {
   final VoidCallback? onTitleTapOutside;
   final VoidCallback? onDetails;
   final String? detailsTooltip;
+
+  /// Ключ кнопки деталей (lib/ui/keys.dart) — для Patrol-тестов.
+  final Key? detailsKey;
 
   /// Явная точка входа «Назначить» (P1-8): открывает шторку деталей с
   /// существующим пикером исполнителя.
@@ -106,6 +110,11 @@ class TaskListTile extends StatelessWidget {
               autofocus: true,
               maxLines: null,
               keyboardType: TextInputType.text,
+              // Название задачи - одно действие «ввести и сохранить»:
+              // без явного action multiline-клиент получает newline, и
+              // Enter (IME done) не доходит до onFieldSubmitted - название
+              // не сохраняется ни пользователем, ни Patrol-тестом (25.12).
+              textInputAction: TextInputAction.done,
               decoration: InputDecoration(
                 border: InputBorder.none,
                 // Явно гасим рамки во всех состояниях: иначе при фокусе
@@ -180,6 +189,7 @@ class TaskListTile extends StatelessWidget {
             ),
           if (onDetails != null)
             IconButton(
+              key: detailsKey,
               tooltip: detailsTooltip,
               icon: const Icon(Icons.tune_outlined, size: 20),
               // Компактная кнопка: min 40x40 у IconButton держит высоту тайла.
