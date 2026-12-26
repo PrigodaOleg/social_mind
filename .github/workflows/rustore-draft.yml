@@ -61,5 +61,5 @@ jobs:
         run: |
           python3 tool/rustore_draft_upload.py \
             --apk build/app/outputs/flutter-apk/app-release.apk \
-            --testing ALPHA --publish INSTANTLY \
+            --testing BETA --publish INSTANTLY \
             --whats-new "${{ github.event.inputs.whats_new }}"
