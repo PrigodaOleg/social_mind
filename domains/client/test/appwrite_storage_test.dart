@@ -420,7 +420,7 @@ void main() {
       final (storage, tables, _) = await _authedStorage();
       final user = User(id: 'user1', name: 'Alice')..domainsIds = ['d1', 'd2'];
       // Схема таблицы models: JSON модели - в строковом атрибуте data.
-      tables.putRow('models', 'user1', {'data': jsonEncode(user.toJson())});
+      tables.putRow('models', 'user1', {'json': jsonEncode(user.toJson())});
 
       final model = await storage.getItem(id: 'user1') as User;
       expect(model.name, 'Alice');
@@ -482,12 +482,12 @@ void main() {
         tables.putRow('registry_transactions', 'r1', {
           'registry_id': 'reg1',
           'idx': 1,
-          'data': jsonEncode(_transaction('m1').toJson()),
+          'json': jsonEncode(_transaction('m1').toJson()),
         }),
         tables.putRow('registry_transactions', 'r2', {
           'registry_id': 'reg1',
           'idx': 2,
-          'data': jsonEncode(_transaction('m2').toJson()),
+          'json': jsonEncode(_transaction('m2').toJson()),
         }),
       ];
 
@@ -510,7 +510,7 @@ void main() {
         tables.putRow('registry_transactions', 'r1', {
           'registry_id': 'reg1',
           'idx': 1,
-          'data': 'not-a-json{',
+          'json': 'not-a-json{',
         }),
       ];
 
@@ -533,7 +533,7 @@ void main() {
       );
 
       final written =
-          jsonDecode(tables.upserts.single.data['data'] as String)
+          jsonDecode(tables.upserts.single.data['json'] as String)
               as Map<String, dynamic>;
       expect((written['children'] as Map).keys, ['liveId']);
     });
@@ -552,7 +552,7 @@ void main() {
       expect(tables.upserts.length, 2);
       final otherWritten = tables.upserts
           .firstWhere((u) => u.rowId == 'other')
-          .data['data'] as String;
+          .data['json'] as String;
       expect(otherWritten, contains('"b":"Task"'));
     });
 
@@ -567,7 +567,7 @@ void main() {
       );
 
       final written =
-          jsonDecode(tables.upserts.single.data['data'] as String)
+          jsonDecode(tables.upserts.single.data['json'] as String)
               as Map<String, dynamic>;
       expect((written['children'] as Map), isEmpty);
     });
@@ -748,7 +748,7 @@ void main() {
       final path = 'invitations/inv1';
       tables.putRow('raw_storage', md5sum(path), {
         'path': path,
-        'data': jsonEncode({'payload': 'p', 'status': 'pending'}),
+        'json': jsonEncode({'payload': 'p', 'status': 'pending'}),
       });
 
       final saved = await storage.saveRaw(
@@ -759,7 +759,7 @@ void main() {
 
       expect(saved, isTrue);
       final written =
-          jsonDecode(tables.upserts.single.data['data'] as String)
+          jsonDecode(tables.upserts.single.data['json'] as String)
               as Map<String, dynamic>;
       expect(written['payload'], 'p');
       expect(written['status'], 'accepted');
@@ -786,7 +786,7 @@ void main() {
       final path = 'invitations/inv1';
       tables.putRow('raw_storage', md5sum(path), {
         'path': path,
-        'data': jsonEncode({'id': 'inv1', 'status': 'pending'}),
+        'json': jsonEncode({'id': 'inv1', 'status': 'pending'}),
       });
 
       // Голос едет по дочернему пути приглашения: в JSON записи inv1
@@ -798,7 +798,7 @@ void main() {
       final voteUpsert = tables.upserts.single;
       expect(voteUpsert.rowId, md5sum(path));
       final written =
-          jsonDecode(voteUpsert.data['data'] as String) as Map<String, dynamic>;
+          jsonDecode(voteUpsert.data['json'] as String) as Map<String, dynamic>;
       expect(written['id'], 'inv1');
       expect(written['status'], 'pending');
       expect(written['approvals']['user1'], isTrue);
@@ -814,7 +814,7 @@ void main() {
       final upsert = tables.upserts.single;
       expect(upsert.rowId, md5sum('fresh'));
       expect(
-        jsonDecode(upsert.data['data'] as String),
+        jsonDecode(upsert.data['json'] as String),
         {'leaf': 42},
       );
     });
