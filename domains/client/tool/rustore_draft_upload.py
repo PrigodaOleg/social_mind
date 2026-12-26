@@ -36,6 +36,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import ssl
 import urllib.error
 import urllib.request
 import uuid
@@ -58,11 +59,21 @@ def log(msg: str) -> None:
     print(msg, flush=True)
 
 
+def _ssl_context():
+    # RUSTORE_CA_BUNDLE: приватный CA-bundle для окружений, где корень
+    # Russian Trusted Root CA отсутствует в дефолтных сторах (GitHub-раннеры,
+    # свежие инсталляции Python). По умолчанию — штатный полный verify.
+    bundle = os.environ.get("RUSTORE_CA_BUNDLE", "")
+    if bundle and os.path.isfile(bundle):
+        return ssl.create_default_context(cafile=bundle)
+    return None
+
+
 def http_json(method: str, url: str, payload: dict, headers: dict, timeout: int) -> dict:
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urllib.request.urlopen(request, timeout=timeout, context=_ssl_context()) as response:
             raw = response.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
         raw = exc.read().decode("utf-8", "replace")
@@ -95,7 +106,7 @@ def http_multipart(url: str, field: str, filename: str, content: bytes, mime: st
     request_headers["Content-Type"] = "multipart/form-data; boundary=%s" % boundary
     request = urllib.request.Request(url, data=body, headers=request_headers, method="POST")
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urllib.request.urlopen(request, timeout=timeout, context=_ssl_context()) as response:
             raw = response.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
         raw = exc.read().decode("utf-8", "replace")

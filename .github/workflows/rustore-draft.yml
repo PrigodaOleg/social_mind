@@ -49,9 +49,13 @@ jobs:
             --dart-define=CLOSERS_DATABASE_URL=${{ secrets.CLOSERS_DATABASE_URL }} \
             --dart-define=CLOSERS_PROJECT_ID=${{ secrets.CLOSERS_PROJECT_ID }} \
             --dart-define=CLOSERS_PROJECT_NUMBER=${{ secrets.CLOSERS_PROJECT_NUMBER }}
-      - name: Upload draft to RuStore (BETA, INSTANTLY)
+            - name: Build CA bundle (public Russian roots)
+        run: |
+          cat /etc/ssl/certs/ca-certificates.crt             ./domains/client/tool/certs/russian_trusted_root_ca.pem             ./domains/client/tool/certs/russian_trusted_sub_ca.pem > /tmp/kinnee_bundle.pem
+- name: Upload draft to RuStore (BETA, INSTANTLY)
         working-directory: ./domains/client
         env:
+          RUSTORE_CA_BUNDLE: /tmp/kinnee_bundle.pem
           RUSTORE_API_TOKEN: ${{ secrets.RUSTORE_SERVICE_TOKEN }}
           RUSTORE_PACKAGE: ${{ secrets.RUSTORE_PROJECT_ID }}
         run: |
