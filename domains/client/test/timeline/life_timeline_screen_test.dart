@@ -3784,6 +3784,121 @@ group('Полировка 13: групповой Сжатый = личные п�
       expect(find.text('доска'), findsNothing);
     });
   });
+
+  group('страницы свайпа: список доменов не зависит от активной страницы', () {
+    // Регрессия F5 (#190): свайп с «Лично» на страницу домена переводит
+    // экран в domainOverview, а резолвер в этом режиме отдаёт domainsById
+    // ТОЛЬКО активный домен. Список страниц пейджера и вкладок дока
+    // собирался из этого же (mode-coupled) resolved — после первого свайпа
+    // из пейджера и дока пропадали все домены, кроме активного
+    // (пользователь: «на таймлайне недоступно более одного домена»).
+    Future<void> pumpView(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.reset);
+      // FlutterError.onError НЕ переопределяем: переопределённый обработчик
+      // при падении expect уводит тест в 10-минутный TimeoutException
+      // («_pendingExceptionDetails != null», гоч flutter_test). Косметических
+      // overflow на этой раскладке нет (прогон сьюта 28.12: 0 вхождений).
+      final store = MemoryLocalStorage()..seed(buildDemoGraph('me'));
+      final me = store.getItem(id: 'me') as User;
+      // РЕАЛЬНАЯ топология: домены в me.domainsIds (User.link — UI-создание
+      // кладёт домен только туда), НЕ в children. Демо-граф сеет их в
+      // children — а корневой обход резолвера ре-добавляет любой Domain из
+      // children в domainsById В ЛЮБОМ режиме, сужения до активного домена
+      // в domainOverview не происходит и баг F5 в тесте маскируется
+      // (RED5 28.12: тест зелёный без фикса на демо-топологии).
+      for (final id in ['domain-family', 'domain-music']) {
+        me.children.remove(id);
+        me.domainsIds.add(id);
+      }
+      final repo = FakeRepository.custom(store, me);
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SafeArea(child: LifeTimelineView(repository: repo)),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    /// Горизонтальный свайп в тесте не используется: физика пейджера
+    /// страницу коммитит, но событие `onPageChanged` из-под тестовых жестов
+    /// (TestGesture + флинг) не доезжает — режим не переключается и баг F5
+    /// не воспроизводится (диагностика RED3/GREEN3 28.12: page ≈ 2, dock
+    /// domains без изменений в обеих фазах). Коммит подаётся тестовому
+    /// хелперу `debugCommitPage` — прецедент: debugApplyPinchScale.
+
+    /// Пейджер «Лично + домены» — первый PageView дерева (недельный
+    /// скраббер дока стоит позже по DFS).
+    PageView pager(WidgetTester tester) =>
+        tester.widget<PageView>(find.byType(PageView).first);
+
+    /// Страницы PageView, построенного списком `children` (экран строит
+    /// пейджер дефолтным SliverChildListDelegate).
+    List<Widget>? pagerPages(WidgetTester tester) {
+      final p = pager(tester);
+      return p.childrenDelegate is SliverChildListDelegate
+          ? (p.childrenDelegate as SliverChildListDelegate).children
+          : null;
+    }
+
+    /// Домены, переданные в док (лента «Лично + домены»): поле `domains`
+    /// приватного класса читается динамически (публичное поле). НЕ зависит
+    /// от ленивого построения вкладок ListView: в тестовом вьюпорте 360px
+    /// последняя вкладка («Семья» — после «Музыкальная группа» по алфавиту)
+    /// за краем и не строится — по построенным вкладкам список не
+    /// проверяется (диагностика 28.12: dock tabs pre = [Personal,
+    /// Музыкальная группа] при обоих доменах в списке дока).
+    List<String> dockDomains(WidgetTester tester) {
+      final dock = tester.widget(find.byWidgetPredicate(
+          (w) => w.runtimeType.toString() == '_BottomControlDock'));
+      return [
+        for (final d in (dock as dynamic).domains as Iterable<Domain>) d.title,
+      ];
+    }
+
+    /// Коммит страницы через видимый для тестов хелпер состояния + pump
+    /// на пересборку (dynamic — приватный State, метод public).
+    Future<void> commitPage(WidgetTester tester, int index) async {
+      final dynamic state = tester.state(find.byType(LifeTimelineView));
+      state.debugCommitPage(index);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    testWidgets('после свайпов между доменами доступны все домены',
+        (tester) async {
+      await pumpView(tester);
+      debugPrint('F5 dock domains (pre): ${dockDomains(tester)}');
+
+      // Демо-граф: два домена + «Лично» = 3 страницы; в доке оба домена.
+      expect(pagerPages(tester)!.length, 3,
+          reason: '«Лично» + домены «Семья» и «Музыкальная группа»');
+      expect(dockDomains(tester), containsAll(['Семья', 'Музыкальная группа']),
+          reason: 'вкладки обоих доменов в доке до свайпов');
+
+      // Свайп на первый домен (коммит страницы) — страницы НЕ схлопываются
+      // до двух.
+      await commitPage(tester, 1);
+      debugPrint('F5 dock domains (swipe 1): ${dockDomains(tester)}');
+      expect(pagerPages(tester)!.length, 3,
+          reason: 'после свайпа на домен страницы прочих доменов остаются');
+      expect(dockDomains(tester), containsAll(['Семья', 'Музыкальная группа']),
+          reason: 'вкладки доменов не пропадают из дока после свайпа');
+
+      // Свайп дальше — второй домен доступен без возврата на «Лично».
+      await commitPage(tester, 2);
+      debugPrint('F5 dock domains (swipe 2): ${dockDomains(tester)}');
+      expect(pagerPages(tester)!.length, 3);
+      expect(dockDomains(tester), containsAll(['Семья', 'Музыкальная группа']),
+          reason: 'второй домен остаётся в доке и на второй странице');
+    });
+  });
 });
 }
 

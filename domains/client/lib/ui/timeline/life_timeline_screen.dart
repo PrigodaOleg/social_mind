@@ -260,6 +260,25 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     );
   }
 
+  /// Личный контекст: полный список доменов пользователя, не зависящий от
+  /// текущего режима. В domainOverview резолвер отдаёт domainsById только
+  /// активного домена — спискам, которые должны показывать ВСЕ домены
+  /// (страницы свайпа пейджера, вкладки дока, индекс тапа по вкладке),
+  /// нужен личный контекст. Иначе после первого свайпа с «Лично» все
+  /// домены, кроме активного, пропадали из пейджера и дока — больше одного
+  /// домена на таймлайне было недоступно (F5, #190). В личном режиме
+  /// совпадает с [_resolve].
+  ResolvedContext _resolvePersonal() {
+    return _resolver.resolve(
+      mode: TimelineMode.personalFocus,
+      focusUserId: widget.repository.me.id,
+      window: TimeRange(
+        start: _dayStart().subtract(const Duration(hours: 4)),
+        end: _dayStart().add(const Duration(hours: 28)),
+      ),
+    );
+  }
+
   // --- Пинч-zoom с focal point: два пальца меняют hourHeight (50..160),
   // точка времени под пальцами остаётся на месте ---
 
@@ -744,6 +763,13 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       );
     }
     final resolved = _resolve();
+    // Полный список доменов (страницы свайпа пейджера + вкладки дока):
+    // источник НЕ зависит от текущего режима — в domainOverview резолвер
+    // отдаёт domainsById только активного домена, и после первого свайпа
+    // пейджер и док теряли все домены, кроме активного (F5, #190).
+    // В личном режиме это тот же resolved (без второго resolve).
+    final pageListContext =
+        _mode == TimelineMode.personalFocus ? resolved : _resolvePersonal();
     final plan = _engine.evaluateDay(
       day: _dayStart(),
       activeNodes: resolved.schedulables,
@@ -787,8 +813,9 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                       // (clamp 32..56 для крайних экранов).
                       _updateZoomBounds(constraints.maxHeight);
                       final isWide = constraints.maxWidth >= 760;
-                      // Страницы свайпа: «Лично» + домены.
-                      final domains = _domainsByActivity(resolved);
+                      // Страницы свайпа: «Лично» + домены, список — из
+                      // pageListContext (см. объявление в _buildView).
+                      final domains = _domainsByActivity(pageListContext);
                       final Widget pager;
                       if (domains.isEmpty) {
                         pager = _buildTimeline(
@@ -826,19 +853,28 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                             children: [
                               for (final domain in domains)
                                 Builder(builder: (context) {
+                                  // Личная страница — ВСЕГДА личный контекст:
+                                  // mode-coupled resolved в групповом режиме
+                                  // содержит обзор активного домена, и её
+                                  // канва рисовалась им как личной.
                                   final pageResolved = domain == null
-                                      ? resolved
+                                      ? pageListContext
                                       : _resolveFor(domain.id);
-                                  final pagePlan = domain == null
-                                      ? plan
-                                      : _engine.evaluateDay(
-                                          day: _dayStart(),
-                                          activeNodes:
-                                              pageResolved.schedulables,
-                                          states: pageResolved.states,
-                                          geoNodes: pageResolved.geoNodes,
-                                          focusUserId: widget.repository.me.id,
-                                        );
+                                  // Для страницы 0 в личном режиме resolved
+                                  // и pageListContext — один инстанс, план
+                                  // посчитан выше; для остальных — свой.
+                                  final pagePlan =
+                                      identical(pageResolved, resolved)
+                                          ? plan
+                                          : _engine.evaluateDay(
+                                              day: _dayStart(),
+                                              activeNodes:
+                                                  pageResolved.schedulables,
+                                              states: pageResolved.states,
+                                              geoNodes: pageResolved.geoNodes,
+                                              focusUserId:
+                                                  widget.repository.me.id,
+                                            );
                                   return _buildTimeline(
                                     pageResolved,
                                     pagePlan,
@@ -892,7 +928,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
                   // порядок ленты фиксирован и не зависит от переключений.
                   // Порядок страниц пейджера отдельный: onDomainSelect
                   // маппит вкладку в страницу через _domainsByActivity.
-                  domains: resolved.domainsById.values.toList()
+                  domains: pageListContext.domainsById.values.toList()
                     ..sort((a, b) =>
                         a.title.toLowerCase().compareTo(b.title.toLowerCase())),
                   activeDomainId: _mode == TimelineMode.domainOverview
@@ -1049,8 +1085,11 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   }
 
   void _animateToDomain(String domainId) {
-    final index =
-        _domainsByActivity(_resolve()).indexWhere((d) => d?.id == domainId);
+    // Индекс — по списку страниц пейджера (личный контекст): в групповом
+    // режиме _resolve() отдаёт только активный домен, и индекс цели был -1 —
+    // тап по вкладке другого домена не переключал страницу (F5, #190).
+    final index = _domainsByActivity(_resolvePersonal())
+        .indexWhere((d) => d?.id == domainId);
     setState(() {
       _mode = TimelineMode.domainOverview;
       _activeDomainId = domainId;
@@ -1079,6 +1118,15 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     _pullIndicator = 0;
     _pullDirection = 0;
     _pullGestureSign = 0;
+    _commitPage(index, domains);
+  }
+
+  /// Смена состояния по факту коммита страницы (страницы свайпа).
+  /// Выделено из [_onPageChanged]: тестам коммит доступен через
+  /// [debugCommitPage] — событие onPageChanged из-под тестовых жестов
+  /// (TestGesture + флинг) не доезжает, хотя физика пейджера страницу
+  /// коммитит (диагностика 28.12: page ≈ 2, dock domains без изменений).
+  void _commitPage(int index, List<Domain?> domains) {
     setState(() {
       // Ключ страницы — для контроллера канвы (фокальный зум, сеттл).
       _activePageKey = index == 0
@@ -1095,6 +1143,14 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         _selectedUserId = widget.repository.me.id;
       }
     });
+  }
+
+  /// Тестовый коммит страницы свайпа: тот же переход состояния, что в
+  /// [_onPageChanged], без жестовой части. Индекс — номер страницы
+  /// пейджера «Лично + домены» (0 = «Лично»).
+  @visibleForTesting
+  void debugCommitPage(int index) {
+    _commitPage(index, _domainsByActivity(_resolvePersonal()));
   }
 
   /// Неделя: 7 вертикальных колонок дней в горизонтальном скролле, липкая
