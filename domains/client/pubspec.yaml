@@ -73,6 +73,10 @@ dependencies:
   uuid: ^4.4.0
   hashlib: ^2.3.4
 
+  # repository/mesh (шаг 51, D12): чистый Dart — X25519, Ed25519, HKDF,
+  # ChaCha20-Poly1305 для шифрованного канала MeshStorage. Версия запинена.
+  cryptography: 2.9.0
+
   # state
   bloc: ^9.2.1
 
