@@ -569,6 +569,10 @@ class InvitationService {
     );
     domain.participantsIds.addAll([me.id, otherUserId]);
     me.domainsIds.add(domain.id);
+    // Карта «домен → хранилище» (шаг 11 ред. 2): домен создан в хранилище
+    // _primaryStorageKey() - адрес едет с записью пользователя в домашнее
+    // хранилище, все устройства видят, где лежит кластер домена.
+    me.domainStorages[domain.id] = domain.storageKey;
     // Домен линкуется к создателю: правило RTDB models/$mid/domainsIds/$did
     // требует, чтобы домен $did в ТОЙ ЖЕ записи имел parents/$mid (запись
     // domainsIds у юзера отвергает весь батч [domain, me] - до remote не
@@ -1042,6 +1046,9 @@ class InvitationService {
           : [...domain.participantsIds, me.id],
     );
     if (!me.domainsIds.contains(joined.id)) me.domainsIds.add(joined.id);
+    // Карта «домен → хранилище» (шаг 11 ред. 2): адрес домена из
+    // канонической записи приглашения, как в [acceptDomainInvitation].
+    me.domainStorages[joined.id] = canonical.storageKey;
     joined.link(from: me);
     me.link(to: joined);
     await _repo.saveModels([joined, me], null, true);
@@ -1114,6 +1121,10 @@ class InvitationService {
     // копию в статусе accepted, и не мог присоединиться).
     if (domain == null || storage2 == null) return null;
     domain.storageKey = invitation.storageKey;
+    // Карта «домен → хранилище» (шаг 11 ред. 2): адрес домена из приглашения
+    // едет с записью пользователя в домашнее хранилище - на новом устройстве
+    // по нему находится кластер домена.
+    me.domainStorages[domain.id] = invitation.storageKey;
     // Подтягиваем реестр домена ДО сохранения модели: без него
     // _getRegistries создаст НОВЫЙ реестр (форк) вместо продолжения
     // цепочки транзакций создателя домена, и первая же запись в домен

@@ -40,41 +40,75 @@ trap 'stop_own_emulator' EXIT
 wait_for_own_emulator "$FIREBASE_PID" 90 auth || exit 1
 
 # Push the production (sanitized) rules into the running emulator.
-for i in $(seq 1 10); do
-  if curl -s -X PUT -H "Authorization: Bearer owner" \
-    "http://$EMULATOR_REST_HOST:$EMULATOR_DB_PORT/.settings/rules.json?ns=$EMULATOR_PROJECT" \
-    -d @"$EMULATOR_DIR/rules.json"; then
-    echo
-    break
-  fi
-  sleep 2
+# Второй namespace (карта «домен → хранилище», шаг 11 ред. 2) живёт в ТОЙ ЖЕ
+# базе эмулятора: те же правила и чистка, что и для домашнего.
+MAP2_NS="$EMULATOR_PROJECT-map2"
+for ns in "$EMULATOR_PROJECT" "$MAP2_NS"; do
+  for i in $(seq 1 10); do
+    if curl -s -X PUT -H "Authorization: Bearer owner" \
+      "http://$EMULATOR_REST_HOST:$EMULATOR_DB_PORT/.settings/rules.json?ns=$ns" \
+      -d @"$EMULATOR_DIR/rules.json"; then
+      echo
+      break
+    fi
+    sleep 2
+  done
 done
 
 # Доступ по путям (корневые .read/.write закрыты): клиентские тесты не могут
 # чистить базу записью в корень - между сьютами её чистит харнесс через REST
 # эмулятора с токеном владельца. Каждый файл гоняется отдельно.
 clean_database() {
-  curl -s -o /dev/null -X DELETE -H "Authorization: Bearer owner" \
-    "http://$EMULATOR_REST_HOST:$EMULATOR_DB_PORT/.json?ns=$EMULATOR_PROJECT"
+  for ns in "$EMULATOR_PROJECT" "$MAP2_NS"; do
+    curl -s -o /dev/null -X DELETE -H "Authorization: Bearer owner" \
+      "http://$EMULATOR_REST_HOST:$EMULATOR_DB_PORT/.json?ns=$ns"
+  done
 }
 
 rc=0
+# Порядок файлов - прежний (firebase, collaboration, rules_access), новый
+# сьют карты - последним: на CI «проглот сьюта молча» (rc=0 без маркера,
+# native_assets) дважды попал в новую ТРЕТЬЮ позицию цикла; на прежних
+# позициях существующих файлов гонка не воспроизводилась.
 for test_file in \
   test/integration/firebase_emulator_test.dart \
   test/integration/collaboration_emulator_test.dart \
-  test/integration/rules_access_emulator_test.dart; do
+  test/integration/rules_access_emulator_test.dart \
+  test/integration/domain_storage_map_emulator_test.dart; do
   clean_database
   log="$EMULATOR_DIR/$(basename "$test_file").log"
+  # ОДИН НАБОР defines для всех файлов: второй namespace карты «домен →
+  # хранилище» (шаг 11 ред. 2) - суффикс домашнего; остальные сьюты define
+  # не читают. Смена набора defines между файлами заставляет flutter
+  # перестраивать web-сборку в середине последовательности - известная
+  # гонка «сьют проглочен молча» на CI (rc=0 без маркера, native_assets).
   if flutter test --platform chrome "$test_file" \
-    --dart-define=RUN_EMULATOR_TESTS=true $(emulator_dart_defines) --timeout 120s 2>&1 | tee "$log"; then
+    --dart-define=RUN_EMULATOR_TESTS=true \
+    --dart-define=EMULATOR_PROJECT2="$MAP2_NS" \
+    $(emulator_dart_defines) --timeout 120s 2>&1 | tee "$log"; then
     # rc=0 бывает и у НЕ прогнавшегося сьюта: параллельный flutter test в том
     # же чекауте гонится за общей build/native_assets и молча «глотает» сьют.
     # Успех = маркер «…tests passed» в выводе (на VM это «All tests passed!»,
-    # на chrome — «🎉 N tests passed.»); нет маркера — сьют не прогнался,
-    # падаем, иначе параллельный сеанс «зелёный» при фактическом пропуске.
-    if ! grep -q "tests passed" "$log"; then
-      echo "ERROR: flutter test отдал rc=0, но 'tests passed' в выводе нет — сьют не прогнался (лог: $log)" >&2
-      rc=1
+    # на chrome — «🎉 N tests passed.»; для сьюта из ОДНОГО теста flutter
+    # печатает «1 test passed» - единственное число, см. карту шага 11).
+    # Нет маркера — сьют не прогнался, падаем, иначе параллельный сеанс
+    # «зелёный» при фактическом пропуске. Один ретрай: гонка однократная
+    # (CI, load-зависимая), второй прогон того же файла запускает сьют
+    # по-честному.
+    if ! grep -qE "tests? passed" "$log"; then
+      echo "WARN: rc=0 без 'tests passed' — сьют не прогнался, ретрай файла" >&2
+      sleep 5
+      if flutter test --platform chrome "$test_file" \
+        --dart-define=RUN_EMULATOR_TESTS=true \
+        --dart-define=EMULATOR_PROJECT2="$MAP2_NS" \
+        $(emulator_dart_defines) --timeout 120s 2>&1 | tee "$log"; then
+        grep -qE "tests? passed" "$log" || {
+          echo "ERROR: ретрай отдал rc=0 без маркера 'test(s) passed' — сьют не прогнался (лог: $log)" >&2
+          rc=1
+        }
+      else
+        rc=1
+      fi
     fi
   else
     rc=1

@@ -281,4 +281,42 @@ void main() {
       expect(Contact(userId: 'user-2', name: 'Bob').displayName, 'Bob');
     });
   });
+
+  group('User.domainStorages (шаг 11 ред. 2)', () {
+    test('новый пользователь читается пустой картой', () {
+      final user = User(name: 'n');
+      expect(user.domainStorages, isEmpty);
+      expect(user.toJson()['domainStorages'], <String, String>{});
+    });
+
+    test('легаси-JSON без поля читается пустой картой (нет миграции)', () {
+      final user = User.fromJson({
+        'id': 'u1',
+        'type': 'User',
+        'name': 'n',
+        'domainsIds': <String>[],
+      });
+      expect(user.domainStorages, isEmpty);
+    });
+
+    test('адрес «тип@инстанс» переживает toJson/fromJson', () {
+      final user = User(name: 'n', domainStorages: {
+        'd1': 'FirebaseRealtimeDatabase',
+        'd2': 'Appwrite@https://cloud.appwrite.io/v1/proj-x',
+      });
+      final restored = User.fromJson(user.toJson());
+      expect(restored.domainStorages, user.domainStorages);
+      expect(
+        restored.toJson()['domainStorages'],
+        user.domainStorages,
+      );
+    });
+
+    test('unlink домена чистит запись карты', () {
+      final user = User(name: 'n')..domainStorages['d1'] = 'Supabase@inst';
+      final domain = Domain(originatorId: 'other', id: 'd1');
+      user.unlink(from: domain);
+      expect(user.domainStorages, isEmpty);
+    });
+  });
 }
