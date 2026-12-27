@@ -35,6 +35,20 @@ class _UnwritableJournalStorage extends _StubStorage {
   String? getOperational(String key) => null;
 }
 
+/// Стаб: хранилище перестаёт принимать записи журнала с current 1
+/// («умерло» между apply и записью журнала — как IsarStorage с
+/// закрытым store: записи молча нет, читается прежняя строка).
+class _MidRunUnwritableStorage extends _StubStorage {
+  @override
+  Future<void> setOperational(String key, String value) async {
+    if (key == kDataMigrationsJournalKey && value.contains('"current":1')) {
+      // Запись молча теряется.
+      return;
+    }
+    return super.setOperational(key, value);
+  }
+}
+
 void main() async {
   group('runDataMigrations (in-memory)', () {
     test('миграция применяется один раз', () async {
@@ -110,6 +124,9 @@ void main() async {
       expect(report.error, thrown);
       expect(thirdCalled, isFalse);
       expect(counter, 0);
+      // toVersion — последняя записанная версия (1 успела записаться
+      // до падения второй).
+      expect(report.toVersion, 1);
 
       final journal =
           jsonDecode(storage.operational[kDataMigrationsJournalKey]!)
@@ -196,18 +213,113 @@ void main() async {
       expect(applied, isFalse);
     });
 
-    test('неразбираемый журнал — старт с версии 0', () async {
+    test('неразбираемый журнал — миграции не выполняются, журнал не '
+        'перезаписывается', () async {
       final storage = _StubStorage();
-      storage.operational[kDataMigrationsJournalKey] = 'not json';
+      const raw = 'not json';
+      storage.operational[kDataMigrationsJournalKey] = raw;
       var counter = 0;
       final report = await runDataMigrations(storage, migrations: [
         DataMigration(version: 1, name: 'counter', apply: (_) async {
           counter++;
         }),
       ]);
-      expect(report.outcome, MigrationOutcome.ok);
+      expect(report.outcome, MigrationOutcome.journalUnreadable);
       expect(report.fromVersion, 0);
+      expect(report.toVersion, 0);
+      expect(counter, 0);
+      // Журнал остался побайтно тем же.
+      expect(storage.operational[kDataMigrationsJournalKey], raw);
+    });
+
+    test('не-строчные значения applied — журнал неразбираем', () async {
+      final storage = _StubStorage();
+      final raw = jsonEncode({
+        'v': 1,
+        'current': 1,
+        'applied': {'1': 42},
+      });
+      storage.operational[kDataMigrationsJournalKey] = raw;
+      var counter = 0;
+      final report = await runDataMigrations(storage, migrations: [
+        DataMigration(version: 1, name: 'noop', apply: (_) async {}),
+        DataMigration(version: 2, name: 'counter', apply: (_) async {
+          counter++;
+        }),
+      ]);
+      expect(report.outcome, MigrationOutcome.journalUnreadable);
+      expect(counter, 0);
+      expect(storage.operational[kDataMigrationsJournalKey], raw);
+    });
+
+    test('v != 1 — downgrade, журнал не тронут', () async {
+      final storage = _StubStorage();
+      final raw = jsonEncode({
+        'v': 2,
+        'current': 1,
+        'applied': {'1': 'x'},
+      });
+      storage.operational[kDataMigrationsJournalKey] = raw;
+      var counter = 0;
+      final report = await runDataMigrations(storage, migrations: [
+        DataMigration(version: 1, name: 'counter', apply: (_) async {
+          counter++;
+        }),
+      ]);
+      expect(report.outcome, MigrationOutcome.downgrade);
+      expect(counter, 0);
+      expect(storage.operational[kDataMigrationsJournalKey], raw);
+    });
+
+    test('current не int — downgrade, журнал не тронут', () async {
+      final storage = _StubStorage();
+      final raw = jsonEncode({
+        'v': 1,
+        'current': '1',
+        'applied': {'1': 'x'},
+      });
+      storage.operational[kDataMigrationsJournalKey] = raw;
+      var counter = 0;
+      final report = await runDataMigrations(storage, migrations: [
+        DataMigration(version: 1, name: 'counter', apply: (_) async {
+          counter++;
+        }),
+      ]);
+      expect(report.outcome, MigrationOutcome.downgrade);
+      expect(counter, 0);
+      expect(storage.operational[kDataMigrationsJournalKey], raw);
+    });
+
+    test('apply прошёл, журнал не записался — journal-unwritable и '
+        'повтор на следующем старте', () async {
+      final storage = _MidRunUnwritableStorage();
+      var counter = 0;
+      var secondApplied = false;
+      final migrations = [
+        DataMigration(version: 1, name: 'counter', apply: (_) async {
+          counter++;
+        }),
+        DataMigration(version: 2, name: 'second', apply: (_) async {
+          secondApplied = true;
+        }),
+      ];
+      final report = await runDataMigrations(storage, migrations: migrations);
+      // Первая миграция данные уже тронула, но журнал на неё не
+      // записался; вторая не запускалась.
+      expect(report.outcome, MigrationOutcome.journalUnwritable);
+      expect(report.applied.map((m) => m.version).toList(), isEmpty);
       expect(counter, 1);
+      expect(secondApplied, isFalse);
+      final journal = jsonDecode(storage.operational[kDataMigrationsJournalKey]!)
+          as Map<String, dynamic>;
+      expect(journal['current'], 0);
+
+      // Следующий старт: миграция 1 выполняется повторно (идемпотентность
+      // — контракт автора миграции), снова упирается в unwritable.
+      final report2 = await runDataMigrations(storage, migrations: migrations);
+      expect(report2.outcome, MigrationOutcome.journalUnwritable);
+      expect(counter, 2);
+      expect(secondApplied, isFalse);
     });
 
     test('два одновременных вызова — один прогон', () async {
