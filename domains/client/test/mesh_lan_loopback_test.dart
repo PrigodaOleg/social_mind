@@ -3,6 +3,7 @@
 // с адресом, рукопожатие поверх TCP, квитанция push, остановка линка.
 // boundPort берётся у реального LanMeshLink (lan_link_io.dart).
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kinnee/repository/mesh/mesh.dart';
@@ -122,6 +123,36 @@ void main() {
       );
     } finally {
       await link.stop();
+    }
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
+  test('MeshBeacon шлёт UDP на широковещательный адрес (SO_BROADCAST)',
+      () async {
+    // Фиксированный нестандартный порт (не kDefaultMeshBeaconPort, чтобы
+    // не столкнуться с другими сьютами): внутри одного flutter test файлы
+    // идут параллельными изолятами, тесты файла — последовательно.
+    const port = 47391;
+    final beacon = MeshBeacon(
+      beaconPort: port,
+      interval: const Duration(milliseconds: 100),
+      // Ограниченный широковещательный адрес 255.255.255.255 — прод-путь
+      // discovery (D7). Без SO_BROADCAST RawDatagramSocket.send молча
+      // возвращает 0 (EACCES гасится в reportError) — датаграмм не будет.
+      broadcastAddress: '255.255.255.255',
+    );
+    beacon.tcpPort = port;
+    beacon.labels = const ['lbl-1'];
+    try {
+      await beacon.start();
+      // Датаграмма на 255.255.255.255 доставляется локальному стеку:
+      // маяк слышит и свой собственный broadcast — достаточно для
+      // доказательства, что send реально уходит в сеть.
+      final sighting =
+          await beacon.received.first.timeout(const Duration(seconds: 10));
+      expect(sighting.payload.tcpPort, port);
+      expect(sighting.payload.labels, contains('lbl-1'));
+    } finally {
+      await beacon.stop();
     }
   }, timeout: const Timeout(Duration(seconds: 30)));
 }
