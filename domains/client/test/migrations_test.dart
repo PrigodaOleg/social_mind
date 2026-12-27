@@ -156,6 +156,19 @@ void main() async {
       expect((journal2['applied'] as Map).keys.toSet(), {'1', '2', '3'});
     });
 
+    test('синхронный throw не-async замыкания — failed, раннер не бросает',
+        () async {
+      final storage = _StubStorage();
+      final error = StateError('sync boom');
+      final report = await runDataMigrations(storage, migrations: [
+        DataMigration(version: 1, name: 'sync-boom',
+            apply: (_) => throw error),
+      ]);
+      expect(report.outcome, MigrationOutcome.failed);
+      expect(report.failed?.version, 1);
+      expect(report.error, error);
+    });
+
     test('дыра в списке версий — invalid-list, ничего не выполняется',
         () async {
       final storage = _StubStorage();
@@ -249,6 +262,33 @@ void main() async {
       ]);
       expect(report.outcome, MigrationOutcome.journalUnreadable);
       expect(counter, 0);
+      expect(storage.operational[kDataMigrationsJournalKey], raw);
+    });
+
+    test('журнал — валидный JSON, но не объект — journal-unreadable',
+        () async {
+      final storage = _StubStorage();
+      const raw = '[1,2]';
+      storage.operational[kDataMigrationsJournalKey] = raw;
+      final report = await runDataMigrations(storage, migrations: [
+        DataMigration(version: 1, name: 'noop', apply: (_) async {}),
+      ]);
+      expect(report.outcome, MigrationOutcome.journalUnreadable);
+      expect(storage.operational[kDataMigrationsJournalKey], raw);
+    });
+
+    test('applied не Map — journal-unreadable', () async {
+      final storage = _StubStorage();
+      final raw = jsonEncode({
+        'v': 1,
+        'current': 1,
+        'applied': ['x'],
+      });
+      storage.operational[kDataMigrationsJournalKey] = raw;
+      final report = await runDataMigrations(storage, migrations: [
+        DataMigration(version: 1, name: 'noop', apply: (_) async {}),
+      ]);
+      expect(report.outcome, MigrationOutcome.journalUnreadable);
       expect(storage.operational[kDataMigrationsJournalKey], raw);
     });
 

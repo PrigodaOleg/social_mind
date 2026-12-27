@@ -91,7 +91,9 @@ class MigrationReport {
   /// Один из [MigrationOutcome].
   final String outcome;
 
-  /// Версия журнала до прогона (0 — журнала не было или он не разобрался).
+  /// Версия журнала до прогона (0 — журнала не было, он не разобрался
+  /// или это чужой формат: v != 1 либо current не int; для downgrade
+  /// разобранного журнала — его current).
   final int fromVersion;
 
   /// Версия после прогона — последняя версия, успешно записанная в
@@ -360,7 +362,10 @@ Future<MigrationReport> _run(
   final appliedMigrations = <DataMigration>[];
   for (final migration in migrations) {
     if (migration.version != journalNow.current + 1) continue;
-    final applyFuture = migration.apply(storage);
+    // Future.sync превращает синхронный throw не-async замыкания в
+    // завершённый ошибкой future: из раннера наружу ничего не вылетает
+    // (контракт «никогда не бросает»).
+    final applyFuture = Future<void>.sync(() => migration.apply(storage));
     // Future при таймауте не отменяется: миграция может доделать работу
     // в фоне после kMigrationApplyTimeout. Оба исхода фонового
     // завершения логируем отдельной строкой (и этим же снимаем ошибку
