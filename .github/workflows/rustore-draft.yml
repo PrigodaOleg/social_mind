@@ -31,7 +31,7 @@ jobs:
       - name: Resolve release version
         working-directory: ./domains/client
         run: |
-          out="$(./tool/release_version.sh)"
+          out="$(tool/release_version.sh)"
           name="$(printf '%s\n' "$out" | sed -n 's/^NAME=//p')"
           code="$(printf '%s\n' "$out" | sed -n 's/^CODE=//p')"
           echo "Release version: name=$name code=$code"
@@ -41,25 +41,13 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: Build release APK
         working-directory: ./domains/client
-        run: |
-          flutter build apk --release \
-            --build-name="$RELEASE_NAME" --build-number="$RELEASE_CODE" \
-            --dart-define=CLOSERS_ANDROID_API_KEY=${{ secrets.CLOSERS_ANDROID_API_KEY }} \
-            --dart-define=CLOSERS_ANDROID_APP_ID=${{ secrets.CLOSERS_ANDROID_APP_ID }} \
-            --dart-define=CLOSERS_DATABASE_URL=${{ secrets.CLOSERS_DATABASE_URL }} \
-            --dart-define=CLOSERS_PROJECT_ID=${{ secrets.CLOSERS_PROJECT_ID }} \
-            --dart-define=CLOSERS_PROJECT_NUMBER=${{ secrets.CLOSERS_PROJECT_NUMBER }}
-            - name: Build CA bundle (public Russian roots)
-        run: |
-          cat /etc/ssl/certs/ca-certificates.crt             ./domains/client/tool/certs/russian_trusted_root_ca.pem             ./domains/client/tool/certs/russian_trusted_sub_ca.pem > /tmp/kinnee_bundle.pem
-- name: Upload draft to RuStore (BETA, INSTANTLY)
+        run: flutter build apk --release --build-name="$RELEASE_NAME" --build-number="$RELEASE_CODE" --dart-define=CLOSERS_ANDROID_API_KEY=${{ secrets.CLOSERS_ANDROID_API_KEY }} --dart-define=CLOSERS_ANDROID_APP_ID=${{ secrets.CLOSERS_ANDROID_APP_ID }} --dart-define=CLOSERS_DATABASE_URL=${{ secrets.CLOSERS_DATABASE_URL }} --dart-define=CLOSERS_PROJECT_ID=${{ secrets.CLOSERS_PROJECT_ID }} --dart-define=CLOSERS_PROJECT_NUMBER=${{ secrets.CLOSERS_PROJECT_NUMBER }}
+      - name: Build CA bundle (public Russian roots)
+        run: cat /etc/ssl/certs/ca-certificates.crt ./domains/client/tool/certs/russian_trusted_root_ca.pem ./domains/client/tool/certs/russian_trusted_sub_ca.pem > /tmp/kinnee_bundle.pem
+      - name: Upload draft to RuStore (BETA, INSTANTLY)
         working-directory: ./domains/client
         env:
-          RUSTORE_CA_BUNDLE: /tmp/kinnee_bundle.pem
           RUSTORE_API_TOKEN: ${{ secrets.RUSTORE_SERVICE_TOKEN }}
           RUSTORE_PACKAGE: ${{ secrets.RUSTORE_PROJECT_ID }}
-        run: |
-          python3 tool/rustore_draft_upload.py \
-            --apk build/app/outputs/flutter-apk/app-release.apk \
-            --testing BETA --publish INSTANTLY \
-            --whats-new "${{ github.event.inputs.whats_new }}"
+          RUSTORE_CA_BUNDLE: /tmp/kinnee_bundle.pem
+        run: python3 tool/rustore_draft_upload.py --apk build/app/outputs/flutter-apk/app-release.apk --testing BETA --publish INSTANTLY --whats-new "${{ github.event.inputs.whats_new }}"

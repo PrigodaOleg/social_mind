@@ -62,8 +62,19 @@ class MockLocalStorage extends LocalStorage {
   @override
   Registry? getRegistry({String? id, String? parentId, int count = 5}) {
     if (id != null) return lastRegistries[id];
-    if (parentId != null)
-      return lastRegistries[(lastModels[parentId] as User?)?.registryId];
+    if (parentId != null) {
+      // Контейнер - User или Domain (реестры есть только у них, шаг 11):
+      // зеркало IsarStorage - поле registryId контейнера, не только User.
+      final parent = lastModels[parentId];
+      final registryId = switch (parent) {
+        User() => parent.registryId,
+        Domain() => parent.registryId,
+        _ => null,
+      };
+      return registryId == null || registryId.isEmpty
+          ? null
+          : lastRegistries[registryId];
+    }
     return null;
   }
 
@@ -2906,6 +2917,162 @@ void main() {
     });
   });
 
+  // Карта «домен → хранилище» (шаг 11 ред. 2): me.domainStorages задаёт
+  // адрес кластера домена, нет записи - легаси-маршрут (Domain.storageKey,
+  // пустой - первый подключенный слот), кластер пользователя всегда в
+  // домашнем хранилище.
+  group('Domain storage map', () {
+    // Адрес второго инстанса - формат ключа подключения «тип@инстанс».
+    const secondAddress = 'FirebaseRealtimeDatabase@e2';
+
+    test('a domain declared in the map is written to the mapped storage', () async {
+      final local = RoutingLocalStorage();
+      final home = MockRemoteStorage();
+      final second = MockRemoteStorage();
+      final r = Repository(
+        localStorage: local,
+        remoteStorages: {'main': home, secondAddress: second},
+      );
+      final me = User(id: 'me', name: 'me', storageKey: 'main')
+        ..domainStorages['d1'] = secondAddress;
+      local.lastModels['me'] = me;
+      // Легаси-ключ домена смотрит в 'main' - карту карта перебивает.
+      final domain = Domain(
+        id: 'd1',
+        title: 'D',
+        originatorId: 'me',
+        storageKey: 'main',
+      );
+      local.lastModels['d1'] = domain;
+
+      await r.saveModel(domain, null, false);
+      await r.runSyncForTest();
+
+      expect(second.lastModels['d1'], isA<Domain>());
+      // Реестр домена едет в том же хранилище, что и кластер.
+      expect(second.lastRegistries.values.where((e) => e.parentId == 'd1'),
+          isNotEmpty);
+      expect(home.lastModels.containsKey('d1'), isFalse);
+      expect(home.lastRegistries, isEmpty);
+    });
+
+    test('a domain declared in the map is read from the mapped storage', () async {
+      final local = RoutingLocalStorage();
+      final home = MockRemoteStorage();
+      final second = MockRemoteStorage();
+      final r = Repository(
+        localStorage: local,
+        remoteStorages: {'main': home, secondAddress: second},
+      );
+      final me = User(id: 'me', name: 'me', storageKey: 'main')
+        ..domainStorages['d1'] = secondAddress;
+      local.lastModels['me'] = me;
+      // Локальная (устаревшая) копия есть - маршрутизация чтения решает по
+      // ней: карта уводит чтение во второй инстанс.
+      local.lastModels['d1'] =
+          Domain(id: 'd1', title: 'OLD', originatorId: 'me');
+      // В обоих хранилищах лежит «домен с тем же id»: читаться должен
+      // только экземпляр из хранилища по карте.
+      home.lastModels['d1'] =
+          Domain(id: 'd1', title: 'FROM-HOME', originatorId: 'me');
+      second.lastModels['d1'] =
+          Domain(id: 'd1', title: 'FROM-SECOND', originatorId: 'me');
+
+      final listenerId = r.addSyncListener((id, item) {}, (l, rr) {});
+      r.subscribeToSync('d1', listenerId);
+      await r.runSyncForTest();
+
+      expect((local.lastModels['d1'] as Domain?)?.title, 'FROM-SECOND');
+    });
+
+    test('a domain without a map entry keeps the legacy route', () async {
+      final local = RoutingLocalStorage();
+      final home = MockRemoteStorage();
+      final second = MockRemoteStorage();
+      final r = Repository(
+        localStorage: local,
+        remoteStorages: {'main': home, secondAddress: second},
+      );
+      // Карты нет ни у пользователя, ни у домена (легаси storageKey='main').
+      local.lastModels['me'] = User(id: 'me', name: 'me', storageKey: 'main');
+      final domain = Domain(
+        id: 'd1',
+        title: 'D',
+        originatorId: 'me',
+        storageKey: 'main',
+      );
+      local.lastModels['d1'] = domain;
+
+      await r.saveModel(domain, null, false);
+      await r.runSyncForTest();
+
+      expect(home.lastModels['d1'], isA<Domain>());
+      expect(second.lastModels, isEmpty);
+      expect(second.lastRegistries, isEmpty);
+    });
+
+    test('the user cluster stays in the home storage despite the map', () async {
+      final local = RoutingLocalStorage();
+      final home = MockRemoteStorage();
+      final second = MockRemoteStorage();
+      final r = Repository(
+        localStorage: local,
+        remoteStorages: {'main': home, secondAddress: second},
+      );
+      final me = User(id: 'me', name: 'me', storageKey: 'main')
+        ..domainStorages['d1'] = secondAddress;
+      local.lastModels['me'] = me;
+
+      await r.saveModel(me, null, false);
+      await r.runSyncForTest();
+
+      // Кластер пользователя (User-модель и её реестр) - всегда дом,
+      // карта доменов его не перетягивает во второй инстанс.
+      expect(home.lastModels['me'], isA<User>());
+      expect(second.lastModels, isEmpty);
+      expect(second.lastRegistries, isEmpty);
+    });
+
+    test('a registry of a mapped domain is read from the mapped storage', () async {
+      final local = RoutingLocalStorage();
+      final home = MockRemoteStorage();
+      final second = MockRemoteStorage();
+      final r = Repository(
+        localStorage: local,
+        remoteStorages: {'main': home, secondAddress: second},
+      );
+      final me = User(id: 'me', name: 'me', storageKey: 'main',
+          domainsIds: ['d1'])
+        ..domainStorages['d1'] = secondAddress;
+      local.lastModels['me'] = me;
+      final domain = Domain(
+        id: 'd1',
+        title: 'D',
+        originatorId: 'me',
+        registryId: 'r-d1',
+      );
+      local.lastModels['d1'] = domain;
+      final localRegistry = Registry(id: 'r-d1', parentId: 'd1');
+      localRegistry.addNewTransaction(
+          Transaction.zero('me', 'details', 'creation', ['d1'], 'path'));
+      local.lastRegistries['r-d1'] = localRegistry;
+      await r.updateRegistryWatches();
+
+      // Продвинутый реестр лежит ТОЛЬКО во втором хранилище: если чтение
+      // ушло в 'main' (легаси-маршрут), дельта не дочитается вовсе.
+      final advanced = Registry(id: 'r-d1', parentId: 'd1');
+      advanced.addNewTransaction(
+          Transaction.zero('me', 'details', 'creation', ['d1'], 'path'));
+      advanced.addNewTransaction(
+          Transaction.zero('me', 'details', 'creation', ['d1'], 'path'));
+      second.lastRegistries['r-d1'] = advanced;
+
+      await r.onRemoteRegistryChange('r-d1', remoteLastIdx: 1);
+
+      expect(local.lastRegistries['r-d1']?.lastTransactionIndex, 1);
+    });
+  });
+
   // Локальный реестр «впереди» удалённого или реестра нет на сервере; или
   // контейнер вообще ни разу не подтверждён синком (создан офлайн, а очередь
   // жила только в памяти процесса). Сверка ставит кластер в очередь, чтобы он
@@ -3061,6 +3228,20 @@ void main() {
       final domain = await seedOfflineDomain();
       final stale = await confirmLocally(domain);
       domain.storageKey = 'other';
+      r.requestRegistryReconcile();
+      await r.runSyncForTest();
+      expect(remote.reads, isEmpty);
+      expect(localStorage.registriesMap.containsKey(stale.id), isTrue);
+    });
+
+    test('a container mapped to a storage that is not connected is skipped', () async {
+      // Адрес из карты domainStorages (шаг 11 ред. 2), хранилище не
+      // подключено: тот же skip, что для легаси storageKey - иначе сверка
+      // «реестра нет» в домашнем хранилище сбросила бы подтверждённые
+      // строки кластера, живущего во втором инстансе.
+      final domain = await seedOfflineDomain();
+      final stale = await confirmLocally(domain);
+      user.domainStorages[domain.id] = 'FirebaseRealtimeDatabase@e2';
       r.requestRegistryReconcile();
       await r.runSyncForTest();
       expect(remote.reads, isEmpty);

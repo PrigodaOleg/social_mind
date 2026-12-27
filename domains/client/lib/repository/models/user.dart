@@ -7,12 +7,14 @@ class User extends Model {
     required this.name,
     registryId,
     List<String>? domainsIds,
+    Map<String, String>? domainStorages,
     avatarId,
     firstName,
     lastName,
     description,
     this.storageKey = '',
   })  : domainsIds = domainsIds ?? <String>[],
+        domainStorages = domainStorages ?? <String, String>{},
         registryId = registryId ?? '',
         firstName = firstName ?? '',
         lastName = lastName ?? '',
@@ -25,6 +27,16 @@ class User extends Model {
   User.fromJson(super.json)
       : name = json['name'] as String,
         domainsIds = List<String>.from(json['domainsIds'] ?? []),
+        domainStorages = json['domainStorages'] is Map
+            ? Map<String, String>.fromEntries(
+                (json['domainStorages'] as Map).entries.map(
+                  (entry) => MapEntry(
+                    entry.key.toString(),
+                    entry.value?.toString() ?? '',
+                  ),
+                ),
+              )
+            : <String, String>{},
         registryId = (json['registryId'] ?? '') as String,
         avatarId = (json['avatarId'] ?? '') as String,
         firstName = (json['firstName'] ?? '') as String,
@@ -48,6 +60,15 @@ class User extends Model {
 
   final String name;
   List<String> domainsIds;
+
+  /// Карта «домен → хранилище» (шаг 11 ред. 2): {domainId: адрес}, адрес =
+  /// ключ подключения (storageKey; для чужого инстанса - storageKey@instance).
+  /// Нет записи (или пусто) - доменное хранилище не задано картой, маршрут
+  /// легаси-поля Domain.storageKey, для пустых - основной слот (RTDB «дом»)
+  /// как раньше. Поле аддитивно: старые данные без него читаются пустой
+  /// картой, текущие данные не мигрируются. Едет с записью пользователя
+  /// через домашнее хранилище - все устройства видят, где что лежит.
+  Map<String, String> domainStorages;
 
   String registryId;
 
@@ -95,6 +116,11 @@ class User extends Model {
     ..addAll({
       "name": name,
       "domainsIds": domainsIds,
+      // Всегда пишем поле (и пустой картой): транспорт кладёт map-поля
+      // поключево, пустая карта ничего не пишет на сервер, а удаление
+      // последней записи доносится tombstone'ом (_buildMapDeletions
+      // считает исчезнувшие map-ключи по полям нового JSON).
+      'domainStorages': domainStorages,
       "registryId": registryId,
       'avatarId': avatarId,
       'firstName': firstName,
@@ -119,6 +145,9 @@ class User extends Model {
     switch (from) {
       case Domain():
         domainsIds.remove(from.id);
+        // Карта «домен → хранилище» следует за списком доменов: запись без
+        // домена становится tombstone'ом на транспорте (шаг 11 ред. 2).
+        domainStorages.remove(from.id);
       default:
         super.unlink(to: to, from: from);
         break;
@@ -130,6 +159,7 @@ class User extends Model {
     String? name,
     String? registryId,
     List<String>? domainsIds,
+    Map<String, String>? domainStorages,
     String? avatarId,
     String? firstName,
     String? lastName,
@@ -144,6 +174,7 @@ class User extends Model {
       name: name ?? this.name,
       registryId: registryId ?? this.registryId,
       domainsIds: domainsIds ?? this.domainsIds,
+      domainStorages: domainStorages ?? this.domainStorages,
       avatarId: avatarId ?? this.avatarId,
       firstName: firstName ?? this.firstName,
       lastName: lastName ?? this.lastName,
