@@ -459,7 +459,12 @@ class MeshStorage {
     await _updateBeaconLabels();
     _beaconLabelsTimer = Timer.periodic(
         const Duration(minutes: 1), (_) => unawaited(_updateBeaconLabels()));
-    _beaconSub = b.received.listen(_onBeaconReceived);
+    _beaconSub = b.received.listen(
+      _onBeaconReceived,
+      // Ошибка потока сокета (например, проглоченный EACCES send до фикса
+      // маяка) не должна убивать приём без обработчика (ревью №1).
+      onError: (Object e) => meshLog('mesh beacon receive error', e),
+    );
   }
 
   /// Метки на текущий и следующий интервал (стык ротации).

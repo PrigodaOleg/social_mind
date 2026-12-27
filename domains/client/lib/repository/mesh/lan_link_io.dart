@@ -173,6 +173,10 @@ class MeshBeacon {
       reuseAddress: true,
       reusePort: false,
     );
+    // SO_BROADCAST обязателен: без него send на 255.255.255.255 молча
+    // возвращает 0 — EACCES SDK гасит в микротаске reportError,
+    // try/catch вокруг send не ловит (ревью №1).
+    _socket!.broadcastEnabled = true;
     _started = true;
     _send();
     _timer = Timer.periodic(interval, (_) => _send());
@@ -184,7 +188,13 @@ class MeshBeacon {
     final payload = utf8.encode(
         MeshBeaconPayload(tcpPort: tcpPort, labels: labels).encode());
     try {
-      socket.send(payload, InternetAddress(broadcastAddress), beaconPort);
+      final sent = socket.send(
+          payload, InternetAddress(broadcastAddress), beaconPort);
+      // send не бросает: неудача — короткий возврат (0) и ошибка в
+      // reportError. Логируем, чтобы маяк не умирал молча.
+      if (sent < payload.length) {
+        meshLog('mesh beacon short send', 'sent $sent of ${payload.length}');
+      }
     } on Object catch (e) {
       // Broadcast может быть зажат прошивкой/сетью — запасной путь адрес
       // из QR (раздел «Риски»). Не роняем.
