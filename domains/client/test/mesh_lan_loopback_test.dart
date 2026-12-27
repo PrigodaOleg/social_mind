@@ -1,9 +1,8 @@
 // LAN-тест MeshStorage v1 на loopback (шаг 51, PR 1): два MeshStorage с
 // реальными LanMeshLink (dart:io, TCP 127.0.0.1) — сопряжение по QR-офферу
-// с адресом, рукопожатие поверх TCP, квитанция push, остановка линка.
-// boundPort берётся у реального LanMeshLink (lan_link_io.dart).
+// с адресом, рукопожатие поверх TCP, квитанция push, остановка линка,
+// живой UDP-маяк и перезапуск линка stop→start (D10).
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kinnee/repository/mesh/mesh.dart';
@@ -155,4 +154,65 @@ void main() {
       await beacon.stop();
     }
   }, timeout: const Timeout(Duration(seconds: 30)));
+
+  test('LanMeshLink stop→start: входящие снова принимаются; маяк стартует',
+      () async {
+    final serverLink = LanMeshLink();
+    final clientLink = LanMeshLink();
+    try {
+      await serverLink.start();
+      await clientLink.start();
+      final port = serverLink.listenPort;
+      expect(port!, greaterThan(0));
+
+      final first = serverLink.incoming.first;
+      final c1 = await clientLink
+          .connect(MeshLinkEndpoint('127.0.0.1', port))
+          .timeout(const Duration(seconds: 5));
+      final s1 = await first.timeout(const Duration(seconds: 5));
+      await c1.close();
+      await s1.close();
+
+      // stop() и start() тех же экземпляров (D10: выход→вход).
+      await serverLink.stop();
+      await clientLink.stop();
+      await serverLink.start();
+      await clientLink.start();
+      final port2 = serverLink.listenPort!;
+      expect(port2, greaterThan(0), reason: 'слушатель перебинден');
+
+      final second = serverLink.incoming.first;
+      final c2 = await clientLink
+          .connect(MeshLinkEndpoint('127.0.0.1', port2))
+          .timeout(const Duration(seconds: 5));
+      final s2 = await second.timeout(
+        const Duration(seconds: 5),
+        onTimeout: () =>
+            fail('входящее соединение после stop→start не принято'),
+      );
+      await c2.close();
+      await s2.close();
+
+      // Маяк на том же экземпляре: stop→start поднимает сокет и рассылку.
+      final beacon = MeshBeacon(
+        beaconPort: 47392,
+        interval: const Duration(milliseconds: 100),
+        broadcastAddress: '255.255.255.255',
+      );
+      beacon.tcpPort = 1;
+      beacon.labels = const ['lbl-restart'];
+      await beacon.start();
+      await beacon.stop();
+      expect(beacon.isStarted, isFalse);
+      await beacon.start();
+      expect(beacon.isStarted, isTrue);
+      final sighting =
+          await beacon.received.first.timeout(const Duration(seconds: 10));
+      expect(sighting.payload.labels, contains('lbl-restart'));
+      await beacon.stop();
+    } finally {
+      await serverLink.stop();
+      await clientLink.stop();
+    }
+  }, timeout: const Timeout(Duration(seconds: 60)));
 }

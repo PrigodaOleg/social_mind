@@ -652,6 +652,61 @@ void main() {
       }
     });
 
+    test('stop→start на тех же экземплярах: входящие принимаются, push жив',
+        () async {
+      final f = _Fixture();
+      final providerB = RecordingProvider();
+      try {
+        await f.start();
+        // ProviderA обслуживает только A; для push A→B нужен провайдер на B.
+        f.b.serve(providerB);
+        await f.pair();
+
+        // Выход (stop) и повторный вход (start) — ТЕ ЖЕ экземпляры (D10:
+        // один MeshStorage из Repository.init(), start после логина).
+        await f.a.stop();
+        await f.b.stop();
+        await f.a.start('user-1');
+        await f.b.start('user-1');
+
+        // Пары сохранены (D10), переподключение без повторного сопряжения.
+        await f.a.wake();
+        await f.b.wake();
+        await _waitReady(f.a, const Duration(seconds: 5));
+        await _waitReady(f.b, const Duration(seconds: 5));
+
+        // Входящие на B приняты: A доставляет пакет, B отвечает квитанцией.
+        final ackAB = await f.a.push(
+          MeshPackageFrame(
+            deviceId: f.aId,
+            seq: 1,
+            ref: 'restart-ab',
+            edits: const [
+              {'id': 'm1', 'json': {'k': 'v'}},
+            ],
+            deletes: const [],
+          ),
+          deviceId: f.bId,
+        );
+        expect(ackAB.ref, 'restart-ab');
+
+        // Входящие на A приняты: B доставляет пакет, A отвечает.
+        final ackBA = await f.b.push(
+          MeshPackageFrame(
+            deviceId: f.bId,
+            seq: 1,
+            ref: 'restart-ba',
+            edits: const [],
+            deletes: const [],
+          ),
+          deviceId: f.aId,
+        );
+        expect(ackBA.ref, 'restart-ba');
+      } finally {
+        await f.dispose();
+      }
+    });
+
     test('stop() закрывает сессии и сообщает отключение', () async {
       final f = _Fixture();
       try {

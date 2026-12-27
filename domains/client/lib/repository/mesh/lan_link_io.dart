@@ -67,7 +67,9 @@ class LanMeshLink implements MeshLink {
   final int requestedPort;
   ServerSocket? _server;
   bool _started = false;
-  final StreamController<MeshLinkConnection> _incoming =
+  // Не final: stop() закрывает контроллер навсегда, start() пересоздаёт
+  // (D10 — start/stop на одном экземпляре не убивает входящие).
+  StreamController<MeshLinkConnection> _incoming =
       StreamController<MeshLinkConnection>.broadcast();
   final List<MeshLinkConnection> _connections = [];
 
@@ -91,6 +93,9 @@ class LanMeshLink implements MeshLink {
   @override
   Future<void> start() async {
     if (_started) return;
+    if (_incoming.isClosed) {
+      _incoming = StreamController<MeshLinkConnection>.broadcast();
+    }
     _server = await ServerSocket.bind(
       InternetAddress.anyIPv4,
       requestedPort,

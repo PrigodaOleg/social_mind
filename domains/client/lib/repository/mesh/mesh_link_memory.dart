@@ -23,6 +23,10 @@ class MemoryMeshNetwork {
 
   void _unbind(String name) => _bound.remove(name);
 
+  /// Повторный bind тем же экземпляром (start после stop): имя в сети
+  /// восстанавливается за тем же линком (D10 — один экземпляр на сессию).
+  void _rebind(MemoryMeshLink link) => _bound[link.endpointName] = link;
+
   Future<MeshLinkConnection> connect(String name) {
     final to = _bound[name];
     if (to == null || !to.isStarted) {
@@ -40,7 +44,8 @@ class MemoryMeshLink implements MeshLink {
   final MemoryMeshNetwork network;
   final String endpointName;
   bool _started = false;
-  final StreamController<MeshLinkConnection> _incoming =
+  // Не final: stop() закрывает контроллер навсегда, start() пересоздаёт.
+  StreamController<MeshLinkConnection> _incoming =
       StreamController<MeshLinkConnection>.broadcast();
 
   MemoryMeshLink._(this.network, this.endpointName);
@@ -59,6 +64,12 @@ class MemoryMeshLink implements MeshLink {
 
   @override
   Future<void> start() async {
+    if (_started) return;
+    // stop() снимал имя с сети — возвращаем за тем же экземпляром (D10).
+    network._rebind(this);
+    if (_incoming.isClosed) {
+      _incoming = StreamController<MeshLinkConnection>.broadcast();
+    }
     _started = true;
   }
 
