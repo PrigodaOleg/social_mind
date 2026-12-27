@@ -794,6 +794,15 @@ class MeshStorage {
       await channel.close();
       throw MeshUnavailable(MeshUnavailable.rejected, 'handshake failed: $e');
     }
+    // Аутентификация оффера (D6/2.4): рукопожатие идёт с тем, кто ответил
+    // на адрес из QR, — сверяем его идентичность с ключами оффера побайтово,
+    // иначе активный атакующий в LAN закрепляется как «первое устройство»
+    // (MITM по адресу, ревью №2).
+    if (!_identityEquals(hs.peerIdentity, offer.keys)) {
+      await channel.close();
+      throw const MeshUnavailable(
+          MeshUnavailable.rejected, 'offer keys mismatch');
+    }
     try {
       final peerId = hs.peerIdentity.deviceId;
       final known = _peers[peerId];

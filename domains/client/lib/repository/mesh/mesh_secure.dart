@@ -90,9 +90,16 @@ class MeshIdentityPublic {
     if (ed is! String || x is! String) {
       throw const FormatException('identity keys missing');
     }
+    final edBytes = base64Decode(ed);
+    final xBytes = base64Decode(x);
+    // Ключи Ed25519 и X25519 — ровно 32 байта; обрезанный/подменённый
+    // ключ из чужого QR не должен доходить до рукопожатия (ревью №2).
+    if (edBytes.length != 32 || xBytes.length != 32) {
+      throw const FormatException('identity keys must be 32 bytes');
+    }
     return MeshIdentityPublic(
-        ed25519: Uint8List.fromList(base64Decode(ed)),
-        x25519: Uint8List.fromList(base64Decode(x)));
+        ed25519: Uint8List.fromList(edBytes),
+        x25519: Uint8List.fromList(xBytes));
   }
 }
 

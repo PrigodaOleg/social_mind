@@ -238,6 +238,89 @@ void main() {
         await f.dispose();
       }
     });
+
+    test('ключи оффера ≠ ответившая сторона — rejected, записи нет '
+        '(MITM по адресу)', () async {
+      final net = MemoryMeshNetwork();
+      final providerA = RecordingProvider();
+      final a = MeshStorage(
+          link: net.bind('a'),
+          config: _cfg,
+          keyStore: MemoryMeshKeyStore(),
+          peerStore: MemoryMeshPeerStore());
+      final b = MeshStorage(
+          link: net.bind('b'),
+          config: _cfg,
+          keyStore: MemoryMeshKeyStore(),
+          peerStore: MemoryMeshPeerStore());
+      // «Атакующий» — валидный mesh-участник со своей идентичностью,
+      // авто-подтверждает всех запросы (подконтрольный клиент).
+      final m = MeshStorage(
+          link: net.bind('m'),
+          config: _cfg,
+          keyStore: MemoryMeshKeyStore(),
+          peerStore: MemoryMeshPeerStore());
+      final subs = <StreamSubscription<dynamic>>[];
+      try {
+        await a.start('user-1');
+        await b.start('user-1');
+        await m.start('user-1');
+        a.serve(providerA);
+        subs.add(m.pairingRequests
+            .listen((r) => m.approvePairing(r.device.deviceId)));
+
+        // Оффер A из QR; атакующий в LAN переписывает адрес на свой
+        // слушатель (ARP-spoofing / чужая точка доступа).
+        final offer = await a.beginPairing(addressHost: 'a');
+        final tampered = MeshPairingOffer(
+          userId: offer.userId,
+          device: offer.device,
+          keys: offer.keys, // ключи A — как в подлинном QR
+          address: const MeshLinkEndpoint('m'), // адрес M
+        );
+
+        await expectLater(
+          b.confirmPairing(tampered),
+          throwsA(isA<MeshUnavailable>().having(
+              (e) => e.code, 'code', MeshUnavailable.rejected)),
+        );
+        // Ключи атакующего не закреплены: записи о «паре» нет.
+        expect(b.peersSnapshot, isEmpty);
+        // И у атакующего нет закреплённого пира B: канал закрыт до
+        // PairAccept-обмена записями.
+        expect(m.peersSnapshot, isEmpty);
+      } finally {
+        for (final s in subs) {
+          await s.cancel();
+        }
+        await a.dispose();
+        await b.dispose();
+        await m.dispose();
+      }
+    });
+
+    test('MeshIdentityPublic.fromB64 отвергает ключи не 32 байта', () {
+      final good = MeshIdentityPublic(
+        ed25519: Uint8List.fromList(List.filled(32, 1)),
+        x25519: Uint8List.fromList(List.filled(32, 2)),
+      );
+      expect(MeshIdentityPublic.fromB64(good.toB64()).fingerprint,
+          good.fingerprint);
+
+      final short = MeshPairingOffer(
+        userId: 'user-1',
+        device: const MeshDeviceInfo(
+            deviceId: 'd', userId: 'user-1', name: 'n'),
+        keys: MeshIdentityPublic(
+          ed25519: Uint8List.fromList(List.filled(31, 1)), // обрезан ключ
+          x25519: Uint8List.fromList(List.filled(32, 2)),
+        ),
+      ).toJson()['keys'] as Map<String, dynamic>;
+      expect(
+        () => MeshIdentityPublic.fromB64(short),
+        throwsA(isA<FormatException>()),
+      );
+    });
   });
 
   group('push/ACK (доставлено или исключение, D3)', () {
