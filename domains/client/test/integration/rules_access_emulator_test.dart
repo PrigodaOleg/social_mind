@@ -375,4 +375,38 @@ void main() {
       isTrue,
     );
   });
+
+  test('schema marker: write is monotonic integer, delete is denied', () async {
+    // Замок схемы (шаг 10): маркер schema/version читается клиентом до
+    // первой записи. Форма записи ограничена правилами: целое >= 1, не ниже
+    // стоящей версии, без удаления - пишет любой аккаунт приложения
+    // (маркер общий на хранилище, поднимает первый клиент новой версии).
+    await signInAs('rules-owner');
+    expect(
+      await storage.saveRaw('schema', {
+        'version': 1,
+        'updatedAt': 1760000000000,
+        'updatedBy': 'rules-owner',
+      }),
+      isTrue,
+    );
+    final read = await storage.readRaw('schema');
+    expect(read?['version'], 1);
+    // Повтор той же версии (бэкфилл вторым клиентом) - разрешён...
+    expect(await storage.saveRaw('schema', {'version': 1}, merge: true), isTrue);
+    // ...подъём - разрешён...
+    expect(await storage.saveRaw('schema', {'version': 2}, merge: true), isTrue);
+    expect((await storage.readRaw('schema'))?['version'], 2);
+    // ...даунгрейд, нецелое и удаление - отвергнуты правилами.
+    expect(await storage.saveRaw('schema', {'version': 1}, merge: true), isFalse);
+    expect(await storage.saveRaw('schema', {'version': 2.5}, merge: true), isFalse);
+    expect(
+      await db.ref('schema').remove().then((_) => true, onError: (_) => false),
+      isFalse,
+    );
+    expect((await storage.readRaw('schema'))?['version'], 2);
+    // Анониму маркер не читается (как и всё остальное).
+    await auth.signOut();
+    expect(await storage.readRaw('schema'), isNull);
+  });
 }

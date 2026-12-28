@@ -1199,6 +1199,12 @@ abstract class AppLocalizations {
   /// **'Сохранены только на этом устройстве: не удалось войти в удалённое хранилище. Выйдите и войдите снова с верным секретом.'**
   String get syncBlockedAuthBody;
 
+  /// No description provided for @syncBlockedSchemaBody.
+  ///
+  /// In ru, this message translates to:
+  /// **'Хранилище обновлено новой версией приложения. Обновите приложение — изменения сохранены на устройстве и уйдут после обновления.'**
+  String get syncBlockedSchemaBody;
+
   /// No description provided for @syncBlockedDismiss.
   ///
   /// In ru, this message translates to:

@@ -170,6 +170,29 @@ void main() {
         reason: 'every write still requires an app account');
   });
 
+  test('schema marker node: monotonic integer version, no deletion', () {
+    // Замок схемы (шаг 10): клиент читает schema/version до первой записи;
+    // «слишком новое» хранилище он ставит на паузу сам. Форма записи
+    // ограничена правилами (деплой раньше клиента): целое >= 1, не ниже
+    // стоящей версии, без удаления.
+    final rules = sanitizedRules();
+    expect(rules.keys, contains('schema'),
+        reason: 'the schema marker node must exist');
+    final schema = rules['schema'] as Map<String, dynamic>;
+    final write = schema['.write'].toString();
+    expect(write, contains('newData.exists()'),
+        reason: '.validate is not checked on null writes - deletion must be '
+            'denied by .write');
+    expect(write, contains('newData.child(\'version\').val() >= data.child(\'version\').val()'),
+        reason: 'downgrading the marker must be denied');
+    final versionValidate = ((schema['version'] as Map<String, dynamic>)['.validate']
+            as String)
+        .toString();
+    expect(versionValidate, contains('isNumber'));
+    expect(versionValidate, contains('>= 1'),
+        reason: 'the version is a positive integer');
+  });
+
   test('every rule expression has balanced parentheses', () {
     // Эмулятор отвергает файл правил целиком из-за одной лишней скобки
     // (missed ; before statement) - и молча fallback'ит на permissive.

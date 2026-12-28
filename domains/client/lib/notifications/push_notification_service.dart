@@ -310,6 +310,8 @@ class PushNotificationService {
           ? {if (repository.connectedStorages[myStorageKey] != null) myStorageKey: repository.connectedStorages[myStorageKey]!}
           : repository.connectedStorages;
       for (var storageEntry in targetStorages.entries) {
+        // Замок схемы: в залоченное хранилище не-модели не пишутся (шаг 10).
+        if (repository.isStorageSchemaLocked(storageEntry.value)) continue;
         try {
           saved = await storageEntry.value.saveRaw('push_tokens/${repository.myId}/$deviceId', {
             'token': token,

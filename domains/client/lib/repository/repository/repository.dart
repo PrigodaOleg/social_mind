@@ -12,6 +12,7 @@ import 'package:hashlib/hashlib.dart';
 
 import '../models/models.dart';
 import 'exposition.dart';
+import 'storage_schema.dart';
 import 'system_connectivity.dart';
 import '../navigation/navigation_stack.dart';
 
@@ -321,8 +322,11 @@ class Repository {
   /// Сеть вернулась - не ждём унаследованный офлайн-бэкофф: 5 с (обычный
   /// дебаунс), кику goOnline нужно время на реконнект SDK.
   /// Безопасно до init(): postponeSync - no-op, пока late == true.
+  /// Маркеры замка схемы перечитываются: версия могла смениться, пока
+  /// сеть была недоступна.
   void wakeRemoteStorages() {
     _kickOfflineTransports();
+    _invalidateSchemaStates();
     requestRegistryReconcile();
     postponeSync(5);
   }
@@ -357,6 +361,12 @@ class Repository {
   /// Уведомляет только об изменении: повторный отложенный цикл с тем же
   /// кодом не сообщается заново.
   void _setSyncBlocked(String? code) {
+    // Залоченное хранилище держит баннер: подтверждённые циклы исправных
+    // хранилищ не снимают его - снимает только совместимость маркера
+    // ([_applySchemaState]).
+    if (code == null && _storageSchemaStates.values.any((s) => s.isLocked)) {
+      code = kSyncBlockedSchemaTooNew;
+    }
     if (code == _syncBlockedCode) return;
     _syncBlockedCode = code;
     for (final listener in _syncBlockedListeners.values.toList()) {
@@ -378,6 +388,183 @@ class Repository {
     // проверки соединения отвечает так и без сети.
     if (code == 'not-authenticated' && _remotesConnected) {
       _setSyncBlocked('not-authenticated');
+    }
+  }
+
+  // # Замок схемы хранилища (шаг 10).
+  //
+  // Маркер `schema/version` в корне каждого хранилища (классификация и
+  // константы - storage_schema.dart). Читается ДО записи и подписок: готовые
+  // хранилища без свежего состояния - в начале цикла синка, под тем же
+  // мьютексом; таймаут - на стороне репозитория (у readRaw своего нет).
+  // Перечитывание - по событию: возврат сети ([_onRemoteConnected]),
+  // системный сигнал ([wakeRemoteStorages]) и отказ прав (ветка отката
+  // цикла) сбрасывают состояния в unchecked. «Слишком новое» хранилище
+  // ставится на паузу целиком (чтение, запись, подписки) - кластеры
+  // отфильтровываются до отправки, без откатов и без шторма
+  // permission-denied; остальные хранилища работают (изоляция
+  // по-хранилищно, как готовность транспорта). Хранилище без маркера -
+  // легаси: совместимо, маркер поднимается лениво (один раз за сессию,
+  // при отказе - не повторять до реконнекта). Отказ постановки (чужие
+  // правила без узла schema) - не ошибка: хранилище остаётся «без замка».
+
+  /// Состояние замка по ключу подключения ([_remoteStorages]).
+  final Map<String, StorageSchemaState> _storageSchemaStates = {};
+
+  /// Маркер поднимается один раз за сессию на хранилище; при отказе попытка
+  /// не повторяется до реконнекта (множество чистится в [_onRemoteConnected]).
+  final Set<String> _schemaMarkerAttempted = {};
+
+  /// Чтение маркера ограничено таймаутом на стороне репозитория
+  /// (у readRaw транспорта своего нет). visibleForTesting - тесты ставят
+  /// короткий, чтобы не ждать секунд.
+  @visibleForTesting
+  Duration schemaMarkerTimeout = const Duration(seconds: 10);
+
+  /// Залочено ли хранилище по ключу (маркер новее сборки).
+  bool _isStorageKeySchemaLocked(String key) =>
+      _storageSchemaStates[key]?.isLocked == true;
+
+  /// Пауза хранилища по ключу: залочено или ещё не проверено
+  /// (unchecked/checking - «не используется, как неготовое», таблица
+  /// состояний дизайна). Чтение, подписки и сверка работают только с
+  /// проверенными совместимыми хранилищами: форму, которую сборка не умеет
+  /// читать, нельзя вливать в локальную базу.
+  bool _isStorageKeySchemaPaused(String key) {
+    final kind = _storageSchemaStates[key]?.kind;
+    return kind == StorageSchemaKind.locked ||
+        kind == StorageSchemaKind.unchecked ||
+        kind == StorageSchemaKind.checking;
+  }
+
+  /// Пауза инстанса хранилища (в подключенных бывают две записи на один
+  /// инстанс - консервативно: пауза по любому из его ключей).
+  bool _isStorageSchemaPaused(RemoteStorage storage) => _remoteStorages.entries
+      .where((entry) => entry.value == storage)
+      .any((entry) => _isStorageKeySchemaPaused(entry.key));
+
+  /// Публичный предикат для писателей мимо очереди синка (пуш-интенты,
+  /// пуш-токены, правила уведомлений; приглашения - после F1): в залоченное
+  /// хранилище не-модели не пишутся. Строгий замок (только locked): пауза
+  /// проверки писателей мимо очереди не глушит - записи моделей и так идут
+  /// через цикл, где unchecked-хранилища проверены до отправки.
+  bool isStorageSchemaLocked(RemoteStorage storage) => _remoteStorages.entries
+      .where((entry) => entry.value == storage)
+      .any((entry) => _isStorageKeySchemaLocked(entry.key));
+
+  /// Залочен ли маршрут модели (та же маршрутизация, что у записи пачки:
+  /// [_storageForModel] с фолбэком на первое подключённое хранилище).
+  bool _isModelSchemaLocked(Model model) {
+    final storage =
+        _storageForModel(model) ?? _remoteStorages.values.firstOrNull;
+    return storage != null && isStorageSchemaLocked(storage);
+  }
+
+  /// Читает маркеры готовых хранилищ без свежего состояния (в начале цикла,
+  /// под мьютексом синка). Отказ/таймаут чтения - fail-open совместимость
+  /// этой сессии ([StorageSchemaKind.unreadable]); отсутствие маркера -
+  /// легаси. Разблокировка переустанавливает подписки залоченного ранее
+  /// хранилища.
+  Future<void> _refreshSchemaStates() async {
+    final lockedBefore = _storageSchemaStates.keys
+        .where(_isStorageKeySchemaLocked)
+        .toSet();
+    final pending = <MapEntry<String, RemoteStorage>>[
+      for (final entry in _remoteStorages.entries)
+        if (entry.value.isReady)
+          if (_storageSchemaStates[entry.key] == null ||
+              _storageSchemaStates[entry.key]!.kind ==
+                  StorageSchemaKind.unchecked)
+            entry,
+    ];
+    if (pending.isEmpty) return;
+    await Future.wait(
+      pending.map((entry) async {
+        final state = await _readSchemaState(entry.value);
+        _applySchemaState(entry.key, state);
+        // Бэкфилл прода (нет маркера) и подъём (ниже своей версии) - лениво.
+        final needsMarker = state.kind == StorageSchemaKind.legacy ||
+            (state.kind == StorageSchemaKind.compatible &&
+                state.version < kStorageProtocolVersion);
+        if (needsMarker) await _tryWriteSchemaMarker(entry.key, entry.value);
+      }),
+    );
+    final lockedAfter = _storageSchemaStates.keys
+        .where(_isStorageKeySchemaLocked)
+        .toSet();
+    if (lockedBefore.isNotEmpty && lockedAfter.isEmpty) {
+      // Хранилище снова совместимо: подписки снимал переход в locked -
+      // переустанавливаем (очередь никто не чистил, уедет сама).
+      await updateRegistryWatches();
+    }
+  }
+
+  Future<StorageSchemaState> _readSchemaState(RemoteStorage storage) async {
+    try {
+      final marker =
+          await storage.readRaw(kSchemaMarkerPath).timeout(schemaMarkerTimeout);
+      return classifySchemaMarker(marker);
+    } catch (e) {
+      // Таймаут или отказ: «документа нет» и «прочитать не удалось» у
+      // readRaw неразличимы (design 1.5), поэтому отказ - отдельное
+      // состояние fail-open, а не легаси.
+      return const StorageSchemaState(StorageSchemaKind.unreadable);
+    }
+  }
+
+  Future<void> _tryWriteSchemaMarker(String key, RemoteStorage storage) async {
+    if (_schemaMarkerAttempted.contains(key)) return;
+    _schemaMarkerAttempted.add(key);
+    try {
+      final written = await storage
+          .saveRaw(
+            kSchemaMarkerPath,
+            schemaMarkerPayload(
+              updatedBy: myId ?? '',
+              updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+            ),
+            merge: true,
+          )
+          .timeout(schemaMarkerTimeout);
+      if (!written) {
+        // Чужие правила без узла schema (или отказ): хранилище остаётся
+        // «без замка», повтор - после реконнекта.
+        print('Schema marker at $key not written - will retry on reconnect');
+      }
+    } catch (e) {
+      print('Schema marker write at $key failed: $e');
+    }
+  }
+
+  /// Применяет новое состояние: переход в locked снимает действующую
+  /// подписку хранилища и сообщает баннер; выход из locked - снимает.
+  void _applySchemaState(String key, StorageSchemaState state) {
+    final wasLocked = _storageSchemaStates[key]?.isLocked ?? false;
+    _storageSchemaStates[key] = state;
+    if (!wasLocked && state.isLocked) {
+      print(
+        'Schema lock: storage $key is too new '
+        '(marker ${state.version} > $kStorageProtocolVersion) - reads, writes and watches are paused',
+      );
+      final storage = _remoteStorages[key];
+      if (storage != null) _dropRegistryWatch(storage);
+      _setSyncBlocked(kSyncBlockedSchemaTooNew);
+    } else if (wasLocked && !state.isLocked) {
+      print(
+        'Schema lock released at $key (marker ${state.version <= 0 ? 'legacy/unread' : state.version})',
+      );
+      _setSyncBlocked(null);
+    }
+  }
+
+  /// Перечитать маркеры по событию (возврат сети, системный сигнал, отказ
+  /// прав): состояния сбрасываются в unchecked - ближайший цикл перечитает.
+  void _invalidateSchemaStates() {
+    if (_storageSchemaStates.isEmpty) return;
+    for (final key in _storageSchemaStates.keys.toList()) {
+      _storageSchemaStates[key] = const StorageSchemaState(
+        StorageSchemaKind.unchecked,
+      );
     }
   }
 
@@ -848,6 +1035,10 @@ class Repository {
       return;
     }
     _watchConnections();
+    // Замок схемы: маркеры читаются до сверок, записей и подписок - под тем
+    // же мьютексом (шаг 10). «Слишком новое» хранилище не используется
+    // (unchecked/checking), пока маркер не прочитан.
+    await _refreshSchemaStates();
     // Сверка реестров - до отправки и под мьютексом синхронизации: сброс
     // локального реестра и постановка кластера в очередь должны завершиться
     // до того, как цикл построит транзакции. Только при готовых хранилищах
@@ -881,7 +1072,17 @@ class Repository {
     // их молча: модель удалялась бы локально, но в remote не уезжала и
     // «воскресала» при следующем чтении.
     final deletesSnapshot = outgoingDeletes.toList();
-    final deletesById = Map.fromEntries(deletesSnapshot.map((item) => MapEntry(item.id as String, item)));
+    // Замок схемы: удаления залоченных кластеров остаются в очереди
+    // нетронутыми - в пачку не попадают и других хранилищ не удерживают.
+    final deletableSnapshot = deletesSnapshot
+        .where((item) => !_isModelSchemaLocked(item as Model))
+        .toList();
+    final deletesById = Map.fromEntries(deletableSnapshot.map((item) => MapEntry(item.id as String, item)));
+    if (deletableSnapshot.isEmpty && deletesSnapshot.isNotEmpty) {
+      // Только залоченные удаления: тихий пропуск фазы - без activity,
+      // без ретрая (изменится с обновлением приложения или маркера).
+      print('Schema lock: ${deletesSnapshot.length} deletions routed to a too-new storage - holding');
+    } else {
     try {
       await _deleteFromAllRemoteStorages(deletesById);
     } on RemoteStorageUnavailable catch (e) {
@@ -899,7 +1100,7 @@ class Repository {
       // Нет прав на удаление в remote: локально модель не трогаем, а
       // удаление из очереди убираем - иначе оно навсегда блокировало бы
       // исходящие записи. Подписчики модели получают отказ.
-      for (final item in deletesSnapshot) {
+      for (final item in deletableSnapshot) {
         outgoingDeletes.remove(item);
       }
       _accessDeniedCallback(deletesById);
@@ -919,7 +1120,7 @@ class Repository {
     // Если все прошло успешно, то вызываем событие, по которому произойдет удаление такого объекта.
     // Из очереди убираем только отправленные удаления.
     bool deletesConfirmed = false;
-    for (final item in deletesSnapshot) {
+    for (final item in deletableSnapshot) {
       if (!outgoingDeletes.contains(item)) continue; // отвергнутые удаления выше
       deletesConfirmed = true;
       _localStorage.deleteItem(item.id);
@@ -932,6 +1133,7 @@ class Repository {
       _setSyncBlocked(null);
       _offlineBackoffIdx = 0;
       _notifyPendingChanges();
+    }
     }
 
     // Отправляем локальные изменения в удаленное хранилище (реестровый
@@ -949,72 +1151,101 @@ class Repository {
       return;
     }
     final outgoingSnapshot = outgoingChanges.toList();
-    int saved = 0;
-    try {
-      saved = await syncWithRemoteStorage(
-        Map.fromEntries(outgoingSnapshot.map((item) => MapEntry(item.id, item))),
-        runId: runId,
+    // Замок схемы: кластеры залоченного хранилища отфильтровываются
+    // ДО отправки чего-либо - остаются в очереди и пакетах истории
+    // нетронутыми (без отката, без шторма permission-denied); кластеры
+    // остальных хранилищ уходят как обычно - залоченное не удерживает
+    // общую пачку.
+    final sendableSnapshot = <Model>[
+      for (final item in outgoingSnapshot)
+        if (!_isModelSchemaLocked(item)) item,
+    ];
+    final lockedPending = sendableSnapshot.length != outgoingSnapshot.length;
+    if (lockedPending && sendableSnapshot.isEmpty) {
+      // Только залоченное: цикл не делает вид, что идёт работа - индикатор
+      // не крутится, статус «отложено по сети» не ставится, ретрай по
+      // расписанию не нужен (изменится с обновлением приложения или маркера).
+      print(
+        'Schema lock: all ${outgoingSnapshot.length} outgoing models are routed to a too-new storage - holding',
       );
-    } on RemoteStorageUnavailable catch (e) {
-      // Транспорт не подтвердил запись сервером. Очередь и голова истории
-      // не тронуты: та же пачка уйдет следующим циклом - его будит событие
-      // соединения после повторной авторизации (см. [_onRemoteConnected])
-      // или новое изменение. Раньше транспорт «проглатывал» сетевые ошибки
-      // и возвращал число, пачка считалась залитой и терялась.
-      print('Sync deferred (${e.code}): ${outgoingSnapshot.length} models stay queued');
-      if (runId == _syncRunId) {
-        _setSyncActivity(SyncActivity.deferred(e.code));
+    } else {
+      int saved = 0;
+      try {
+        saved = await syncWithRemoteStorage(
+          Map.fromEntries(sendableSnapshot.map((item) => MapEntry(item.id, item))),
+          runId: runId,
+          // Голова истории общая на все кластеры окна: пока залоченные
+          // модели сидят в очереди, голова не продвигается - их база
+          // ребейза живёт в ней.
+          clearHistoryHead: !lockedPending,
+        );
+      } on RemoteStorageUnavailable catch (e) {
+        // Транспорт не подтвердил запись сервером. Очередь и голова истории
+        // не тронуты: та же пачка уйдет следующим циклом - его будит событие
+        // соединения после повторной авторизации (см. [_onRemoteConnected])
+        // или новое изменение. Раньше транспорт «проглатывал» сетевые ошибки
+        // и возвращал число, пачка считалась залитой и терялась.
+        print('Sync deferred (${e.code}): ${outgoingSnapshot.length} models stay queued');
+        if (runId == _syncRunId) {
+          _setSyncActivity(SyncActivity.deferred(e.code));
+        }
+        _rescheduleAfter(e.code);
+        _reportSyncBlock(e.code);
+        return;
       }
-      _rescheduleAfter(e.code);
-      _reportSyncBlock(e.code);
-      return;
-    }
-    // Зомби-цикл: подтверждением пачки (очередь, голова истории, слушатели)
-    // владеет новый цикл.
-    if (runId != _syncRunId) {
-      print('Sync: stale cycle aborted after write');
-      return;
-    }
-    // 0 - отказ по правам или неразрешимый конфликт: правки уже откачены
-    // внутри syncWithRemoteStorage, подтверждения сервером не было.
-    final confirmed = outgoingSnapshot.isNotEmpty && saved > 0;
-    if (!confirmed && outgoingSnapshot.isNotEmpty && runId == _syncRunId) {
-      // Пачка откачена (права, неразрешимый конфликт) - индикатор показывает
-      // исход цикла, слушатели счётчика видят опустевшую очередь.
-      _setSyncActivity(const SyncActivity.error('rollback'));
-    }
-    if (confirmed) {
-      print('Sync completed: ${outgoingSnapshot.length} models confirmed by the server');
-      // Запись подтверждена сервером: блокировка синхронизации снята,
-      // офлайн-бэкофф отработал - счётчик с начала.
-      _setSyncBlocked(null);
-      _offlineBackoffIdx = 0;
-      if (runId == _syncRunId) {
-        _setSyncActivity(const SyncActivity.idle());
+      // Зомби-цикл: подтверждением пачки (очередь, голова истории, слушатели)
+      // владеет новый цикл.
+      if (runId != _syncRunId) {
+        print('Sync: stale cycle aborted after write');
+        return;
       }
-    }
-    // Побочные эффекты успешно отправленных СВОИХ моделей (push-интерты):
-    // только после успешного syncWithRemoteStorage - интент публикуется тогда
-    // же, когда данные доехали до облака; при неудаче сеть повторит весь цикл.
-    if (confirmed && outgoingSyncListeners.isNotEmpty) {
-      // Дедуп по id (очередь может держать несколько правок одной модели в
-      // пачке) - слушателю уходит финальное состояние каждой модели.
-      final syncedModels = <String, Model>{
-        for (final item in outgoingSnapshot) item.id: item,
-      }.values.toList();
-      for (final listener in outgoingSyncListeners.values.toList()) {
-        listener(syncedModels);
+      // 0 - отказ по правам или неразрешимый конфликт: правки уже откачены
+      // внутри syncWithRemoteStorage, подтверждения сервером не было.
+      final confirmed = sendableSnapshot.isNotEmpty && saved > 0;
+      if (!confirmed && sendableSnapshot.isNotEmpty && runId == _syncRunId) {
+        // Пачка откачена (права, неразрешимый конфликт) - индикатор показывает
+        // исход цикла, слушатели счётчика видят опустевшую очередь.
+        _setSyncActivity(const SyncActivity.error('rollback'));
+        // Современный симптом «сохранилось, но не видно» - повод сверить
+        // версию маркера (шаг 10): отказ прав мог означать смену контракта.
+        _invalidateSchemaStates();
       }
-    }
-    // Вызываем для каждого синхронизированного элемента событие для слушателя
-    if (confirmed) {
-      for (final id in outgoingSnapshot.map((item) => item.id).toSet()) {
-        _findAndCallListeners(id);
+      if (confirmed) {
+        print('Sync completed: ${sendableSnapshot.length} models confirmed by the server');
+        // Запись подтверждена сервером: блокировка синхронизации снята,
+        // офлайн-бэкофф отработал - счётчик с начала.
+        _setSyncBlocked(null);
+        _offlineBackoffIdx = 0;
+        if (runId == _syncRunId) {
+          _setSyncActivity(const SyncActivity.idle());
+        }
       }
-    }
-    // Из очереди убираем только отправленные модели
-    for (final item in outgoingSnapshot) {
-      outgoingChanges.remove(item);
+      // Побочные эффекты успешно отправленных СВОИХ моделей (push-интерты):
+      // только после успешного syncWithRemoteStorage - интент публикуется тогда
+      // же, когда данные доехали до облака; при неудаче сеть повторит весь цикл.
+      if (confirmed && outgoingSyncListeners.isNotEmpty) {
+        // Дедуп по id (очередь может держать несколько правок одной модели в
+        // пачке) - слушателю уходит финальное состояние каждой модели.
+        final syncedModels = <String, Model>{
+          for (final item in sendableSnapshot) item.id: item,
+        }.values.toList();
+        for (final listener in outgoingSyncListeners.values.toList()) {
+          listener(syncedModels);
+        }
+      }
+      // Вызываем для каждого синхронизированного элемента событие для слушателя
+      if (confirmed) {
+        for (final id in sendableSnapshot.map((item) => item.id).toSet()) {
+          _findAndCallListeners(id);
+        }
+      }
+      // Из очереди убираем: успех - только отправленные модели (залоченные
+      // остаются: их история удержана через clearHistoryHead: false);
+      // откат - весь снапшот (локальные строки восстановлены из базы
+      // ребейза, включая залоченные: откат - исход окна целиком).
+      for (final item in (confirmed ? sendableSnapshot : outgoingSnapshot)) {
+        outgoingChanges.remove(item);
+      }
     }
     _notifyPendingChanges();
 
@@ -1211,7 +1442,15 @@ class Repository {
     final seen = <RemoteStorage>{};
     for (var storageEntry in _remoteStorages.entries) {
       final storage = storageEntry.value;
-      if (!storage.isReady || !seen.add(storage)) continue;
+      // Залоченное (и ещё не проверенное) хранилище не подписывается:
+      // чужая форма не должна приезжать подпиской. Снятие замка (или
+      // первая проверка) переустанавливает подписку ближайшим
+      // updateRegistryWatches().
+      if (!storage.isReady ||
+          !seen.add(storage) ||
+          _isStorageKeySchemaPaused(storageEntry.key)) {
+        continue;
+      }
       final watched = _watchedIdsByStorage.putIfAbsent(storage, () => {});
       final newIds = registryIds.difference(watched);
       if (newIds.isEmpty) continue;
@@ -1568,10 +1807,17 @@ class Repository {
   // ребейз и обработка коллизий записи выполняются здесь же; транспортные
   // операции (маршрутизация записи/чтения моделей) - соседние приватные
   // методы. Автор транзакций - локальный пользователь.
+  //
+  // [clearHistoryHead] - замок схемы (шаг 10): голова очереди истории
+  // общая на все кластеры окна, и пока залоченные модели сидят в очереди,
+  // она не продвигается (в ней база ребейза удержанных правок). false
+  // ставит только цикл синка; прямой вызов (тесты, коллаборация) работает
+  // как раньше.
   @visibleForTesting
   Future<int> syncWithRemoteStorage(
     Map<String, Model> localItems, {
     int? runId,
+    bool clearHistoryHead = true,
   }) async {
     // Генерационный токен (см. [_syncRunId]): только цикл под мьютексом
     // передаёт свой runId - прямой вызов (тесты, коллаборация) без проверок.
@@ -1734,7 +1980,10 @@ class Repository {
             _adoptMeIfMine(model);
           }
         }
-        _localStorage.clearHistoryQueueHead();
+        // Замок схемы: с залоченными моделями в очереди голова истории
+        // удерживается (в ней база ребейза удержанных правок) - параметр
+        // ставит только цикл синка (см. вызов в _doDelayedSync).
+        if (clearHistoryHead) _localStorage.clearHistoryQueueHead();
       } on RemoteStorageWriteCollision {
         // Не залилось
         isRemoteRegistriesActual = false;
@@ -2388,6 +2637,12 @@ class Repository {
         // Пока идёт штатная авторизация (authRemoteStorages при старте и
         // после входа), повторный вход не запускаем - она завершится сама.
         if (_authInFlight == 0) await _authenticatePendingStorages();
+        // Замок схемы: маркеры перечитываются по событию соединения;
+        // попытка постановки маркера тоже разрешается заново (до
+        // реконнекта - не повторять).
+        _schemaMarkerAttempted.clear();
+        _invalidateSchemaStates();
+        await _refreshSchemaStates();
         await updateRegistryWatches();
         requestRegistryReconcile();
         // SDK подтвердил соединение - не наследуем офлайн-бэкофф (20-60 с)
@@ -2503,7 +2758,12 @@ class Repository {
                 ? container.storageKey
                 : '';
         final storage = storageKey.isEmpty ? _remoteStorages.values.firstOrNull : _storageByKey(storageKey);
-        if (storage == null || !storage.canReadRegistries) {
+        // Замок схемы: реестр залоченного (и не проверенного) хранилища не
+        // сверяется - сброс локальной копии по «слишком новому» хранилищу
+        // опирались бы на непрочитанную форму.
+        if (storage == null ||
+            !storage.canReadRegistries ||
+            _isStorageSchemaPaused(storage)) {
           print('Registry reconcile of ${container.id} skipped: transport not ready for registry reads');
           continue;
         }
@@ -3532,6 +3792,10 @@ class Repository {
   set myId(String? id) {
     // setUserId is async? so just start saving and leave
     _cachedMyId = id;
+    // Новая сессия (вход/выход/смена пользователя): состояния замка схемы
+    // прежнего пользователя не переносятся - маркеры читаются заново.
+    _storageSchemaStates.clear();
+    _schemaMarkerAttempted.clear();
     if (id == null) {
       _cachedMe = null; // logout
       _setSyncBlocked(null);
@@ -3619,8 +3883,12 @@ class Repository {
           _readyStorages.firstOrNull;
       // Неготовый транспорт (нет сети или аккаунта) не читаем: доступ к
       // моделям и реестрам закрыт для анонимов (например, после выхода), и
-      // каждый такой цикл превращался в отказ сервера.
-      if (storage == null || !storage.isReady) continue;
+      // каждый такой цикл превращался в отказ сервера. Залоченное (и ещё не
+      // проверенное) хранилище тоже не читаем: форму, которую сборка не
+      // умеет парсить, нельзя вливать в локальную базу (замок схемы, шаг 10).
+      if (storage == null ||
+          !storage.isReady ||
+          _isStorageSchemaPaused(storage)) continue;
       idsByStorage.putIfAbsent(storage, () => []).add(id);
     }
     for (var entry in idsByStorage.entries) {

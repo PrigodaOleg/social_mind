@@ -245,6 +245,8 @@ class PushIntentPublisher {
       'data': data,
     };
     for (final entry in _repo.connectedStorages.entries) {
+      // Замок схемы: в залоченное хранилище не-модели не пишутся (шаг 10).
+      if (_repo.isStorageSchemaLocked(entry.value)) continue;
       unawaited(
         entry.value.saveRaw('push_intents/${_uuid.v4()}', json).catchError((_) => false),
       );

@@ -34,6 +34,33 @@ class _NoAccountRemoteStorage extends RemoteStorage {
   }
 }
 
+/// Транспорт с картой raw-документов: маркер schema/version читает
+/// репозиторий (замок схемы, шаг 10).
+class _SchemaStorage extends RemoteStorage {
+  final Map<String, dynamic> doc = {};
+
+  @override
+  Future<Map<String, dynamic>?> readRaw(String path) async => doc[path];
+
+  @override
+  Future<bool> saveRaw(
+    String path,
+    Map<String, dynamic> json, {
+    bool merge = false,
+  }) async {
+    doc[path] = merge ? {...(doc[path] ?? const {}), ...json} : json;
+    return true;
+  }
+
+  @override
+  Future<int> saveItems(
+    Map<String, dynamic> items, {
+    Map<String, Map<String, Set<String>>> deletions = const {},
+  }) async {
+    return items.length;
+  }
+}
+
 const _title = 'Изменения не синхронизируются';
 const _dismiss = 'Скрыть';
 
@@ -129,6 +156,42 @@ void main() {
 
     expect(find.byType(MaterialBanner), findsNothing);
     expect(repo.outgoingChanges, hasLength(1));
+  });
+
+  testWidgets('schema-too-new shows its own banner until the marker is compatible',
+      (tester) async {
+    // Замок схемы (шаг 10): маркер новее сборки - хранилище на паузе,
+    // свой текст баннера (обновить приложение).
+    final remote = _SchemaStorage()
+      ..doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion + 1};
+    final repo = Repository(
+      localStorage: MemoryLocalStorage()..seed([User(id: 'me', name: 'me')]),
+      remoteStorages: {'rs': remote},
+    )..myId = 'me';
+    repo.knownRemoteStorages.clear();
+    await _pumpHome(tester, repo);
+    expect(find.byType(MaterialBanner), findsNothing);
+
+    await _editAndSync(repo);
+    await tester.pumpAndSettle();
+    expect(find.text(_title), findsOneWidget);
+    expect(find.textContaining('обновлено новой версией'), findsOneWidget);
+    expect(repo.syncBlockedCode, kSyncBlockedSchemaTooNew);
+    expect(repo.outgoingChanges, hasLength(1));
+
+    // Закрытие действует до следующей блокировки.
+    await tester.tap(find.text(_dismiss));
+    await tester.pumpAndSettle();
+    expect(find.byType(MaterialBanner), findsNothing);
+
+    // Маркер вернулся вниз: правки уезжают, баннер уходит сам.
+    remote.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion};
+    repo.wakeRemoteStorages();
+    await repo.runSyncForTest();
+    await tester.pumpAndSettle();
+    expect(find.byType(MaterialBanner), findsNothing);
+    expect(repo.outgoingChanges, isEmpty);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('a page stack over the shell shows a single banner',
