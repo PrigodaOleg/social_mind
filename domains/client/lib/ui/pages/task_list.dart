@@ -162,7 +162,9 @@ class _TaskListViewState extends State<TaskListView>
     final tileTop = box.localToGlobal(Offset.zero).dy;
     final tileBottom = tileTop + box.size.height;
     final viewportTop = viewport.localToGlobal(Offset.zero).dy;
-    final viewportBottom = viewportTop + viewport.size.height;
+    // Нижняя зона занята FAB «добавить задачу» (отступ списка снизу 88):
+    // тайл за ней считаем невидимым - дотяжка выведет его из-под кнопки.
+    final viewportBottom = viewportTop + viewport.size.height - 96;
     // Допуск в пару пикселей - сглаживание краёв (антиалиасинг рамки).
     return tileTop >= viewportTop - 2 && tileBottom <= viewportBottom + 2;
   }
@@ -185,7 +187,14 @@ class _TaskListViewState extends State<TaskListView>
     }
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final target = _highlightKey.currentContext;
-      if (!mounted || target == null) return;
+      if (!mounted) return;
+      if (target == null) {
+        // Оценка высоты тайла занижена - после прыжка тайл всё ещё за
+        // окном сборки. Снимаем guard: itemBuilder перезапустит постановку,
+        // когда тайл построится (прыжок мог уйти недостаточно далеко).
+        _scrolledToHighlight = false;
+        return;
+      }
       // Тайл был виден сразу (без прыжка) - подсветка без дотяжки; иначе -
       // явная дотяжка (после прыжка тайл стоит у верхнего края).
       if (!jumped && _tileFullyVisible(target)) {
@@ -331,6 +340,11 @@ class _TaskListViewState extends State<TaskListView>
                     // Пульс-подсветка тайла задачи из тапа по уведомлению
                     // (шаг 36): время пульса ведёт страница (_highlightPhase).
                     if (task.id == _highlightId) {
+                      // Тайл построился позже прыжка (оценка высоты занижена
+                      // или пользователь доскроллил сам): поставить на место
+                      // и вооружить пульс - guard в _scheduleScrollToHighlight
+                      // уже снят, если прошлая попытка не нашла тайл.
+                      if (!_highlightArmed) _scheduleScrollToHighlight(state);
                       tile = _HighlightBox(
                         key: _highlightKey,
                         phase: _highlightPhase,
