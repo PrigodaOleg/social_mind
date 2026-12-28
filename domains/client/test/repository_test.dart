@@ -250,6 +250,15 @@ class TrackingRemoteStorage extends RemoteStorage {
   // Если задано - auth() бросает InvalidCredentialException (типизированный
   // аналог invalid-credential, как реальные транспорты отдают в tryLogin).
   bool authInvalidCredential = false;
+  // Первые N вызовов auth бросают InvalidCredentialException - сценарий
+  // гонки логина (#190): первый auth падает на еще не созданной учетке,
+  // повторный после AlreadyExists - успешен. 0 = не бросают.
+  int authInvalidCredentialFirstCalls = 0;
+
+  // Счетчики auth для тестов поздней регистрации (#190): личность реальный
+  // FirebaseStorage доказывает только успешным auth - успех считаем отдельно.
+  int authCalls = 0;
+  int authSuccesses = 0;
 
   String? createLogin;
   String? createPassword;
@@ -281,12 +290,16 @@ class TrackingRemoteStorage extends RemoteStorage {
 
   @override
   Future<bool> auth(String login, String password) async {
+    authCalls++;
     // authLogin здесь - шпион «auth вызывался с этим логином», ставится до
     // броска; реальный FirebaseStorage ставит личность ТОЛЬКО на успехе.
     authLogin = login;
     authPassword = password;
-    if (authInvalidCredential) throw InvalidCredentialException();
+    if (authInvalidCredential || authCalls <= authInvalidCredentialFirstCalls) {
+      throw InvalidCredentialException();
+    }
     if (authError != null) throw Exception(authError);
+    authSuccesses++;
     return authResult;
   }
 
@@ -804,6 +817,43 @@ void main() {
       final r = offlineFirstLogin(tracking);
       await r.authRemoteStorages();
       expect(tracking.createLogin, 'me');
+      expect(r.outgoingChanges.where((m) => m is User && m.id == 'me'), isEmpty);
+    });
+
+    test('login race: retry auth succeeds quietly, same password (#190)', () async {
+      // Гонка логина (диагностика F1, issue #190): параллельный путь логина
+      // (createUserRemoteStorages) создал учетку ТЕМ ЖЕ паролем, наш auth
+      // поймал invalid-credential в момент создания. createUser отвечает
+      // AlreadyExists - повторный auth проходит: это НЕ mismatch, гонка
+      // гасится без тревожного «account already exists with another
+      // password» (прежний print вводил триаж в заблуждение).
+      final tracking = TrackingRemoteStorage()
+        ..authInvalidCredentialFirstCalls = 1
+        ..createThrowsAlreadyExists = true;
+      final r = offlineFirstLogin(tracking);
+      await r.authRemoteStorages();
+      // Первый auth упал, createUser отклонен как AlreadyExists,
+      // повторный auth с тем же паролем - успешен.
+      expect(tracking.authCalls, 2);
+      expect(tracking.createLogin, 'me');
+      expect(tracking.createPassword, 'pw1');
+      expect(tracking.authSuccesses, 1, reason: 'повторный auth доказал личность - не mismatch');
+      // Модель пользователя не дублируется в очередь: ее поставил
+      // параллельный путь логина.
+      expect(r.outgoingChanges.where((m) => m is User && m.id == 'me'), isEmpty);
+    });
+
+    test('real mismatch: retry auth fails again, nothing changed (#190)', () async {
+      // Учетка под другим паролем: повторный auth снова invalid-credential -
+      // это настоящий mismatch (не гонка). Личность не доказана, модель
+      // пользователя в очередь не ставится, локальные данные не тронуты.
+      final tracking = TrackingRemoteStorage()
+        ..authInvalidCredential = true
+        ..createThrowsAlreadyExists = true;
+      final r = offlineFirstLogin(tracking);
+      await r.authRemoteStorages();
+      expect(tracking.authCalls, 2, reason: 'различение требует одного повторного auth');
+      expect(tracking.authSuccesses, 0, reason: 'повторный auth не доказал личность - mismatch');
       expect(r.outgoingChanges.where((m) => m is User && m.id == 'me'), isEmpty);
     });
 

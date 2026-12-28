@@ -2304,8 +2304,29 @@ class Repository {
         }
       }
     } on UserAlreadyExistException {
-      // Существующая учетка с другим паролем: как и раньше, просто auth failed.
-      print('Remote storage $storageKey: account already exists with another password');
+      // Учетка уже есть - но это два разных случая с одним исходом createUser
+      // (диагностика F1, issue #190):
+      // - гонка логина: параллельный путь логина (createUserRemoteStorages)
+      //   создал учетку ТЕМ ЖЕ паролем, а наш auth поймал invalid-credential
+      //   в момент, когда создание еще не завершилось (Firebase с защитой от
+      //   перечисления email отвечает invalid-credential и на несуществующий
+      //   аккаунт). Повторный auth проходит - гасим гонку тихо, без
+      //   тревожного текста (прежний print «already exists with another
+      //   password» вводил триаж в заблуждение: пароль совпадал).
+      // - реальный mismatch: учетка под другим паролем - повторный auth
+      //   снова падает. Формулировка не-тревожная, с идентификаторами
+      //   (uid и ключ хранилища; секреты не печатаются).
+      try {
+        await storage.auth(me.id, password);
+        print(
+          'Remote storage $storageKey: account ${me.id} already exists (created by the parallel login) - signed in',
+        );
+      } catch (retryError) {
+        print(
+          'Remote storage $storageKey: account ${me.id} already exists, but sign-in failed ($retryError) - '
+          'the stored password may differ; nothing was changed',
+        );
+      }
     } catch (createError) {
       print(
         'Remote storage $storageKey create user failed: $createError',
