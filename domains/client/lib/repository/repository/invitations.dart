@@ -30,6 +30,21 @@ bool isSafeRemotePathId(String? id) {
   return _safeIdRegExp.hasMatch(id);
 }
 
+/// Строгий формат UUID v4 - как клиент генерирует id моделей (Uuid().v4
+/// в Model). QR-приглашение кладет копию в путь by-user/<userId>: payload
+/// с «почти-UUID» уезжал в инбокс несуществующего аккаунта, куда не
+/// доберется никто никогда (issue #190, корень 1). Одна опечатка при
+/// ручном вводе base64url мутирует 1-3 байта JSON - структура остается
+/// валидной, портится значение userId; isSafeRemotePathId такой мусор
+/// пропускает. Кривой payload отвергается разбором ДО записи - вместо
+/// тихого «Отправлено» в никуда пользователь видит «QR-код не распознан».
+final _uuidV4RegExp =
+    RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$');
+
+/// Клиентский id (UUID v4; регистр гекс-символов не важен).
+bool isUuidV4(String? id) =>
+    id != null && _uuidV4RegExp.hasMatch(id.toLowerCase());
+
 /// Кодирование payload в параметр `d` URL:
 /// base64url (RFC 4648 section 5, алфавит A-Za-z0-9_-) от UTF-8 байтов
 /// JSON-объекта, БЕЗ padding (символы '=' удаляются). Декодирование
@@ -190,7 +205,9 @@ class InvitationService {
       if (json == null) return null;
       if (json['type'] != 'acquaintance') return null;
       final userId = json['userId'] as String;
-      if (!isSafeRemotePathId(userId)) return null;
+      // Формат обязан быть клиентским UUID v4: isSafeRemotePathId защищает
+      // путь от injection, но пропускал бы «почти-UUID» опечатки (issue #190).
+      if (!isSafeRemotePathId(userId) || !isUuidV4(userId)) return null;
       return (
         userId: userId,
         name: (json['name'] ?? '') as String,

@@ -292,6 +292,11 @@ void main() {
       final remoteStorage = FakeRemoteStorage();
       final r = Repository(localStorage: localStorage, remoteStorages: {'rs': remoteStorage});
       Repository.instance = r;
+      // Детерминированный пользователь с валидным UUID: parseAcquaintanceQr
+      // валидирует формат userId (#190), дефолтный id стаба не подходит.
+      final me = User(id: '123e4567-e89b-42d3-a456-426614174000', name: 'Me', storageKey: 'rs');
+      localStorage.lastModels[me.id] = me;
+      r.myId = me.id;
       final service = InvitationService(r);
       final url = service.acquaintanceQrPayload();
       // URL-форма: лендинг + параметр d (base64url без padding)
@@ -344,15 +349,50 @@ void main() {
           base64Url.encode(utf8.encode(jsonEncode(json))).replaceAll('=', '');
       final d = bare({
         'type': 'acquaintance',
-        'userId': 'u1',
+        // userId - клиентский UUID v4 (формат валидируется разбором, #190)
+        'userId': '123e4567-e89b-42d3-a456-426614174000',
         'name': 'N',
         'storageKey': '',
         'storageInstance': '',
       });
       final parsed = InvitationService.parseAcquaintanceQr(d);
       expect(parsed, isNotNull);
-      expect(parsed!.userId, 'u1');
+      expect(parsed!.userId, '123e4567-e89b-42d3-a456-426614174000');
       expect(parsed.name, 'N');
+    });
+
+    test('parseAcquaintanceQr validates userId as client UUID (issue #190)', () {
+      Map<String, dynamic> payload(String userId) => {
+            'type': 'acquaintance',
+            'userId': userId,
+            'name': 'Olga',
+            'storageKey': 'rs',
+            'storageInstance': 'closers-cd24f',
+          };
+      // Валидный клиентский UUID v4 проходит.
+      final valid =
+          InvitationService.parseAcquaintanceQr(buildQrUrl(payload('263c5c03-bc3c-43f5-a147-8e322618556d')));
+      expect(valid, isNotNull);
+      expect(valid!.userId, '263c5c03-bc3c-43f5-a147-8e322618556d');
+      // Прод-мутация #190: лишний символ при ручном вводе payload
+      // (33 hex-символа вместо 36-символьного UUID) - запись ушла бы в
+      // инбокс несуществующего аккаунта; теперь отвергается разбором.
+      expect(
+        InvitationService.parseAcquaintanceQr(buildQrUrl(payload('263c5c03-bc3c-43f5-a147-8e3222618556d'))),
+        isNull,
+      );
+      // Безопасный для путей, но не клиентский формат - тоже отвергается.
+      expect(InvitationService.parseAcquaintanceQr(buildQrUrl(payload('u1'))), isNull);
+      expect(InvitationService.parseAcquaintanceQr(buildQrUrl(payload(''))), isNull);
+      // Мутированный байт base64url: JSON-структура жива, испорчен один
+      // символ userId (байт 36 = символ 45-й base64-группы) - несуществующий
+      // uid не уходит в путь «Отправлено».
+      final d = base64Url
+          .encode(utf8.encode(jsonEncode(payload('263c5c03-bc3c-43f5-a147-8e322618556d'))))
+          .replaceAll('=', '');
+      final mutated = d.substring(0, 48) + (d[48] == 'X' ? 'W' : 'X') + d.substring(49);
+      expect(mutated, isNot(d));
+      expect(InvitationService.parseAcquaintanceQr(mutated), isNull);
     });
 
     test('sendAcquaintanceInvitation writes to by-user path and adds contact', () async {
@@ -1030,7 +1070,8 @@ group('Security fixes from review', () {
     expect(
       InvitationService.parseAcquaintanceQr(buildQrUrl({
         'type': 'acquaintance',
-        'userId': 'ok_id-1_2',
+        // Клиентский UUID v4: безопасен для путей и валиден разбором (#190)
+        'userId': '123e4567-e89b-42d3-a456-426614174000',
         'name': 'friend',
       })),
       isNotNull,

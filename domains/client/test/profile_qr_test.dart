@@ -47,8 +47,9 @@ void main() {
     return repository;
   }
 
+  // Клиентский id - UUID v4: parseAcquaintanceQr валидирует формат (#190).
   User fullUser() => User(
-        id: 'u1',
+        id: '123e4567-e89b-42d3-a456-426614174000',
         name: 'Ольга',
         storageKey: 'FirebaseRealtimeDatabase',
       );
@@ -63,7 +64,7 @@ void main() {
       final payload = InvitationService(repository).acquaintanceQrPayload();
       final parsed = InvitationService.parseAcquaintanceQr(payload);
       expect(parsed, isNotNull);
-      expect(parsed!.userId, 'u1');
+      expect(parsed!.userId, '123e4567-e89b-42d3-a456-426614174000');
       expect(parsed.name, 'Ольга');
       expect(parsed.storageKey, 'FirebaseRealtimeDatabase');
 

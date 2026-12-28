@@ -1,5 +1,8 @@
+import 'dart:async' as async;
+
 import 'package:bloc/bloc.dart';
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/remote_storage/remote_storage.dart';
 import 'package:equatable/equatable.dart';
 
 /// Типизированная ошибка приглашений для UI (P2-10): человекочитаемый текст
@@ -56,8 +59,44 @@ class InvitationBloc extends Bloc<InvitationEvent, InvitationState> {
   final Repository _repo;
   final InvitationService _invitationService;
 
+  // # Автообновление инбокса (issue #190, UX-фактор и корень 2)
+  //
+  // Список входящих читался один раз при открытии экрана: прочитанное в окне
+  // неготовности транспорта (гонка логина) навсегда выглядело «пусто» с
+  // баннером неудачи, а приглашение, записанное ПОСЛЕ последнего чтения,
+  // появлялось только по явному «Обновить». Механизмы:
+  // 1) событийный переход canReadIncoming false→true - по событиям
+  //    транспорта (соединение хранилища, исход цикла синка), без зондов
+  //    сети (принципы docs/ai/11-ui-background-work.md);
+  // 2) легкая перечитка данных, пока экран открыт: инбокс не приходит
+  //    синком (приглашение - не модель синка), событийной доставки записей
+  //    by-user нет - санкционированный вердиктом #190 опрос данных
+  //    открытого экрана (не эвристика о состоянии сети). Таймер живет
+  //    вместе с bloc - закрывается при уходе со страницы. dart:async
+  //    под алиасом: barrel repository.dart экспортирует доменный
+  //    `class Timer` (repository.dart), он перебивает Timer из dart:async.
+  static const Duration _inboxAutoRefreshInterval = Duration(seconds: 10);
+
+  async.Timer? _autoRefreshTimer;
+  final List<async.StreamSubscription<bool>> _connectionSubscriptions = [];
+  final Set<RemoteStorage> _watchedStorages = {};
+  int? _syncActivityListenerId;
+
+  /// Последнее известное значение [InvitationService.canReadIncoming] -
+  /// перечитка делается только на переходе false→true.
+  bool _transportWasReady = false;
+
   @override
   Future<void> close() {
+    _autoRefreshTimer?.cancel();
+    for (final subscription in _connectionSubscriptions) {
+      subscription.cancel();
+    }
+    _connectionSubscriptions.clear();
+    final listenerId = _syncActivityListenerId;
+    if (listenerId != null) {
+      _repo.removeSyncActivityListener(listenerId);
+    }
     return super.close();
   }
 
@@ -72,7 +111,49 @@ class InvitationBloc extends Bloc<InvitationEvent, InvitationState> {
     ));
     // Списки входящих/исходящих грузим сразу при открытии экрана; любое
     // действие и кнопка «Обновить» перечитывают их без перезахода (P1-16).
+    _startInboxAutoRefresh();
     await _refreshLists(emit);
+  }
+
+  /// Подписаться на сигналы готовности транспорта и запустить перечитку
+  /// открытого экрана (см. блок комментариев над полями).
+  void _startInboxAutoRefresh() {
+    _transportWasReady = _invitationService.canReadIncoming();
+    _syncActivityListenerId = _repo.addSyncActivityListener((_) => _onTransportSignal());
+    _watchStorageConnections();
+    _autoRefreshTimer = async.Timer.periodic(_inboxAutoRefreshInterval, (_) => _onAutoRefreshTick());
+  }
+
+  /// Подписки на соединение каждого подключенного хранилища; дополняется
+  /// на тиках - набор хранилищ может поменяться, пока экран открыт.
+  void _watchStorageConnections() {
+    for (final storage in _repo.connectedStorages.values) {
+      if (!_watchedStorages.add(storage)) continue;
+      _connectionSubscriptions.add(storage.connection.listen((_) => _onTransportSignal()));
+    }
+  }
+
+  /// Событие транспорта (соединение хранилища или исход цикла синка):
+  /// перечитать инбокс на переходе готовности false→true. Так список,
+  /// загруженный в окне неготовности сразу после логина, дозагружается без
+  /// «Обновить» (#190).
+  void _onTransportSignal() {
+    final ready = _invitationService.canReadIncoming();
+    final wasReady = _transportWasReady;
+    _transportWasReady = ready;
+    if (ready && !wasReady) {
+      add(const IncomingInvitationsRefreshRequested());
+    }
+  }
+
+  /// Тик перечитки открытого экрана: ловит и приглашение, записанное уже
+  /// при готовом транспорте, после последнего чтения (#190).
+  void _onAutoRefreshTick() {
+    _watchStorageConnections();
+    _onTransportSignal();
+    if (_invitationService.canReadIncoming() && !state.incomingLoading) {
+      add(const IncomingInvitationsRefreshRequested());
+    }
   }
 
   /// Сгенерировать QR-данные для знакомства (показать свою сторону).
