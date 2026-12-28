@@ -105,8 +105,39 @@ class UiKeys {
   /// Кнопка «Сохранить» в шторке деталей задачи.
   static const taskDetailsSaveButton = Key('kinnee_task_details_save_button');
 
+  /// Чип кандидата в исполнители в шторке деталей задачи (у «я» подпись —
+  /// локализованная «Мне», поэтому ключ по id пользователя).
+  static Key taskExecutorChip(String userId) =>
+      Key('kinnee_task_executor_chip_$userId');
+
   /// Контейнер пульс-подсветки тайла задачи из тапа по уведомлению (шаг 36).
   static const taskTileHighlight = Key('kinnee_task_tile_highlight');
+
+  // -- Таймлайн ---------------------------------------------------------------
+  /// Вкладка «Таймлайн» в нижнем баре каркаса.
+  static Key navTab(String tabId) => Key('kinnee_nav_tab_$tabId');
+
+  /// Вкладка «Лично» в доке таймлайна.
+  static const timelinePersonalTab = Key('kinnee_timeline_personal_tab');
+
+  /// Вкладка домена в доке таймлайна.
+  static Key timelineDomainTab(String domainId) =>
+      Key('kinnee_timeline_domain_tab_$domainId');
+
+  /// Колонка-нить участника в виде домена. Пилюли рисует канва (CustomPaint),
+  /// поэтому ключ стоит на колонке: тест находит пейнтер нити и читает
+  /// его капсулы.
+  static Key timelineThread(String userId) =>
+      Key('kinnee_timeline_thread_$userId');
+
+  // -- Вход (шаг 52) ----------------------------------------------------------
+  /// «Попробовать» (временный пользователь) на экране входа.
+  static const loginBlankUserButton = Key('kinnee_login_blank_user_button');
+
+  /// Переключатель «слить данные прежнего пользователя» на экране входа
+  /// существующего пользователя.
+  static const loginExistingMergeSwitch =
+      Key('kinnee_login_existing_merge_switch');
 
   // -- Профиль ----------------------------------------------------------------
   /// Подтверждение выхода в диалоге «Выйти» (шаг 32-PR2: выход из профиля).

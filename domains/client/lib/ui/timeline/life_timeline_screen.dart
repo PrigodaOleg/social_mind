@@ -4354,6 +4354,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         // Кликабельна вся вертикальная колонка нити (32px на всю высоту дня).
         for (var i = 0; i < participants.length; i++)
           Positioned(
+            key: UiKeys.timelineThread(participants[i].id),
             left: threadCenter(i) - TimelineGeometry.trackColumnWidth / 2,
             top: 0,
             width: TimelineGeometry.trackColumnWidth,
@@ -8365,6 +8366,7 @@ class _BottomControlDockState extends State<_BottomControlDock> {
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   children: [
                     _DockTab(
+                      key: UiKeys.timelinePersonalTab,
                       label: widget.personalLabel,
                       selected: widget.mode == TimelineMode.personalFocus,
                       palette: p,
@@ -8373,6 +8375,7 @@ class _BottomControlDockState extends State<_BottomControlDock> {
                     ),
                     for (final domain in widget.domains)
                       _DockTab(
+                        key: UiKeys.timelineDomainTab(domain.id),
                         label: domain.title,
                         selected: widget.mode == TimelineMode.domainOverview &&
                             domain.id == widget.activeDomainId,
@@ -8596,6 +8599,7 @@ class _WeekScrubberDay extends StatelessWidget {
 /// Вкладка нижнего дока: имя домена с цветной точкой; активная выделена.
 class _DockTab extends StatelessWidget {
   const _DockTab({
+    super.key,
     required this.label,
     required this.selected,
     required this.palette,

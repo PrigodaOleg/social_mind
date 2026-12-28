@@ -166,6 +166,7 @@ class _TaskDetailsSheetState extends State<_TaskDetailsSheet> {
               children: [
                 for (final u in widget.candidates)
                   FilterChip(
+                    key: UiKeys.taskExecutorChip(u.id),
                     label: Text(_userName(u)),
                     selected: _executorId == u.id,
                     onSelected: (_) => setState(() {

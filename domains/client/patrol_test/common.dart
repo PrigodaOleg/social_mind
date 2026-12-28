@@ -12,7 +12,8 @@
 // Селекторы — только по ключам из lib/ui/keys.dart (шаг 38, D5); текст —
 // только для содержимого, которое придумывает сам тест (имена, заголовки).
 import 'package:firebase_core/firebase_core.dart';
-import 'package:flutter_test/flutter_test.dart' show fail;
+import 'package:flutter/material.dart' show SwitchListTile;
+import 'package:flutter_test/flutter_test.dart' show expect, fail, find, isTrue;
 import 'package:kinnee/app.dart';
 import 'package:kinnee/firebase_options.dart';
 import 'package:kinnee/notifications/push_notification_service.dart';
@@ -95,13 +96,27 @@ Future<String> registerNewUser(
 }
 
 /// Вход существующего пользователя через UI (ID + секрет).
+/// [mergePreviousUser] — включить «слить данные прежнего пользователя»
+/// (шаг 52): переключатель появляется в шторке после ввода id, когда в
+/// локальном хранилище есть прежний пользователь с данными для слияния.
 Future<void> loginExistingUser(
   PatrolIntegrationTester $, {
   required String id,
   required String secret,
+  bool mergePreviousUser = false,
 }) async {
   await $(UiKeys.loginExistingUserButton).tap();
   await $(UiKeys.loginExistingIdField).enterText(id);
+  if (mergePreviousUser) {
+    await $(UiKeys.loginExistingMergeSwitch)
+        .waitUntilVisible(timeout: const Duration(seconds: 15));
+    await $(UiKeys.loginExistingMergeSwitch).tap();
+    expect(
+      $.tester.widget<SwitchListTile>(find.byKey(UiKeys.loginExistingMergeSwitch)).value,
+      isTrue,
+      reason: 'patrol: merge switch must be on before submitting',
+    );
+  }
   await $(UiKeys.loginExistingSecretField).enterText(secret);
   await $(UiKeys.loginExistingSubmitButton).tap();
 

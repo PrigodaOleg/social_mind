@@ -181,6 +181,7 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
             if (mergeFromUserId != null) ...[
               const SizedBox(height: 8),
               SwitchListTile(
+                key: UiKeys.loginExistingMergeSwitch,
                 dense: true,
                 value: mergeRequested,
                 onChanged: (value) => setState(() => mergeRequested = value),

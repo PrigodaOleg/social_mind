@@ -3,6 +3,7 @@ import 'package:kinnee/repository/repository.dart';
 
 import 'l10n/app_localizations.dart';
 import 'theme/app_theme.dart';
+import 'keys.dart';
 
 /// Каркас приложения (шаг 32): Scaffold с нижним баром вкладок, над которым
 /// живёт единственный навигатор (история переходов). Здесь же - баннер
@@ -134,6 +135,7 @@ class NavTabBar extends StatelessWidget {
               for (final tab in left)
                 Expanded(
                   child: _NavTabButton(
+                    key: UiKeys.navTab(tab.id),
                     tab: tab,
                     label: NavTabs.label(l, tab),
                     selected: tab.id == selectedTabId,
@@ -155,6 +157,7 @@ class NavTabBar extends StatelessWidget {
               for (final tab in right)
                 Expanded(
                   child: _NavTabButton(
+                    key: UiKeys.navTab(tab.id),
                     tab: tab,
                     label: NavTabs.label(l, tab),
                     selected: tab.id == selectedTabId,
@@ -173,6 +176,7 @@ class NavTabBar extends StatelessWidget {
 /// Кнопка вкладки: иконка + подпись, выбранная - акцентом (стиль _DockTab).
 class _NavTabButton extends StatelessWidget {
   const _NavTabButton({
+    super.key,
     required this.tab,
     required this.label,
     required this.selected,
