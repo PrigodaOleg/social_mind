@@ -70,7 +70,12 @@ class HomeView extends StatelessWidget {
         repository.getModels<Domain>(me.domainsIds).values.toList();
     return LayoutBuilder(
       builder: (context, constraints) {
-        final slot = AdaptiveBreakpoints.of(constraints.maxWidth);
+        // Слот считается от ширины ОКНА, как в каркасе (AppShell): иначе в
+        // полосе ~1024–1104dp рельс уже показан, а страница, получившая
+        // минус ширина рельса, осталась бы в medium — виды разъехались бы.
+        // LayoutBuilder оставлен: перерисовка при ресайзе окна.
+        final slot =
+            AdaptiveBreakpoints.of(MediaQuery.sizeOf(context).width);
         if (slot == AdaptiveSlot.compact) {
           return _CompactDashboard(
               repository: repository, me: me, domains: domains);
