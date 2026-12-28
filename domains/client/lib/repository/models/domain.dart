@@ -101,6 +101,32 @@ class Domain extends Model {
   }
 
   @override
+  bool get isUserCluster => true;
+
+  @override
+  Model clusterCopy({Model? owner, Model? previous}) {
+    final copy = copyWith();
+    if (previous != null) copy.parents.remove(previous.id);
+    if (owner != null) copy.parents[owner.id] = owner.type;
+    return copy;
+  }
+
+  @override
+  Model? rebindUserRefs(String fromId, String toId) {
+    final participants = rebindUserIds(participantsIds, fromId, toId);
+    final observers = rebindUserIds(observersIds, fromId, toId);
+    final originator = originatorId == fromId ? toId : null;
+    if (participants == null && observers == null && originator == null) {
+      return null;
+    }
+    return copyWith(
+      originatorId: originator,
+      participantsIds: participants,
+      observersIds: observers,
+    );
+  }
+
+  @override
   Map<String, dynamic> toJson() => super.toJson()..addAll({
     "isPersonal": isPersonal,
     "originatorId": originatorId,
