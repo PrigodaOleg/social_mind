@@ -53,6 +53,23 @@ class ModelFactory {
   Model call(Map<String, dynamic> json) => fromJson(json);
 }
 
+/// Список [ids] с заменой [fromId] на [toId] (порядок сохранён, дублей
+/// нет, пустые id - мусор прежних версий - не переносятся); null - ссылки
+/// на [fromId] в списке нет, менять нечего. Для перепривязки ссылок при
+/// слиянии данных учёток ([Model.rebindUserRefs]).
+List<String>? rebindUserIds(List<String> ids, String fromId, String toId) {
+  if (!ids.contains(fromId)) return null;
+  final out = <String>[];
+  for (final id in ids) {
+    // Пустые id перепривязывать нечего; в tombstone пустой ключ не идёт
+    // (снёс бы поле).
+    if (id.isEmpty) continue;
+    final rebound = id == fromId ? toId : id;
+    if (!out.contains(rebound)) out.add(rebound);
+  }
+  return out;
+}
+
 // ignore: must_be_immutable
 sealed class Model extends Equatable {
   Model(
@@ -109,6 +126,28 @@ sealed class Model extends Equatable {
   /// семантика - в наследниках (TaskList.tasks и т.п.), общий код ходит
   /// по кластеру обезличенно.
   Set<String> get clusterLinkedIds => const <String>{};
+
+  /// Кластер, который пользователь держит у себя (домен - в domainsIds,
+  /// список задач - в children) и который при слиянии данных учёток
+  /// перепривязывается к другому пользователю
+  /// ([Repository.mergeLocalUserData]). Базовая модель - нет; объявляют
+  /// [Domain] и [TaskList] - общий код слияния о конкретных моделях не знает.
+  bool get isUserCluster => false;
+
+  /// Копия кластера для слияния данных учёток: экземпляры хранилища не
+  /// мутируют (могут стоять в очереди синка). [owner] - записать
+  /// принадлежность пользователю (ссылка в [parents]), [previous] - убрать
+  /// принадлежность прежнему. Без аргументов - точная копия (в записи
+  /// синка родитель обязан присутствовать вместе с ребёнком). Базовая
+  /// модель - не кластер; объявляют кластеры ([isUserCluster]).
+  Model clusterCopy({Model? owner, Model? previous}) => this;
+
+  /// Копия модели со ссылками на пользователя [fromId], перепривязанными
+  /// на [toId] (автор, исполнитель, участники, членство в домене), или null -
+  /// ссылок нет. Для слияния данных учёток: базовая модель пользователей не
+  /// знает; копии экспонирования не перепривязываются (их хозяин - прежний
+  /// владелец оригинала, которого слияние не переносит).
+  Model? rebindUserRefs(String fromId, String toId) => null;
 
   Map<String, dynamic> toJson() => {
         "id": id,

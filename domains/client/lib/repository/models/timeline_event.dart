@@ -45,6 +45,17 @@ class TimelineEvent extends Model with Schedulable, GeoTagged {
   /// id модели User, создавшей событие.
   final String originatorId;
 
+  @override
+  Model? rebindUserRefs(String fromId, String toId) {
+    // Копия экспонирования: хозяин - прежний владелец оригинала, которого
+    // слияние не переносит.
+    if (isExpositionCopy) return null;
+    final participants = rebindUserIds(participantIds, fromId, toId);
+    return participants == null
+        ? null
+        : copyWith(participantIds: participants);
+  }
+
   TimelineEvent copyWith({
     String? title,
     String? description,

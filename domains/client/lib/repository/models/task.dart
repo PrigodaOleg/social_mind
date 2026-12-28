@@ -121,6 +121,24 @@ class Task extends Model with Schedulable, GeoTagged {
   @override
   bool get isAssignable => true;
 
+  @override
+  Model? rebindUserRefs(String fromId, String toId) {
+    // Копия экспонирования: хозяин - прежний владелец оригинала, которого
+    // слияние не переносит.
+    if (isExpositionCopy) return null;
+    final participants = rebindUserIds(participantIds, fromId, toId);
+    final originator = originatorId == fromId ? toId : null;
+    final executor = executorId == fromId ? toId : null;
+    if (participants == null && originator == null && executor == null) {
+      return null;
+    }
+    return copyWith(
+      originatorId: originator,
+      executorId: executor,
+      participantIds: participants,
+    );
+  }
+
   /// Назначить исполнителя (пустая строка - снять): он входит в участников,
   /// прежний исполнитель - уходит из них.
   ///

@@ -38,6 +38,17 @@ class TaskList extends Model {
   @override
   Set<String> get clusterLinkedIds => taskIds.toSet();
 
+  @override
+  bool get isUserCluster => true;
+
+  @override
+  Model clusterCopy({Model? owner, Model? previous}) {
+    final copy = copyWith();
+    if (previous != null) copy.parents.remove(previous.id);
+    if (owner != null) copy.parents[owner.id] = owner.type;
+    return copy;
+  }
+
   void addTask(Task task) {
     tasks[task.id] = task.type;
     task.parents[id] = type;
