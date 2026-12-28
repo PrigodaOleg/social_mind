@@ -87,8 +87,9 @@ void main() {
     await tester.tap(find.widgetWithText(ElevatedButton, 'Accept'));
     await tester.pumpAndSettle();
 
-    // Мини-обновление: карточка показывает принятый статус без перезахода.
-    expect(find.text('Accepted'), findsOneWidget);
+    // Обратная связь тапа (P1-16, канон #190): обработанная карточка
+    // уходит из «Входящих» (accepted - история решений).
+    expect(find.text('Accepted'), findsNothing);
     // Единственный оставшийся «Pending» - не входящее, а новое исходящее:
     // accept создал домен и отправил партнёру domainJoin (он виден в
     // «Исходящих» со своим статусом).
@@ -300,6 +301,51 @@ void main() {
     expect(find.text('from Alice'), findsOneWidget);
     expect(find.text('Joining a shared domain'), findsNothing);
     // approved приглашению в домен решение ещё доступно
+    expect(find.widgetWithText(ElevatedButton, 'Accept'), findsOneWidget);
+    expect(find.text('Decline'), findsOneWidget);
+  });
+
+  testWidgets('actionable-only list (#190): duplicates collapse, resolved hidden', (tester) async {
+    final storage = FakeLocalStorage();
+    final remote = ControllableRemoteStorage();
+    final r = Repository(localStorage: storage, remoteStorages: {'rs': remote});
+    Repository.instance = r;
+    storage.storedModels['me'] = User(id: 'me', name: 'Me', storageKey: 'rs');
+    r.myId = 'me';
+
+    // Прод #190 (кейс Ольги): несколько approved-дубликатов ОДНОГО домена.
+    for (final id in ['d1', 'd2', 'd3']) {
+      final invite = Invitation(
+        id: id,
+        originatorId: 'user2',
+        inviteeId: 'me',
+        invitationType: InvitationType.domainJoin,
+        status: InvitationStatus.approved,
+        domainId: 'dom1',
+        title: 'Family',
+        description: 'Alice',
+        inviteeName: 'Me',
+      );
+      await remote.saveRaw('invitations/by-user/me/$id', invite.toJson());
+    }
+    // Решённая копия (accepted знакомство) - история, не «Входящие».
+    final resolved = Invitation(
+      id: 'done1',
+      originatorId: 'user3',
+      inviteeId: 'me',
+      status: InvitationStatus.accepted,
+      title: 'Знакомство с Bob',
+    );
+    await remote.saveRaw('invitations/by-user/me/done1', resolved.toJson());
+
+    await pumpPage(tester, r);
+
+    // Дубликаты схлопнулись: одна карточка предложения на домен.
+    expect(find.text('Invitation to the group \u201cFamily\u201d'), findsOneWidget);
+    // Решённая копия скрыта целиком: ни имени, ни метки статуса.
+    expect(find.text('Bob'), findsNothing);
+    expect(find.text('Accepted'), findsNothing);
+    // Кнопки решения - только на единственной карточке предложения.
     expect(find.widgetWithText(ElevatedButton, 'Accept'), findsOneWidget);
     expect(find.text('Decline'), findsOneWidget);
   });

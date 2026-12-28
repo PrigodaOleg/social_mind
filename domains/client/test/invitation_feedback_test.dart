@@ -112,6 +112,21 @@ Invitation _incoming(String id, {String originator = 'user2', InvitationStatus s
   );
 }
 
+/// domainJoin-копия в инбоксе (approved после кворума, шаг 30).
+Invitation _join(String id, {String domain = 'dom1', InvitationStatus status = InvitationStatus.approved}) {
+  return Invitation(
+    id: id,
+    originatorId: 'user2',
+    inviteeId: 'me',
+    invitationType: InvitationType.domainJoin,
+    status: status,
+    domainId: domain,
+    storageKey: 'rs',
+    title: 'Дом $domain',
+    description: 'User Два',
+  );
+}
+
 /// Валидный клиентский UUID v4 для QR-фикстур: parseAcquaintanceQr
 /// валидирует формат userId (issue #190). Публичный - используется и в
 /// invitation_page_test.dart.
@@ -248,10 +263,11 @@ void main() {
       expect(domain!.participantsIds, containsAll(['me', 'user2']));
 
       final incoming = await service.readIncomingInvitations();
-      final byId = {for (final i in incoming) i.id: i};
-      expect(byId['inv1']!.status, InvitationStatus.accepted);
+      // Канон списка «Входящие» (#190): accepted - история, карточка ушла;
       // Второе приглашение НЕ принято вслепую: решение по нему отдельное.
-      expect(byId['inv2']!.status, InvitationStatus.pending);
+      expect(incoming, hasLength(1));
+      expect(incoming.single.id, 'inv2');
+      expect(incoming.single.status, InvitationStatus.pending);
     });
 
     test('idempotency guard: repeated accept returns null, no duplicate domain', () async {
@@ -344,6 +360,85 @@ void main() {
 
       expect(await service.acceptIncomingInvitation('missing'), isNull);
       expect(await service.acceptIncomingInvitation('other'), isNull);
+    });
+  });
+
+  group('Actionable incoming list (#190)', () {
+    test('list shows only actionable: pending + approved domainJoin', () async {
+      final storage = FakeLocalStorage();
+      final remote = ControllableRemoteStorage();
+      final r = _repo(storage: storage, remote: remote, meId: 'me');
+      final service = InvitationService(r);
+      // Actionable: pending-знакомство + approved domainJoin (кворум).
+      await remote.saveRaw('invitations/by-user/me/a1', _incoming('a1').toJson());
+      await remote.saveRaw('invitations/by-user/me/j1', _join('j1').toJson());
+      // История решений - во «Входящих» не показывается (раньше висела
+      // вечно, issue #190 F1).
+      await remote.saveRaw('invitations/by-user/me/a2', _incoming('a2', originator: 'user3', status: InvitationStatus.accepted).toJson());
+      await remote.saveRaw('invitations/by-user/me/a3', _incoming('a3', originator: 'user4', status: InvitationStatus.declined).toJson());
+      await remote.saveRaw('invitations/by-user/me/j2', _join('j2', domain: 'dom2', status: InvitationStatus.canceled).toJson());
+
+      final incoming = await service.readIncomingInvitations();
+      expect(incoming.map((i) => i.id).toSet(), {'a1', 'j1'});
+    });
+
+    test('approved duplicates of one domain collapse into one card', () async {
+      final storage = FakeLocalStorage();
+      final remote = ControllableRemoteStorage();
+      final r = _repo(storage: storage, remote: remote, meId: 'me');
+      final service = InvitationService(r);
+      // Прод #190 (кейс Ольги): 3 approved-дубликата ОДНОГО домена с
+      // разными id - раньше три карточки с кнопкой «Принять».
+      await remote.saveRaw('invitations/by-user/me/d1', _join('d1', domain: 'dom1').toJson());
+      await remote.saveRaw('invitations/by-user/me/d2', _join('d2', domain: 'dom1').toJson());
+      await remote.saveRaw('invitations/by-user/me/d3', _join('d3', domain: 'dom1').toJson());
+      // Другой домен - отдельное предложение, своя карточка.
+      await remote.saveRaw('invitations/by-user/me/e1', _join('e1', domain: 'dom2').toJson());
+
+      final incoming = await service.readIncomingInvitations();
+      expect(incoming, hasLength(2));
+      expect(incoming.map((i) => i.domainId).toSet(), {'dom1', 'dom2'});
+    });
+
+    test('stale pending acquaintance heals to accepted and disappears', () async {
+      final storage = FakeLocalStorage();
+      final remote = ControllableRemoteStorage();
+      final r = _repo(storage: storage, remote: remote, meId: 'me');
+      final service = InvitationService(r);
+      // Знакомство с user2 уже состоялось: домен и контакт есть (прод
+      // #190: pending-дубликат от уже знакомого отправителя выглядел
+      // живой карточкой при идемпотентном тапе).
+      remote.lastModels['user2'] = User(id: 'user2', name: 'User Два');
+      await service.createMutualDomain(otherUserId: 'user2', otherUserName: 'User Два');
+      await remote.saveRaw('invitations/by-user/me/stale1', _incoming('stale1').toJson());
+      // Свежее знакомство от третьего лица - остаётся actionable.
+      await remote.saveRaw('invitations/by-user/me/fresh', _incoming('fresh', originator: 'user5').toJson());
+
+      final incoming = await service.readIncomingInvitations();
+      expect(incoming.map((i) => i.id), ['fresh']);
+
+      // Дозапись статуса в копию инбокса (_syncInboxStatus-путём):
+      // легаси-копия затихает без миграций, повторный accept не создает
+      // дубликат домена.
+      final stored = await remote.readRaw('invitations/by-user/me/stale1');
+      expect(stored!['status'], 'accepted');
+    });
+
+    test('stale approved domainJoin (domain already joined) heals too', () async {
+      final storage = FakeLocalStorage();
+      final remote = ControllableRemoteStorage();
+      final r = _repo(storage: storage, remote: remote, meId: 'me');
+      final service = InvitationService(r);
+      // Домен уже в domainsIds - присоединение состоялось (возможно, через
+      // дубликат карточки): копии этого domainJoin больше не actionable.
+      (storage.storedModels['me'] as User).domainsIds.add('dom9');
+      await remote.saveRaw('invitations/by-user/me/sj1', _join('sj1', domain: 'dom9').toJson());
+      await remote.saveRaw('invitations/by-user/me/ok1', _join('ok1', domain: 'dom10').toJson());
+
+      final incoming = await service.readIncomingInvitations();
+      expect(incoming.map((i) => i.id), ['ok1']);
+      final stored = await remote.readRaw('invitations/by-user/me/sj1');
+      expect(stored!['status'], 'accepted');
     });
   });
 
@@ -495,19 +590,32 @@ void main() {
       final remote = ControllableRemoteStorage();
       final r = _repo(storage: storage, remote: remote, meId: 'me');
       await remote.saveRaw('invitations/by-user/me/inv1', _incoming('inv1').toJson());
-      await remote.saveRaw('invitations/by-user/me/inv2', _incoming('inv2').toJson());
+      // inv2 - от ДРУГОГО отправителя (user3): два pending-знакомства одного
+      // originator'а - одно предложение, список схлопывает их в одну
+      // карточку (канон #190); latent-баг фикстуры без originator'а
+      // всплыл именно на схлопывании.
+      await remote.saveRaw('invitations/by-user/me/inv2', _incoming('inv2', originator: 'user3').toJson());
       remote.lastModels['user2'] = User(id: 'user2', name: 'User Два');
       remote.lastModels['user3'] = User(id: 'user3', name: 'User Три');
       final bloc = InvitationBloc(repository: r);
+
       bloc.add(const IncomingInvitationsRefreshRequested());
       await waitState(bloc, (s) => s.incomingItems.length == 2 && !s.incomingLoading);
 
       bloc.add(const IncomingInvitationAccepted('inv1'));
-      final state = await waitState(bloc, (s) => s.lastAction == 'acquaintance_accepted:inv1');
+      // Ждём именно пост-refresh состояние: карточка inv1 ушла из списка.
+      final state = await waitState(
+        bloc,
+        (s) =>
+            s.lastAction == 'acquaintance_accepted:inv1' &&
+            s.incomingItems.isNotEmpty &&
+            s.incomingItems.every((i) => i.invitation.id != 'inv1'),
+      );
 
-      final byId = {for (final item in state.incomingItems) item.invitation.id: item};
-      expect(byId['inv1']!.invitation.status, InvitationStatus.accepted);
-      expect(byId['inv2']!.invitation.status, InvitationStatus.pending);
+      // Обратная связь тапа (P1-16, канон #190): обработанная карточка
+      // уходит из «Входящих» (accepted - история), исход тапа виден по
+      // lastAction и createdDomains; вторая остаётся actionable.
+      expect(state.incomingItems.single.invitation.id, 'inv2');
       expect(state.createdDomains, hasLength(1));
       await Future<void>.delayed(const Duration(milliseconds: 100));
       await bloc.close();
@@ -523,9 +631,12 @@ void main() {
       await waitState(bloc, (s) => s.incomingItems.isNotEmpty && !s.incomingLoading);
 
       bloc.add(const IncomingInvitationDeclined('inv1'));
-      final state = await waitState(bloc, (s) => s.lastAction == 'invitation_declined:inv1');
+      // Пост-refresh: declined-карточка ушла из списка (канон #190).
+      final state = await waitState(
+        bloc,
+        (s) => s.lastAction == 'invitation_declined:inv1' && s.incomingItems.isEmpty,
+      );
 
-      expect(state.incomingItems.first.invitation.status, InvitationStatus.declined);
       await Future<void>.delayed(const Duration(milliseconds: 100));
       await bloc.close();
     });

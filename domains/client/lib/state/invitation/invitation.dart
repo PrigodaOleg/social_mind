@@ -24,15 +24,13 @@ class InvitationListItem extends Equatable {
   final Invitation invitation;
   final String displayName;
 
-  /// Решение ещё не принято - показываем кнопки «Принять»/«Отклонить»:
-  /// pending (легаси-путь знакомства) и approved domainJoin (шаг 30 -
-  /// кворум набран, приглашаемому ещё можно отказаться).
-  bool get isPending => invitation.status == InvitationStatus.pending;
+  /// Решение ещё не принято - показываем кнопки «Принять»/«Отклонить».
+  /// Семантика одна со списком входящих: actionable-фильтр сервиса
+  /// ([InvitationService.isActionable], канон #190) - pending и approved
+  /// domainJoin; прочие статусы из списка и так не доезжают.
+  bool get isDecidable => InvitationService.isActionable(invitation);
 
-  bool get isDecidable =>
-      isPending ||
-      (invitation.invitationType == InvitationType.domainJoin &&
-          invitation.status == InvitationStatus.approved);
+  bool get isPending => invitation.status == InvitationStatus.pending;
 
   @override
   List<Object?> get props => [invitation, displayName];
