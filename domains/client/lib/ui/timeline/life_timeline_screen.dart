@@ -8129,7 +8129,13 @@ class _BottomControlDockState extends State<_BottomControlDock> {
   // (неделя «сегодня» по локали телефона) на (p − _kWeekAnchor) недель.
   // Якорь и первый день недели фиксируются один раз в
   // didChangeDependencies — страницы не плывут между сборками.
-  static const int _kWeekAnchor = 100000;
+  // ±50 лет (5201 страница, ~1.7 млн px максимальный offset). Больше НЕ
+  // нужно ни одному сценарию (лента следует за просматриваемым днём), а
+  // гигантский jumpTo центром списка на ширинах с повторяющейся десятичной
+  // дробью itemExtent (pixel_5: 328.7272727...) ловит debug-ассерт точности
+  // SliverFixedExtentBoxAdaptor и убивает приложение (CI ран #202 28.12,
+  // шаг 128 — открытие таймлайна; release не задет, debug-сборки задеты).
+  static const int _kWeekAnchor = 2600;
   PageController? _weekController;
   int _firstDayOfWeek = DateTime.monday;
   DateTime? _anchorWeek;
