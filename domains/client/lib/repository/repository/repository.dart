@@ -2832,7 +2832,16 @@ class Repository {
             _localStorage.getItem(id: entry.key) is TaskList)
           entry.key,
     ];
-    if (domainIds.isEmpty && listIds.isEmpty) {
+    // Кластеры, сливавшиеся прежней версией кода (она не перепривязывала
+    // ссылки на временного): они уже у текущего, а задачи в них всё ещё
+    // «чужие». Повторное слияние - дозавязка ссылок (user-scenario #190).
+    final sharedDomainIds = [
+      for (final id in from.domainsIds)
+        if (current.domainsIds.contains(id) &&
+            _localStorage.getItem(id: id) is Domain)
+          id,
+    ];
+    if (domainIds.isEmpty && listIds.isEmpty && sharedDomainIds.isEmpty) {
       print('Merge: previous user $fromUserId has no own clusters - nothing to merge');
       return false;
     }
@@ -2876,17 +2885,53 @@ class Repository {
             .addAll(_rebindUserRefs(root, from.id, current.id, rebound));
       }
     }
-    // Текущий пользователь принимает кластеры: домены - в domainsIds
-    // (User.link(to: Domain) в продукте тоже кладет только туда, children
-    // домены не получает), списки задач - в children (обратные ссылки
-    // для правил).
-    final mergedMe = current.copyWith(
-      domainsIds: [...current.domainsIds, ...domainIds],
-    );
-    for (final id in listIds) {
-      mergedMe.children[id] = (TaskList).toString();
+    // Ранее слитые кластеры: дозавязка участия в домене и ссылок в делах.
+    // Копии домена и списков едут в пачке - правила RTDB требуют родителей
+    // в той же записи, что и дети.
+    for (final id in sharedDomainIds) {
+      final stored = _localStorage.getItem(id: id) as Domain;
+      final participants =
+          _rebindIds(stored.participantsIds, from.id, current.id);
+      final observers = _rebindIds(stored.observersIds, from.id, current.id);
+      final originator = stored.originatorId == from.id ? current.id : null;
+      final refs = _rebindUserRefs(stored, from.id, current.id, rebound);
+      if (participants == null &&
+          observers == null &&
+          originator == null &&
+          refs.isEmpty) {
+        continue;
+      }
+      mergedModels.add(stored.copyWith(
+        originatorId: originator,
+        participantsIds: participants,
+        observersIds: observers,
+      ));
+      if (refs.isNotEmpty) {
+        for (final childId in stored.children.keys) {
+          final child = _localStorage.getItem(id: childId);
+          if (child is TaskList) mergedModels.add(child.copyWith());
+        }
+      }
+      mergedModels.addAll(refs);
     }
-    mergedModels.add(mergedMe);
+    // Текущий пользователь принимает кластеры (когда есть новые): домены -
+    // в domainsIds (User.link(to: Domain) в продукте тоже кладет только
+    // туда, children домены не получает), списки задач - в children
+    // (обратные ссылки для правил). Дозавязка без новых кластеров «me» не
+    // трогает.
+    final mergesClusters = domainIds.isNotEmpty || listIds.isNotEmpty;
+    if (mergesClusters) {
+      final mergedMe = current.copyWith(
+        domainsIds: [...current.domainsIds, ...domainIds],
+      );
+      for (final id in listIds) {
+        mergedMe.children[id] = (TaskList).toString();
+      }
+      mergedModels.add(mergedMe);
+    } else if (mergedModels.isEmpty) {
+      print('Merge: previous user $fromUserId - nothing to rebind');
+      return false;
+    }
     // Сверка реестров в начале цикла пачки: кластеры, ни разу не
     // подтвержденные синком, получат сброс локальных строк и genesis уже
     // от текущего пользователя. mergedMe уже принят кешем (_adoptMeIfMine
@@ -2911,6 +2956,9 @@ class Repository {
     if (!ids.contains(fromId)) return null;
     final out = <String>[];
     for (final id in ids) {
+      // Пустые id - мусор прежних версий: перепривязывать нечего, в
+      // tombstone пустой ключ не идёт (снёс бы поле).
+      if (id.isEmpty) continue;
       final rebound = id == fromId ? toId : id;
       if (!out.contains(rebound)) out.add(rebound);
     }
@@ -3685,7 +3733,7 @@ class Repository {
 
   // Tombstones для транспорта: удалённые ключи map-полей (unlink/removeTask)
   // и исчезнувшие элементы list-полей (participantsIds, participantIds) в
-  // виде {modelId: {field: {ключи}}}. Считываются здесь, в repository, по
+  // виде {modelId: {field: {ключи}}}. Считаются здесь, в repository, по
   // базе ребейза (oldItems - состояние моделей до окна синхронизации из
   // head-пакета очереди): ключ есть в базе, но исчез из нового состояния -
   // доносится до удалённого хранилища как удаление. Транспорт прежнего
@@ -3697,6 +3745,8 @@ class Repository {
     Map<String, Model> newItems,
   ) {
     final deletions = <String, Map<String, Set<String>>>{};
+    // Объявления list-путей - каталог моделей транспорта (один на вызов).
+    final factories = FirebaseStorage().models;
     for (final entry in newItems.entries) {
       final oldModel = oldItems[entry.key];
       if (oldModel == null) continue;
@@ -3724,8 +3774,7 @@ class Repository {
       // id не пишутся (tombstone с пустым ключом снёс бы поле целиком).
       // Вложенные пути (`a.b`) здесь не разбираются: map-ветка выше.
       final listPaths =
-          FirebaseStorage().models[entry.value.type]?.jsonListPaths ??
-              const <String>[];
+          factories[entry.value.type]?.jsonListPaths ?? const <String>[];
       for (final path in listPaths) {
         if (path.contains('.')) continue;
         final newList = newJson[path];
