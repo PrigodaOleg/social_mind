@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:kinnee/repository/repository.dart';
 
+import 'adaptive.dart';
 import 'keys.dart';
 import 'l10n/app_localizations.dart';
 import 'theme/app_theme.dart';
@@ -14,6 +15,12 @@ import 'theme/app_theme.dart';
 /// снимает с body нижний отступ (SafeArea(top: false) дока пуст, системный
 /// отступ забирает бар) - на «Расписании» док + бар суммарно 148dp
 /// (§3.6 дизайн-дока шага 32, правила пилюль П1–П19 не затрагиваются).
+///
+/// RFC #191, этап 1: точки раскладки по [LayoutBuilder] ([AdaptiveBreakpoints]).
+/// Compact и Medium - нижний бар как на шаге 32; Expanded (десктоп,
+/// > 1024dp) - [NavTabRail] над тем же реестром [NavTabs], нижний бар
+/// не рисуется. Логин/сплэш (selectedTabId == null) - барьер и для бара,
+/// и для рельса.
 
 /// Слот реестра вкладок: упорядоченный список (id, путь-корень, иконка);
 /// подпись - из ARB, родные слова каждого языка ([NavTabs.label]).
@@ -419,18 +426,99 @@ class _AppShellState extends State<AppShell> {
   Widget build(BuildContext context) {
     final showBar =
         widget.selectedTabId != null && widget.onTabSelected != null;
-    return Scaffold(
-      // Клавиатуру обрабатывают вложенные Scaffold'ы страниц, как и до
-      // каркаса: без этой строки сжатие применялось бы дважды, а бар уезжал
-      // бы вверх вместе с клавиатурой.
-      resizeToAvoidBottomInset: false,
-      body: widget.child,
-      bottomNavigationBar: showBar
-          ? NavTabBar(
-              selectedTabId: widget.selectedTabId,
-              onTabSelected: widget.onTabSelected!,
-            )
-          : null,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Точка раскладки каркаса (RFC #191, этап 1): на Expanded рельс
+        // заменяет нижний бар, вкладки те же из реестра NavTabs.
+        final showRail =
+            showBar && AdaptiveBreakpoints.of(constraints.maxWidth) ==
+                AdaptiveSlot.expanded;
+        return Scaffold(
+          // Клавиатуру обрабатывают вложенные Scaffold'ы страниц, как и до
+          // каркаса: без этой строки сжатие применялось бы дважды, а бар
+          // уезжал бы вверх вместе с клавиатурой.
+          resizeToAvoidBottomInset: false,
+          body: showRail
+              ? Row(
+                  children: [
+                    NavTabRail(
+                      selectedTabId: widget.selectedTabId,
+                      onTabSelected: widget.onTabSelected!,
+                    ),
+                    VerticalDivider(
+                      width: 1,
+                      thickness: 1,
+                      color: TimelinePalette.of(Theme.of(context).brightness)
+                          .border,
+                    ),
+                    Expanded(child: widget.child),
+                  ],
+                )
+              : widget.child,
+          bottomNavigationBar: showBar && !showRail
+              ? NavTabBar(
+                  selectedTabId: widget.selectedTabId,
+                  onTabSelected: widget.onTabSelected!,
+                )
+              : null,
+        );
+      },
+    );
+  }
+}
+
+/// NavigationRail каркаса (RFC #191, этап 1): вкладки того же реестра
+/// [NavTabs.visible], что и нижний бар. Показывается на Expanded
+/// (> 1024dp) вместо бара; прыжок вкладкой идёт через тот же
+/// [AppShell.onTabSelected] (делегатский selectTab, D9) - запись истории.
+///
+/// Лимит «Ещё» нижнего бара ([NavTabs.maxAssigned]) на рельсе не нужен:
+/// вертикального места хватает всем видимым вкладкам; слот кнопки-действия
+/// `capture` (шаг 16) встанет в [NavigationRail.leading].
+class NavTabRail extends StatelessWidget {
+  const NavTabRail({
+    super.key,
+    required this.selectedTabId,
+    required this.onTabSelected,
+  });
+
+  final String? selectedTabId;
+  final void Function(String tabId) onTabSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = TimelinePalette.of(Theme.of(context).brightness);
+    final l = AppLocalizations.of(context);
+    final tabs = NavTabs.visible;
+    var selectedIndex = -1;
+    for (var i = 0; i < tabs.length; i++) {
+      if (tabs[i].id == selectedTabId) selectedIndex = i;
+    }
+    return NavigationRail(
+      backgroundColor: palette.card,
+      selectedIndex: selectedIndex >= 0 ? selectedIndex : null,
+      onDestinationSelected: (i) => onTabSelected(tabs[i].id),
+      // Подписи под иконками всегда: вкладки - пункты навигации, не тултипы.
+      labelType: NavigationRailLabelType.all,
+      // Вкладки сверху: рельс - каталог назначений, не плавающая панель.
+      groupAlignment: 0,
+      indicatorColor: palette.chipBg,
+      destinations: [
+        for (final tab in tabs)
+          NavigationRailDestination(
+            icon: Icon(tab.icon, size: 22, color: palette.textSecondary),
+            selectedIcon: Icon(
+              tab.icon,
+              size: 22,
+              color: TimelinePalette.accent,
+            ),
+            label: Text(
+              NavTabs.label(l, tab),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+      ],
     );
   }
 }
