@@ -2,8 +2,6 @@
 // реальными LanMeshLink (dart:io, TCP 127.0.0.1) — сопряжение по QR-офферу
 // с адресом, рукопожатие поверх TCP, квитанция push, остановка линка,
 // живой UDP-маяк и перезапуск линка stop→start (D10).
-import 'dart:async';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kinnee/repository/mesh/mesh.dart';
 
@@ -215,4 +213,62 @@ void main() {
       await clientLink.stop();
     }
   }, timeout: const Timeout(Duration(seconds: 60)));
+
+  test('большой кадр по реальному TCP: фрагментация/склейка, изолят-разбор',
+      () async {
+    final config = const MeshStorageConfig(
+      pushTimeout: Duration(seconds: 20),
+      handshakeTimeout: Duration(seconds: 5),
+      connectTimeout: Duration(seconds: 5),
+      pairingApprovalTimeout: Duration(seconds: 10),
+    );
+    final linkA = LanMeshLink();
+    final linkB = LanMeshLink();
+    final providerA = _RecordingProvider();
+    final storageA = MeshStorage(link: linkA, config: config);
+    final storageB = MeshStorage(link: linkB, config: config);
+    try {
+      await storageA.start('user-1');
+      await storageB.start('user-1');
+      storageA.serve(providerA);
+      final offer =
+          await storageA.beginPairing(addressHost: '127.0.0.1');
+      final requestFuture = storageA.pairingRequests.first;
+      final confirmFuture = storageB.confirmPairing(offer);
+      final request = await requestFuture.timeout(const Duration(seconds: 10));
+      await storageA.approvePairing(request.device.deviceId);
+      await confirmFuture.timeout(const Duration(seconds: 10));
+      final deadline = DateTime.now().add(const Duration(seconds: 5));
+      while (!storageB.hasReadyPeer) {
+        if (DateTime.now().isAfter(deadline)) {
+          fail('B did not become ready over TCP');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+
+      // ~2.8 МиБ нагрузки: TCP фрагментирует сегменты, ридер склеивает
+      // кадры, jsonDecode и открытие конверта — в CPU-воркере (изоляте).
+      final blob = List.filled(2800000, 'y').join();
+      final ack = await storageB.push(
+        MeshPackageFrame(
+          deviceId: storageB.ownDeviceId!,
+          seq: 1,
+          ref: 'lan-big-1',
+          edits: [
+            {'id': 'm-big', 'json': {'blob': blob}},
+          ],
+          deletes: const [],
+        ),
+        deviceId: storageA.ownDeviceId,
+      );
+      expect(ack.ref, 'lan-big-1');
+      final received = providerA.packages.single;
+      expect(
+          (received.edits.single['json'] as Map<String, dynamic>)['blob'],
+          blob);
+    } finally {
+      await storageA.dispose();
+      await storageB.dispose();
+    }
+  }, timeout: const Timeout(Duration(seconds: 90)));
 }

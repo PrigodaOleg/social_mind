@@ -176,8 +176,9 @@ class MeshFrameCodec {
     return Uint8List.fromList(body);
   }
 
-  /// Разбирает один кадр из тела без префикса длины.
-  static MeshFrame decodeBody(List<int> body) {
+  /// Разбирает тело кадра в JSON-map. Тяжёлая часть (jsonDecode тел до
+  /// 4 МиБ) исполняется в CPU-воркере (PR 2) — здесь только проверка формы.
+  static Map<String, dynamic> decodeBodyJson(List<int> body) {
     if (body.isEmpty) {
       throw MeshFrameFormatException('empty frame');
     }
@@ -198,7 +199,13 @@ class MeshFrameCodec {
     if (version is! int) {
       throw MeshFrameFormatException('frame without version');
     }
-    return MeshFrame(type, version, decoded);
+    return decoded;
+  }
+
+  /// Разбирает один кадр из тела без префикса длины.
+  static MeshFrame decodeBody(List<int> body) {
+    final decoded = decodeBodyJson(body);
+    return MeshFrame(decoded['t'] as String, decoded['v'] as int, decoded);
   }
 }
 
@@ -209,14 +216,16 @@ class MeshFrameReader {
   final List<int> _buffer = <int>[];
   bool broken = false;
 
-  /// Добавляет байты и возвращает все целиком накопленные кадры.
-  /// Бросает [MeshFrameFormatException]/[MeshFrameOverflowException].
-  List<MeshFrame> add(List<int> bytes) {
+  /// Добавляет байты и возвращает ПОЛНЫЕ тела кадров — байты без
+  /// JSON-разбора (он исполняется в CPU-воркере, PR 2; ридеру остаётся
+  /// дешёвая работа с префиксами длины). Бросает
+  /// [MeshFrameFormatException]/[MeshFrameOverflowException].
+  List<List<int>> addRaw(List<int> bytes) {
     if (broken) {
       throw StateError('MeshFrameReader is broken');
     }
     _buffer.addAll(bytes);
-    final frames = <MeshFrame>[];
+    final bodies = <List<int>>[];
     while (true) {
       if (_buffer.length < 4) break;
       final bd = ByteData.sublistView(
@@ -229,10 +238,15 @@ class MeshFrameReader {
       if (_buffer.length < 4 + len) break;
       final body = _buffer.sublist(4, 4 + len);
       _buffer.removeRange(0, 4 + len);
-      frames.add(MeshFrameCodec.decodeBody(body));
+      bodies.add(body);
     }
-    return frames;
+    return bodies;
   }
+
+  /// Совместимый синхронный разбор (тесты/заглушка): тела разбираются
+  /// локально, без воркера.
+  List<MeshFrame> add(List<int> bytes) =>
+      addRaw(bytes).map(MeshFrameCodec.decodeBody).toList();
 }
 
 // ---------------------------------------------------------------------------

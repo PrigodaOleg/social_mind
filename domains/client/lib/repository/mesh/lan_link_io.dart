@@ -123,11 +123,18 @@ class LanMeshLink implements MeshLink {
     MeshLinkEndpoint endpoint, {
     Duration timeout = const Duration(seconds: 5),
   }) async {
-    final socket = await Socket.connect(
-      endpoint.host,
-      endpoint.port,
-      timeout: timeout,
-    );
+    final Socket socket;
+    try {
+      socket = await Socket.connect(
+        endpoint.host,
+        endpoint.port,
+        timeout: timeout,
+      );
+    } on Object catch (e) {
+      // Контракт линка: недоступность конечной точки — всегда
+      // MeshLinkUnreachableException, не SocketException (ревью PR 1).
+      throw MeshLinkUnreachableException('$e');
+    }
     final conn = LanMeshConnection(socket);
     _connections.add(conn);
     conn.done.then((_) => _connections.remove(conn));
@@ -172,12 +179,7 @@ class MeshBeacon {
   /// Порог приёма: и слушает, и может отправлять.
   Future<void> start() async {
     if (_started) return;
-    _socket = await RawDatagramSocket.bind(
-      InternetAddress.anyIPv4,
-      beaconPort,
-      reuseAddress: true,
-      reusePort: false,
-    );
+    await _bindWithRetry();
     // SO_BROADCAST обязателен: без него send на 255.255.255.255 молча
     // возвращает 0 — EACCES SDK гасит в микротаске reportError,
     // try/catch вокруг send не ловит (ревью №1).
@@ -185,6 +187,29 @@ class MeshBeacon {
     _started = true;
     _send();
     _timer = Timer.periodic(interval, (_) => _send());
+  }
+
+  /// Bind с коротким ретраем: RawDatagramSocket.close() — void, порт
+  /// освобождается асинхронно; мгновенный rebind на stop→start (D10:
+  /// выход→вход) ловит EADDRINUSE. Не смогли — бросаем (как раньше),
+  /// запасной путь — адрес из QR.
+  Future<void> _bindWithRetry() async {
+    Object? lastError;
+    for (var attempt = 0; attempt < 6; attempt++) {
+      try {
+        _socket = await RawDatagramSocket.bind(
+          InternetAddress.anyIPv4,
+          beaconPort,
+          reuseAddress: true,
+          reusePort: false,
+        );
+        return;
+      } on Object catch (e) {
+        lastError = e;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    }
+    throw lastError!;
   }
 
   void _send() {
@@ -214,14 +239,18 @@ class MeshBeacon {
     if (socket == null) return;
     await for (final event in socket) {
       if (event != RawSocketEvent.read) continue;
-      final datagram = socket.receive();
-      if (datagram == null) continue;
-      final payload = MeshBeaconPayload.tryParse(datagram.data);
-      if (payload == null) continue;
-      yield MeshBeaconSighting(
-        sourceAddress: datagram.address.address,
-        payload: payload,
-      );
+      // Дренируем очередь датаграмм за событие: одна receive() на событие
+      // теряла датаграммы при всплеске до следующего события (ревью PR 1).
+      while (true) {
+        final datagram = socket.receive();
+        if (datagram == null) break;
+        final payload = MeshBeaconPayload.tryParse(datagram.data);
+        if (payload == null) continue;
+        yield MeshBeaconSighting(
+          sourceAddress: datagram.address.address,
+          payload: payload,
+        );
+      }
     }
   }
 

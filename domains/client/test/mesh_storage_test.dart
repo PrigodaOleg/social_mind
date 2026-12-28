@@ -3,8 +3,10 @@
 // рукопожатие, квитанции (ACK), отказ несопряжённому, таймауты, peer-left,
 // неизвестный кадр, лимит кадра, stop()/wake(), сохранение идентичности.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kinnee/repository/mesh/mesh.dart';
 
@@ -171,28 +173,50 @@ void main() {
       }
     });
 
-    test('несопряжённому устройству — error rejected, сессия закрывается',
-        () async {
+    test('несопряжённому — канал закрывается молча на hs1: ни hs2, '
+        'ни ошибки, ни сессии', () async {
       final f = _Fixture();
       try {
         await f.start(withProvider: false);
-        // Сопряжение НЕ начато: рукопожатие пройдёт, но дальше — отказ.
+        // Сопряжение НЕ начато: ответчик отсекает незнакомого прямо на hs1
+        // (acceptPeer до криптографии) — рукопожатие НЕ завершается.
         final clientLink = f.net.bind('c');
         await clientLink.start();
         final identity = await MeshIdentity.generate();
         final conn = await clientLink
             .connect(const MeshLinkEndpoint('a'), timeout: _cfg.connectTimeout);
         final channel = MeshRawChannel(conn);
-        final hs = await MeshHandshake.initiator(channel, identity,
-            timeout: _cfg.handshakeTimeout);
-        final errorFuture = hs.session.frames
-            .firstWhere((fr) => fr.type == kFrameError)
-            .timeout(const Duration(seconds: 5));
-        final error = MeshErrorData.tryParse(await errorFuture)!;
-        expect(error.code, MeshUnavailable.rejected);
-        // Полезной нагрузки несопряжённому нет: никаких hello/tail.
+        await expectLater(
+          MeshHandshake.initiator(channel, identity,
+              timeout: _cfg.handshakeTimeout),
+          throwsA(isA<MeshHandshakeException>()),
+        );
+        // Полезной нагрузки и сессии нет: записей о пире тоже.
         expect(f.a.peersSnapshot, isEmpty);
-        await hs.session.close();
+      } finally {
+        await f.dispose();
+      }
+    });
+
+    test('после завершённого сопряжения окно допуска незнакомых закрыто',
+        () async {
+      final f = _Fixture();
+      try {
+        await f.start(withProvider: false);
+        await f.pair();
+        // Сопряжение завершено — _pairingOffer сброшен: новый незнакомый
+        // снова отсекается молча на hs1.
+        final clientLink = f.net.bind('c2');
+        await clientLink.start();
+        final conn = await clientLink
+            .connect(const MeshLinkEndpoint('a'), timeout: _cfg.connectTimeout);
+        final channel = MeshRawChannel(conn);
+        await expectLater(
+          MeshHandshake.initiator(channel, await MeshIdentity.generate(),
+              timeout: _cfg.handshakeTimeout),
+          throwsA(isA<MeshHandshakeException>()),
+        );
+        expect(f.a.peersSnapshot, hasLength(1)); // только сопряжённый b
       } finally {
         await f.dispose();
       }
@@ -456,9 +480,11 @@ void main() {
         );
         await f.start();
         await f.pair();
+        // stop() чистит личность (D10) — deviceId фиксируем заранее.
+        final bId = f.bId;
         await f.b.stop();
         await expectLater(
-          f.b.push(_package(f.bId, 'p-8')),
+          f.b.push(_package(bId, 'p-8')),
           throwsA(isA<MeshUnavailable>()
               .having((e) => e.code, 'code', MeshUnavailable.notReady)),
         );
@@ -806,6 +832,331 @@ void main() {
       }
     });
   });
+
+  group('харденинг (PR 2, по ревью 5.4)', () {
+    /// Пара хранилищ с адресами ДРУГ У ДРУГА в сторах: сопряжение запоминает
+    /// адрес только сканеру (B знает 'wa', A про B не знает), поэтому после
+    /// переперезапуска адрес B дописывается в стор A — иначе встречные
+    /// wake() не пересекутся и гонки не будет.
+    Future<(MeshStorage, MeshStorage)> crossPair({
+      required RecordingProvider providerA,
+      required RecordingProvider providerB,
+    }) async {
+      final net = MemoryMeshNetwork();
+      final keyStoreA = MemoryMeshKeyStore();
+      final peerStoreA = MemoryMeshPeerStore();
+      final keyStoreB = MemoryMeshKeyStore();
+      final peerStoreB = MemoryMeshPeerStore();
+      final a1 = MeshStorage(
+          link: net.bind('wa'),
+          config: _cfg,
+          keyStore: keyStoreA,
+          peerStore: peerStoreA);
+      final b1 = MeshStorage(
+          link: net.bind('wb'),
+          config: _cfg,
+          keyStore: keyStoreB,
+          peerStore: peerStoreB);
+      a1.serve(providerA);
+      b1.serve(providerB);
+      await a1.start('user-1');
+      await b1.start('user-1');
+      final offer = await a1.beginPairing(addressHost: 'wa');
+      final requestFuture = a1.pairingRequests.first;
+      final confirm = b1.confirmPairing(offer);
+      final request = await requestFuture.timeout(const Duration(seconds: 5));
+      await a1.approvePairing(request.device.deviceId);
+      await confirm.timeout(const Duration(seconds: 5));
+      await _waitReady(b1, const Duration(seconds: 5));
+      final bId = b1.ownDeviceId!;
+      await a1.dispose();
+      await b1.dispose();
+
+      // Дописываем адрес B в запись A (публичный MeshPeerStore API).
+      final peersA = await peerStoreA.loadPeers('user-1');
+      await peerStoreA.savePeers('user-1', [
+        for (final p in peersA)
+          if (p.keys.deviceId == bId)
+            MeshPeerRecord(
+              keys: p.keys,
+              userId: p.userId,
+              name: p.name,
+              beaconKey: p.beaconKey,
+              addresses: const [MeshLinkEndpoint('wb')],
+              lastSeenAt: p.lastSeenAt,
+            )
+          else
+            p,
+      ]);
+
+      final a2 = MeshStorage(
+          link: net.bind('wa'),
+          config: _cfg,
+          keyStore: keyStoreA,
+          peerStore: peerStoreA);
+      final b2 = MeshStorage(
+          link: net.bind('wb'),
+          config: _cfg,
+          keyStore: keyStoreB,
+          peerStore: peerStoreB);
+      a2.serve(providerA);
+      b2.serve(providerB);
+      await a2.start('user-1');
+      await b2.start('user-1');
+      return (a2, b2);
+    }
+
+    test('встречные wake() обеих сторон: tie-break оставляет одну сессию, '
+        'обмен жив в обе стороны', () async {
+      final providerA = RecordingProvider();
+      final providerB = RecordingProvider();
+      final (a2, b2) = await crossPair(
+        providerA: providerA,
+        providerB: providerB,
+      );
+      try {
+        // Одновременные wake: обе стороны исходят навстречу друг другу.
+        await Future.wait([a2.wake(), b2.wake()]);
+        await _waitReady(a2, const Duration(seconds: 5));
+        await _waitReady(b2, const Duration(seconds: 5));
+        expect(a2.peersSnapshot.single.deviceId, b2.ownDeviceId);
+        expect(b2.peersSnapshot.single.deviceId, a2.ownDeviceId);
+
+        // Выжившая сессия работает в обе стороны.
+        final ackAB = await a2.push(
+          MeshPackageFrame(
+            deviceId: a2.ownDeviceId!,
+            seq: 1,
+            ref: 'cross-ab',
+            edits: const [
+              {'id': 'm1', 'json': {'v': 1}},
+            ],
+            deletes: const [],
+          ),
+          deviceId: b2.ownDeviceId,
+        );
+        expect(ackAB.ref, 'cross-ab');
+        expect(providerB.packages.single.ref, 'cross-ab');
+        final ackBA = await b2.push(
+          MeshPackageFrame(
+            deviceId: b2.ownDeviceId!,
+            seq: 1,
+            ref: 'cross-ba',
+            edits: const [],
+            deletes: const [],
+          ),
+          deviceId: a2.ownDeviceId,
+        );
+        expect(ackBA.ref, 'cross-ba');
+        expect(providerA.packages.single.ref, 'cross-ba');
+      } finally {
+        await a2.dispose();
+        await b2.dispose();
+      }
+    });
+
+    test('гонка wake+wake+push: дедуп in-flight — одно рукопожатие, push '
+        'доезжает', () async {
+      final providerA = RecordingProvider();
+      final providerB = RecordingProvider();
+      final (a2, b2) = await crossPair(
+        providerA: providerA,
+        providerB: providerB,
+      );
+      try {
+        // Три триггера одновременно; все сходятся в один in-flight connect.
+        final pushFuture = a2
+            .push(
+              MeshPackageFrame(
+                deviceId: a2.ownDeviceId!,
+                seq: 1,
+                ref: 'race-1',
+                edits: const [
+                  {'id': 'm1', 'json': {'v': 1}},
+                ],
+                deletes: const [],
+              ),
+              deviceId: b2.ownDeviceId,
+            )
+            .then((ack) => ack.ref,
+                onError: (Object e) => 'ERR:${e.toString()}');
+        // Очередь: push стартует РЯДОМ с двумя wake, ждём раздельно
+        // (Future.wait над void-фьючерами отравляет вывод типов).
+        final pushDone = pushFuture;
+        await Future.wait([a2.wake(), b2.wake()]);
+        final ackRef = await pushDone;
+        expect(ackRef, 'race-1',
+            reason: 'push ждёт тот же in-flight connect и получает ACK');
+        await _waitReady(a2, const Duration(seconds: 5));
+        await _waitReady(b2, const Duration(seconds: 5));
+        expect(providerB.packages.single.ref, 'race-1');
+      } finally {
+        await a2.dispose();
+        await b2.dispose();
+      }
+    });
+
+    test('обрыв инициатора при подтверждении: stale-запись не создаётся, '
+        'повторное сопряжение работает', () async {
+      final f = _Fixture();
+      try {
+        await f.start();
+        await f.a.beginPairing(addressHost: 'a');
+        // Инициатор — сырой клиент со своей идентичностью.
+        final identity = await MeshIdentity.generate();
+        final pub = await identity.publicKey;
+        final device = MeshDeviceInfo(
+            deviceId: pub.deviceId, userId: 'user-1', name: 'flaky');
+        final conn = await f.a.link!
+            .connect(const MeshLinkEndpoint('a'), timeout: _cfg.connectTimeout);
+        final channel = MeshRawChannel(conn);
+        final hs = await MeshHandshake.initiator(channel, identity,
+            timeout: _cfg.handshakeTimeout);
+        final requestFuture = f.a.pairingRequests.first;
+        await hs.session.send(MeshPairRequestData(device: device).toFrame());
+        await requestFuture.timeout(const Duration(seconds: 5));
+
+        // ОБРЫВ инициатора ДО подтверждения...
+        await hs.session.close();
+        // ...и подтверждение уже после обрыва.
+        await expectLater(
+          f.a.approvePairing(pub.deviceId),
+          throwsA(isA<MeshUnavailable>()),
+        );
+        // Запись о пире НЕ создана (write после успешного PairAccept).
+        expect(f.a.peersSnapshot, isEmpty);
+
+        // Повторное сопряжение тем же сценарием — работает без unpair.
+        final conn2 = await f.a.link!
+            .connect(const MeshLinkEndpoint('a'), timeout: _cfg.connectTimeout);
+        final channel2 = MeshRawChannel(conn2);
+        final hs2 = await MeshHandshake.initiator(channel2, identity,
+            timeout: _cfg.handshakeTimeout);
+        final requestFuture2 = f.a.pairingRequests.first;
+        await hs2.session
+            .send(MeshPairRequestData(device: device).toFrame());
+        await requestFuture2.timeout(const Duration(seconds: 5));
+        final approved = f.a.approvePairing(pub.deviceId);
+        await hs2.session.frames
+            .firstWhere((fr) => fr.type == kFramePairAccept)
+            .timeout(const Duration(seconds: 5));
+        await approved;
+        expect(f.a.peersSnapshot.single.deviceId, pub.deviceId);
+        await hs2.session.close();
+      } finally {
+        await f.dispose();
+      }
+    });
+
+    test('pairRequest от известного пира — повторное сопряжение отвечает '
+        'pairAccept без подтверждения на экране', () async {
+      final f = _Fixture();
+      try {
+        await f.start();
+        await f.a.beginPairing(addressHost: 'a');
+        final client = _RawClientAgainst(f.a, 'a', 'user-1');
+        await client.pair();
+        // Разрыв сессии (у клиента «стерлись данные», запись на A осталась).
+        await client.session.close();
+        await _until(
+            () => f.a.peersSnapshot.single.connected == false);
+
+        // Повторное подключение с pairRequest: известный пир — авто-accept.
+        final conn = await f.a.link!
+            .connect(const MeshLinkEndpoint('a'), timeout: _cfg.connectTimeout);
+        final channel = MeshRawChannel(conn);
+        final hs = await MeshHandshake.initiator(channel, client.identity,
+            timeout: _cfg.handshakeTimeout);
+        final requests = <MeshPairingRequest>[];
+        final reqSub = f.a.pairingRequests.listen(requests.add);
+        final acceptFuture = hs.session.frames
+            .firstWhere((fr) => fr.type == kFramePairAccept)
+            .timeout(const Duration(seconds: 5));
+        await hs.session
+            .send(MeshPairRequestData(device: client.device).toFrame());
+        await acceptFuture;
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        // Экрана подтверждения не было: pairRequest не дошёл до UI.
+        expect(requests, isEmpty);
+        await _until(() => f.a.peersSnapshot.single.connected == true);
+        await reqSub.cancel();
+        await hs.session.close();
+      } finally {
+        await f.dispose();
+      }
+    });
+
+    test('реконнект после fault сессии: пир дропается, известная '
+        'идентичность переподключается', () async {
+      final f = _Fixture();
+      try {
+        await f.start();
+        await f.a.beginPairing(addressHost: 'a');
+        final client = _RawClientAgainst(f.a, 'a', 'user-1');
+        await client.pair();
+
+        // Подмена MAC: fault — обе стороны рвут сессию.
+        final tampered = await _sealTampered(
+          key: client.session.sendKey!,
+          sessionId: client.session.sessionId!,
+          seq: 1,
+        );
+        await client.session.channel.sendRaw(tampered);
+        await _until(
+            () => f.a.peersSnapshot.single.connected == false,
+            const Duration(seconds: 5));
+
+        // Реконнект той же идентичностью: ключи закреплены — аттач и hello.
+        final conn = await f.a.link!
+            .connect(const MeshLinkEndpoint('a'), timeout: _cfg.connectTimeout);
+        final channel = MeshRawChannel(conn);
+        final hs = await MeshHandshake.initiator(channel, client.identity,
+            timeout: _cfg.handshakeTimeout);
+        final helloReply = hs.session.frames
+            .firstWhere((fr) => fr.type == kFrameHello)
+            .timeout(const Duration(seconds: 5));
+        await hs.session
+            .send(MeshHelloData(device: client.device).toFrame());
+        await helloReply;
+        await _until(() => f.a.peersSnapshot.single.connected == true);
+        await hs.session.close();
+      } finally {
+        await f.dispose();
+      }
+    });
+
+    test('кадр ~3 МиБ проходит через CPU-воркер: большой пакет доезжает '
+        'и получает квитанцию', () async {
+      final f = _Fixture();
+      try {
+        await f.start();
+        await f.pair();
+        // ~2.8 МиБ полезной нагрузки: после шифрования и base64 кадр
+        // остаётся под лимитом 4 МиБ, но требует разбора в изоляте.
+        final blob = List.filled(2800000, 'x').join();
+        final ack = await f.b.push(
+          MeshPackageFrame(
+            deviceId: f.bId,
+            seq: 1,
+            ref: 'big-1',
+            edits: [
+              {'id': 'm-big', 'json': {'blob': blob}},
+            ],
+            deletes: const [],
+          ),
+          deviceId: f.aId,
+        );
+        expect(ack.ref, 'big-1');
+        final received = f.providerA.packages.single;
+        expect(received.ref, 'big-1');
+        expect(
+            (received.edits.single['json'] as Map<String, dynamic>)['blob'],
+            blob);
+      } finally {
+        await f.dispose();
+      }
+    }, timeout: const Timeout(Duration(seconds: 60)));
+  });
 }
 
 MeshPackageFrame _package(String deviceId, String ref) => MeshPackageFrame(
@@ -815,6 +1166,32 @@ MeshPackageFrame _package(String deviceId, String ref) => MeshPackageFrame(
       edits: const [],
       deletes: const [],
     );
+
+/// Внешний enc-кадр с испорченным MAC (AAD = sessionId сессии) — для
+/// проверки fault-пути и реконнекта после него.
+Future<List<int>> _sealTampered({
+  required Uint8List key,
+  required Uint8List sessionId,
+  required int seq,
+}) async {
+  final innerBytes = MeshFrameCodec.encodeBody(
+      MeshAnnounceData(heads: const []).toFrame());
+  final nonce = Uint8List(12);
+  ByteData.view(nonce.buffer).setUint64(4, seq, Endian.big);
+  final sealed = await Chacha20.poly1305Aead().encrypt(
+    innerBytes,
+    secretKey: SecretKey(key),
+    nonce: nonce,
+    aad: sessionId,
+  );
+  final mac = Uint8List.fromList(sealed.mac.bytes);
+  mac[0] = mac[0] ^ 0xFF;
+  return MeshFrameCodec.encode(MeshFrame(kFrameEncrypted, kMeshProtocolVersion, {
+    'n': base64Encode(nonce),
+    'c': base64Encode(sealed.cipherText),
+    'm': base64Encode(mac),
+  }));
+}
 
 Future<void> _until(bool Function() condition,
     [Duration timeout = const Duration(seconds: 5)]) async {
