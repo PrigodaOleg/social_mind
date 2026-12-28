@@ -109,6 +109,33 @@ UI-тесты пользовательских сценариев с натив�
 
 - Скрипт `firebase_setup.ps1` выполняет по порядку: `npm install -g firebase-tools`, `npm i -g firebase`, `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`, `$env:NODE_TLS_REJECT_UNAUTHORIZED=0`, добавление `Pub\Cache\bin` в `$env:Path`, `dart pub global activate firebase`, `firebase login --reauth`, `dart pub global activate flutterfire_cli`, `flutterfire configure --project=$project_id`, `flutter pub add firebase_core` — `firebase_setup.ps1:1-10`.
 
+## Подъём версии контракта хранилища (замок схемы, шаг 10)
+
+`kStorageProtocolVersion` (`lib/repository/repository/storage_schema.dart`) поднимается
+ТОЛЬКО при ломающем изменении контракта RTDB (пути, конверт записи, протокол
+реестров, несовместимые ужесточения правил). Подъём — деплой-акт, порядок строгий:
+
+1. **Правила** (`database/database.rules.json`): поднять потолок в `.write` узла
+   `schema` (`newData.child('version').val() <= N`). Статический инвариант
+   (`test/firebase_rules_test.dart`) сверяет потолок с `kStorageProtocolVersion` —
+   один PR обязан нести оба изменения, иначе тест красный.
+2. Матрица (`tool/check_rules_backward_compatibility.py`): сценарий
+   `schema_upgrade_*` под новую версию с `expect='allow'`; прогнать
+   `python3 tool/check_rules_backward_compatibility.py --base origin/main`
+   и эмуляторный тест перед деплоем.
+3. **Деплой правил** (мерж в `main` = джоба `deploy-rules`) — ДО выката сборок:
+   клиенты со старым потолком маркер поднять не смогут, но новые сборки читают
+   маркер раньше записи и останавливаются баннером, если хранилище «слишком
+   новое» — обратный порядок (релиз раньше правил) отрезал бы синк всем.
+4. **Ферма/выкат** сборок с новым `kStorageProtocolVersion`: клиент лениво
+   поднимет маркер до N при первом цикле; старые сборки (о маркере знающие)
+   останавливаются баннером «хранилище обновлено новой версией» и уезжают сами
+   после обновления — их очередь никто не чистил.
+
+Сброс застрявшего/ошибочно поднятого маркера — только через консоль Firebase
+или Admin SDK (даунгрейд и удаление правилами запрещены). Серверная проверка
+версии (кворум, владелец) — за Cloud Function, вне v1.
+
 ## Эмуляторы
 
 ### Firebase Local Emulator Suite (Auth + Realtime Database)

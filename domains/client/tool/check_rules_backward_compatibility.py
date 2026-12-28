@@ -251,12 +251,19 @@ OPERATIONS = [
     op('schema_non_integer', 'u1', 'PUT', 'schema', {'version': 1.5},
        'deny'),
     op('schema_below_one', 'u1', 'PUT', 'schema', {'version': 0}, 'deny'),
+    # Потолок версии в .write (ревью #199, харден DoS): любой аккаунт не
+    # может поставить версию выше kStorageProtocolVersion на момент деплоя
+    # (сегодня 1) - иначе персистентная пауза всех знающих о маркере
+    # клиентов. Подъём версии - деплой-акт: сначала правила с новым
+    # потолком (порядок «правила -> ферма -> релиз»), потом сборки.
     op('schema_upgrade_v2', 'u1', 'PUT', 'schema',
        {'version': 2, 'updatedAt': 1760000000002, 'updatedBy': 'u1'},
-       'allow'),
-    op('schema_downgrade', 'u1', 'PUT', 'schema',
-       {'version': 1, 'updatedAt': 1760000000003, 'updatedBy': 'u1'},
        'deny'),
+    # Даунгрейд при потолке 1 в матрице невоспроизводим: стоящая версия
+    # всегда 1, запись 1 поверх 1 - штатный бэкфилл вторым клиентом.
+    # Монотонность (>= стоящей) остаётся в .write как задел под потолок >= 2
+    # и проверяется статическим инвариантом (test/firebase_rules_test.dart);
+    # сценарий schema_downgrade вернётся в матрицу версии 2 (PR подъёма).
     op('schema_delete', 'u1', 'DELETE', 'schema', None, 'deny'),
     # --- invitations: canonical invitation, votes, status ---
     op('invitation_create', 'u1', 'PUT', 'invitations/inv1', DOMAIN_JOIN,

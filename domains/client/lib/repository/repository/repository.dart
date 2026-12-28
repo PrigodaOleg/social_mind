@@ -363,8 +363,8 @@ class Repository {
   void _setSyncBlocked(String? code) {
     // Залоченное хранилище держит баннер: подтверждённые циклы исправных
     // хранилищ не снимают его - снимает только совместимость маркера
-    // ([_applySchemaState]).
-    if (code == null && _storageSchemaStates.values.any((s) => s.isLocked)) {
+    // ([_applySchemaState]; [_schemaLockedSeen] - переживает инвалидацию).
+    if (code == null && _schemaLockedSeen.isNotEmpty) {
       code = kSyncBlockedSchemaTooNew;
     }
     if (code == _syncBlockedCode) return;
@@ -411,6 +411,14 @@ class Repository {
   /// Состояние замка по ключу подключения ([_remoteStorages]).
   final Map<String, StorageSchemaState> _storageSchemaStates = {};
 
+  /// Ключи, чьё последнее ПРИМЕНЁННОЕ состояние - locked. Живёт отдельно от
+  /// [_storageSchemaStates]: инвалидация (событие, wake) сбрасывает состояния
+  /// в unchecked до перечитывания, а память о замке должна её переживать -
+  /// иначе снятие замка по resume не распознаётся как переход (не гасится
+  /// баннер, не переустанавливаются подписки). Наполняется в
+  /// [_applySchemaState].
+  final Set<String> _schemaLockedSeen = {};
+
   /// Маркер поднимается один раз за сессию на хранилище; при отказе попытка
   /// не повторяется до реконнекта (множество чистится в [_onRemoteConnected]).
   final Set<String> _schemaMarkerAttempted = {};
@@ -421,9 +429,18 @@ class Repository {
   @visibleForTesting
   Duration schemaMarkerTimeout = const Duration(seconds: 10);
 
+  /// Замок схемы в v1 - только RTDB (design 3.3): остальные транспорта не
+  /// ходят за маркером и считаются «без замка» (совместимыми) - они
+  /// реализуют контракт «документ schema в корне» в своих шагах. Тестовые
+  /// стабы (прямые наследники [RemoteStorage]) гейт проходят сознательно.
+  bool _isSchemaLockTransport(RemoteStorage storage) =>
+      storage is! CloudFirestoreStorage &&
+      storage is! SupabaseStorage &&
+      storage is! AppwriteStorage;
+
   /// Залочено ли хранилище по ключу (маркер новее сборки).
   bool _isStorageKeySchemaLocked(String key) =>
-      _storageSchemaStates[key]?.isLocked == true;
+      _schemaLockedSeen.contains(key);
 
   /// Пауза хранилища по ключу: залочено или ещё не проверено
   /// (unchecked/checking - «не используется, как неготовое», таблица
@@ -463,20 +480,37 @@ class Repository {
   /// Читает маркеры готовых хранилищ без свежего состояния (в начале цикла,
   /// под мьютексом синка). Отказ/таймаут чтения - fail-open совместимость
   /// этой сессии ([StorageSchemaKind.unreadable]); отсутствие маркера -
-  /// легаси. Разблокировка переустанавливает подписки залоченного ранее
-  /// хранилища.
+  /// легаси. Нагейтированные транспорта (не RTDB - v1) и неготовые
+  /// считаются «без замка». Снятие замка (в т.ч. по resume после
+  /// инвалидации - память о замке в [_schemaLockedSeen]) переустанавливает
+  /// подписки реестров и гасит баннер; обычное перечитание подписки не
+  /// трогает - лишние вызовы updateRegistryWatches меняют счётчик
+  /// переподписок (fake-транспорты отдают пустой стрим, onDone снимает
+  /// подписку немедленно).
   Future<void> _refreshSchemaStates() async {
-    final lockedBefore = _storageSchemaStates.keys
-        .where(_isStorageKeySchemaLocked)
-        .toSet();
+    final lockedBefore = _schemaLockedSeen.toSet();
     final pending = <MapEntry<String, RemoteStorage>>[
       for (final entry in _remoteStorages.entries)
-        if (entry.value.isReady)
+        if (entry.value.isReady && _isSchemaLockTransport(entry.value))
           if (_storageSchemaStates[entry.key] == null ||
               _storageSchemaStates[entry.key]!.kind ==
                   StorageSchemaKind.unchecked)
             entry,
     ];
+    // Нагейтированные и не-RTDB: «без замка», совместимы - без чтения и
+    // попытки постановки маркера (v1 - только RTDB, design 3.3).
+    for (final entry in _remoteStorages.entries) {
+      if (entry.value.isReady &&
+          !_isSchemaLockTransport(entry.value) &&
+          (_storageSchemaStates[entry.key] == null ||
+              _storageSchemaStates[entry.key]!.kind ==
+                  StorageSchemaKind.unchecked)) {
+        _applySchemaState(
+          entry.key,
+          const StorageSchemaState(StorageSchemaKind.compatible),
+        );
+      }
+    }
     if (pending.isEmpty) return;
     await Future.wait(
       pending.map((entry) async {
@@ -489,11 +523,9 @@ class Repository {
         if (needsMarker) await _tryWriteSchemaMarker(entry.key, entry.value);
       }),
     );
-    final lockedAfter = _storageSchemaStates.keys
-        .where(_isStorageKeySchemaLocked)
-        .toSet();
-    if (lockedBefore.isNotEmpty && lockedAfter.isEmpty) {
-      // Хранилище снова совместимо: подписки снимал переход в locked -
+    if (lockedBefore.isNotEmpty && _schemaLockedSeen.isEmpty) {
+      // Замок снят (переход распознан по [_schemaLockedSeen] - после
+      // инвалидации состояние unchecked): подписки снимал переход в locked -
       // переустанавливаем (очередь никто не чистил, уедет сама).
       await updateRegistryWatches();
     }
@@ -505,9 +537,11 @@ class Repository {
           await storage.readRaw(kSchemaMarkerPath).timeout(schemaMarkerTimeout);
       return classifySchemaMarker(marker);
     } catch (e) {
-      // Таймаут или отказ: «документа нет» и «прочитать не удалось» у
-      // readRaw неразличимы (design 1.5), поэтому отказ - отдельное
-      // состояние fail-open, а не легаси.
+      // Таймаут: отдельное состояние fail-open, а не легаси. Нюанс RTDB:
+      // readRaw глотает ошибки чтения в null (firebase_realtime_database),
+      // поэтому настоящий отказ чтения неотличим от «маркера нет» и доходит
+      // до нас как legacy - тоже fail-open (работа как сегодня, попытка
+      // постановки маркера). unreadable достижим только таймаутом.
       return const StorageSchemaState(StorageSchemaKind.unreadable);
     }
   }
@@ -538,9 +572,16 @@ class Repository {
 
   /// Применяет новое состояние: переход в locked снимает действующую
   /// подписку хранилища и сообщает баннер; выход из locked - снимает.
+  /// Переходы распознаются по [_schemaLockedSeen] (не по текущему состоянию):
+  /// после инвалидации состояние unchecked, а память о замке живёт.
   void _applySchemaState(String key, StorageSchemaState state) {
-    final wasLocked = _storageSchemaStates[key]?.isLocked ?? false;
+    final wasLocked = _schemaLockedSeen.contains(key);
     _storageSchemaStates[key] = state;
+    if (state.isLocked) {
+      _schemaLockedSeen.add(key);
+    } else {
+      _schemaLockedSeen.remove(key);
+    }
     if (!wasLocked && state.isLocked) {
       print(
         'Schema lock: storage $key is too new '
@@ -1151,33 +1192,32 @@ class Repository {
       return;
     }
     final outgoingSnapshot = outgoingChanges.toList();
-    // Замок схемы: кластеры залоченного хранилища отфильтровываются
-    // ДО отправки чего-либо - остаются в очереди и пакетах истории
-    // нетронутыми (без отката, без шторма permission-denied); кластеры
-    // остальных хранилищ уходят как обычно - залоченное не удерживает
-    // общую пачку.
     final sendableSnapshot = <Model>[
       for (final item in outgoingSnapshot)
         if (!_isModelSchemaLocked(item)) item,
     ];
     final lockedPending = sendableSnapshot.length != outgoingSnapshot.length;
-    if (lockedPending && sendableSnapshot.isEmpty) {
-      // Только залоченное: цикл не делает вид, что идёт работа - индикатор
-      // не крутится, статус «отложено по сети» не ставится, ретрай по
-      // расписанию не нужен (изменится с обновлением приложения или маркера).
+    int saved = 0;
+    if (lockedPending) {
+      // Замок схемы (минимальный фикс ревью #199): окно записи удерживается
+      // ЦЕЛИКОМ, пока в очереди есть залоченный кластер. Голова очереди
+      // истории однодорожечная: при частичной отправке очистка головы
+      // замораживала бы базу ребейза и ОТПРАВЛЕННЫХ моделей (storeItems не
+      // переснимает снапшот, пока строка модели есть в head-пакете) -
+      // ложные конфликты ребейза и потерянные tombstones на второй правке
+      // той же модели. Разделение окна по хранилищам - отдельный шаг
+      // (нужен метод перестановки head-строк в LocalStorage и зеркала в
+      // стабах). Тихо: индикатор не крутится, «отложено» не ставится,
+      // ретрай по расписанию не нужен - изменится с обновлением приложения
+      // или маркера. Удаления и не-модели фильтруются по-хранилищно.
       print(
-        'Schema lock: all ${outgoingSnapshot.length} outgoing models are routed to a too-new storage - holding',
+        'Schema lock: ${outgoingSnapshot.length} outgoing models held (locked cluster pending)',
       );
     } else {
-      int saved = 0;
       try {
         saved = await syncWithRemoteStorage(
           Map.fromEntries(sendableSnapshot.map((item) => MapEntry(item.id, item))),
           runId: runId,
-          // Голова истории общая на все кластеры окна: пока залоченные
-          // модели сидят в очереди, голова не продвигается - их база
-          // ребейза живёт в ней.
-          clearHistoryHead: !lockedPending,
         );
       } on RemoteStorageUnavailable catch (e) {
         // Транспорт не подтвердил запись сервером. Очередь и голова истории
@@ -1208,7 +1248,9 @@ class Repository {
         _setSyncActivity(const SyncActivity.error('rollback'));
         // Современный симптом «сохранилось, но не видно» - повод сверить
         // версию маркера (шаг 10): отказ прав мог означать смену контракта.
+        // Перечитывание и дочитывания не ждут внешнего триггера.
         _invalidateSchemaStates();
+        postponeSync(5);
       }
       if (confirmed) {
         print('Sync completed: ${sendableSnapshot.length} models confirmed by the server');
@@ -1239,11 +1281,11 @@ class Repository {
           _findAndCallListeners(id);
         }
       }
-      // Из очереди убираем: успех - только отправленные модели (залоченные
-      // остаются: их история удержана через clearHistoryHead: false);
-      // откат - весь снапшот (локальные строки восстановлены из базы
-      // ребейза, включая залоченные: откат - исход окна целиком).
-      for (final item in (confirmed ? sendableSnapshot : outgoingSnapshot)) {
+      // Из очереди убираем отправленные (или откаченные по отказу прав -
+      // их локальные строки восстановлены из базы ребейза) модели снапшота:
+      // при сработавшем holdе снапшот равен всей очереди и ветка не
+      // выполняется.
+      for (final item in sendableSnapshot) {
         outgoingChanges.remove(item);
       }
     }
@@ -1807,17 +1849,10 @@ class Repository {
   // ребейз и обработка коллизий записи выполняются здесь же; транспортные
   // операции (маршрутизация записи/чтения моделей) - соседние приватные
   // методы. Автор транзакций - локальный пользователь.
-  //
-  // [clearHistoryHead] - замок схемы (шаг 10): голова очереди истории
-  // общая на все кластеры окна, и пока залоченные модели сидят в очереди,
-  // она не продвигается (в ней база ребейза удержанных правок). false
-  // ставит только цикл синка; прямой вызов (тесты, коллаборация) работает
-  // как раньше.
   @visibleForTesting
   Future<int> syncWithRemoteStorage(
     Map<String, Model> localItems, {
     int? runId,
-    bool clearHistoryHead = true,
   }) async {
     // Генерационный токен (см. [_syncRunId]): только цикл под мьютексом
     // передаёт свой runId - прямой вызов (тесты, коллаборация) без проверок.
@@ -1980,10 +2015,7 @@ class Repository {
             _adoptMeIfMine(model);
           }
         }
-        // Замок схемы: с залоченными моделями в очереди голова истории
-        // удерживается (в ней база ребейза удержанных правок) - параметр
-        // ставит только цикл синка (см. вызов в _doDelayedSync).
-        if (clearHistoryHead) _localStorage.clearHistoryQueueHead();
+        _localStorage.clearHistoryQueueHead();
       } on RemoteStorageWriteCollision {
         // Не залилось
         isRemoteRegistriesActual = false;
@@ -3816,6 +3848,7 @@ class Repository {
     // Новая сессия (вход/выход/смена пользователя): состояния замка схемы
     // прежнего пользователя не переносятся - маркеры читаются заново.
     _storageSchemaStates.clear();
+    _schemaLockedSeen.clear();
     _schemaMarkerAttempted.clear();
     if (id == null) {
       _cachedMe = null; // logout

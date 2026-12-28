@@ -394,17 +394,19 @@ void main() {
     expect(read?['version'], 1);
     // Повтор той же версии (бэкфилл вторым клиентом) - разрешён...
     expect(await storage.saveRaw('schema', {'version': 1}, merge: true), isTrue);
-    // ...подъём - разрешён...
-    expect(await storage.saveRaw('schema', {'version': 2}, merge: true), isTrue);
-    expect((await storage.readRaw('schema'))?['version'], 2);
-    // ...даунгрейд, нецелое и удаление - отвергнуты правилами.
-    expect(await storage.saveRaw('schema', {'version': 1}, merge: true), isFalse);
+    expect((await storage.readRaw('schema'))?['version'], 1);
+    // Потолок версии в .write (харден ревью #199): выше
+    // kStorageProtocolVersion не поставит никто - подъём версии это
+    // деплой-акт (правила с новым потолком -> ферма -> релиз)...
+    expect(await storage.saveRaw('schema', {'version': 2}, merge: true), isFalse);
+    // ...даунгрейд, нецелое и удаление - тоже отвергнуты правилами.
+    expect(await storage.saveRaw('schema', {'version': 0}, merge: true), isFalse);
     expect(await storage.saveRaw('schema', {'version': 2.5}, merge: true), isFalse);
     expect(
       await db.ref('schema').remove().then((_) => true, onError: (_) => false),
       isFalse,
     );
-    expect((await storage.readRaw('schema'))?['version'], 2);
+    expect((await storage.readRaw('schema'))?['version'], 1);
     // Анониму маркер не читается (как и всё остальное).
     await auth.signOut();
     expect(await storage.readRaw('schema'), isNull);

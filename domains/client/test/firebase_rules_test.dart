@@ -14,6 +14,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kinnee/repository/repository.dart';
 
 void main() {
   // Directory.current is the package root (domains/client) when running
@@ -174,7 +175,10 @@ void main() {
     // Замок схемы (шаг 10): клиент читает schema/version до первой записи;
     // «слишком новое» хранилище он ставит на паузу сам. Форма записи
     // ограничена правилами (деплой раньше клиента): целое >= 1, не ниже
-    // стоящей версии, без удаления.
+    // стоящей версии, БЕЗ ПОТОЛКА СВЕРХ kStorageProtocolVersion - иначе
+    // любой аккаунт приложения ставил бы всем клиентам персистентную паузу
+    // (DoS-ревью #199). Подъём версии - деплой-акт: этот инвариант заставляет
+    // править потолок правил в том же PR, где растёт kStorageProtocolVersion.
     final rules = sanitizedRules();
     expect(rules.keys, contains('schema'),
         reason: 'the schema marker node must exist');
@@ -185,6 +189,14 @@ void main() {
             'denied by .write');
     expect(write, contains('newData.child(\'version\').val() >= data.child(\'version\').val()'),
         reason: 'downgrading the marker must be denied');
+    // Потолок = текущая версия контракта клиента (единый источник - Dart).
+    expect(
+      write,
+      contains("newData.child('version').val() <= $kStorageProtocolVersion"),
+      reason: 'the rules must cap the writable version at '
+          'kStorageProtocolVersion ($kStorageProtocolVersion) - raising the '
+          'version is a deploy act (rules first, then the app release)',
+    );
     final versionValidate = ((schema['version'] as Map<String, dynamic>)['.validate']
             as String)
         .toString();
