@@ -132,7 +132,8 @@ void main() {
 
       final d = _encodePayload({
         'type': 'acquaintance',
-        'userId': 'initiator1',
+        // Клиентский UUID v4: parseAcquaintanceQr валидирует формат (#190)
+        'userId': '123e4567-e89b-42d3-a456-426614174000',
         'name': 'Alice',
         'storageKey': '',
         'storageInstance': '',
@@ -157,7 +158,7 @@ void main() {
       // Приглашение создано локально: адресат - инициатор из QR.
       final invitations = storage.storedModels.values.whereType<Invitation>().toList();
       expect(invitations, isNotEmpty);
-      expect(invitations.first.inviteeId, 'initiator1');
+      expect(invitations.first.inviteeId, '123e4567-e89b-42d3-a456-426614174000');
       expect(invitations.first.invitationType, InvitationType.acquaintance);
     });
 
@@ -176,7 +177,8 @@ void main() {
       // был snackbar «QR code is not recognized» (ферма A1).
       final d = _encodePayload({
         'type': 'acquaintance',
-        'userId': 'initiator1',
+        // Клиентский UUID v4: parseAcquaintanceQr валидирует формат (#190)
+        'userId': '123e4567-e89b-42d3-a456-426614174000',
         'name': 'Alice',
         'storageKey': '',
         'storageInstance': '',

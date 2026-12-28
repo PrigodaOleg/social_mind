@@ -374,9 +374,10 @@ void main() {
           InvitationService.parseAcquaintanceQr(buildQrUrl(payload('263c5c03-bc3c-43f5-a147-8e322618556d')));
       expect(valid, isNotNull);
       expect(valid!.userId, '263c5c03-bc3c-43f5-a147-8e322618556d');
-      // Прод-мутация #190: лишний символ при ручном вводе payload
-      // (33 hex-символа вместо 36-символьного UUID) - запись ушла бы в
-      // инбокс несуществующего аккаунта; теперь отвергается разбором.
+      // Прод-мутация #190: лишний hex-символ при ручном вводе payload
+      // (33 вместо 32; UUID - это 32 hex-символа плюс 4 дефиса) - запись
+      // ушла бы в инбокс несуществующего аккаунта; теперь отвергается
+      // разбором.
       expect(
         InvitationService.parseAcquaintanceQr(buildQrUrl(payload('263c5c03-bc3c-43f5-a147-8e3222618556d'))),
         isNull,
@@ -385,7 +386,8 @@ void main() {
       expect(InvitationService.parseAcquaintanceQr(buildQrUrl(payload('u1'))), isNull);
       expect(InvitationService.parseAcquaintanceQr(buildQrUrl(payload(''))), isNull);
       // Мутированный байт base64url: JSON-структура жива, испорчен один
-      // символ userId (байт 36 = символ 45-й base64-группы) - несуществующий
+      // символ userId (base64-символ с индексом 48: группа кодирует байты
+      // 36-38, то есть 4-й символ userId) - несуществующий
       // uid не уходит в путь «Отправлено».
       final d = base64Url
           .encode(utf8.encode(jsonEncode(payload('263c5c03-bc3c-43f5-a147-8e322618556d'))))

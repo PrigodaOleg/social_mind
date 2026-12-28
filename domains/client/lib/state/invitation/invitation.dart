@@ -78,8 +78,7 @@ class InvitationBloc extends Bloc<InvitationEvent, InvitationState> {
   static const Duration _inboxAutoRefreshInterval = Duration(seconds: 10);
 
   async.Timer? _autoRefreshTimer;
-  final List<async.StreamSubscription<bool>> _connectionSubscriptions = [];
-  final Set<RemoteStorage> _watchedStorages = {};
+  final Map<RemoteStorage, async.StreamSubscription<bool>> _connectionSubscriptions = {};
   int? _syncActivityListenerId;
 
   /// Последнее известное значение [InvitationService.canReadIncoming] -
@@ -89,7 +88,7 @@ class InvitationBloc extends Bloc<InvitationEvent, InvitationState> {
   @override
   Future<void> close() {
     _autoRefreshTimer?.cancel();
-    for (final subscription in _connectionSubscriptions) {
+    for (final subscription in _connectionSubscriptions.values) {
       subscription.cancel();
     }
     _connectionSubscriptions.clear();
@@ -125,33 +124,51 @@ class InvitationBloc extends Bloc<InvitationEvent, InvitationState> {
   }
 
   /// Подписки на соединение каждого подключенного хранилища; дополняется
-  /// на тиках - набор хранилищ может поменяться, пока экран открыт.
+  /// на тиках, хранилища, выпавшие из подключенных, отписываются
+  /// (зеркально _watchConnections в Repository). Ошибки потока гасятся
+  /// с записью в лог: слушатель - UI, его падение не должно уходить
+  /// необработанным исключением в зону (гочи Firebase-транспорта).
   void _watchStorageConnections() {
+    _connectionSubscriptions.removeWhere((storage, subscription) {
+      if (_repo.connectedStorages.containsValue(storage)) return false;
+      subscription.cancel();
+      return true;
+    });
     for (final storage in _repo.connectedStorages.values) {
-      if (!_watchedStorages.add(storage)) continue;
-      _connectionSubscriptions.add(storage.connection.listen((_) => _onTransportSignal()));
+      _connectionSubscriptions.putIfAbsent(
+        storage,
+        () => storage.connection.listen(
+          (_) => _onTransportSignal(),
+          onError: (Object error) =>
+              print('Connection stream of ${storage.runtimeType} failed: $error'),
+        ),
+      );
     }
   }
 
   /// Событие транспорта (соединение хранилища или исход цикла синка):
   /// перечитать инбокс на переходе готовности false→true. Так список,
   /// загруженный в окне неготовности сразу после логина, дозагружается без
-  /// «Обновить» (#190).
-  void _onTransportSignal() {
+  /// «Обновить» (#190). Возвращает true, если перечитка запрошена здесь.
+  bool _onTransportSignal() {
     final ready = _invitationService.canReadIncoming();
     final wasReady = _transportWasReady;
     _transportWasReady = ready;
     if (ready && !wasReady) {
       add(const IncomingInvitationsRefreshRequested());
+      return true;
     }
+    return false;
   }
 
   /// Тик перечитки открытого экрана: ловит и приглашение, записанное уже
   /// при готовом транспорте, после последнего чтения (#190).
   void _onAutoRefreshTick() {
     _watchStorageConnections();
-    _onTransportSignal();
-    if (_invitationService.canReadIncoming() && !state.incomingLoading) {
+    // Переход готовности уже запросил перечитку - дубля не нужно: guard
+    // по incomingLoading не видит чтение, еще не начавшееся в очереди.
+    final refreshRequested = _onTransportSignal();
+    if (!refreshRequested && _invitationService.canReadIncoming() && !state.incomingLoading) {
       add(const IncomingInvitationsRefreshRequested());
     }
   }
