@@ -9,6 +9,8 @@
 #   tool/run_patrol_smoke.sh --debug                 # verbose
 #   PATROL_TARGET=patrol_test/domain_timeline_visibility_test.dart \
 #     tool/run_patrol_smoke.sh -s <serial>          # иной patrol-сценарий
+#   (сценарии видимости #195: PATROL_TARGET=patrol_test/visibility_test.dart,
+#   см. make patrol-visibility)
 #
 # Конфигурация прод-Firebase (по образцу джобы e2e-android):
 #   CLOSERS_PROJECT_ID / CLOSERS_PROJECT_NUMBER / CLOSERS_ANDROID_API_KEY /

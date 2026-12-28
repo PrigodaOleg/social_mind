@@ -149,4 +149,25 @@ class UiKeys {
   // -- Профиль ----------------------------------------------------------------
   /// Подтверждение выхода в диалоге «Выйти» (шаг 32-PR2: выход из профиля).
   static const signOutConfirmButton = Key('kinnee_sign_out_confirm_button');
+
+  // -- Каркас (вкладки) и списки задач ---------------------------------------
+  /// Вкладка «Расписание» нижнего бара каркаса — сценарий видимости таймлайна
+  /// #195 (patrol_test/visibility_test.dart) переходит на таймлайн с «Сводки».
+  static const navTimelineTab = Key('kinnee_nav_tab_timeline');
+
+  /// Вкладка «Сводка» нижнего бара каркаса — возврат с таймлайна на доску
+  /// (сценарий #195); выхода из приложения через историю не требует.
+  static const navDashboardTab = Key('kinnee_nav_tab_dashboard');
+
+  /// Карточка списка задач на странице «Списки задач» (личные списки —
+  /// сценарий #195: личное дело B для копии «Занят»). У свежего пользователя
+  /// список один — ключ не индексируется.
+  static const taskListsCard = Key('kinnee_task_lists_card');
+
+  /// Ключ вкладки по id из реестра [NavTabs] (каркас); скрытые слоты — null.
+  static Key? navTab(String id) => switch (id) {
+        'timeline' => navTimelineTab,
+        'dashboard' => navDashboardTab,
+        _ => null,
+      };
 }
