@@ -140,10 +140,12 @@ void main() {
       expect(find.byType(NavTabBar), findsNothing);
 
       // Тот же реестр: обе видимые вкладки с подписями из ARB (ru).
-      expect(NavTabs.visible.length, 2);
-      expect(find.descendant(
-          of: find.byType(NavTabRail),
-          matching: find.text('Расписание')), findsOneWidget);
+      expect(
+        find.descendant(
+            of: find.byType(NavTabRail),
+            matching: find.text('Расписание')),
+        findsOneWidget,
+      );
       expect(find.descendant(
           of: find.byType(NavTabRail),
           matching: find.text('Сводка')), findsOneWidget);
@@ -184,6 +186,27 @@ void main() {
 
       expect(find.byType(NavTabBar), findsNothing);
       expect(find.byType(NavTabRail), findsNothing);
+    });
+
+    testWidgets('живой ресайз через 1024: бар ↔ рельс без исключений',
+        (tester) async {
+      final delegate = _delegate(_repo(domains: const []));
+      await _pumpShell(tester, delegate, size: const Size(800, 900));
+      expect(find.byType(NavTabBar), findsOneWidget);
+      expect(find.byType(NavTabRail), findsNothing);
+
+      // Расширение окна: репарентинг body (child → Row с рельсом) не роняет.
+      tester.view.physicalSize = const Size(1200, 900);
+      await tester.pumpAndSettle();
+      expect(find.byType(NavTabRail), findsOneWidget);
+      expect(find.byType(NavTabBar), findsNothing);
+
+      // И обратно: рельс уходит, бар возвращается.
+      tester.view.physicalSize = const Size(800, 900);
+      await tester.pumpAndSettle();
+      expect(find.byType(NavTabBar), findsOneWidget);
+      expect(find.byType(NavTabRail), findsNothing);
+      expect(tester.takeException(), isNull);
     });
   });
 

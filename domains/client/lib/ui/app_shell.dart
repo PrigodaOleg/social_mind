@@ -430,8 +430,11 @@ class _AppShellState extends State<AppShell> {
       builder: (context, constraints) {
         // Точка раскладки каркаса (RFC #191, этап 1): на Expanded рельс
         // заменяет нижний бар, вкладки те же из реестра NavTabs.
-        final showRail =
-            showBar && AdaptiveBreakpoints.of(constraints.maxWidth) ==
+        final showRail = showBar &&
+            // Рельсу fluent-фреймворк рисует от двух назначений: при меньшем
+            // числе видимых вкладок остаёмся на нижнем баре (он переживает).
+            NavTabs.visible.length >= 2 &&
+            AdaptiveBreakpoints.of(constraints.maxWidth) ==
                 AdaptiveSlot.expanded;
         return Scaffold(
           // Клавиатуру обрабатывают вложенные Scaffold'ы страниц, как и до
