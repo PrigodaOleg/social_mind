@@ -63,9 +63,21 @@ class MeshCpuWorker {
 
     port = RawReceivePort(onMessage);
     worker._port = port;
-    worker._isolate = await Isolate.spawn(_entry, port.sendPort);
-    // Долгий старт изолята на загруженной машине — не подвешиваем канал.
-    await ready.future.timeout(const Duration(seconds: 10));
+    // onExit: смерть изолята (в т.ч. uncaught error) приходит на тот же
+    // порт как null — pending получают _WorkerDead и пересчитываются
+    // локально; без onExit ветка _onDead была бы мёртвым кодом (ревью PR 2).
+    worker._isolate = await Isolate.spawn(_entry, port.sendPort,
+        onExit: port.sendPort);
+    try {
+      // Долгий старт изолята на загруженной машине — не подвешиваем канал.
+      await ready.future.timeout(const Duration(seconds: 10));
+    } on Object {
+      // Не оставляем осиротевший изолят и порт (ревью PR 2).
+      port.close();
+      worker._isolate?.kill(priority: Isolate.beforeNextEvent);
+      worker._isolate = null;
+      rethrow;
+    }
     return worker;
   }
 

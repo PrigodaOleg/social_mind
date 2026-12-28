@@ -184,7 +184,9 @@ class MeshRawChannel {
         // декодирование в воркере асинхронно, и последний кадр (например,
         // error при отказе в сопряжении) обязан доехать до подписчиков
         // раньше, чем закроется поток кадров.
-        unawaited(_drainReads().whenComplete(() => _frames.close()));
+        unawaited(_drainReads().catchError((Object _) {}).whenComplete(() {
+          _frames.close();
+        }));
       },
       onError: (Object e) {
         meshLog('mesh channel link error', e);
@@ -270,7 +272,7 @@ class MeshRawChannel {
     // только после этого отписываемся — отмена подписки раньше теряет
     // неразобранные байты последнего кадра (error пира при отказе).
     await connection.close();
-    await _drainReads();
+    await _drainReads().catchError((Object _) {});
     await _sub?.cancel();
     _closed = true;
     await _frames.close();

@@ -273,12 +273,15 @@ class UserSecretsMeshPeerStore implements MeshPeerStore {
     final map = secrets.load(userId);
     final raw = map?[_kPeers];
     if (raw is! String) return const [];
-    List<dynamic> decoded;
+    final Object decoded;
     try {
-      decoded = jsonDecode(raw) as List<dynamic>;
+      decoded = jsonDecode(raw);
     } on FormatException {
       return const [];
     }
+    // Битый секрет (не массив) — деградация в пустой список, а не TypeError
+    // из cast'а (ревью PR 2): start() не должен падать.
+    if (decoded is! List) return const [];
     final peers = <MeshPeerRecord>[];
     for (final entry in decoded) {
       if (entry is! Map<String, dynamic>) continue;
