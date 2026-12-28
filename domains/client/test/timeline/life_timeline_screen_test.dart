@@ -2159,11 +2159,11 @@ void main() {
       // Раньше: один keyFor(event, 15:00) на оба события — одна запись
       // layoutOverrides, карточка звонка читала раскладку сведения (дыра),
       // растяжка пары писала в тот же ключ (пилюля «не по правилу сжатия»).
-      // Range-ключи дают ДВЕ отдельные записи; правило П5 (головки) —
-      // равные старты → головки на одном Y, поэтому top совпадают
-      // ПО ПРАВИЛУ (записи при этом независимы). Читаем ОБЩУЮ карту
-      // раскладок (tail/pair-проходы пишут в неё; порядок пейнтеров
-      // не гарантирует «first = Дима»).
+      // Range-ключи дают ДВЕ отдельные записи. Карточки всех нитей идут
+      // одним столбцом (каноническая семантика): равные старты — сведение
+      // вплотную под звонком, обе карточки видны, наезда нет (записи при
+      // этом независимы). Читаем ОБЩУЮ карту раскладок (tail/pair-проходы
+      // пишут в неё; порядок пейнтеров не гарантирует «first = Дима»).
       final state = tester.state(find.byType(LifeTimelineView)) as dynamic;
       final layouts = state.debugPillLayouts as Map<dynamic, dynamic>;
       final producerKey =
@@ -2176,21 +2176,25 @@ void main() {
           reason: 'своя запись раскладки для сведения (range-ключ)');
       final producerL = layouts[producerKey]!;
       final masteringL = layouts[masteringKey]!;
-      expect(masteringL.top, producerL.top,
-          reason: 'П5: равные старты — головки на одном Y '
-              '(записи при этом независимы)');
+      expect((masteringL.top as num).toDouble(),
+          closeTo((producerL.top as num) + (producerL.height as num), 0.5),
+          reason: 'равные старты — карточки одного столбца вплотную: обе '
+              'видны, наезда нет (записи при этом независимы)');
       expect(painters, isNotEmpty);
       // Пилюля сведения: чужой парой (звонок ∩ закупка на нити Димы) НЕ
-      // растягивается по верху, но хвост П7 легитимен — сведение
-      // заканчивается в 16:30 позже звонка (16:20), и её низ обязан быть
-      // строго ниже (низ растягивается, pillTop не пишется).
+      // растягивается по верху. Хвост П7: сведение заканчивается в 16:30
+      // позже звонка (16:20) — его низ строго ниже. В одном столбце
+      // карточки равных стартов уже стоят вплотную (сведение под
+      // звонком), поэтому низ сведения ниже низа звонка и без растяжки.
       expect(masteringL.pillTop, isNull,
           reason: 'пилюля сведения растянута парой сквозь участников');
-      expect(masteringL.pillBottom, isNotNull,
-          reason: 'хвост П7: сведение 16:30 позже звонка 16:20 — низ '
-              'растянут ниже карточки');
-      expect(masteringL.pillBottom!, greaterThan(producerL.pillBottomY),
-          reason: 'П7: поздний конец — низ строго ниже');
+      final masteringBottom =
+          (masteringL.pillBottom ?? masteringL.pillBottomY) as num;
+      final producerBottom =
+          (producerL.pillBottom ?? producerL.pillBottomY) as num;
+      expect(masteringBottom, greaterThan(producerBottom + 12.0),
+          reason: 'П7: поздний конец — низ строго ниже (низ звонка '
+              '$producerBottom, низ сведения $masteringBottom)');
     });
 
     testWidgets('общая задача — карточка на странице КАЖДОГО участника '
@@ -2212,9 +2216,13 @@ void main() {
               '(device-фидбек)');
       expect(find.textContaining('Дорога в студию'), findsWidgets,
           reason: 'prep-буфер общего события тоже на странице участника');
-      // Приватность: чужое СОБЫТИЕ Димы (не общее) карточкой не показывается.
-      expect(find.text('Звонок с продюсером'), findsNothing,
-          reason: 'событие не выбранного участника карточкой не рисуется');
+      // Каноническая семантика (26.12.2026): задачи домена видны ВСЕМ
+      // участникам полной карточкой, выделение нити их не фильтрует —
+      // «Звонок с продюсером» (личное дело Димы в этом домене) читается и
+      // на странице Оли. Маскировка — только у экспонированных копий.
+      expect(find.text('Звонок с продюсером'), findsWidgets,
+          reason: 'задача домена другого участника видна полной карточкой '
+              'без выделения его нити');
     });
 
     testWidgets('метки времени колонки не дублируются и не наезжают '
@@ -2653,6 +2661,24 @@ group('Полировка 13: групповой Сжатый = личные п�
   List<ParticipantThreadPainter> threadPainters(WidgetTester tester) =>
       pagePainters<ParticipantThreadPainter>(tester);
 
+  /// Прямоугольник ПЕРВОГО элемента finder'а на ТЕКУЩЕЙ странице пейджера:
+  /// соседние страницы смонтированы, и глобальный `.first` приводит к
+  /// карточке соседней страницы (prep «Дорога в студию» есть и на «Лично»).
+  Rect pageRectOf(WidgetTester tester, Finder finder) {
+    final viewportW =
+        tester.view.physicalSize.width / tester.view.devicePixelRatio;
+    for (final el in finder.evaluate()) {
+      final box = el.renderObject;
+      if (box is RenderBox && box.hasSize) {
+        final left = box.localToGlobal(Offset.zero).dx;
+        if (left > -0.5 && left < viewportW - 0.5) {
+          return box.localToGlobal(Offset.zero) & box.size;
+        }
+      }
+    }
+    fail('на текущей странице нет элемента $finder');
+  }
+
   testWidgets('коллизия «серая пилюля ∩ prep» на своей нити рендерится '
       'как в личном: время-истинные пилюли + зона prep-ширины '
       '(фидбек: «в Сжатом отображаются раздельно, хотя должны как в '
@@ -2726,10 +2752,13 @@ group('Полировка 13: групповой Сжатый = личные п�
         reason: 'верх зоны = верх prep-пилюли («18:20»)');
     expect(zone.bottom, closeTo(dinnerLayout.pillBottom!, 0.5),
         reason: 'низ зоны = низ серой пилюли («18:45»)');
-    // 4) П19 (раздвижка): prep-карточка отодвинута от ужина вниз —
-    //    встала ВПЛОТНУЮ под карточку «Занят · Личное время» (нить
-    //    Оли, [18:00..19:30]); зазор ужин→prep = высота растяжки,
-    //    между транзиентами появилось расстояние (принято).
+    // 4) Стопка «серая → prep → красная» (семантика «А», как в личном
+    //    дне): карточки всех нитей идут одним столбцом, репетиция САМА
+    //    пересекается с разбором — между карточкой «Занят · Личное
+    //    время» (18:00–19:30) и prep-карточкой стандартный зазор blockGap
+    //    (коллизию показывают пилюли и зоны, а не растяжка карточек).
+    //    Ужин при этом вплотную над разбором: обе карточки видны, наезда
+    //    нет.
     final layouts = (tester.state(find.byType(LifeTimelineView)) as dynamic)
         .debugPillLayouts as Map<dynamic, dynamic>;
     final breakdownLayout = layouts[TimelineCoordinateMapper.keyForRange(
@@ -2742,15 +2771,16 @@ group('Полировка 13: групповой Сжатый = личные п�
     expect(breakdownLayout, isNotNull,
         reason: 'карточка «Занят · Личное время» в общей карте');
     expect(rehearsalLayout.prepTop,
-        closeTo(breakdownLayout.top + breakdownLayout.height, 0.5),
-        reason: 'prep-карточка встык ПОД карточкой «Занят · Личное время» '
-            '(П19 раздвижка)');
-    expect(rehearsalLayout.prepTop,
-        closeTo(dinnerLayout.bottom, 0.5),
-        reason: 'низ серой карточки дорисован до стыка S = prep top = '
-            'центр зоны (дефект сборки 36: «карточка оторвалась от дороги '
-            'в студию»); прежняя семантика «prep отодвинута на растяжку» '
-            'заменена пользователем');
+        closeTo(
+            breakdownLayout.top +
+                breakdownLayout.height +
+                TimelineBlockMetrics.blockGap,
+            0.5),
+        reason: 'prep-карточка через blockGap ПОД карточкой «Занят · '
+            'Личное время» (стопка «А», как в личном дне)');
+    expect(breakdownLayout.top, closeTo(dinnerLayout.bottom, 0.5),
+        reason: 'ужин и разбор пересекаются — карточки столбца вплотную, '
+            'наезда нет');
     // Серая пилюля тянется до низа зоны (стык S + 12): пересечение с
     // prep-пилюлей остаётся честным и после раздвижки. Прежний инвариант
     // «выступ не глубже 24px» действовал только без растяжки.
@@ -2776,7 +2806,7 @@ group('Полировка 13: групповой Сжатый = личные п�
   testWidgets('prep-стопка «Разбор записи ∩ Репетиция» (события '
       'пересекаются): головка честна, серая пилюля заходит в красную на 24px '
       '(стандартная линза), prep-пилюля целиком в зонном цвете, карточки '
-      'цепочек независимы, метки всех транзиентов', (tester) async {
+      'одним столбцом, метки всех транзиентов', (tester) async {
     await pumpView(tester);
     await openBandPage(tester);
 
@@ -2833,21 +2863,19 @@ group('Полировка 13: групповой Сжатый = личные п�
     );
     expect(prepZone.top, closeTo(r.prepTop!, 0.5));
     expect(prepZone.bottom, closeTo(r.prepTop! + r.prepHeight!, 0.5));
-    // 5) Пер-нитная упаковка (П17): карточка репетиции упакована на цепочке
-    //    владельца (Дима), карточка разбора — на цепочке Оли. Со сжатием
-    //    стопки Димы (фикс «пилюля семейный ужин так растянулась»)
-    //    prep-карточка встаёт встык после ужина — инвариант «дыры нет»
-    //    живёт в тесте «серая пилюля ∩ prep»; здесь проверяем, что карточка
-    //    разбора (своя цепочка Оли) по-прежнему стоит выше красной.
-    expect(r.top - (r.prepTop! + r.prepHeight!), closeTo(0, 0.5),
-        reason: 'prep-карточка встык к красной карточке');
+    // 5) Один столбец (каноническая семантика): карточки всех нитей
+    //    делят правую панель — ужин, разбор и репетиция с prep упакованы
+    //    последовательно, как события личного дня. Стопка «А» (репетиция
+    //    сама пересекается с разбором): prep-карточка через blockGap над
+    //    красной карточкой.
+    expect(r.top - (r.prepTop! + r.prepHeight!),
+        closeTo(TimelineBlockMetrics.blockGap, 0.5),
+        reason: 'стопка «А»: prep-карточка через blockGap над красной');
     expect(b.top, lessThan(r.top),
-        reason: 'карточка разбора на своей цепочке стоит выше красной');
-    // 6) Порядок головок серых пилюль в стопке (фидбек «2 серые пилюли
-    //    начинаются на одном уровне, хотя у одной 17:30, у другой 18:00»):
-    //    ужин (нить Димы, 17:30) — выше, разбор (нить Оли, 18:00) — ниже,
-    //    головка пропорциональна старту внутри карточки ужина, низ карточки
-    //    разбора упирается в prep-карточку (стык).
+        reason: 'карточка разбора в столбце стоит выше красной');
+    // 6) Порядок в столбце (хронология стартов): ужин (17:30) — выше,
+    //    разбор (18:00) — ниже, вплотную под ужином (пересекаются по
+    //    времени); головки пилюль при этом время-истинны на своих нитях.
     final dinnerRange = TimeRange(
       start: day.add(const Duration(hours: 17, minutes: 30)),
       end: day.add(const Duration(hours: 18, minutes: 45)),
@@ -2861,34 +2889,24 @@ group('Полировка 13: групповой Сжатый = личные п�
       orElse: () => fail('нить Димы с «Семейным ужином» не найдена'),
     );
     final dinnerL = dima.mapper!.layoutForRange(dinnerRange)!;
-    final frac = 30 / 75; // (18:00 − 17:30) / (18:45 − 17:30)
-    // Головки считаются на head-проходе — ДО П19-extend (карточка ужина
-    // дорисована до стыка ПОСЛЕ раскладки головок и не двигает их):
-    // пропорциональность берётся по компактной карточке (56px).
-    final expectedHead =
-        dinnerL.top + TimelineBlockMetrics.minCardHeight * frac;
     expect(b.top, greaterThan(dinnerL.pillTopY),
         reason: 'ужин (17:30) начинается выше разбора (18:00)');
-    expect(b.top, closeTo(expectedHead, 1.0),
-        reason: 'головка разбора — пропорционально старту 18:00 внутри '
-            'компактной карточки ужина (П5+П7; extend П19 головки не '
-            'двигает, инвариант порядка сохраняется)');
-    // П19 (фидбек пользователя, ФИНАЛЬНАЯ семантика — раздвижка вместо
-    // сжатия): карточка разбора остаётся минимальной в 2 строки (56px),
-    // prep-карточка репетиции отодвигается ВНИЗ на высоту наезда и
-    // встаёт ВПЛОТНУЮ под карточку; пилюля (стопка «А») продолжается
-    // ниже карточки. Между транзиентами появляется расстояние растяжки
-    // (prep уехала от ужина вниз).
+    expect(b.top, closeTo(dinnerL.top + dinnerL.height, 0.5),
+        reason: 'карточка разбора вплотную под карточкой ужина: обе видны '
+            'в одном столбце, наезда нет');
+    // Стопка: карточка разбора остаётся минимальной в 2 строки (56px),
+    // prep-карточка репетиции — через blockGap под ней, пилюля (стопка
+    // «А») продолжается ниже карточки.
     expect(b.height, greaterThanOrEqualTo(TimelineBlockMetrics.minCardHeight),
         reason: 'карточка НЕ сжимается — минимум 2 строки (П19)');
-    expect(b.top + b.height, closeTo(r.prepTop!, 0.5),
-        reason: 'низ карточки ${b.top + b.height} = верху prep-карточки '
-            '${r.prepTop} — в упор, наезда нет (П19)');
-    // П19-extend: карточка ужина дорисована вниз до стыка S — расстояние
-    // растяжки теперь живёт ВНУТРИ дорисованной карточки, зазора нет.
-    expect(r.prepTop!, closeTo(dinnerL.bottom, 0.5),
-        reason: 'стык S: низ дорисованной карточки ужина = верх prep; '
-            'прежняя семантика «prep отодвинута от ужина» заменена');
+    expect(b.top + b.height,
+        closeTo(r.prepTop! - TimelineBlockMetrics.blockGap, 0.5),
+        reason: 'низ карточки ${b.top + b.height} через blockGap над '
+            'prep-карточкой ${r.prepTop} — наезда нет');
+    // Весь столбец: ужин → (вплотную) разбор → (blockGap) prep.
+    expect(r.prepTop!,
+        closeTo(dinnerL.bottom + b.height + TimelineBlockMetrics.blockGap, 0.5),
+        reason: 'столбец: ужин, разбор вплотную, prep через blockGap');
     expect(b.pillBottom!, greaterThan(b.top + b.height),
         reason: 'пилюля продолжается ниже карточки: размер несёт '
             'пилюля на нити');
@@ -2922,24 +2940,48 @@ group('Полировка 13: групповой Сжатый = личные п�
       'сборки 34 с A15)', (tester) async {
     await pumpView(tester);
     await openBandPage(tester);
-    // Карточки рендерятся для ВЫБРАННОГО: выделяем Олю (её masked-карточка
-    // 18:00–19:30 + prep/репетиция по participantIds).
+    // Карточки видны для ВСЕХ нитей (каноническая семантика); выделение
+    // Оли оставлено как в исходном сценарии (вид Оли).
     final state = tester.state(find.byType(LifeTimelineView)) as dynamic;
     state.debugSetSelectedUser('user-olya');
     for (var k = 0; k < 6; k++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
-    final prepRect = tester.getRect(find.byWidgetPredicate(
-        (w) => w.runtimeType.toString() == '_PrepCard'));
+    // Prep-карточек на странице две (спортзал Димы и репетиция видны
+    // одновременно), а «Дорога в студию» есть и на соседней «Лично» —
+    // берём репетиционную на ТЕКУЩЕЙ странице.
+    final prepRect = pageRectOf(
+      tester,
+      find.ancestor(
+        of: find.textContaining('Дорога в студию'),
+        matching: find.byWidgetPredicate(
+            (w) => w.runtimeType.toString() == '_PrepCard'),
+      ),
+    );
     // Карточка в 2 строки — строка времени на месте (раздвижка, не сжатие).
     expect(find.text('18:00–19:30'), findsWidgets,
         reason: 'карточка «Занят · Личное время» показывает интервал '
             '(минимум 2 строки, П19)');
+    // Карточки — только ТЕКУЩЕЙ страницы (соседняя смонтирована и её
+    // карточки попадают в глобальные finder'ы).
+    final viewportW =
+        tester.view.physicalSize.width / tester.view.devicePixelRatio;
+    bool inPage(Element el) {
+      final box = el.renderObject;
+      if (box is! RenderBox || !box.hasSize) return false;
+      final left = box.localToGlobal(Offset.zero).dx;
+      return left > -0.5 && left < viewportW - 0.5;
+    }
+
     final cardRects = tester
-        .widgetList(find.byWidgetPredicate((w) =>
+        .elementList(find.byWidgetPredicate((w) =>
             w.runtimeType.toString() == '_MaskedEventCard' ||
             w.runtimeType.toString() == '_EventCard'))
-        .map((w) => tester.getRect(find.byWidget(w)))
+        .where(inPage)
+        .map((el) {
+      final box = el.renderObject as RenderBox;
+      return box.localToGlobal(Offset.zero) & box.size;
+    })
         .toList();
     expect(cardRects, isNotEmpty);
     // Никакая карточка не наезжает на prep-карточку по вертикали.
@@ -2950,14 +2992,17 @@ group('Полировка 13: групповой Сжатый = личные п�
           reason: 'карточка $r наезжает на prep-карточку $prepRect '
               '(наезд сборки 34: низ 768.4 > верх prep 746)');
     }
-    // И карточка СРАЗУ над prep стоит вплотную (в упор), не с зазором
-    // и не перекрытием.
+    // Стопка «А» (репетиция сама пересекается с разбором): prep-карточка
+    // прилипает к своей красной карточке, а зазор стопки blockGap с обеих
+    // сторон оказывается над ней — между карточкой разбора и prep ровно
+    // два blockGap, без наезда и без лишней дыры.
     final above = cardRects
         .where((r) => r.bottom <= prepRect.top + 0.5)
         .reduce((a, b) => a.bottom > b.bottom ? a : b);
-    expect(above.bottom, closeTo(prepRect.top, 0.5),
-        reason: 'карточка над prep упирается в неё в упор: '
-            '${above.bottom} vs ${prepRect.top}');
+    expect(above.bottom,
+        closeTo(prepRect.top - 2 * TimelineBlockMetrics.blockGap, 0.5),
+        reason: 'карточка над prep — через два blockGap (стопка «А», как '
+            'в личном дне): ${above.bottom} vs ${prepRect.top}');
   });
 
   testWidgets('«Занят»-карточка показывает интервал времени, как обычные '
@@ -2972,35 +3017,37 @@ group('Полировка 13: групповой Сжатый = личные п�
         reason: 'masked-карточка без строки времени');
   });
 
-  testWidgets('П19-стык: «Занят · Семейные дела» дорисована до стыка S '
-      '(середина зоны коллизии, верх prep) — дефект «оторвалась от дороги '
-      'в студию» (сборка 36)', (tester) async {
+  testWidgets('столбец: «Занят · Семейные дела» вплотную над «Разбором '
+      'записи», prep «Дорога в студию» — через зазор стопки (дефект '
+      '«оторвалась от дороги в студию» закрыт по построению)',
+      (tester) async {
     await pumpView(tester);
     await openBandPage(tester);
-    // Дефект виден на виде Димы (по умолчанию выбран он; карточка
-    // «Семейных дел» только у него).
-    final prepRects = tester
-        .widgetList(find.byWidgetPredicate(
-            (w) => w.runtimeType.toString() == '_PrepCard'))
-        .map((w) => tester.getRect(find.byWidget(w)))
-        .toList();
-    final dinnerRect = tester.getRect(find.ancestor(
-      of: find.text('17:30–18:45'),
-      matching: find.byWidgetPredicate(
-          (w) => w.runtimeType.toString() == '_MaskedEventCard'),
-    ).first);
-    debugPrint('DBG-SEAM dinner=$dinnerRect prep=$prepRects');
-    // Дорисованная карточка: низ ровно на верху prep-карточки (стык S =
-    // центр зоны коллизии). Раньше зазор = растяжке (~22px).
-    final seamPrep = prepRects
-        .where((r) => (r.top - dinnerRect.bottom).abs() <= 12)
-        .toList();
-    expect(seamPrep, isNotEmpty,
-        reason: 'под «Семейными делами» нет prep-карточки на стыке: '
-            'dinner.bottom=${dinnerRect.bottom}, prep=$prepRects');
-    expect(dinnerRect.bottom, closeTo(seamPrep.first.top, 0.5),
-        reason: 'серая карточка не дорисована до стыка S: '
-            'низ ${dinnerRect.bottom} vs prep top ${seamPrep.first.top}');
+    // Карточки всех нитей видны одновременно и идут одним столбцом. Между
+    // ужином и prep-карточкой репетиции честно стоит карточка «Разбор
+    // записи» (18:00–19:30): дефект «оторвалась от дороги в студию»
+    // (зазор над prep при невидимой карточке между ними) невозможен по
+    // построению — ужин вплотную над разбором, разбор — через два blockGap
+    // под prep (стопка «А»: prep-карточка прилипает к своей красной).
+    // Стык S ПИЛЮЛЬ (серая пилюля ужина дорисована до центра зоны) живёт
+    // на нити Димы — его проверяет тест «серая пилюля ∩ prep».
+    final masked = find.byWidgetPredicate(
+        (w) => w.runtimeType.toString() == '_MaskedEventCard');
+    final prepCard = find.byWidgetPredicate(
+        (w) => w.runtimeType.toString() == '_PrepCard');
+    final dinnerRect = pageRectOf(
+        tester, find.ancestor(of: find.text('17:30–18:45'), matching: masked));
+    final breakdownRect = pageRectOf(
+        tester, find.ancestor(of: find.text('18:00–19:30'), matching: masked));
+    final prepRect = pageRectOf(tester,
+        find.ancestor(of: find.textContaining('Дорога в студию'), matching: prepCard));
+    expect(dinnerRect.bottom, closeTo(breakdownRect.top, 0.5),
+        reason: 'ужин вплотную над разбором: наезда и зазора нет '
+            '(${dinnerRect.bottom} vs ${breakdownRect.top})');
+    expect(prepRect.top - breakdownRect.bottom,
+        closeTo(2 * TimelineBlockMetrics.blockGap, 0.5),
+        reason: 'prep-карточка через зазор стопки над разбором: '
+            '${breakdownRect.bottom} vs ${prepRect.top}');
   });
 
   testWidgets('окна «Все свободны» — ОДИНАРНЫЕ карточки с общим промежутком '
@@ -3203,30 +3250,25 @@ group('Полировка 13: групповой Сжатый = личные п�
     }
   });
 
-  testWidgets('события разных нитей не сдвигают карточки друг друга '
-      '(«Занят семейные дела» ∩ «Разбор записи» на пересечении — '
-      'резервирование места чужой невидимой карточки)', (tester) async {
-    // Групповой Сжатый, сегодня: ужин (17:30–18:45, masked на моей нити)
+  testWidgets('карточки разных нитей упаковываются одним столбцом: '
+      'пересекающиеся ужин ∩ «Разбор записи» — вплотную, обе видны '
+      '(прежде чужая карточка была невидимой и резервировала место)',
+      (tester) async {
+    // Групповой Сжатый, сегодня: ужин (17:30–18:45, masked на нити Димы)
     // и разбор записи Оли (18:00–19:30, masked на её нити) пересекаются
-    // по времени. Прежде карточка Оли ставилась ВПЛОТНУЮ под ужин единым
-    // курсором — карточки разных нитей резервировали место друг друга,
-    // хотя видна всегда только одна (фильтр по выделенной нити), а зоны
-    // и растяжка между разными нитями не рисуются. Теперь цепочки
-    // независимы: раскладка каждого события — своя, без зависимости от
-    // чужих карточек.
+    // по времени. Прежде цепочки нитей были независимы, а карточка была
+    // видна только у выделенного — резервирование места под невидимую
+    // считалось дефектом («карточки раздвинуты, хотя не конфликтуют»).
+    // Каноническая семантика (26.12.2026): задачи домена видны всем,
+    // карточки всех нитей идут одним столбцом — пересекающиеся карточки
+    // разных нитей стоят вплотную, как события одного человека в личном
+    // дне.
     await pumpView(tester);
     await openBandPage(tester);
     final layouts = (tester.state(find.byType(LifeTimelineView)) as dynamic)
         .debugPillLayouts as Map<dynamic, dynamic>;
     expect(layouts.length, greaterThanOrEqualTo(2),
         reason: 'раскладки событий дня');
-    // Раскладка каждой нити честна: верх карточки события без prep равен
-    // сеточному yFor(старт) маппера, когда своя цепочка не поднимала
-    // курсор выше (события разных нитей больше не толкают друг друга).
-    // Инвариант отсутствия наезда на «вплотную»-упаковку чужой нити
-    // проверяем на демо-данных: у пары ужин∩разбор верх разбор-карточки
-    // НЕ совпадает с низом ужин-карточки (в старой единой цепочке был
-    // бы ровно bottom ужина).
     final keys = layouts.keys.cast<String>().toList();
     // Range-ключи: ужин 17:30–18:45 и разбор 18:00–19:30 (сегодня) —
     // строим тем же keyForRange, что упаковщик.
@@ -3252,11 +3294,12 @@ group('Полировка 13: групповой Сжатый = личные п�
     final breakdown = layouts[breakdownKey] as dynamic;
     final dinnerBottom = (dinner.top as num) + (dinner.height as num);
     final breakdownTop = breakdown.top as num;
-    expect(breakdownTop, isNot(closeTo(dinnerBottom, 0.5)),
-        reason: 'разбор-карточка (чужая нить) не стоит вплотную под ужином');
+    expect(breakdownTop, closeTo(dinnerBottom, 0.5),
+        reason: 'ужин и разбор пересекаются — карточки одного столбца '
+            'стоят вплотную, обе видны (наезда и резерва нет)');
   });
 
-  group('Правила пилюль П5–П7: единая хронология головок всех нитей', () {
+  group('Правила пилюль П5–П7: хронология головок в общем столбце', () {
     Future<void> pumpGroup(WidgetTester tester) async {
       tester.view.physicalSize = const Size(1080, 2340);
       tester.view.devicePixelRatio = 3.0;
@@ -3305,8 +3348,8 @@ group('Полировка 13: групповой Сжатый = личные п�
         TimelineCoordinateMapper.keyForRange(CompressOrigin.event, r);
 
     testWidgets('головки упорядочены по старту; равные старты (звонок и '
-        'сведение 15:00) — на одном Y; более поздний старт строго ниже',
-        (tester) async {
+        'сведение 15:00) — карточки одного столбца вплотную; более поздний '
+        'старт строго ниже', (tester) async {
       await pumpGroup(tester);
       await tester.pump(const Duration(seconds: 1));
       final layouts =
@@ -3329,11 +3372,18 @@ group('Полировка 13: групповой Сжатый = личные п�
         expect(lay, isNotNull, reason: 'раскладка «$name» найдена');
       }
 
-      // П5: равные старты — головки на одной высоте.
+      // Равные старты (звонок Димы и сведение Оли, оба 15:00): карточки
+      // всех нитей делят правую панель и упаковываются одним столбцом —
+      // сечение вплотную под звонком, обе видны (как события одного
+      // человека в личном дне). Прежняя П5 «головки на одном Y» была
+      // нужна независимым цепочкам с одной видимой карточкой: в общем
+      // столбце она клала две карточки на один прямоугольник.
       final callTop = (order[1].$2.top as num).toDouble();
+      final callHeight = (order[1].$2.height as num).toDouble();
       final mixTop = (order[2].$2.top as num).toDouble();
-      expect(mixTop, closeTo(callTop, 0.5),
-          reason: 'звонок и сведение (оба 15:00) — головки на одном Y');
+      expect(mixTop, closeTo(callTop + callHeight, 0.5),
+          reason: 'звонок и сведение (оба 15:00) — вплотную друг под '
+              'другом, наезда нет');
 
       // П7: более поздний старт — головка строго ниже предыдущей.
       for (var i = 0; i < order.length - 1; i++) {

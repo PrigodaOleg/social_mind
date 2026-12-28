@@ -140,6 +140,18 @@ class User extends Model {
     }
   }
 
+  /// Id моделей, которые пользователь считает своими: домены ([domainsIds])
+  /// и прямые дети (среди них - списки задач). Для слияния данных учёток:
+  /// какие из них - кластеры, объявляют сами модели ([Model.isUserCluster]).
+  Set<String> get ownedModelIds => <String>{
+        ...domainsIds,
+        ...children.keys,
+      };
+
+  /// Держит ли пользователь модель [id] у себя: домен или ребёнок.
+  bool ownsModel(String id) =>
+      domainsIds.contains(id) || children.containsKey(id);
+
   @override
   void unlink({Model? to, Model? from}) {
     switch (from) {

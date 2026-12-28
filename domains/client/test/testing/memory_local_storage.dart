@@ -13,6 +13,7 @@ class MemoryLocalStorage extends LocalStorage {
   final modelsMap = <String, Model>{};
   final registriesMap = <String, Registry>{};
   final historyQueue = <String, Model>{};
+  final operational = <String, String>{};
   String? _userId;
 
   /// Синхронный сеев моделей (тестовый seed): кладёт модели в память.
@@ -29,6 +30,14 @@ class MemoryLocalStorage extends LocalStorage {
 
   @override
   String? getUserId() => _userId;
+
+  @override
+  String? getOperational(String key) => operational[key];
+
+  @override
+  Future<void> setOperational(String key, String value) async {
+    operational[key] = value;
+  }
 
   @override
   Future<void> setUserId(String userId) async {
