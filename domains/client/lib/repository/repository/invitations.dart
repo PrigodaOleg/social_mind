@@ -420,21 +420,117 @@ class InvitationService {
     return null;
   }
 
+  /// Приглашение, требующее решения получателя (канон списка «Входящие»,
+  /// #190): pending у получателя (знакомство и легаси-путь domainJoin) и
+  /// approved domainJoin (кворум набран, ждёт решения адресата).
+  /// Решённые статусы (accepted/declined/canceled) - история решений, ей
+  /// не место во «Входящих»: обработанная карточка уходит из списка сразу
+  /// после тапа (обратная связь P1-16 - через lastAction/createdDomains).
+  static bool isActionable(Invitation invitation) =>
+      invitation.status == InvitationStatus.pending ||
+      (invitation.invitationType == InvitationType.domainJoin &&
+          invitation.status == InvitationStatus.approved);
+
+  /// Порядок статуса для выбора среди дубликатов: более «поздняя» копия
+  /// информативнее (одно хранилище уже подтвердило обработку, второе
+  /// отстает).
+  static int _statusRank(InvitationStatus status) => switch (status) {
+        InvitationStatus.pending => 0,
+        InvitationStatus.approved => 1,
+        InvitationStatus.accepted ||
+        InvitationStatus.declined ||
+        InvitationStatus.canceled =>
+          2,
+      };
+
+  /// Ключ схлопывания дубликатов: одно предложение - одна карточка.
+  /// У знакомства предложение определяется originator'ом (повторные и
+  /// встречные копии), у domainJoin - доменом (прод #190: 4 approved-
+  /// дубликата одного домена давали 4 карточки с кнопкой «Принять»).
+  /// Предложение определить не удалось (пустые поля легаси/мусора) -
+  /// копия не схлопывается.
+  static String _proposalKey(Invitation invitation) {
+    final subject = invitation.invitationType == InvitationType.domainJoin
+        ? invitation.domainId
+        : invitation.originatorId;
+    return subject.isEmpty
+        ? 'id:${invitation.id}'
+        : '${invitation.invitationType.name}:$subject';
+  }
+
   /// Входящие приглашения из инбокса (by-user/<me.id>) - для списка «по
-  /// одному» (P0-9). Дубликаты одного id из нескольких хранилищ
-  /// схлопываются: предпочтителен не-pending статус (одно хранилище уже
-  /// подтвердило обработку, второе отстает).
+  /// одному» (P0-9). Показываются только actionable ([InvitationService.isActionable]):
+  /// раньше список рендерил ВСЕ копии без фильтра статуса, и карточки
+  /// «Принято/Отклонено» висели вечно (issue #190, F1-хвост).
+  /// Самолечение stale-копий: предложение, уже исполненное локальным
+  /// состоянием, дозаписывается accepted в копию инбокса и исчезает из
+  /// списка ([_healStaleCopy]) - без миграций и чистки сервера.
+  /// Дубликаты одного id из нескольких хранилищ схлопываются по рангу
+  /// статуса ([_statusRank]); дубликаты ОДНОГО предложения с разными id -
+  /// по ключу [_proposalKey]. В базе ничего не удаляется.
   Future<List<Invitation>> readIncomingInvitations() async {
     final incoming = await _readInvitationsAtPath('by-user/${_repo.me.id}');
     final byId = <String, Invitation>{};
     for (final invitation in incoming) {
       final existing = byId[invitation.id];
-      if (existing == null ||
-          (existing.status == InvitationStatus.pending && invitation.status != InvitationStatus.pending)) {
+      if (existing == null || _statusRank(invitation.status) > _statusRank(existing.status)) {
         byId[invitation.id] = invitation;
       }
     }
-    return byId.values.toList();
+    final actionable = <Invitation>[];
+    for (final invitation in byId.values) {
+      if (!InvitationService.isActionable(invitation)) continue;
+      if (await _healStaleCopy(invitation)) continue;
+      actionable.add(invitation);
+    }
+    final byProposal = <String, Invitation>{};
+    for (final invitation in actionable) {
+      final key = _proposalKey(invitation);
+      final existing = byProposal[key];
+      if (existing == null || _statusRank(invitation.status) > _statusRank(existing.status)) {
+        byProposal[key] = invitation;
+      }
+    }
+    return byProposal.values.toList();
+  }
+
+  /// Самолечение stale-копии инбокса (вердикт #190, план п.2): предложение
+  /// уже исполнено локальным состоянием - у знакомства originator уже в
+  /// контактах (повторное принятие вернуло бы дедупнутый домен), у
+  /// domainJoin домен уже в domainsIds (присоединение состоялось) - а
+  /// копия в инбоксе осталась pending/approved и выглядела живой карточкой
+  /// (прод: pending-дубликат знакомства от отправителя, чьё знакомство
+  /// уже принято; approved-копии присоединённого домена). Дозапись
+  /// accepted в копию инбокса [_syncInboxStatus]-путём затихает легаси-
+  /// копии у каждого пользователя при первом открытии экрана, без
+  /// миграций: после записи фильтр [isActionable] прячет карточку сам.
+  /// true - копия была stale и запись запрошена (идемпотентно: решённая
+  /// копия больше не actionable и не лечится повторно).
+  Future<bool> _healStaleCopy(Invitation invitation) async {
+    final stale = invitation.invitationType == InvitationType.acquaintance
+        ? _originatorInContacts(invitation.originatorId)
+        : invitation.domainId.isNotEmpty &&
+            _repo.me.domainsIds.contains(invitation.domainId);
+    if (!stale) return false;
+    await _syncInboxStatus(invitation.copyWith(status: InvitationStatus.accepted));
+    return true;
+  }
+
+  /// Originator знакомства уже в моих контактах: локальное чтение Contact-
+  /// моделей (как в [contactNameFor]) - синк не будится.
+  bool _originatorInContacts(String userId) {
+    if (userId.isEmpty) return false;
+    final me = _repo.me;
+    for (final entry in me.children.entries) {
+      if (entry.value != 'ContactList') continue;
+      final list = _repo.localStorage.getItem(id: entry.key);
+      if (list is! ContactList) continue;
+      for (final contactId in list.contactList) {
+        final contact = _repo.localStorage.getItem(id: contactId);
+        if (contact is Contact && contact.userId == userId) return true;
+      }
+    }
+    return false;
   }
 
   /// Можно ли сейчас прочитать инбокс входящих: есть готовое хранилище.
