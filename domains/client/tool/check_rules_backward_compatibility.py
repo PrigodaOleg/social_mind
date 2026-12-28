@@ -166,6 +166,43 @@ OPERATIONS = [
        'allow'),
     op('registry_without_auth', 'anon', 'PATCH', '', {
         'registries/r9/metadata': {'id': 'r9', 'parentId': 'u1'}}, 'deny'),
+    # --- карта хранилищ домена (шаг 11, PR 1: правила) ---
+    # models/<uid>/domainStorages/<domainId> - адрес хранилища ('storageKey'
+    # для домашнего, 'storageKey@instance' для остальных); пишет только
+    # владелец User-модели (правило владельца на .write узла models/$mid),
+    # .validate узла проверяет форму значения (непустая строка). Объявление
+    # в карте - второе основание для listings (domainsIds/children):
+    # домен, лежащий в другом хранилище, модели в ЭТОМ хранилище не имеет -
+    # бэклинк проверить не на чем. Владелец может объявить в карте и несуществующий
+    # нигде id - доступ это не меняет (чтение моделей авторизованным, членство
+    # регулирует participantsIds).
+    op('domain_storages_declared_by_owner', 'u1', 'PATCH', '', {
+        **tx('r1', 3, 'r1-2', 'u1', {'u1': ''}),
+        'models/u1/domainStorages/d-remote': 'firebase@other-instance'},
+       'allow'),
+    op('domain_storages_value_not_string', 'u1', 'PATCH', '', {
+        **tx('r1', 4, 'r1-3', 'u1', {'u1': ''}),
+        'models/u1/domainStorages/d-bad': 42}, 'deny'),
+    op('domain_storages_foreign_write', 'u2', 'PUT',
+       'models/u1/domainStorages/d-remote', 'firebase@other', 'deny'),
+    op('domain_storages_foreign_write_full_batch', 'u2', 'PATCH', '', {
+        **tx('r1', 4, 'r1-3', 'u2', {'u1': ''}),
+        'models/u1/domainStorages/d-remote2': 'firebase@other'}, 'deny'),
+    op('domain_storages_foreign_delete', 'u2', 'DELETE',
+       'models/u1/domainStorages/d-remote', None, 'deny'),
+    op('domain_storages_anonymous', 'anon', 'PUT',
+       'models/u1/domainStorages/d-anon', 'firebase@other', 'deny'),
+    op('domain_storages_foreign_email', 'bad', 'PUT',
+       'models/u1/domainStorages/d-x', 'firebase@other', 'deny'),
+    op('user_lists_declared_domain', 'u1', 'PATCH', '', {
+        **tx('r1', 4, 'r1-3', 'u1', {'u1': ''}),
+        'models/u1/domainsIds/d-remote': ''}, 'allow'),
+    op('user_children_declared_domain', 'u1', 'PATCH', '', {
+        **tx('r1', 5, 'r1-4', 'u1', {'u1': ''}),
+        'models/u1/children/d-remote': ''}, 'allow'),
+    op('user_lists_undeclared_domain', 'u1', 'PATCH', '', {
+        **tx('r1', 6, 'r1-5', 'u1', {'u1': ''}),
+        'models/u1/domainsIds/d-nowhere': ''}, 'deny'),
     # --- push tokens ---
     op('push_token_own', 'u1', 'PUT', 'push_tokens/u1/dev1',
        {'token': 'tok', 'platform': 'android', 'provider': 'gms'}, 'allow'),

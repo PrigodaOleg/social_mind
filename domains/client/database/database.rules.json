@@ -203,6 +203,11 @@
         "children": {
           "$chid": {
             // !newData.exists(): null-удаление ключа связи (см. parents/$pid).
+            // Оговорка карты хранилищ (шаг 11): домен, объявленный в карте
+            // domainStorages этой записи, лежит в ДРУГОМ хранилище - модели
+            // его здесь нет и бэклинк проверить не на чем; достаточно
+            // объявления в карте (пишет только владелец модели, см. узел
+            // domainStorages ниже).
             ".validate": "
               !newData.exists()
               || (
@@ -210,12 +215,14 @@
                 && newData.parent().parent().parent().child($chid).hasChild('parents')
                 && newData.parent().parent().parent().child($chid).child('parents').hasChild($mid)
               )
+              || newData.parent().parent().child('domainStorages').child($chid).isString()
             "
           }
         },
         "domainsIds": {
           "$did": {
             // !newData.exists(): null-удаление ключа связи (см. parents/$pid).
+            // Оговорка карты хранилищ - как у children/$chid выше.
             ".validate": "
               !newData.exists()
               || (
@@ -223,7 +230,20 @@
                 && newData.parent().parent().parent().child($did).hasChild('parents')
                 && newData.parent().parent().parent().child($did).child('parents').hasChild($mid)
               )
+              || newData.parent().parent().child('domainStorages').child($did).isString()
             "
+          }
+        },
+        // Карта «домен -> адрес хранилища» (шаг 11): адрес = storageKey
+        // домашнего хранилища или 'storageKey@instance' для остальных; нет
+        // записи - домен лежит в домашнем. Пишет только владелец User-модели
+        // (.write узла models/$mid); здесь - только форма значения: непустая
+        // строка. Ограничение формы сознательно не закрывает удаление ключа:
+        // .validate не проверяется при записи null, а снятие записи карты -
+        // штатная операция владельца (уход из домена).
+        "domainStorages": {
+          "$did": {
+            ".validate": "newData.isString() && newData.val().length > 0"
           }
         }
       }
