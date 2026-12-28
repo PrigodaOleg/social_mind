@@ -8281,9 +8281,27 @@ class _BottomControlDockState extends State<_BottomControlDock> {
                         ? const SizedBox.shrink()
                         // Горизонтальному PageView нужна явная высота:
                         // Row дока ограничивает только ширину.
-                        : SizedBox(
-                            height: 40,
-                            child: PageView.builder(
+                        : LayoutBuilder(builder: (context, constraints) {
+                            // Целая ширина страницы ленты: дробная
+                            // viewport-ширина (pixel_5 440dpi: 328.72727… —
+                            // повторяющаяся десятичная дробь) ломает оценку
+                            // maxScrollExtent в SliverFixedExtentBoxAdaptor —
+                            // debug-ассерт точности убивал приложение при
+                            // прыжке ленты в центр (2600 страниц, CI ран
+                            // #202 28.12). Остаток до 1px уходит в
+                            // симметричные боковые отступы: центрирование
+                            // ленты не смещается.
+                            final pageW =
+                                constraints.maxWidth.floorToDouble();
+                            final sidePad =
+                                (constraints.maxWidth - pageW) / 2;
+                            return Padding(
+                              padding:
+                                  EdgeInsets.symmetric(horizontal: sidePad),
+                              child: SizedBox(
+                                height: 40,
+                                width: pageW,
+                                child: PageView.builder(
                               // Конечное, но огромное число страниц
                               // («бесконечная» лента): itemBuilder ленив,
                               // а конечный maxScrollExtent нужен физике
@@ -8332,8 +8350,10 @@ class _BottomControlDockState extends State<_BottomControlDock> {
                                 ],
                               );
                             },
-                          ),
-                          ),
+                          ), // PageView.builder
+                        ), // SizedBox
+                      ); // Padding
+                    }), // LayoutBuilder
                   ),
                   GestureDetector(
                     // Долгий тап: попап-календарь (месяц/год) — выбор
