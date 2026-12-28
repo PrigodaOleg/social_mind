@@ -92,10 +92,18 @@ Future<void> swipeToGroupPage(PatrolIntegrationTester $) async {
     final gesture = await $.tester.startGesture(Offset(w * 0.5, h * 0.4));
     for (var i = 0; i < 12; i++) {
       await gesture.moveBy(Offset(-w / 14, 0));
-      await $.pump(const Duration(milliseconds: 16));
+      // Реальная пауза между событиями: мгновенные moveBy на CI (медленный
+      // софтверный рендеринг — события с под-мс таймстемпами) давали
+      // velocity в миллионы px/s, ballistic _TabSnapPhysics уезжал в
+      // коррапченный offset пейджера (32 млн px) и debug-ассерт
+      // SliverFillViewport убивал приложение при следующем открытии
+      // таймлайна (CI ран #202 28.12). Человеческая скорость: флинга нет,
+      // коммит — по порогу 60px на отпускании (docs/ai/10-timeline.md).
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await $.pump();
     }
+    await Future<void>.delayed(const Duration(milliseconds: 60));
     await gesture.up();
-    await $.pump();
     await waitFor($, () async => onGroup(), timeout: const Duration(seconds: 15));
   }
   if (!onGroup()) {
