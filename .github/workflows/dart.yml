@@ -588,7 +588,14 @@ jobs:
           CLOSERS_DATABASE_URL: ${{ secrets.CLOSERS_DATABASE_URL }}
         run: |
           chmod +x tool/run_patrol_smoke.sh
-          PATROL_TARGET=patrol_test/visibility_test.dart tool/run_patrol_smoke.sh || { sleep 30; PATROL_TARGET=patrol_test/visibility_test.dart tool/run_patrol_smoke.sh; }
+          # Эмулятор CI иногда умирает целиком (segfault эмулятора, гибель
+          # системных процессов — раны #202 28.12: обе попытки шага гибли
+          # бесшовно, Successful: 0 / Failed: 0, dart-результата нет).
+          # Два ретрая на чистом эмуляторе: ранние смерти происходят в
+          # первые минуты, три попытки укладываются в таймаут степа.
+          PATROL_TARGET=patrol_test/visibility_test.dart tool/run_patrol_smoke.sh \
+            || { sleep 30; PATROL_TARGET=patrol_test/visibility_test.dart tool/run_patrol_smoke.sh; } \
+            || { sleep 30; PATROL_TARGET=patrol_test/visibility_test.dart tool/run_patrol_smoke.sh; }
 
       - name: Upload patrol logs
         if: always()

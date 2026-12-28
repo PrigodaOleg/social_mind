@@ -176,15 +176,20 @@ Future<String> createDomainList(
     $,
     () async {
       final domain = await Repository.instance.getModelNow<Domain>(domainId);
-      final child = domain?.children.entries
-          .where((e) => e.value == 'TaskList')
-          .map((e) => e.key)
-          .firstOrNull;
-      if (child == null) return false;
-      final list = await Repository.instance.getModelNow<TaskList>(child);
-      if (list == null) return false;
-      listId = list.id;
-      return list.title == listTitle;
+      // В домене могут быть списки прошлых фаз (A создаёт первый, B —
+      // второй): ищем по названию среди ВСЕХ чайлдов-списков, а не первым —
+      // порядок children зависит от порядка прихода синка (CI ран #202:
+      // первым под B оказывался список A, waitFor честно таймаутил).
+      for (final child
+          in domain?.children.entries ?? const <MapEntry<String, String>>[]) {
+        if (child.value != 'TaskList') continue;
+        final list = await Repository.instance.getModelNow<TaskList>(child.key);
+        if (list != null && list.title == listTitle) {
+          listId = list.id;
+          return true;
+        }
+      }
+      return false;
     },
     timeout: const Duration(seconds: 60),
   );
