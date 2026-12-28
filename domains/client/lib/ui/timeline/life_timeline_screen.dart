@@ -4354,7 +4354,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         // Кликабельна вся вертикальная колонка нити (32px на всю высоту дня).
         for (var i = 0; i < participants.length; i++)
           Positioned(
-            key: UiKeys.timelineThread(participants[i].id),
+            key: UiKeys.timelineThread(participants[i].id, i),
             left: threadCenter(i) - TimelineGeometry.trackColumnWidth / 2,
             top: 0,
             width: TimelineGeometry.trackColumnWidth,

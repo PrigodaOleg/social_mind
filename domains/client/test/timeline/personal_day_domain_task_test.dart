@@ -109,9 +109,8 @@ void main() {
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 3.0;
     addTearDown(tester.view.reset);
-    final previousHandler = FlutterError.onError;
-    FlutterError.onError = FlutterError.dumpErrorToConsole;
-    addTearDown(() => FlutterError.onError = previousHandler);
+    // Ошибки рендера не глушим: переполнения и прочее падают тест, а не
+    // проходят незамеченными (как в life_timeline_screen_test).
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final store = MemoryLocalStorage()..seed(_productionGraph('me', today));
@@ -128,6 +127,8 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await tester.pump(const Duration(seconds: 1));
 
+    expect(tester.takeException(), isNull,
+        reason: 'экран личной страницы брошен без ошибок рендера');
     final texts = _pageTexts(tester);
     expect(texts, contains('Своя задача'),
         reason: 'личная страница рисует свою доменную задачу; тексты: $texts');

@@ -52,20 +52,20 @@ class SaveUserCredentialsPage extends StatelessWidget {
                     child: Text(l.loginSaveCredentialsTitle,
                         textAlign: TextAlign.center, softWrap: true),
                     onPressed: () async {
-                        bool result = false;
-                        final String text = '^\n\n${l.saveCredentialsShareText(user.name, DateTime.now())}';
-                        final String telegramUrl = 'tg://msg?text=${Uri.encodeComponent(user.id)}';
-                        final String webTelegramUrl = 'https://t.me/share/url?url=${Uri.encodeComponent(user.id)}&text=${Uri.encodeComponent(text)}';
-                        if (await canLaunchUrl(Uri.parse(telegramUrl))) {
-                          result = await launchUrl(Uri.parse(telegramUrl));
-                        }
-                        else if (await canLaunchUrl(Uri.parse(webTelegramUrl))) {
-                          result = await launchUrl(Uri.parse(webTelegramUrl));
-                        }
-                        if (result == true) {
-                          n.pop(true);
-                        }
-                      },
+                      bool result = false;
+                      final String text = '^\n\n${l.saveCredentialsShareText(user.name, DateTime.now())}';
+                      final String telegramUrl = 'tg://msg?text=${Uri.encodeComponent(user.id)}';
+                      final String webTelegramUrl = 'https://t.me/share/url?url=${Uri.encodeComponent(user.id)}&text=${Uri.encodeComponent(text)}';
+                      if (await canLaunchUrl(Uri.parse(telegramUrl))) {
+                        result = await launchUrl(Uri.parse(telegramUrl));
+                      }
+                      else if (await canLaunchUrl(Uri.parse(webTelegramUrl))) {
+                        result = await launchUrl(Uri.parse(webTelegramUrl));
+                      }
+                      if (result == true) {
+                        n.pop(true);
+                      }
+                    },
                   ),
                 ),
                 IconButton(

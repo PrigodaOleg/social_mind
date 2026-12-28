@@ -122,7 +122,9 @@ List<(TimeRange, Color, bool, String)> _threadCapsules(
 ) {
   return $.tester
       .elementList(find.descendant(
-        of: find.byKey(UiKeys.timelineThread(userId)),
+        of: find.byWidgetPredicate(
+          (w) => UiKeys.isTimelineThreadOf(w.key, userId),
+        ),
         matching: find.byWidgetPredicate(
           (w) => w is CustomPaint && w.painter is ParticipantThreadPainter,
         ),
@@ -428,6 +430,9 @@ void main() {
           reason: 'A: own task card in the domain view; page texts: ${_textsSample($)}');
       expect(await waitPageText($, bTaskTitle), isTrue,
           reason: 'A: partner task is a full card without thread selection; page texts: ${_textsSample($)}');
+      // Подписка на User-модель B больше не нужна: слушатель пережил бы
+      // выход и все последующие входы (процесс один на весь тест).
+      Repository.instance.removeSyncListener(syncListenerId);
       await backToDashboard($);
       await logout($);
 

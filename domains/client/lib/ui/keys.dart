@@ -126,9 +126,16 @@ class UiKeys {
 
   /// Колонка-нить участника в виде домена. Пилюли рисует канва (CustomPaint),
   /// поэтому ключ стоит на колонке: тест находит пейнтер нити и читает
-  /// его капсулы.
-  static Key timelineThread(String userId) =>
-      Key('kinnee_timeline_thread_$userId');
+  /// его капсулы. Индекс в ключе страхует от дубля id участника в домене
+  /// (legacy): дубль ключа среди siblings ронял бы групповой вид; тест
+  /// находит колонку предикатом [isTimelineThreadOf].
+  static Key timelineThread(String userId, int index) =>
+      Key('kinnee_timeline_thread_${userId}_$index');
+
+  /// Ключ - колонка-нить участника [userId] ([timelineThread]).
+  static bool isTimelineThreadOf(Key? key, String userId) =>
+      key is ValueKey<String> &&
+      key.value.startsWith('kinnee_timeline_thread_${userId}_');
 
   // -- Вход (шаг 52) ----------------------------------------------------------
   /// «Попробовать» (временный пользователь) на экране входа.
