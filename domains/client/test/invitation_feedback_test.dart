@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:kinnee/remote_storage/remote_storage.dart';
@@ -14,6 +15,14 @@ import 'fake_local_storage.dart';
 class ControllableRemoteStorage extends RemoteStorage {
   bool ready = true;
   bool saveRawResult = true;
+
+  /// События соединения (как .info/connected у Firebase) - для тестов
+  /// автообновления инбокса (#190). Broadcast: подписка bloc'а живет
+  /// вместе с экраном и снимается в его close().
+  final StreamController<bool> connectionController = StreamController<bool>.broadcast();
+
+  @override
+  Stream<bool> get connection => connectionController.stream;
 
   final Map<String, Model> lastModels = {};
   final Map<String, Map<String, dynamic>> rawStorage = {};
@@ -103,6 +112,11 @@ Invitation _incoming(String id, {String originator = 'user2', InvitationStatus s
   );
 }
 
+/// Валидный клиентский UUID v4 для QR-фикстур: parseAcquaintanceQr
+/// валидирует формат userId (issue #190). Публичный - используется и в
+/// invitation_page_test.dart.
+const testInitiatorId = '123e4567-e89b-42d3-a456-426614174000';
+
 void main() {
   group('Send outcome (P0-8)', () {
     test('server confirm - sent, invitation written to initiator inbox', () async {
@@ -183,10 +197,10 @@ void main() {
       final storage = FakeLocalStorage();
       final remote = ControllableRemoteStorage();
       final r = _repo(storage: storage, remote: remote, meId: 'me');
-      remote.lastModels['initiator1'] = User(id: 'initiator1', name: 'Инициатор');
+      remote.lastModels[testInitiatorId] = User(id: testInitiatorId, name: 'Инициатор');
       final bloc = InvitationBloc(repository: r);
 
-      final qr = buildAcquaintanceQrUrl(userId: 'initiator1', name: 'Инициатор', storageKey: 'rs');
+      final qr = buildAcquaintanceQrUrl(userId: testInitiatorId, name: 'Инициатор', storageKey: 'rs');
       bloc.add(AcquaintanceQrScanned(qr));
       final state = await waitState(bloc, (s) => s.lastAction?.startsWith('acquaintance_sent') == true);
 
@@ -205,7 +219,7 @@ void main() {
       final r = _repo(storage: storage, remote: remote, meId: 'me');
       final bloc = InvitationBloc(repository: r);
 
-      final qr = buildAcquaintanceQrUrl(userId: 'initiator1', name: 'Инициатор', storageKey: 'rs');
+      final qr = buildAcquaintanceQrUrl(userId: testInitiatorId, name: 'Инициатор', storageKey: 'rs');
       bloc.add(AcquaintanceQrScanned(qr));
       final state = await waitState(bloc, (s) => s.lastSendOutcome != null);
 
@@ -548,6 +562,57 @@ void main() {
       expect(bloc.state.outgoingItems, isEmpty);
       expect(bloc.state.incomingLoading, isFalse);
       await Future<void>.delayed(const Duration(milliseconds: 100));
+      await bloc.close();
+    });
+  });
+
+  group('Inbox auto-refresh on transport readiness (#190)', () {
+    test('readiness false→true re-reads the inbox without manual refresh', () async {
+      final storage = FakeLocalStorage();
+      final remote = ControllableRemoteStorage()..ready = false;
+      final r = _repo(storage: storage, remote: remote, meId: 'me');
+      final bloc = InvitationBloc(repository: r);
+      bloc.add(const InvitationStateInitRequested());
+
+      // Открытие экрана в окне неготовности транспорта (гонка логина,
+      // #190): честная неудача, а не «пусто».
+      final failed = await waitState(bloc, (s) => s.incomingLoadFailed);
+      expect(failed.incomingItems, isEmpty);
+
+      // Партнёр записал приглашение в инбокс; транспорт поднялся -
+      // событие соединения хранилища. «Обновить» не нажимаем.
+      await remote.saveRaw('invitations/by-user/me/inv190', _incoming('inv190').toJson());
+      remote.ready = true;
+      remote.connectionController.add(true);
+
+      final refreshed = await waitState(
+        bloc,
+        (s) => s.incomingItems.any((i) => i.invitation.id == 'inv190'),
+      );
+      expect(refreshed.incomingLoadFailed, isFalse);
+      await bloc.close();
+    });
+
+    test('sync activity change re-reads the inbox (auth race window)', () async {
+      final storage = FakeLocalStorage();
+      final remote = ControllableRemoteStorage()..ready = false;
+      final r = _repo(storage: storage, remote: remote, meId: 'me');
+      final bloc = InvitationBloc(repository: r);
+      bloc.add(const InvitationStateInitRequested());
+      await waitState(bloc, (s) => s.incomingLoadFailed);
+
+      await remote.saveRaw('invitations/by-user/me/inv190b', _incoming('inv190b', originator: 'user3').toJson());
+      remote.ready = true;
+      // Исход цикла синка после завершения авторизации: любое изменение
+      // состояния активности проверяет готовность транспорта (реальный
+      // цикл не гоняем - setSyncActivityForTest).
+      r.setSyncActivityForTest(const SyncActivity.syncing());
+
+      final refreshed = await waitState(
+        bloc,
+        (s) => s.incomingItems.any((i) => i.invitation.id == 'inv190b'),
+      );
+      expect(refreshed.incomingLoadFailed, isFalse);
       await bloc.close();
     });
   });

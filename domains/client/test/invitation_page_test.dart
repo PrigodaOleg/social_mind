@@ -104,11 +104,11 @@ void main() {
     Repository.instance = r;
     storage.storedModels['me'] = User(id: 'me', name: 'Me', storageKey: 'rs');
     r.myId = 'me';
-    remote.lastModels['initiator1'] = User(id: 'initiator1', name: 'Alice');
+    remote.lastModels[testInitiatorId] = User(id: testInitiatorId, name: 'Alice');
 
     await pumpPage(tester, r);
 
-    final qr = buildAcquaintanceQrUrl(userId: 'initiator1', name: 'Alice', storageKey: 'rs');
+    final qr = buildAcquaintanceQrUrl(userId: testInitiatorId, name: 'Alice', storageKey: 'rs');
     await tester.enterText(find.byType(TextField), qr);
     await tester.tap(find.widgetWithText(ElevatedButton, 'Send acquaintance'));
     await tester.pumpAndSettle();
@@ -136,7 +136,7 @@ void main() {
 
     await pumpPage(tester, r);
 
-    final qr = buildAcquaintanceQrUrl(userId: 'initiator1', name: 'Alice', storageKey: 'rs');
+    final qr = buildAcquaintanceQrUrl(userId: testInitiatorId, name: 'Alice', storageKey: 'rs');
     await tester.enterText(find.byType(TextField), qr);
     await tester.tap(find.widgetWithText(ElevatedButton, 'Send acquaintance'));
     await tester.pumpAndSettle();
@@ -156,6 +156,36 @@ void main() {
     await pumpPage(tester, r);
 
     expect(find.text("Couldn't load incoming invitations. Try again"), findsOneWidget);
+    expect(find.text('No incoming invitations'), findsNothing);
+  });
+
+  testWidgets('auto-refresh: copy appears after transport is ready, no manual refresh (#190)', (tester) async {
+    final storage = FakeLocalStorage();
+    final remote = ControllableRemoteStorage()..ready = false;
+    final r = Repository(localStorage: storage, remoteStorages: {'rs': remote});
+    Repository.instance = r;
+    storage.storedModels['me'] = User(id: 'me', name: 'Me', storageKey: 'rs');
+    r.myId = 'me';
+
+    await pumpPage(tester, r);
+    // Окно неготовности (гонка логина): честный баннер неудачи.
+    expect(find.text("Couldn't load incoming invitations. Try again"), findsOneWidget);
+
+    // Партнёр записал приглашение; транспорт поднялся (событие соединения).
+    // «Обновить» не нажимаем - карточка появляется сама.
+    final invite = Invitation(
+      id: 'inv190',
+      originatorId: 'user2',
+      inviteeId: 'me',
+      title: 'Знакомство с Alice',
+    );
+    await remote.saveRaw('invitations/by-user/me/inv190', invite.toJson());
+    remote.ready = true;
+    remote.connectionController.add(true);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Alice'), findsOneWidget);
+    expect(find.text("Couldn't load incoming invitations. Try again"), findsNothing);
     expect(find.text('No incoming invitations'), findsNothing);
   });
 
