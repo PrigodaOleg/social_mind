@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kinnee/repository/repository.dart';
 import 'package:kinnee/remote_storage/remote_storage.dart';
+import 'package:kinnee/timeline/graph_resolver.dart';
 
 import 'testing/memory_local_storage.dart';
 
@@ -92,6 +93,112 @@ void main() {
     // Сверка реестров запрошена: кластеры, ни разу не подтвержденные
     // синком, получат genesis от вошедшего.
     expect(repository.reconcilePendingForTest, isTrue);
+  });
+
+  // F3 из живой пары (user-scenario #190): задачи, назначенные владельцу
+  // айфона, не были видны на его личном таймлайне - он вошёл существующим
+  // пользователем со слиянием данных временного, а ссылки на временного
+  // (исполнитель, участники, автор) в задачах остались прежними: личный
+  // день считал их чужими. Слияние перепривязывает ссылки на вошедшего.
+  test('merge rebinds user references: a task assigned to the temporary '
+      'becomes the logged-in user\'s task and stays on the personal timeline',
+      () async {
+    final storage = MemoryLocalStorage();
+    final repository = _TestRepository(localStorage: storage);
+    Repository.instance = repository;
+
+    final temp = User(id: 'temp', name: '')..storageKey = 'FirebaseRealtimeDatabase';
+    final existing = User(id: 'existing', name: 'Existing')
+      ..storageKey = 'FirebaseRealtimeDatabase';
+
+    // Домен временного (он участник); в домене - список, в списке задача,
+    // назначенная себе, и задача, назначенная партнёром другому. Список
+    // лежит только в домене (как в продукте: domain.linkTo(list)), а не в
+    // children пользователя.
+    final domain = Domain(
+      originatorId: temp.id,
+      title: 'Семья',
+      storageKey: 'FirebaseRealtimeDatabase',
+      participantsIds: [temp.id],
+    );
+    domain.link(from: temp);
+    temp.link(to: domain);
+    final list = TaskList(title: 'Уроки');
+    list.link(from: domain);
+    domain.link(to: list);
+    final mine = Task(
+      originatorId: temp.id,
+      title: 'математика',
+      executorId: temp.id,
+      timeRange: TimeRange(
+        start: DateTime(2026, 12, 28, 15),
+        end: DateTime(2026, 12, 28, 16),
+      ),
+      participantIds: [temp.id],
+    );
+    final theirs = Task(
+      id: 'theirs',
+      originatorId: 'partner',
+      title: 'Хлеб',
+      executorId: 'partner',
+      timeRange: TimeRange(
+        start: DateTime(2026, 12, 28, 17),
+        end: DateTime(2026, 12, 28, 18),
+      ),
+      participantIds: const ['partner'],
+    );
+    list
+      ..addTask(mine)
+      ..addTask(theirs);
+    storage.seed([temp, existing, domain, list, mine, theirs]);
+    await storage.setUserId(temp.id);
+    repository.me = temp;
+    repository.me = existing;
+
+    expect(await repository.mergeLocalUserData(temp.id), isTrue);
+
+    // Ссылки на временного перепривязаны на вошедшего; чужие ссылки
+    // (партнёр) не тронуты.
+    final task = storage.getItem(id: mine.id) as Task;
+    expect(task.executorId, existing.id);
+    expect(task.participantIds, [existing.id]);
+    expect(task.originatorId, existing.id);
+    final other = storage.getItem(id: theirs.id) as Task;
+    expect(other.executorId, 'partner');
+    expect(other.participantIds, ['partner']);
+    final mergedDomain = storage.getItem(id: domain.id) as Domain;
+    expect(mergedDomain.participantsIds, [existing.id],
+        reason: 'в домене не остаётся участник-фантом прежнего id');
+    expect(mergedDomain.originatorId, existing.id);
+    expect(
+      repository.outgoingChanges.map((m) => m.id),
+      containsAll([domain.id, existing.id, mine.id]),
+      reason: 'перепривязанная задача едет той же пачкой, что и кластер',
+    );
+    expect(repository.outgoingChanges.map((m) => m.id),
+        isNot(contains(theirs.id)),
+        reason: 'задача без ссылок на временного в пачку не попадает');
+
+    // Личный день вошедшего: своя (бывшая временного) задача видна, чужая -
+    // нет. Вид домена: обе.
+    T? get<T extends Model>(String id) =>
+        storage.getItem(id: id) is T ? storage.getItem(id: id) as T : null;
+    final personal = GraphResolver(get).resolve(
+      mode: TimelineMode.personalFocus,
+      focusUserId: existing.id,
+    );
+    final personalIds = personal.schedulables.map((r) => r.model.id);
+    expect(personalIds, contains(mine.id),
+        reason: 'назначенная мне задача видна на моём личном таймлайне');
+    expect(personalIds, isNot(contains(theirs.id)));
+    final overview = GraphResolver(get).resolve(
+      mode: TimelineMode.domainOverview,
+      focusUserId: existing.id,
+      domainId: domain.id,
+    );
+    final overviewIds = overview.schedulables.map((r) => r.model.id);
+    expect(overviewIds, containsAll([mine.id, theirs.id]),
+        reason: 'в виде домена задачи домена видны всем участникам');
   });
 
   test('name conflicts coexist (additivity), repeated merge is a no-op',

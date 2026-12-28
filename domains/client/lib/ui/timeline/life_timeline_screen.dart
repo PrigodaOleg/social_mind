@@ -1519,15 +1519,17 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
     // безопасен.
     DateTime? prevEventEnd;
     String? prevEventKey;
-    // Групповой вид: события РАЗНЫХ нитей не конфликтуют (зоны и растяжка
-    // пилюль уже пер-нитные, карточка видна только у выделенного) — и
-    // положение карточек не должно зависеть друг от друга (device-фидбек:
-    // «карточки раздвинуты, хотя не конфликтуют; резервировали место чужой
-    // невидимой карточки»). Цепочка упаковки — НА НИТЬ: своя курсорная
-    // последовательность у каждого участника; сон/free — общие блоки,
-    // поднимают курсоры всех нитей. Пилюля в Сжатом = карточке, поэтому
-    // пилюли каждой нити едут со своей цепочкой; на одной нити всё как
-    // раньше (вплотную при коллизии, растяжка пар, зоны).
+    // Групповой вид: карточки ВСЕХ нитей видны одновременно — задачи домена
+    // читает каждый участник, без выделения нити (каноническая семантика,
+    // 26.12.2026). Правую панель они делят, поэтому цепочка упаковки
+    // КАРТОЧЕК — одна на все нити (коллизия/вплотную — как в личном дне).
+    // Зоны и растяжка пилюль — по-прежнему пер-нитные: [chainOfRef] хранит
+    // нить события для пер-нитных оверрайдов и хвостов. Пилюля в Сжатом =
+    // карточке: пилюля любой нити едет вместе со своей карточкой. Сон/free
+    // — общие блоки, поднимают все курсоры. Прежняя модель (цепочка на
+    // нить, карточка только у выделенного) пришла с фидбеком «карточки
+    // раздвинуты, хотя не конфликтуют; резервировали место чужой
+    // невидимой карточки» — теперь карточка не невидимая, раздвижка честная.
     final isGroup = stretchGroups != null;
     final Map<Object, int> chainOfRef = {};
     if (isGroup) {
@@ -1539,20 +1541,22 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         }
       }
     }
+    final onThread = <Object>{
+      for (final g in stretchGroups ?? const <List<SchedulableRef>>[])
+        for (final r in g) r.model.id,
+    };
+    // +1 — solo-цепочка для событий вне нитей (защитный fallback).
+    final soloChain = stretchGroups?.length ?? 0;
+    // Цепочка упаковки карточки: групповой — общая (индекс 0), события вне
+    // нитей — solo-цепочка (защитный fallback); личный — единственная.
+    int cardChainOf(SchedulableRef ref) => isGroup
+        ? (onThread.contains(ref.model.id) ? 0 : soloChain)
+        : 0;
     // +1 — solo-цепочка для событий вне нитей (защитный fallback).
     final chainCount = isGroup ? stretchGroups.length + 1 : 0;
     final chainCursors = List<double>.filled(chainCount, -1.0);
     final chainPrevEnds = List<DateTime?>.filled(chainCount, null);
     final chainPrevKeys = List<String?>.filled(chainCount, null);
-    // П5+П7: контекст головки последнего упакованного события (любой
-    // нити) — единая хронология головок всех нитей (см. ветку событий).
-    DateTime? headStart;
-    double headY = -1;
-    double headCardH = 0;
-    DateTime? headEnd;
-    TimeRange? headRange;
-    String? headKey;
-    int? headChain;
     var sharedCursor = -1.0; // общие блоки (сон/free) в групповом
     for (final entry in entries) {
       final tr = entry.tr;
@@ -1636,12 +1640,11 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       // головки (П5/П7), а не высота карточки. Развёрнутый блок —
       // честный масштаб.
       final height = expanded ? natural.height : cardH;
-      // Цепочка этого события: групповой — нить участника (события вне
-      // нитей — solo-цепочка, защитный fallback); личный — единственная.
-      // Коллизия/вплотную — только внутри своей цепочки: события разных
-      // нитей упаковываются независимо.
-      final chain =
-          isGroup ? (chainOfRef[ref.model.id] ?? stretchGroups.length) : 0;
+      // Цепочка упаковки карточки: групповой — общая на все нити (события
+      // вне нитей — solo-цепочка, защитный fallback); личный — единственная.
+      // Коллизия/вплотную — внутри цепочки: карточки всех нитей делят
+      // правую панель и упаковываются последовательно.
+      final chain = cardChainOf(ref);
       final chainCursor = isGroup ? chainCursors[chain] : cursor;
       final chainPrevEnd = isGroup ? chainPrevEnds[chain] : prevEventEnd;
       final chainPrevKey = isGroup ? chainPrevKeys[chain] : prevEventKey;
@@ -1736,78 +1739,13 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       double? prepPillTop;
       double? prepPillBottom;
       var prepHeight = hasPrep ? TimelineBlockMetrics.prepMinHeight : null;
-      // — П5+П7 (правила раскладки пилюль): единая хронология головок
-      // ВСЕХ нитей (фидбек «обед 14:00 и сведение 15:00 — головки на
-      // одном уровне», «2 серые пилюли перед репетицией на одном
-      // уровне»). Более поздний старт — головка строго ниже; старт
-      // внутри предыдущей пилюли — головка пропорционально времени
-      // внутри неё (обобщение формулы П18 на все пары нитей); равные
-      // старты — головки на одной высоте. Движение только ВНИЗ: зазор в
-      // своей цепочке легитимен, вверх — наезд на свою предыдущую
-      // карточку.
-      if (isGroup) {
-        if (headStart != null) {
-          final sameStart = !tr.start.isBefore(headStart) &&
-              !tr.start.isAfter(headStart);
-          if (sameStart) {
-            // П5: равные старты — головки на одной высоте (max двух).
-            if (top > headY + 0.5) {
-              // Предыдущий блок едет вниз: его последователи по своей
-              // цепочке ещё не упакованы (entries отсортированы по
-              // старту), поэтому достаточно поднять его курсор.
-              final prev = overrides[headKey!]!;
-              final delta = top - prev.top;
-              overrides[headKey] = _shiftLayoutBy(prev, delta);
-              final c = headChain!;
-              // Сдвиг обязан доехать и до карты нити: thread entry заменяет
-              // shared wholesale при merge ({...overrides, ...threadMap}).
-              final headPillMap = threadPillOverrides?[c];
-              if (headPillMap != null && headPillMap.containsKey(headKey)) {
-                headPillMap[headKey] =
-                    _shiftLayoutBy(headPillMap[headKey]!, delta);
-              }
-              if (chainCursors[c] < top + prev.height) {
-                chainCursors[c] = top + prev.height;
-              }
-              if (sharedCursor < top + prev.height) {
-                sharedCursor = top + prev.height;
-              }
-              headY = top;
-            } else if (top < headY - 0.5) {
-              // Текущий блок едет вниз к головке предыдущего: поднимаем
-              // курсор его цепочки, иначе последователи наедут сверху.
-              top = headY;
-              if (chainCursors[chain] < top + height) {
-                chainCursors[chain] = top + height;
-              }
-              if (sharedCursor < top + height) {
-                sharedCursor = top + height;
-              }
-            }
-          } else {
-            // П7: старт позже — головка строго ниже предыдущей. Внутри
-            // предыдущей пилюли — пропорционально времени, вне — с
-            // фиксированным шагом.
-            final double minTop;
-            if (!tr.start.isAfter(headEnd!)) {
-              final frac = tr.start.difference(headStart).inMilliseconds /
-                  headRange!.duration.inMilliseconds;
-              minTop = headY + headCardH * frac.clamp(0.0, 1.0);
-            } else {
-              const headStep = 12.0;
-              minTop = headY + headStep;
-            }
-            if (top < minTop) top = minTop;
-          }
-        }
-        headStart = tr.start;
-        headY = top;
-        headCardH = height;
-        headEnd = tr.end;
-        headRange = tr;
-        headKey = key;
-        headChain = chain;
-      }
+      // Головки: в групповом виде карточки всех нитей идут одной цепочкой,
+      // поэтому работает то же правило, что в личном дне, — коллайдер
+      // вплотную к курсору, неколлидирующее — через blockGap. Прежняя
+      // «единая хронология головок всех нитей» (П5/П7: равные старты на
+      // одном Y, старт внутри чужой пилюли — пропорционально времени)
+      // была нужна независимым цепочкам с одной видимой карточкой: в
+      // общем столбце она кладёт две карточки на один прямоугольник.
       // Range-ключ уникален (см. выше): прямая запись, каждый блок
       // хранит свою раскладку.
       overrides[key] = TimelineBlockLayout(
@@ -1860,11 +1798,10 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         final key =
             TimelineCoordinateMapper.keyForRange(CompressOrigin.event, tr);
         if (!overrides.containsKey(key)) continue;
-        // Карточка видна вместе с другой только на нитях, где она
-        // нарисована: у назначенной ноды домена это нити участников.
-        visByKey[key] = ref.threadUserIds();
-        final chain = chainOfRef[ref.model.id];
-        if (chain != null) chainByKey[key] = chain;
+        // В групповом виде все карточки видны вместе — как в личном дне:
+        // любая пара делит правую панель.
+        visByKey[key] = const {'*'};
+        chainByKey[key] = cardChainOf(ref);
         layKeys.add(key);
       }
       // Фикпойнт: раздвижка может открыть новый наезд ниже — повторяем
@@ -4494,8 +4431,8 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       );
     }
 
-    // Карточки выбранного участника (справа от нитей).
-    final selectedId = _selectedUserId ?? widget.repository.me.id;
+    // Карточки всех нитей (справа от нитей): каноническая семантика —
+    // задачи домена видны всем участникам, выделение нити их не фильтрует.
     // Расстояние карточки от нити — как на личной странице: визуальный
     // край карточки (Positioned.left + внутренний margin 12) на 6px правее
     // края пилюли крайней нити (личный: box 67 + 12 = 79, пилюля до 73).
@@ -4537,7 +4474,6 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         ..._groupCards(
           resolved: resolved,
           palette: palette,
-          selectedId: selectedId,
           dayStart: dayStart,
           mapper: mapper,
           cardsLeft: cardsLeft,
@@ -4864,7 +4800,6 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
   List<Widget> _groupCards({
     required ResolvedContext resolved,
     required TimelinePalette palette,
-    required String selectedId,
     required DateTime dayStart,
     required TimelineCoordinateMapper mapper,
     required double cardsLeft,
@@ -4895,19 +4830,17 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
         ),
       );
     }
-    // События выбранного: та же сборка блока, что у личного _EventBlock —
-    // prep-зона строго сверху события, карточка под ней.
+    // Карточки ВСЕХ нитей: задачи домена видны каждому участнику всегда,
+    // полной карточкой и без выделения нити (каноническая семантика,
+    // 26.12.2026) — пилюля стоит в колонке исполнителя, карточку читает
+    // вся группа; на карточке — аватар хозяина дела. Правую панель
+    // карточки всех нитей делят (одна цепочка упаковки — cardChainOf).
+    // Приватность остаётся: маскировка только у экспонированных копий и
+    // чужих доменов (ниже).
     final dayEnd = dayStart.add(const Duration(hours: 24));
     for (final ref in resolved.schedulables) {
       final tr = ref.timeRange;
       if (tr == null) continue;
-      // Нить — тот же предикат, что у пилюль нитей (карточка и пилюля
-      // всегда вместе), поэтому общая задача — карточка на странице
-      // КАЖДОГО участника (device-фидбек: «если это общее событие, то и
-      // карточка должна отображаться для всех участников»), а назначенная
-      // другому задача домена — только на странице исполнителя.
-      // Приватность остаётся: маскировка чужих доменов ниже.
-      if (!_nodeOnThread(ref, selectedId)) continue;
       if (tr.end.isBefore(dayStart) || tr.start.isAfter(dayEnd)) continue;
       final visibility = slotVisibilityFor(
         ref,

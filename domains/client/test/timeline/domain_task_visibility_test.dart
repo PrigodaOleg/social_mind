@@ -29,7 +29,16 @@ String _copyIdOf() => Exposition.busyCopyId(_yogaId, _domainId);
 /// Минимальный граф: домен «Семья» (мама + дочь), в домене — список с
 /// задачами. Задачи создаются списком (Домен → Список → Задача): прямой
 /// ссылки на домен у них нет.
-List<Model> buildDomainTaskGraph(String meId, {required DateTime today}) {
+///
+/// [meId] - тот, чьи это данные (модель «я» устройства), [partnerId] -
+/// второй участник. Зеркальный граф для взгляда второго участника:
+/// `buildDomainTaskGraph('daughter', today: ..., partnerId: 'me')` - роли
+/// задач те же, меняется только точка зрения.
+List<Model> buildDomainTaskGraph(
+  String meId, {
+  required DateTime today,
+  String partnerId = _daughter,
+}) {
   DateTime at(int hour) =>
       DateTime(today.year, today.month, today.day, hour);
   final me = User(id: meId, name: 'Мама');
@@ -37,15 +46,15 @@ List<Model> buildDomainTaskGraph(String meId, {required DateTime today}) {
     id: _domainId,
     title: 'Семья',
     originatorId: meId,
-    participantsIds: [meId, _daughter],
+    participantsIds: [meId, partnerId],
   );
   domain.parents[meId] = 'User';
   me.children[_domainId] = 'Domain';
   // Чужая User-модель приватна: в домене лежит профиль участника (id + имя)
   // — карточка для нити группы.
   final profile = MemberProfile(
-    id: Exposition.profileId(_daughter, _domainId),
-    userId: _daughter,
+    id: Exposition.profileId(partnerId, _domainId),
+    userId: partnerId,
     name: 'Дочь',
   )..parents[_domainId] = 'Domain';
   domain.children[profile.id] = 'MemberProfile';
@@ -58,9 +67,9 @@ List<Model> buildDomainTaskGraph(String meId, {required DateTime today}) {
     id: 'task-flowers',
     title: 'Полить цветы',
     originatorId: meId,
-    executorId: _daughter,
+    executorId: partnerId,
     timeRange: TimeRange(start: at(9), end: at(10)),
-    participantIds: const [_daughter],
+    participantIds: [partnerId],
   );
   // Задача без исполнителя — общая для домена.
   final tickets = Task(
@@ -84,9 +93,9 @@ List<Model> buildDomainTaskGraph(String meId, {required DateTime today}) {
     id: 'task-homework',
     title: 'математика',
     originatorId: meId,
-    executorId: _daughter,
+    executorId: partnerId,
     timeRange: TimeRange(start: at(17), end: at(18)),
-    participantIds: [meId, _daughter],
+    participantIds: [meId, partnerId],
   );
   // Общее дело без исполнителя: оба участника — «парные» пилюли.
   final shared = Task(
@@ -94,7 +103,7 @@ List<Model> buildDomainTaskGraph(String meId, {required DateTime today}) {
     title: 'Убрать квартиру',
     originatorId: meId,
     timeRange: TimeRange(start: at(19), end: at(20)),
-    participantIds: [meId, _daughter],
+    participantIds: [meId, partnerId],
   );
   // Необработанная: ни исполнителя, ни времени - на таймлайне её нет.
   final raw = Task(id: 'task-raw', title: 'Черновик', originatorId: meId);
@@ -103,17 +112,17 @@ List<Model> buildDomainTaskGraph(String meId, {required DateTime today}) {
     id: 'task-later',
     title: 'Позвонить завтра',
     originatorId: meId,
-    executorId: _daughter,
-    participantIds: const [_daughter],
+    executorId: partnerId,
+    participantIds: [partnerId],
   );
   // Общее событие «+» (у событий исполнителя нет): «парные» пилюли по
   // участникам, без «нужен исполнитель».
   final walk = TimelineEvent(
     id: 'event-walk',
     title: 'Прогулка',
-    originatorId: _daughter,
+    originatorId: partnerId,
     timeRange: TimeRange(start: at(20), end: at(21)),
-    participantIds: [meId, _daughter],
+    participantIds: [meId, partnerId],
   )..parents[_domainId] = 'Domain';
   domain.children[walk.id] = walk.type;
   list
@@ -129,14 +138,14 @@ List<Model> buildDomainTaskGraph(String meId, {required DateTime today}) {
   final yoga = TimelineEvent(
     id: _yogaId,
     title: 'Йога',
-    originatorId: _daughter,
+    originatorId: partnerId,
     timeRange: TimeRange(start: at(13), end: at(14)),
   );
   final copy = Exposition.maskedBusyCopy(
     yoga,
     copyId: Exposition.busyCopyId(yoga.id, _domainId),
     domainId: _domainId,
-    ownerId: _daughter,
+    ownerId: partnerId,
   );
   domain.children[copy.id] = copy.type;
 
@@ -501,7 +510,13 @@ void main() {
   });
 
   group('экран таймлайна', () {
-    Future<void> pumpView(WidgetTester tester) async {
+    /// [viewerId] — чьи это данные; по умолчанию мама, зеркальный взгляд
+    /// дочери — `viewerId: _daughter, partnerId: 'me'`.
+    Future<void> pumpView(
+      WidgetTester tester, {
+      String viewerId = 'me',
+      String partnerId = _daughter,
+    }) async {
       tester.view.physicalSize = const Size(1080, 2340);
       tester.view.devicePixelRatio = 3.0;
       addTearDown(tester.view.reset);
@@ -511,8 +526,10 @@ void main() {
       final now = DateTime.now();
       final today = DateTime(now.year, now.month, now.day);
       final store = MemoryLocalStorage()
-        ..seed(buildDomainTaskGraph('me', today: today));
-      final repo = FakeRepository.custom(store, User(id: 'me', name: 'Мама'));
+        ..seed(buildDomainTaskGraph(viewerId,
+            today: today, partnerId: partnerId));
+      final repo = FakeRepository.custom(
+          store, User(id: viewerId, name: viewerId == 'me' ? 'Мама' : 'Дочь'));
       await tester.pumpWidget(
         MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -550,8 +567,9 @@ void main() {
         tester.state(find.byType(LifeTimelineView));
 
     testWidgets(
-        'вид домена: задача домена — цветная пилюля на нити исполнителя и '
-        'полная карточка; копия «Занят» — по-прежнему маска', (tester) async {
+        'вид домена: задачи домена — цветные пилюли на нитях хозяев, '
+        'карточки видны всем; копия «Занят» — по-прежнему маска',
+        (tester) async {
       await pumpView(tester);
       await openDomainPage(tester);
       final now = DateTime.now();
@@ -629,21 +647,62 @@ void main() {
         reason: 'карточка «нужен исполнитель» подчёркнута значком поручения',
       );
 
-      // Карточки: заголовок только на странице исполнителя.
-      expect(pageTexts(tester), isNot(contains('Полить цветы')),
-          reason: 'на странице мамы нет карточки задачи дочери');
-      stateOf(tester).debugSetSelectedUser(_daughter);
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 1));
+      // Карточки — каноническая семантика (26.12.2026): задачи домена видны
+      // ВСЕМ участникам всегда, полной карточкой и без выделения нити.
+      // Мама (нить выделена по умолчанию) читает и свою задачу, и дочкину.
       expect(pageTexts(tester), contains('Полить цветы'),
-          reason: 'исполнителю задача видна полностью, с названием');
+          reason: 'задача дочери видна маме полной карточкой без выделения');
+      expect(pageTexts(tester), contains('Мой звонок'),
+          reason: 'своя задача — полная карточка');
       expect(pageTexts(tester), contains('Занят • Личное время'),
-          reason: 'личное дело дочери — маска даже на её странице');
+          reason: 'личное дело дочери — маска: приватность по настройкам копии');
       expect(
         pageTexts(tester),
         isNot(contains('Йога')),
         reason: 'название личного дела копия не раскрывает',
       );
+      // Выделение нити ничего не прячет и не добавляет: карточки те же.
+      final before = pageTexts(tester).where((t) => t.isNotEmpty).toList()
+        ..sort();
+      stateOf(tester).debugSetSelectedUser(_daughter);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      final after = pageTexts(tester).where((t) => t.isNotEmpty).toList()
+        ..sort();
+      expect(after, before, reason: 'выделение нити набор карточек не меняет');
+    });
+
+    testWidgets(
+        'вид домена глазами дочери: обе задачи домена видны без выделения, '
+        'своя — в своей колонке, мамина — в маминой', (tester) async {
+      await pumpView(tester, viewerId: _daughter, partnerId: 'me');
+      await openDomainPage(tester);
+      final now = DateTime.now();
+      DateTime todayAt(int hour) =>
+          DateTime(now.year, now.month, now.day, hour);
+      final flowersRange =
+          TimeRange(start: todayAt(9), end: todayAt(10));
+      final callRange = TimeRange(start: todayAt(15), end: todayAt(16));
+
+      // Нити: дочь первой (она «я» устройства), затем мама. В зеркальном
+      // графе «Полить цветы» назначена партнёру (маме), «Мой звонок» —
+      // самой дочери.
+      final threads = pagePainters<ParticipantThreadPainter>(tester);
+      expect(threads.length, 2, reason: 'в домене две нити: дочь и мама');
+      final mine = threads[0].capsules;
+      final moms = threads[1].capsules;
+      expect(mine.any((c) => c.$1 == callRange && !c.$3), isTrue,
+          reason: 'своя задача — пилюля в своей колонке');
+      expect(moms.any((c) => c.$1 == callRange), isFalse);
+      expect(moms.any((c) => c.$1 == flowersRange && !c.$3), isTrue,
+          reason: 'мамина задача — пилюля в маминой колонке');
+      expect(mine.any((c) => c.$1 == flowersRange), isFalse);
+
+      // Карточки обеих задач дочь читает без выделения маминой нити.
+      final texts = pageTexts(tester);
+      expect(texts, contains('Мой звонок'), reason: 'своя задача');
+      expect(texts, contains('Полить цветы'),
+          reason: 'мамина задача видна дочери полной карточкой');
     });
 
     testWidgets(

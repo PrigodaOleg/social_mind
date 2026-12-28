@@ -1692,8 +1692,9 @@ class Repository {
         if (container is User) container.registryId = entry.key;
       }
       try {
-        // Tombstones (удалённые ключи map-полей) считаются здесь, в
-        // repository, по базе ребейза - транспорт получает готовые удаления
+        // Tombstones (удалённые ключи map-полей и исчезнувшие элементы
+        // list-полей) считаются здесь, в repository, по базе ребейза -
+        // транспорт получает готовые удаления
         // и не знает прежнего состояния моделей (blocker-1 ревью, архитектура
         // 996dc23 переделана на tombstones).
         if (remoteUpdates.isNotEmpty)
@@ -2775,11 +2776,19 @@ class Repository {
   //    пачке с обратной ссылкой, а модель прежнего пользователя в пачку
   //    попасть не может - User-модель пишет только владелец (и для ни разу
   //    не синхронизированного прежнего её на сервере вовсе нет);
+  //  - ссылки на прежнего пользователя ВНУТРИ сливаемых кластеров
+  //    перепривязываются на текущего ([_rebindUserRefs]): участие в домене
+  //    (иначе в нём остаётся участник-фантом прежнего id, а вошедший не
+  //    попадает в participantsIds), автор домена, а у задач и событий «+» -
+  //    автор, исполнитель и участники. Иначе задача, назначенная временному
+  //    («Попробовать» → назначил себе → вошёл существующим), остаётся
+  //    «чужой» для вошедшего: личный день её прячет (user-scenario #190);
   //  - карта домен->хранилище (шаг 11 ред. 2) перерегистрируется через
   //    [updateRegistryWatches]: подписка берет storageKey каждой модели
   //    заново;
-  //  - requeue + синк: пачка [домены..., списки..., текущий] уходит одним
-  //    батчем (кросс-ссылки правилами требуют одной пачки); сверка реестров
+  //  - requeue + синк: пачка [домены..., списки..., перепривязанные дела...,
+  //    текущий] уходит одним батчем (кросс-ссылки правилами требуют одной
+  //    пачки); сверка реестров
   //    подхватывает кластеры, ни разу не подтвержденные синком, и строит
   //    им genesis уже от текущего пользователя.
   // Семантика аддитивности: имена и id моделей не меняются - конфликт
@@ -2829,7 +2838,17 @@ class Repository {
     // (родитель прежнего отсутствует в пачке: User пишет только владелец).
     final mergedModels = <Model>[];
     for (final id in domainIds) {
-      final domain = (_localStorage.getItem(id: id) as Domain).copyWith();
+      final stored = _localStorage.getItem(id: id) as Domain;
+      // Ссылки на прежнего пользователя перепривязываются к текущему
+      // (см. [_rebindUserRefs]): автор домена и участие в нём - иначе в
+      // домене остаётся участник-фантом прежнего id, а вошедший не попадает
+      // в participantsIds (приглашения в домен проверяют участие по нему).
+      final domain = stored.copyWith(
+        originatorId: stored.originatorId == from.id ? current.id : null,
+        participantsIds:
+            _rebindIds(stored.participantsIds, from.id, current.id),
+        observersIds: _rebindIds(stored.observersIds, from.id, current.id),
+      );
       domain.parents.remove(from.id);
       domain.parents[current.id] = current.type;
       mergedModels.add(domain);
@@ -2839,6 +2858,19 @@ class Repository {
       list.parents.remove(from.id);
       list.parents[current.id] = current.type;
       mergedModels.add(list);
+    }
+    // Ссылки на прежнего пользователя внутри сливаемых кластеров: задача,
+    // назначенная временному («Попробовать» → назначил себе → вошёл
+    // существующим со слиянием), осталась бы «чужой» для вошедшего - личный
+    // день её прячет (user-scenario #190, F3), а пилюля в виде домена
+    // стоит на нити фантома. Едут той же пачкой, что и кластеры.
+    final rebound = <String>{};
+    for (final id in [...domainIds, ...listIds]) {
+      final root = _localStorage.getItem(id: id) as Model?;
+      if (root != null) {
+        mergedModels
+            .addAll(_rebindUserRefs(root, from.id, current.id, rebound));
+      }
     }
     // Текущий пользователь принимает кластеры: домены - в domainsIds
     // (User.link(to: Domain) в продукте тоже кладет только туда, children
@@ -2866,6 +2898,80 @@ class Repository {
       'Merge: ${mergedModels.length} models of $fromUserId re-parented to ${current.id}',
     );
     return true;
+  }
+
+  /// Список [ids] с заменой [fromId] на [toId] (порядок сохранён, дублей
+  /// нет); null — ссылки на [fromId] в списке нет, менять нечего.
+  static List<String>? _rebindIds(
+      List<String> ids, String fromId, String toId) {
+    if (!ids.contains(fromId)) return null;
+    final out = <String>[];
+    for (final id in ids) {
+      final rebound = id == fromId ? toId : id;
+      if (!out.contains(rebound)) out.add(rebound);
+    }
+    return out;
+  }
+
+  /// Копии дел кластера [root] (домен или список задач) со ссылками на
+  /// прежнего пользователя [fromId], перепривязанными на [toId]: у задачи -
+  /// автор, исполнитель и участники (исполнитель и участники задают, чьё
+  /// это дело: нити группового вида и личный день), у события «+» -
+  /// участники. Обход - задачи списков (карта [TaskList.tasks]) и прямые
+  /// дети; экземпляры хранилища не мутируют (могут стоять в очереди синка).
+  /// Копии экспонирования не трогаются: их хозяин - прежний владелец
+  /// оригинала, которого слияние не переносит. [seen] защищает от дублей и
+  /// циклов между корнями.
+  List<Model> _rebindUserRefs(
+      Model root, String fromId, String toId, Set<String> seen) {
+    final out = <Model>[];
+    void visit(Model node) {
+      if (!seen.add(node.id)) return;
+      if (node is TaskList) {
+        for (final taskId in node.tasks.keys) {
+          final task = _localStorage.getItem(id: taskId);
+          if (task is Task) visit(task);
+        }
+      }
+      Model? rebound;
+      if (node is Task) {
+        rebound = _rebindTask(node, fromId, toId);
+      } else if (node is TimelineEvent) {
+        rebound = _rebindEvent(node, fromId, toId);
+      }
+      if (rebound != null) out.add(rebound);
+      for (final childId in node.children.keys) {
+        final child = _localStorage.getItem(id: childId);
+        if (child != null) visit(child);
+      }
+    }
+
+    visit(root);
+    return out;
+  }
+
+  Task? _rebindTask(Task task, String fromId, String toId) {
+    if (task.isExpositionCopy) return null;
+    final participants = _rebindIds(task.participantIds, fromId, toId);
+    final originator = task.originatorId == fromId ? toId : null;
+    final executor = task.executorId == fromId ? toId : null;
+    if (participants == null && originator == null && executor == null) {
+      return null;
+    }
+    return task.copyWith(
+      originatorId: originator,
+      executorId: executor,
+      participantIds: participants,
+    );
+  }
+
+  TimelineEvent? _rebindEvent(
+      TimelineEvent event, String fromId, String toId) {
+    if (event.isExpositionCopy) return null;
+    final participants = _rebindIds(event.participantIds, fromId, toId);
+    return participants == null
+        ? null
+        : event.copyWith(participantIds: participants);
   }
 
   /// Есть ли у [user] сохраненный пароль учетной записи хранилища
@@ -3574,7 +3680,8 @@ class Repository {
   }
 
   // Tombstones для транспорта: удалённые ключи map-полей (unlink/removeTask)
-  // в виде {modelId: {field: {ключи}}}. Считаются здесь, в repository, по
+  // и исчезнувшие элементы list-полей (participantsIds, participantIds) в
+  // виде {modelId: {field: {ключи}}}. Считываются здесь, в repository, по
   // базе ребейза (oldItems - состояние моделей до окна синхронизации из
   // head-пакета очереди): ключ есть в базе, но исчез из нового состояния -
   // доносится до удалённого хранилища как удаление. Транспорт прежнего
@@ -3590,7 +3697,8 @@ class Repository {
       final oldModel = oldItems[entry.key];
       if (oldModel == null) continue;
       final oldJson = oldModel.toJson();
-      for (final field in entry.value.toJson().entries) {
+      final newJson = entry.value.toJson();
+      for (final field in newJson.entries) {
         if (field.value is! Map) continue;
         final newKeys = (field.value as Map).keys
             .map((k) => k.toString())
@@ -3601,6 +3709,32 @@ class Repository {
         final removed = oldKeys.difference(newKeys);
         if (removed.isEmpty) continue;
         deletions.putIfAbsent(entry.key, () => {})[field.key] = removed;
+      }
+      // List-поля (participantsIds домена, participantIds задачи и т.п.): на
+      // сервере RTDB лежат теми же словарями {значение: ''}, что и map-поля,
+      // но в JSON это списки — исчезнувший элемент без tombstone оставался
+      // на сервере и возвращался при чтении (домен после слияния учёток:
+      // participantsIds = [вошедший, временный]; задача после смены
+      // исполнителя — прежний исполнитель в участниках). Какие пути —
+      // списки, объявляет слой моделей (ModelFactory.jsonListPaths); пустые
+      // id не пишутся (tombstone с пустым ключом снёс бы поле целиком).
+      // Вложенные пути (`a.b`) здесь не разбираются: map-ветка выше.
+      final listPaths =
+          FirebaseStorage().models[entry.value.type]?.jsonListPaths ??
+              const <String>[];
+      for (final path in listPaths) {
+        if (path.contains('.')) continue;
+        final newList = newJson[path];
+        final oldList = oldJson[path];
+        if (newList is! List || oldList is! List) continue;
+        final kept = newList.map((e) => e.toString()).toSet();
+        final removed = <String>{
+          for (final e in oldList)
+            if (e.toString().isNotEmpty && !kept.contains(e.toString()))
+              e.toString(),
+        };
+        if (removed.isEmpty) continue;
+        deletions.putIfAbsent(entry.key, () => {})[path] = removed;
       }
     }
     return deletions;

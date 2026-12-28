@@ -129,7 +129,7 @@ class Task extends Model with Schedulable, GeoTagged {
   /// исполнителем рисовалась парной в двух колонках (прод, 24.12.2026).
   Task withExecutor(String userId) {
     final kept = participantIds
-        .where((id) => id != executorId && id != userId)
+        .where((id) => id.isNotEmpty && id != executorId && id != userId)
         .toList();
     return copyWith(
       executorId: userId,

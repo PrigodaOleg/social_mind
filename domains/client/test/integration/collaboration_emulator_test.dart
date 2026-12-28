@@ -26,6 +26,7 @@ import 'package:flutter_web_plugins/flutter_web_plugins.dart';
 import 'package:kinnee/local_storage/local_storage.dart';
 import 'package:kinnee/remote_storage/remote_storage.dart';
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/timeline/graph_resolver.dart';
 
 // Проект, порты и хост эмуляторов задаёт харнесс (tool/emulator_env.sh →
 // emulator_dart_defines); умолчания равны значениям по умолчанию харнесса.
@@ -792,12 +793,16 @@ void main() {
       await repoB.runSyncForTest();
       await repoB.updateRegistryWatches();
 
-      // Временный пользователь создал домен, список задач и задачу.
+      // Временный пользователь создал домен (он участник), личный список
+      // задач с задачей - как в сценарии шага 52 - и список В ДОМЕНЕ с
+      // задачей, назначенной себе (F3 из user-scenario #190: после слияния
+      // такие задачи пропадали с личного дня вошедшего).
       Repository.instance = repoTemp;
       final domain = Domain(
         originatorId: tempUser.id,
         title: 'Гости',
         storageKey: 'FirebaseRealtimeDatabase',
+        participantsIds: [tempUser.id],
       );
       // Как в продукте: User.link(to: Domain) кладет домен в domainsIds.
       domain.link(from: tempUser);
@@ -809,7 +814,25 @@ void main() {
       list.addTask(task);
       task.link(from: list);
       list.link(to: task);
-      await repoTemp.saveModels([domain, list, task, tempUser], null, true);
+      // Список домена (domain.linkTo(list)) с задачей, назначенной себе.
+      final lessons = TaskList(title: 'Уроки');
+      lessons.link(from: domain);
+      domain.link(to: lessons);
+      final homework = Task(
+        originatorId: tempUser.id,
+        title: 'Домашка',
+        executorId: tempUser.id,
+        participantIds: [tempUser.id],
+        timeRange: TimeRange(
+          start: DateTime(2030, 1, 2, 15),
+          end: DateTime(2030, 1, 2, 16),
+        ),
+      );
+      lessons.addTask(homework);
+      homework.link(from: lessons);
+      lessons.link(to: homework);
+      await repoTemp.saveModels(
+          [domain, list, task, lessons, homework, tempUser], null, true);
       await repoTemp.runSyncForTest();
 
       // Данные временного на сервере под его учеткой.
@@ -862,6 +885,71 @@ void main() {
       expect(mergedOnServer!.parents.containsKey(tempUser.id), isFalse,
           reason: 'ссылка на временного заменена ссылкой на вошедшего');
 
+      // F3: ссылки на временного ВНУТРИ кластера перепривязаны на вошедшего
+      // - локально и на сервере.
+      final mergedTaskA = storageA.getItem(id: homework.id) as Task;
+      expect(mergedTaskA.executorId, userB.id,
+          reason: 'задача, назначенная временному, стала задачей вошедшего');
+      expect(mergedTaskA.participantIds, [userB.id]);
+      expect(mergedTaskA.originatorId, userB.id);
+      final mergedDomainA = storageA.getItem(id: domain.id) as Domain;
+      expect(mergedDomainA.participantsIds, [userB.id],
+          reason: 'в домене не остаётся участник-фантом прежнего id');
+      Task? reboundOnServer;
+      for (var i = 0; i < 100 && reboundOnServer == null; i++) {
+        final item = await remoteB.getItem(id: homework.id) as Task?;
+        if (item != null && item.executorId == userB.id) {
+          reboundOnServer = item;
+        } else {
+          await Future.delayed(const Duration(milliseconds: 200));
+        }
+      }
+      expect(reboundOnServer, isNotNull,
+          reason: 'перепривязанная задача уехала на сервер той же пачкой');
+      expect(reboundOnServer!.participantIds, [userB.id]);
+
+      // Видимость на личном таймлайне вошедшего (устройство A): граф
+      // собирается как в TimelineBloc - me, его домены и кластеры.
+      final graphA = <String, Model>{};
+      void collectA(Model model, int depth) {
+        if (graphA.containsKey(model.id)) return;
+        graphA[model.id] = model;
+        if (depth > 4) return;
+        for (final childId in <String>[
+          ...model.children.keys,
+          if (model is TaskList) ...model.tasks.keys,
+        ]) {
+          final child = storageA.getItem(id: childId);
+          if (child is Model) collectA(child, depth + 1);
+        }
+      }
+
+      collectA(repoTemp.me, 0);
+      // Домены пользователя — как в TimelineBloc: в children их нет
+      // (User.link(to: Domain) кладёт только domainsIds).
+      final meA = repoTemp.me;
+      final domainIdsA = <String>{
+        ...meA.domainsIds,
+        for (final m in graphA.values)
+          if (m is Domain) m.id,
+      };
+      for (final id in domainIdsA) {
+        final d = storageA.getItem(id: id);
+        if (d is Model) collectA(d, 0);
+      }
+      T? getA<T extends Model>(String id) =>
+          graphA[id] is T ? graphA[id] as T : null;
+      final personalA = GraphResolver(getA).resolve(
+        mode: TimelineMode.personalFocus,
+        focusUserId: userB.id,
+      );
+      final mineA = personalA.schedulables
+          .where((r) => r.model.id == homework.id)
+          .toList();
+      expect(mineA, hasLength(1),
+          reason: 'своя задача после слияния видна на личном таймлайне');
+      expect(mineA.single.onThread(userB.id), isTrue);
+
       // Партнер (устройство B существующего): транзакция слияния доезжает
       // по подписке на реестр пользователя, переехавший кластер дочитывается
       // по domainsIds - как в приложении (bloc'и читают getModels по списку).
@@ -881,6 +969,11 @@ void main() {
       expect(seenList.parents, isNot(contains(tempUser.id)));
       final seenTask = await repoB.getModelNow<Task>(task.id);
       expect(seenTask, isNotNull, reason: 'задача временного дочитана партнером');
+      final seenHomework = await repoB.getModelNow<Task>(homework.id);
+      expect(seenHomework, isNotNull,
+          reason: 'задача из списка домена дочитана партнёром');
+      expect(seenHomework!.executorId, userB.id,
+          reason: 'партнёр видит задачу уже назначенной вошедшему');
     });
   });
 }
