@@ -44,25 +44,30 @@ class SaveUserCredentialsPage extends StatelessWidget {
                   onPressed: () => n.pop(false),
                 ),
                 const SizedBox(width: 8),
-                FilledButton(
-                  child: Text(l.loginSaveCredentialsTitle),
-                  onPressed: () async {
-                    bool result = false;
-                    final String text = '^\n\n${l.saveCredentialsShareText(user.name, DateTime.now())}';
-                    final String telegramUrl = 'tg://msg?text=${Uri.encodeComponent(user.id)}';
-                    final String webTelegramUrl = 'https://t.me/share/url?url=${Uri.encodeComponent(user.id)}&text=${Uri.encodeComponent(text)}';
-                    if (await canLaunchUrl(Uri.parse(telegramUrl))) {
-                      result = await launchUrl(Uri.parse(telegramUrl));
-                    }
-                    else if (await canLaunchUrl(Uri.parse(webTelegramUrl))) {
-                      result = await launchUrl(Uri.parse(webTelegramUrl));
-                    }
-                    if (result == true) {
-                      n.pop(true);
-                    }
-                  },
+                // Кнопка - в остатке ширины: на узком экране (360 dp) подпись
+                // переполняла Row на 16 px (Patrol на AYYA T1 считает ошибку
+                // переполнения падением теста).
+                Expanded(
+                  child: FilledButton(
+                    child: Text(l.loginSaveCredentialsTitle,
+                        textAlign: TextAlign.center, softWrap: true),
+                    onPressed: () async {
+                      bool result = false;
+                      final String text = '^\n\n${l.saveCredentialsShareText(user.name, DateTime.now())}';
+                      final String telegramUrl = 'tg://msg?text=${Uri.encodeComponent(user.id)}';
+                      final String webTelegramUrl = 'https://t.me/share/url?url=${Uri.encodeComponent(user.id)}&text=${Uri.encodeComponent(text)}';
+                      if (await canLaunchUrl(Uri.parse(telegramUrl))) {
+                        result = await launchUrl(Uri.parse(telegramUrl));
+                      }
+                      else if (await canLaunchUrl(Uri.parse(webTelegramUrl))) {
+                        result = await launchUrl(Uri.parse(webTelegramUrl));
+                      }
+                      if (result == true) {
+                        n.pop(true);
+                      }
+                    },
+                  ),
                 ),
-                const Spacer(),
                 IconButton(
                   key: UiKeys.saveCredentialsContinueButton,
                   onPressed: () => n.pop(true),

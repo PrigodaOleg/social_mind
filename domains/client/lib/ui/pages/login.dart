@@ -88,6 +88,7 @@ class LoginPage extends StatelessWidget {
                     const SizedBox(height: 24),
                     // Быстрые действия (шаг 52): три точки входа столбцом.
                     FilledButton(
+                      key: UiKeys.loginBlankUserButton,
                       // Попробовать (временный пользователь)
                       onPressed: () async {
                         User blankUser = User(name: '');

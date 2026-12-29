@@ -7,6 +7,8 @@
 #   tool/run_patrol_smoke.sh                         # загрузить эмулятор и гнать
 #   tool/run_patrol_smoke.sh -s <serial>             # на устройстве по serial (ферма)
 #   tool/run_patrol_smoke.sh --debug                 # verbose
+#   PATROL_TARGET=patrol_test/domain_timeline_visibility_test.dart \
+#     tool/run_patrol_smoke.sh -s <serial>          # иной patrol-сценарий
 #
 # Конфигурация прод-Firebase (по образцу джобы e2e-android):
 #   CLOSERS_PROJECT_ID / CLOSERS_PROJECT_NUMBER / CLOSERS_ANDROID_API_KEY /
@@ -174,7 +176,7 @@ trap 'kill $LOGCAT_PID 2>/dev/null; shutdown_emulator' EXIT
 # Параллельные Gradle-сборки запрещены (AGENTS.md): patrol test сам вызывает
 # Gradle — других сборок в это время не запускаем.
 patrol test \
-  --target patrol_test/smoke_test.dart \
+  --target "${PATROL_TARGET:-patrol_test/smoke_test.dart}" \
   --device "$ANDROID_SERIAL" \
   --dart-define CLOSERS_PROJECT_ID="$CLOSERS_PROJECT_ID" \
   --dart-define CLOSERS_PROJECT_NUMBER="$CLOSERS_PROJECT_NUMBER" \

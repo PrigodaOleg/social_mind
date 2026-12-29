@@ -181,6 +181,7 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
             if (mergeFromUserId != null) ...[
               const SizedBox(height: 8),
               SwitchListTile(
+                key: UiKeys.loginExistingMergeSwitch,
                 dense: true,
                 value: mergeRequested,
                 onChanged: (value) => setState(() => mergeRequested = value),
@@ -228,11 +229,20 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
               children: [
                 const BackButton(),
                 const SizedBox(width: 8),
-                FilledButton.icon(
-                  key: UiKeys.loginExistingSubmitButton,
-                  onPressed: _tryLogin,
-                  icon: const Icon(Icons.check),
-                  label: Text(l.loginExistingUserButtonText),
+                // Кнопка занимает остаток ширины: на узком экране (360 dp)
+                // длинная подпись переполняла Row на 12 px (Patrol на AYYA
+                // T1 считает ошибку переполнения падением теста).
+                Expanded(
+                  child: FilledButton.icon(
+                    key: UiKeys.loginExistingSubmitButton,
+                    onPressed: _tryLogin,
+                    icon: const Icon(Icons.check),
+                    label: Text(
+                      l.loginExistingUserButtonText,
+                      textAlign: TextAlign.center,
+                      softWrap: true,
+                    ),
+                  ),
                 ),
               ],
             ),
