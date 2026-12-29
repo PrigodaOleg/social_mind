@@ -145,6 +145,24 @@ class MemoryLocalStorage extends LocalStorage {
   }
 
   @override
+  void confirmHistoryQueueHead(Iterable<String> modelIds) {
+    // Зеркало IsarStorage (шаг 57, изоляция частичной отправки): pend -> base
+    // для перечисленных id - базой становится текущая копия (success-path/
+    // откат только что записали в неё то же, что лежит в pend); без копии
+    // (удаление подтверждено) строка снимается. Базы прочих моделей (в том
+    // числе удержанных правок) не трогаются - иначе тесты на этом стабе
+    // воспроизводили бы баг #199 (замороженная база удержанных).
+    for (final id in modelIds.toSet()) {
+      final cur = modelsMap[id];
+      if (cur != null) {
+        historyQueue[id] = cur;
+      } else {
+        historyQueue.remove(id);
+      }
+    }
+  }
+
+  @override
   Future<void> replaceRegistry({required String parentId, Registry? registry}) async {
     // Зеркало IsarStorage: реестры контейнера заменяются целиком; замена
     // чужого контейнера (расхождение parentId) отклоняется - иначе ложный

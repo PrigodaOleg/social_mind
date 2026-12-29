@@ -181,6 +181,22 @@ class MergeLocalStorage extends MemoryLocalStorage {
       if (model != null) historyQueue[id] = model;
     }
   }
+
+  @override
+  void confirmHistoryQueueHead(Iterable<String> modelIds) {
+    // Зеркало IsarStorage/test/testing (шаг 57): pend -> base только для
+    // перечисленных id; без копии - строка снимается. Собственная очередь
+    // (поле затеняет родительский) - иначе родительский confirm писал бы в
+    // чужой map и база здесь оставалась замороженной (баг #199).
+    for (final id in modelIds.toSet()) {
+      final cur = modelsMap[id];
+      if (cur != null) {
+        historyQueue[id] = cur;
+      } else {
+        historyQueue.remove(id);
+      }
+    }
+  }
 }
 
 // Repository that builds a real FirebaseStorage for the well-known key.
