@@ -1643,13 +1643,13 @@ class Repository {
       print(
         'Schema lock: ${blockedByRef.length} outgoing models held (reference a not-yet-synced domain on the locked storage): ${blockedByRef.map((m) => m.id).join(', ')}',
       );
-    } else if (lockedPending) {
+    } else if (lockedPending && sendableSnapshot.isEmpty) {
       // В очереди только залоченные кластеры (sendable = ∅, S1): записи нет
       // вообще - тихий пропуск, как в ветвь 2 минимального фикса #199
       // (индикатор не крутится, ретрай по расписанию не нужен - изменится
-      // с обновлением приложения или маркера). lockedPending здесь и есть
-      // «sendable пуст»: ветки heldByHome и blockedByRef выше уже отсеяли
-      // свои причины.
+      // с обновлением приложения или маркера). Пустой outgoingSnapshot
+      // (wake/удаления-циклы) сюда не попадает: lockedPending false - цикл
+      // уходит в штатный no-op без «Schema lock» в логе.
       print(
         'Schema lock: ${outgoingSnapshot.length} outgoing models held (locked cluster pending)',
       );
