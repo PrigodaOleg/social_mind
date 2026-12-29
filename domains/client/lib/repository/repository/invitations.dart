@@ -191,9 +191,7 @@ class InvitationService {
       'type': 'acquaintance',
       'userId': me.id,
       'name': me.name,
-      'storageKey': me.storageKey.isNotEmpty
-          ? me.storageKey
-          : _repo.connectedStorages.keys.firstOrNull ?? '',
+      'storageKey': _repo.homeStorageKeyOrEmpty(),
       'storageInstance': me.settings.getDeep('remote_storages.${me.storageKey}.instance') ?? '',
     });
   }
@@ -629,24 +627,19 @@ class InvitationService {
   /// который его приглашают. Поэтому домен создается с непустым storageKey,
   /// а createDomainInvitation копирует его и instance в приглашение.
   ///
-  /// [User.storageKey] при обычном логине не заполняется (присваивается
+  /// [User.storageKey] при обычном логине раньше не заполнялся (присваивался
   /// только при подключении доп. хранилища через приглашение, см.
   /// [_connectAndRegisterStorage]): домены создавались с пустым storageKey,
   /// и acceptDomainInvitation на другой стороне не находил хранилище -
   /// connectedStorages[''] -> null, тихий return null, домен не появлялся,
   /// приглашение навсегда pending (prod: Galaxy Fold 7 <-> iPhone 14).
-  /// Тот же метод - фолбэк ТОЛЬКО для таких легаси-приглашений с пустым
-  /// storageKey (acceptDomainInvitation); новые приглашения приходят с
-  /// хранилищем и фолбэк не используют.
-  String _primaryStorageKey() {
-    final me = _repo.me;
-    if (me.storageKey.isNotEmpty && _repo.connectedStorages.containsKey(me.storageKey)) {
-      return me.storageKey;
-    }
-    // Единственное подключенное хранилище - очевидный выбор; из нескольких
-    // берем первое (набор хранилищ детерминирован настройками пользователя).
-    return _repo.connectedStorages.keys.firstOrNull ?? '';
-  }
+  /// С шага 40 «дом» у нового пользователя явный ([Repository.applyHomeStorage]);
+  /// адрес «дома» - резолвер [Repository.homeStorageKeyOrEmpty], для легаси
+  /// с пустым ключом он же возвращает первое подключённое. Тот же метод -
+  /// фолбэк ТОЛЬКО для легаси-приглашений с пустым storageKey
+  /// (acceptDomainInvitation); новые приглашения приходят с хранилищем
+  /// и фолбэк не используют.
+  String _primaryStorageKey() => _repo.homeStorageKeyOrEmpty();
 
   /// Создание общего домена на двоих (при знакомстве).
   ///

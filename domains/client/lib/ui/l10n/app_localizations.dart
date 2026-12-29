@@ -293,6 +293,24 @@ abstract class AppLocalizations {
   /// **'Здесь будут храниться ваши данные'**
   String get loginHomeStorageHint;
 
+  /// No description provided for @loginErrorInvalidCredentials.
+  ///
+  /// In ru, this message translates to:
+  /// **'Неверный ID или секрет — проверьте данные и хранилище'**
+  String get loginErrorInvalidCredentials;
+
+  /// No description provided for @loginErrorStorageUnavailable.
+  ///
+  /// In ru, this message translates to:
+  /// **'Хранилище недоступно — проверьте сеть и попробуйте снова'**
+  String get loginErrorStorageUnavailable;
+
+  /// No description provided for @loginErrorStorageNotConfigured.
+  ///
+  /// In ru, this message translates to:
+  /// **'Хранилище не настроено в этой сборке'**
+  String get loginErrorStorageNotConfigured;
+
   /// No description provided for @loginStorageNameFirebase.
   ///
   /// In ru, this message translates to:

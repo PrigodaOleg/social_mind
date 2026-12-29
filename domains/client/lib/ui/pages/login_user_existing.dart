@@ -50,6 +50,10 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
   String? mergeFromUserId;
   bool mergeRequested = false;
 
+  // Сообщение по исходу входа (шаг 40, D8): молчаливых путей нет - каждый
+  // отказ ([LoginOutcome]) показывает подпись; null - ошибки нет.
+  String? loginError;
+
   /// Текущий «дом» по карте remote_storages [storages]: первый включенный
   /// OFFERED-тип каталога. null - включенных offered-типов нет (легаси с
   /// экзотическими настройками - выбирает тапом).
@@ -122,17 +126,31 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
   Future<void> _tryLogin() async {
     if (userId?.isEmpty ?? true) return;
     if (secret?.isEmpty ?? true) return;
-    if (await widget.repository.tryLogin(userId!, secret!)) {
-      User? tryingUser = await widget.repository.getModelNow<User>(userId!);
-      if (tryingUser != null && mounted) {
+    final l = AppLocalizations.of(context);
+    // Выбранный на экране «дом» определяет классификацию исхода (шаг 40,
+    // D8): до выбора - дефолтный тип каталога.
+    final attempt = await widget.repository.attemptLogin(
+      userId!,
+      secret!,
+      homeStorageKey: selectedHome ?? Repository.defaultHomeStorageType,
+    );
+    if (!mounted) return;
+    switch (attempt.outcome) {
+      case LoginOutcome.success:
         Navigator.of(context).pop((
-          user: tryingUser,
+          user: attempt.user!,
           mergeFromUserId: mergeRequested ? mergeFromUserId : null,
         ));
-      }
-    } else {
-      print('login $userId failed');
+        return;
+      case LoginOutcome.invalidCredentials:
+        loginError = l.loginErrorInvalidCredentials;
+      case LoginOutcome.storageUnavailable:
+        loginError = l.loginErrorStorageUnavailable;
+      case LoginOutcome.storageNotConfigured:
+        loginError = l.loginErrorStorageNotConfigured;
     }
+    print('login $userId failed: ${attempt.outcome}');
+    setState(() {});
   }
 
   @override
@@ -163,7 +181,10 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
                 hintText: l.loginPutIdHintText,
                 labelText: 'ID',
               ),
-              onChanged: _onIdChanged,
+              onChanged: (value) {
+                if (loginError != null) setState(() => loginError = null);
+                _onIdChanged(value);
+              },
               onSubmitted: (_) => _tryLogin(),
             ),
             const SizedBox(height: 12),
@@ -173,7 +194,10 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
                 hintText: l.loginPutIdHintText,
                 labelText: 'Secret',
               ),
-              onChanged: (value) => secret = value,
+              onChanged: (value) {
+                if (loginError != null) setState(() => loginError = null);
+                secret = value;
+              },
               onSubmitted: (_) => _tryLogin(),
             ),
             // Слияние данных прежнего локального пользователя (шаг 52):
@@ -224,6 +248,19 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
                     ?.toString(),
               ),
               const Divider(),
+            ],
+            // Исход входа (шаг 40, D8): молчаливых путей нет - каждый
+            // отказ показывает сообщение.
+            if (loginError != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                loginError!,
+                key: const Key('loginErrorText'),
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.error,
+                  fontSize: 14,
+                ),
+              ),
             ],
             Row(
               children: [

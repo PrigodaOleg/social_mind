@@ -30,6 +30,35 @@ typedef ModelsChangedListener = void Function(ModelsChangedEvent event);
 /// или null, когда блокировка снята.
 typedef SyncBlockedListener = void Function(String? code);
 
+/// Исход входа существующего пользователя (шаг 40, D8): экран входа
+/// показывает сообщение по каждому исходу - молчаливых путей нет.
+enum LoginOutcome {
+  /// Вход выполнен, модель пользователя прочитана (локально или с «дома»).
+  success,
+
+  /// Неверный ID или секрет (включая неудавшуюся позднюю регистрацию).
+  invalidCredentials,
+
+  /// Хранилище недоступно: нет сети, отказ init/чтения модели.
+  storageUnavailable,
+
+  /// Хранилище не настроено в этой сборке (нет dart-define/ключа).
+  storageNotConfigured,
+}
+
+/// Результат [Repository.attemptLogin]: исход и модель пользователя
+/// (заполняется только при успехе).
+typedef LoginAttempt = ({LoginOutcome outcome, User? user});
+
+/// Причина отказа шага логина по конкретному хранилищу (классификация
+/// в [LoginOutcome]); хранилище без записи - шаг прошло или было пропущено.
+enum _LoginStorageFailure {
+  notConfigured, // нет конфигурации сборки (dart-define/ключ) - пропуск
+  missingInstance, // в настройках нет instance
+  credentials, // неверный ID или секрет
+  unavailable, // init/auth не удалось (сеть, отказ транспорта)
+}
+
 /// Фаза фоновой сетевой работы синхронизации.
 enum SyncActivityPhase { idle, syncing, deferred, error }
 
@@ -361,11 +390,14 @@ class Repository {
   /// Уведомляет только об изменении: повторный отложенный цикл с тем же
   /// кодом не сообщается заново.
   void _setSyncBlocked(String? code) {
-    // Залоченное хранилище держит баннер: подтверждённые циклы исправных
-    // хранилищ не снимают его - снимает только совместимость маркера
-    // ([_applySchemaState]; [_schemaLockedSeen] - переживает инвалидацию).
+    // null - «пересчитать по состоянию»: замок схемы сильнее (приложение
+    // старее хранилища - глобальное условие), затем неподключенный «дом»
+    // (шаг 40: подтверждённые циклы прочих хранилищ и пустая очередь его
+    // не снимают - снимает только подключение «дома»; docs/ai/11).
     if (code == null && _schemaLockedSeen.isNotEmpty) {
       code = kSyncBlockedSchemaTooNew;
+    } else if (code == null && _isHomeUnavailable) {
+      code = 'home-unavailable';
     }
     if (code == _syncBlockedCode) return;
     _syncBlockedCode = code;
@@ -470,10 +502,9 @@ class Repository {
       .any((entry) => _isStorageKeySchemaLocked(entry.key));
 
   /// Залочен ли маршрут модели (та же маршрутизация, что у записи пачки:
-  /// [_storageForModel] с фолбэком на первое подключённое хранилище).
+  /// [_storageForModel] с резолвером «дома» [homeStorage]).
   bool _isModelSchemaLocked(Model model) {
-    final storage =
-        _storageForModel(model) ?? _remoteStorages.values.firstOrNull;
+    final storage = _storageForModel(model) ?? homeStorage();
     return storage != null && isStorageSchemaLocked(storage);
   }
 
@@ -1007,6 +1038,9 @@ class Repository {
         // блокировки больше нет: иначе следующая такая же глушится дедупом
         // и баннер в этой сессии не появится.
         if (outgoingChanges.isEmpty && outgoingDeletes.isEmpty) {
+          // Пересчёт по состоянию ([_setSyncBlocked]): замок схемы и
+          // неподключенный «дом» держат баннер сами, пустая очередь их
+          // не снимает (шаг 40).
           _setSyncBlocked(null);
           // Синить нечего: syncing и deferred гасятся (правок нет - нечего
           // ждать от сети); error('rollback') остаётся видимым исходом
@@ -1071,6 +1105,21 @@ class Repository {
     // Может 2 счетчика? Типа каким был счетчик до того, как я начал его менять и какой счетчик сейчас.
     // При мерже находить более раннее значение счетчика и отсчитывать мерж от него.
 
+    // «Дом» не подключен (шаг 40): у пользователя явный me.storageKey, но
+    // хранилища в сессии нет (выключено в настройках, выброшено из сессии
+    // как неконфигурированное в сборке). Переброса кластера на другое
+    // хранилище нет - маршрутизация пропустит записи, удаления и чтения:
+    // цикл откладывается с кодом home-unavailable (баннер «Хранилище
+    // недоступно», docs/ai/11), очередь и история на месте. Проверка ДО
+    // выхода «нет хранилищ»: у такого пользователя сессия может быть
+    // и пустой. Снимается подтверждённым сервером циклом, как остальные
+    // коды (см. finally в [_delayedSync]).
+    if (_isHomeUnavailable) {
+      // Пересчёт по состоянию ([_setSyncBlocked] положит home-unavailable;
+      // при одновременном замке схемы - schema-too-new, он сильнее).
+      _setSyncBlocked(null);
+    }
+
     // Если нет ни одного удаленного хранилища, то ничего не делаем.
     if (_remoteStorages.isEmpty) {
       return;
@@ -1115,14 +1164,33 @@ class Repository {
     final deletesSnapshot = outgoingDeletes.toList();
     // Замок схемы: удаления залоченных кластеров остаются в очереди
     // нетронутыми - в пачку не попадают и других хранилищ не удерживают.
+    // Неподключенный «дом» (шаг 40) - то же: удаление, чьё хранилище не
+    // маршрутизируется, не попадает в пачку И в подтверждение (иначе оно
+    // снеслось бы локально, оставаясь живым на сервере «дома»).
+    bool deletionRouted(dynamic item) =>
+        !_isModelSchemaLocked(item as Model) &&
+        _storageForDeletion(item) != null;
     final deletableSnapshot = deletesSnapshot
-        .where((item) => !_isModelSchemaLocked(item as Model))
+        .where(deletionRouted)
         .toList();
+    // Причины удержаний - раздельно (ревью #206): у каждой свой print.
+    final schemaHeldDeletions = deletesSnapshot
+        .where((item) => _isModelSchemaLocked(item as Model))
+        .length;
+    final homeHeldDeletions = deletesSnapshot.length -
+        deletableSnapshot.length -
+        schemaHeldDeletions;
+    if (schemaHeldDeletions > 0) {
+      print('Schema lock: $schemaHeldDeletions deletions routed to a too-new storage - holding');
+    }
+    if (homeHeldDeletions > 0) {
+      print('Sync deferred (home-unavailable): $homeHeldDeletions deletions routed to a disconnected storage - holding');
+    }
     final deletesById = Map.fromEntries(deletableSnapshot.map((item) => MapEntry(item.id as String, item)));
     if (deletableSnapshot.isEmpty && deletesSnapshot.isNotEmpty) {
-      // Только залоченные удаления: тихий пропуск фазы - без activity,
-      // без ретрая (изменится с обновлением приложения или маркера).
-      print('Schema lock: ${deletesSnapshot.length} deletions routed to a too-new storage - holding');
+      // Только удержанные удаления: тихий пропуск фазы - без activity,
+      // без ретрая (изменится с обновлением приложения, маркера
+      // или подключением «дома»); причины - в print'ах выше.
     } else {
     try {
       await _deleteFromAllRemoteStorages(deletesById);
@@ -1197,8 +1265,23 @@ class Repository {
         if (!_isModelSchemaLocked(item)) item,
     ];
     final lockedPending = sendableSnapshot.length != outgoingSnapshot.length;
+    // Неподключенный «дом» (шаг 40): окно записи удерживается ЦЕЛИКОМ, как
+    // при замке схемы - голова очереди истории однодорожечная, частичная
+    // отправка отправляемых кластеров заморозила бы базу ребейза удержанных
+    // правок. Правка не покидает очередь, пока «дом» не подключится
+    // (переброса на другое хранилище нет); баннер - home-unavailable.
+    final heldByHome = sendableSnapshot
+        .where((item) => !_isRoutable(item))
+        .toList();
     int saved = 0;
-    if (lockedPending) {
+    if (heldByHome.isNotEmpty) {
+      // Запись при неподключенном «доме» пропускается с print (шаг 40):
+      // очередь и история на месте, ретрай не нужен - изменится с
+      // подключением «дома» (событие соединения будит цикл).
+      print(
+        'Sync deferred (home-unavailable): ${heldByHome.length} outgoing models routed to a disconnected storage - holding',
+      );
+    } else if (lockedPending) {
       // Замок схемы (минимальный фикс ревью #199): окно записи удерживается
       // ЦЕЛИКОМ, пока в очереди есть залоченный кластер. Голова очереди
       // истории однодорожечная: при частичной отправке очистка головы
@@ -1782,7 +1865,7 @@ class Repository {
 
   // Резолвим хранилище для реестра: сперва по карте _registryStorageKeys
   // (заполняется при подписке), затем по storageKey локальной модели-родителя
-  // (registry.parentId), затем фолбэк на первое подключенное хранилище.
+  // (registry.parentId), затем резолвер «дома» (легаси - первое подключенное).
   RemoteStorage? _storageForRegistry(String registryId) {
     final storageKey = _registryStorageKeys[registryId];
     if (storageKey != null) {
@@ -1795,21 +1878,22 @@ class Repository {
       final parentModel = _localStorage.getItem(id: parentId);
       if (parentModel != null) {
         // Родитель реестра - всегда контейнер (домен или пользователь).
-        // Пустой/чужой storageKey - первое подключенное хранилище (та же
-        // обратная совместимость, что в _storageForModel): иначе реестры
-        // доменов с пустым storageKey вообще не читались. Для доменов адрес
-        // может задавать карта пользователя (шаг 11 ред. 2).
+        // Пустой/чужой storageKey - резолвер «дома» (та же обратная
+        // совместимость, что в _storageForModel): иначе реестры доменов
+        // с пустым storageKey вообще не читались. Для доменов адрес
+        // может задавать карта пользователя (шаг 11 ред. 2). Явный «дом»
+        // не подключен - null, без переброса (шаг 40).
         if (parentModel is Domain) {
           return _storageByKey(
                 _domainStorageAddress(parentModel.id) ??
                     parentModel.storageKey,
               ) ??
-              _remoteStorages.values.firstOrNull;
+              homeStorage();
         }
-        if (parentModel is User) return _storageByKey(parentModel.storageKey) ?? _remoteStorages.values.firstOrNull;
+        if (parentModel is User) return _storageByKey(parentModel.storageKey) ?? homeStorage();
       }
     }
-    return _remoteStorages.values.firstOrNull;
+    return homeStorage();
   }
 
   // Читаем реестры из их удаленных хранилищ. Каждый реестр лежит рядом со своим
@@ -2800,9 +2884,10 @@ class Repository {
     }
     for (final container in containers) {
       try {
-        // Строгое разрешение хранилища: пустой ключ - первое подключённое,
-        // непустой неподключённый - пропустить. Чтение «не того» хранилища
-        // вернуло бы «реестра нет», и кластер перезаписался бы в чужое.
+        // Строгое разрешение хранилища: пустой ключ - резолвер «дома»
+        // (легаси - первое подключённое), непустой неподключённый - пропуск.
+        // Чтение «не того» хранилища вернуло бы «реестра нет», и кластер
+        // перезаписался бы в чужое.
         // Адрес домена карта пользователя задаёт раньше легаси-поля
         // (шаг 11 ред. 2); неподключённый адрес из карты - тоже skip.
         final storageKey = container is Domain
@@ -2810,7 +2895,7 @@ class Repository {
             : container is User
                 ? container.storageKey
                 : '';
-        final storage = storageKey.isEmpty ? _remoteStorages.values.firstOrNull : _storageByKey(storageKey);
+        final storage = storageKey.isEmpty ? homeStorage() : _storageByKey(storageKey);
         // Замок схемы: реестр залоченного (и не проверенного) хранилища не
         // сверяется - сброс локальной копии по «слишком новому» хранилищу
         // опирались бы на непрочитанную форму.
@@ -3439,7 +3524,60 @@ class Repository {
   }
 
   Future<bool> tryLogin(String userId, String secret) async {
+    return (await _runLogin(userId, secret)).success;
+  }
+
+  /// Вход существующего пользователя с классификацией исхода (шаг 40, D8).
+  /// [homeStorageKey] - выбранный на экране входа «дом»; его отказ определяет
+  /// исход. Механика та же, что в [tryLogin] (поздняя регистрация известного
+  /// локально пользователя, пропуск неизвестных/отключенных/неконфигурированных
+  /// хранилищ); после успешной авторизации модель пользователя берётся
+  /// локально, если известна, иначе с сервера ([getModelNow] маршрутизирует
+  /// чтение в «дом») - прочитать не удалось, вход не завершён.
+  Future<LoginAttempt> attemptLogin(
+    String userId,
+    String secret, {
+    required String homeStorageKey,
+  }) async {
+    final result = await _runLogin(userId, secret);
+    // Отказ «дома» решает исход, даже если прочие хранилища прошли (или
+    // сессия опустела после пропуска неконфигурированного «дома»).
+    switch (result.failures[homeStorageKey]) {
+      case _LoginStorageFailure.notConfigured:
+        return (outcome: LoginOutcome.storageNotConfigured, user: null);
+      case _LoginStorageFailure.missingInstance:
+        // Нет instance в НАСТРОЙКАХ пользователя (не в сборке) - вводит в
+        // заблуждение «не настроено в этой сборке» (ревью #206): честнее
+        // «недоступно - проверьте хранилище».
+        return (outcome: LoginOutcome.storageUnavailable, user: null);
+      case _LoginStorageFailure.credentials:
+        return (outcome: LoginOutcome.invalidCredentials, user: null);
+      case _LoginStorageFailure.unavailable:
+        return (outcome: LoginOutcome.storageUnavailable, user: null);
+      case null:
+        break; // «дом» сам не отказал
+    }
+    if (result.success) {
+      User? user = _localStorage.getItem(id: userId) as User?;
+      user ??= await getModelNow<User>(userId);
+      if (user == null) {
+        print('login $userId: user model could not be read after auth');
+        return (outcome: LoginOutcome.storageUnavailable, user: null);
+      }
+      return (outcome: LoginOutcome.success, user: user);
+    }
+    // Отказали хранилища без отношения к «дому» (легаси-набор): показываем
+    // недоступность - молчаливых путей нет.
+    return (outcome: LoginOutcome.storageUnavailable, user: null);
+  }
+
+  /// Ядро логина: подключение хранилищ по настройкам, init, auth; успех - все
+  /// подключённые хранилища прошли. Параллельно копит причины отказов по
+  /// хранилищам ([_LoginStorageFailure]) для классификации исхода входа.
+  Future<({bool success, Map<String, _LoginStorageFailure> failures})>
+  _runLogin(String userId, String secret) async {
     bool success = true; // TODO need better flag handle
+    final failures = <String, _LoginStorageFailure>{};
     derivedLoginPasswords.clear();
     // Настройки подключаемых удаленных хранилищ берутся из локального
     // хранилища по введенному ID (подтягиваются на экране логина при вводе ID,
@@ -3512,10 +3650,12 @@ class Repository {
               print(
                 'Remote storage ${storage.key} is not configured in this build - skipped',
               );
+              failures[storage.key] = _LoginStorageFailure.notConfigured;
               _remoteStorages.remove(storage.key);
               storage.value.dispose();
               continue;
             }
+            failures[storage.key] = _LoginStorageFailure.unavailable;
             success = false;
           }
         } catch (e) {
@@ -3523,6 +3663,7 @@ class Repository {
           // закрыться (переход на /home не происходил). Неинициализированное
           // хранилище аутентифицировать нельзя - пропускаем.
           print('Remote storage ${storage.key} init failed during login: $e');
+          failures[storage.key] = _LoginStorageFailure.unavailable;
           success = false;
           continue;
         }
@@ -3570,19 +3711,33 @@ class Repository {
               authSuccess = false;
             }
           }
+          // Поздняя регистрация не удалась (или пользователь неизвестен) -
+          // неверный ID или секрет.
+          if (!authSuccess) {
+            failures[storage.key] = _LoginStorageFailure.credentials;
+          }
         } catch (e) {
           authSuccess = false;
+          failures[storage.key] = _LoginStorageFailure.unavailable;
           //network error
         }
-        if (!authSuccess) success = false;
+        if (!authSuccess) {
+          // auth == false без исключения - неверный ID или секрет.
+          failures.putIfAbsent(
+            storage.key,
+            () => _LoginStorageFailure.credentials,
+          );
+          success = false;
+        }
       } else {
         success = false;
+        failures[storage.key] = _LoginStorageFailure.missingInstance;
         print(
           'No parameter $instanceFieldName is specified for ${storage.key}',
         );
       }
     }
-    return success;
+    return (success: success, failures: failures);
   }
 
   // Отправить модель на синхронизацию после сохранения (транспорт).
@@ -3633,7 +3788,9 @@ class Repository {
     // возвращаем null вместо исключения "No element".
     if (model != null) return model;
     try {
-      return await _remoteStorages.values.firstOrNull?.getItem(id: modelId);
+      // Модель не известна локально - читаем из «дома» (шаг 40): явный
+      // ключ - только его хранилище, легаси - первое подключённое.
+      return await homeStorage()?.getItem(id: modelId);
     } catch (error) {
       // UI-удобство поверх local-first: отказ транспорта по контракту
       // (RemoteStorageUnavailable) не роняет вызывающий флоу - повтор будет
@@ -3930,11 +4087,12 @@ class Repository {
     final idsByStorage = <RemoteStorage, List<String>>{};
     for (final id in ids) {
       final localItem = _localStorage.getItem(id: id as String);
-      // Модель с известным storageKey читаем из его хранилища, иначе (обратная
-      // совместимость) - из первого готового.
+      // Модель с известным storageKey читаем из его хранилища; без адреса -
+      // фолбэк чтения (легаси - первое готовое, как раньше; явный «дом» -
+      // только он, без переброса: шаг 40).
       final storage =
           (localItem != null ? _storageForModel(localItem) : null) ??
-          _readyStorages.firstOrNull;
+          _readFallbackStorage;
       // Неготовый транспорт (нет сети или аккаунта) не читаем: доступ к
       // моделям и реестрам закрыт для анонимов (например, после выхода), и
       // каждый такой цикл превращался в отказ сервера. Залоченное (и ещё не
@@ -4045,8 +4203,10 @@ class Repository {
       final parent = parentEntry.key;
       var storage = _storageForModel(parent);
       // Обратная совместимость: модели без storageKey (старые данные и тесты)
-      // пишутся в первое подключенное хранилище.
-      storage ??= _remoteStorages.values.firstOrNull;
+      // пишутся в резолвер «дома» (легаси - первое подключенное хранилище).
+      // Явный «дом» не подключен - null: кластер ждёт своё хранилище,
+      // переброса на другое нет (шаг 40).
+      storage ??= homeStorage();
       if (storage == null) {
         print(
           'No remote storage configured for ${parent.runtimeType} ${parent.id}',
@@ -4089,10 +4249,15 @@ class Repository {
       orphanRegistries[registryEntry.key] = registryEntry.value;
     }
     if (orphanRegistries.isNotEmpty) {
-      final storage =
-          (_storageByKey(me.storageKey) ?? _remoteStorages.values.firstOrNull);
+      // Домашнее хранилище пользователя (шаг 40); не подключено - реестры
+      // остаются в очереди до следующего цикла (переброса нет).
+      final storage = homeStorage();
       if (storage != null) {
         count += await storage.saveItems(orphanRegistries);
+      } else {
+        print(
+          'Home storage is not connected - ${orphanRegistries.length} orphan registries stay queued',
+        );
       }
     }
     return count;
@@ -4105,14 +4270,24 @@ class Repository {
       items.cast<String, Model>(),
     );
     for (var parentEntry in parentItems.entries) {
-      final storage =
-          _storageForModel(parentEntry.key) ??
-          _remoteStorages.values.firstOrNull;
-      if (storage == null) continue;
+      final storage = _storageForDeletion(parentEntry.key);
+      if (storage == null) {
+        // Явный «дом» не подключен: сюда пачка не попадает (см. фазу
+        // удалений в [_doDelayedSync]) - удаление ждёт своё хранилище,
+        // переброса на другое нет (шаг 40).
+        continue;
+      }
       count += await storage.deleteItems(parentEntry.value);
     }
     return count;
   }
+
+  /// Хранилище удаления кластера модели: маршрутизация модели с резолвером
+  /// «дома» ([homeStorage]). null - явный «дом» не подключен: удаление
+  /// остаётся в очереди, локально модель не трогается (она ещё жива на
+  /// сервере «дома»), легаси едет в первое подключённое, как раньше.
+  RemoteStorage? _storageForDeletion(Model model) =>
+      _storageForModel(model) ?? homeStorage();
 
   // Получаем удаленное хранилище по ключу (storageKey родителя модели или
   // реестра). Если ключ пуст или хранилище не подключено, возвращаем null.
@@ -4124,6 +4299,68 @@ class Repository {
     final storage = _remoteStorages[storageKey];
     return storage;
   }
+
+  // # Домашнее хранилище (шаг 40).
+  //
+  // «Дом» = me.storageKey: явный и непустой у каждого нового пользователя
+  // ([applyHomeStorage] на экранах входа). Один резолвер вместо рассыпанных
+  // фолбэков «первое подключённое»: у пользователя с явным «домом» переброса
+  // кластера на другое хранилище нет - не подключено (выключено в настройках,
+  // выброшено из сессии как неконфигурированное) -> null: записи, удаления и
+  // чтения пропускаются, очередь и история на месте, цикл откладывается с
+  // кодом home-unavailable. Легаси с пустым ключом работает как раньше:
+  // «дом» = первое подключённое.
+
+  /// Явный ключ «дома» или null (легаси с пустым storageKey, до логина).
+  /// Безопасно до init: `me` до первого логина бросает StateError.
+  String? get _explicitHomeStorageKey {
+    if (myId == null) return null;
+    try {
+      final key = me.storageKey;
+      return key.isEmpty ? null : key;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Резолвер «дома» (шаг 40, D3): явный `me.storageKey` - только его
+  /// хранилище (не подключено -> null, БЕЗ переброса на другое); пустой
+  /// ключ (легаси) - первое подключённое, как раньше.
+  RemoteStorage? homeStorage() {
+    final homeKey = _explicitHomeStorageKey;
+    if (homeKey != null) return _storageByKey(homeKey);
+    return _remoteStorages.values.firstOrNull;
+  }
+
+  /// Явный «дом» или (легаси) первое подключённое - строкой; пусто, если
+  /// хранилищ нет. Адрес «дома» для QR знакомства и нового домена.
+  String homeStorageKeyOrEmpty() {
+    final homeKey = _explicitHomeStorageKey;
+    if (homeKey != null) return homeKey;
+    return _remoteStorages.keys.firstOrNull ?? '';
+  }
+
+  /// «Дом» задан явно, но не подключен: синк откладывается с кодом
+  /// home-unavailable (баннер «Хранилище недоступно», docs/ai/11).
+  bool get _isHomeUnavailable {
+    final homeKey = _explicitHomeStorageKey;
+    return homeKey != null && _storageByKey(homeKey) == null;
+  }
+
+  /// Фолбэк чтения для моделей без явного адреса: легаси (пустой «дом») -
+  /// первое ГОТОВОЕ хранилище, как раньше; явный «дом» - только он (неготовое
+  /// отсечётся проверкой готовности ниже), переброса на другое нет (шаг 40).
+  RemoteStorage? get _readFallbackStorage {
+    final homeKey = _explicitHomeStorageKey;
+    if (homeKey != null) return _storageByKey(homeKey);
+    return _readyStorages.firstOrNull;
+  }
+
+  /// Маршрутизируемость модели: у её кластера есть хранилище (свой адрес или
+  /// «дом»). Неподключенный «дом» - не маршрутизируема: правки и удаления
+  /// кластера удерживаются в очереди (шаг 40).
+  bool _isRoutable(Model model) =>
+      (_storageForModel(model) ?? homeStorage()) != null;
 
   /// Адрес хранилища домена из карты пользователя (шаг 11 ред. 2):
   /// me.domainStorages[domainId]. null - записи нет или она пуста (карта не
