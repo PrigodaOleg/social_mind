@@ -176,6 +176,16 @@ class MeshBeacon {
 
   bool get isStarted => _started;
 
+  /// Последняя ошибка отправки маяка (reportError приходит асинхронно
+  /// мимо try/catch — см. [_errorSink]); null = ошибок не было. Для
+  /// диагностики сред: часть прошивок (Samsung/Knox, некоторые MIUI)
+  /// блокирует UDP-send на broadcast-сокете (EPERM) — mesh продолжает
+  /// работать по адресам из QR/пиров (запасной путь D7).
+  Object? lastSendError;
+
+  /// Отправка маяка жива (ошибок send не было с момента start).
+  bool get sendHealthy => lastSendError == null;
+
   /// Порог приёма: и слушает, и может отправлять.
   Future<void> start() async {
     if (_started) return;
@@ -185,8 +195,16 @@ class MeshBeacon {
     // try/catch вокруг send не ловит (ревью №1).
     _socket!.broadcastEnabled = true;
     _started = true;
+    // try/catch вокруг _send: на прошивках, блокирующих UDP-send (EPERM
+    // через reportError), таймер не должен ронять зону теста/приложения.
     _send();
-    _timer = Timer.periodic(interval, (_) => _send());
+    _timer = Timer.periodic(interval, (_) {
+      try {
+        _send();
+      } on Object catch (e) {
+        lastSendError = e;
+      }
+    });
   }
 
   /// Bind с коротким ретраем: RawDatagramSocket.close() — void, порт
@@ -223,11 +241,13 @@ class MeshBeacon {
       // send не бросает: неудача — короткий возврат (0) и ошибка в
       // reportError. Логируем, чтобы маяк не умирал молча.
       if (sent < payload.length) {
+        lastSendError = 'short send: $sent of ${payload.length}';
         meshLog('mesh beacon short send', 'sent $sent of ${payload.length}');
       }
     } on Object catch (e) {
-      // Broadcast может быть зажат прошивкой/сетью — запасной путь адрес
-      // из QR (раздел «Риски»). Не роняем.
+      // Broadcast может быть зажат прошивкой/сетью (Samsung/MIUI EPERM) —
+      // запасной путь адрес из QR/пиров (раздел «Риски»). Не роняем.
+      lastSendError = e;
       meshLog('mesh beacon send failed', e);
     }
   }
