@@ -107,7 +107,12 @@ class TaskListTile extends StatelessWidget {
           Expanded(
             child: TextFormField(
               initialValue: title,
-              autofocus: true,
+              // Фокус сразу - только новой (ещё безымянной) задаче. Автофокус
+              // у каждого тайла давал фокус первой задаче списка при открытии:
+              // EditableText прокручивал список к ней и отменял прокрутку к
+              // подсвеченной задаче ниже первого экрана (тап по уведомлению,
+              // user-scenario #190), плюс клавиатура на открытии списка.
+              autofocus: title.isEmpty,
               maxLines: null,
               keyboardType: TextInputType.text,
               // Название задачи - одно действие «ввести и сохранить»:

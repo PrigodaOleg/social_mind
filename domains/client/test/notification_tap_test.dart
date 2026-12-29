@@ -409,10 +409,17 @@ void main() {
       // не сработает таймер снятия (грабли AGENTS - ждём кадры явно).
       await tester.pump(); // стек перестроен, страница построена
       await tester.pump(); // init блока: задача в state
-      await tester.pump(); // кадр с тайлом и подсветкой
+      // Пульс начинает страница пост-кадром, когда тайл стоит на месте и
+      // приложение на переднем плане: подсветка появляется на 1-2 кадра
+      // позже постройки тайла - ведём кадры до неё.
+      var lit = false;
+      for (var i = 0; i < 40 && !lit; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        lit = find.byKey(UiKeys.taskTileHighlight).evaluate().isNotEmpty;
+      }
 
       expect(find.text('Купить хлеб'), findsOneWidget);
-      expect(find.byKey(UiKeys.taskTileHighlight), findsOneWidget);
+      expect(lit, isTrue, reason: 'тайл подсвечен');
       // D8 (шаг 32): тап ложится поверх головы истории (сплэш остаётся под ним).
       expect(delegate.navStack.last.args['highlightTaskId'], 'task-1');
 
@@ -500,9 +507,15 @@ void main() {
       }
       await tester.pump();
       await tester.pump();
+      // Пульс начинается с этого момента (страница ставит тайл пост-кадром).
+      var lit = false;
+      for (var i = 0; i < 40 && !lit; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        lit = find.byKey(UiKeys.taskTileHighlight).evaluate().isNotEmpty;
+      }
 
       expect(find.text('Позвонить'), findsOneWidget);
-      expect(find.byKey(UiKeys.taskTileHighlight), findsOneWidget);
+      expect(lit, isTrue, reason: 'тайл подсвечен');
 
       // Гигиена teardown: 5 тиков истягивают и подсветку (2.5 с), и отсчёт
       // таймера синка от getModel реинициализации (FakeAsync invariant).

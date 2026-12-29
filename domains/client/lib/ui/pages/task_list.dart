@@ -1,6 +1,9 @@
 import 'dart:async' as async;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
@@ -45,7 +48,8 @@ class TaskListView extends StatefulWidget {
   State<TaskListView> createState() => _TaskListViewState();
 }
 
-class _TaskListViewState extends State<TaskListView> {
+class _TaskListViewState extends State<TaskListView>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   /// Ключ тайла подсвечиваемой задачи: по нему Scrollable.ensureVisible
   /// прокручивает список после того, как задача приехала в state.
   final GlobalKey _highlightKey = GlobalKey();
@@ -56,12 +60,81 @@ class _TaskListViewState extends State<TaskListView> {
   /// на каждой эмиссии bloc'а.
   bool _scrolledToHighlight = false;
 
+  /// Полное время пульса - только на переднем плане: окно считается по
+  /// кадрам тикера (кадры не выпускаются, пока приложение скрыто), а не по
+  /// настенным часам. Иначе пульс сгорает невидимым: iOS при тапе по
+  /// уведомлению строит страницу ещё во время системного перехода на
+  /// передний план, плюс переход маршрута и дотяжка списка (user-scenario
+  /// #190: на iPhone подсветки не было видно, на Android успевала).
+  static const _highlightTotal = Duration(milliseconds: 2500);
+
+  /// Период пульса «туда-обратно» (600 мс в каждую сторону).
+  static const _pulsePeriod = Duration(milliseconds: 1200);
+
+  /// Фаза пульса 0..1; null - подсветка не идёт (ещё не началась или снята).
+  final ValueNotifier<double?> _highlightPhase = ValueNotifier(null);
+
+  /// Тайл подсвечиваемой задачи стоит на своём месте (дотяжка выполнена или
+  /// не нужна) - пульс можно начинать; ждёт переднего плана, если приложение
+  /// ещё скрыто.
+  bool _highlightArmed = false;
+
+  /// Накопленное время пульса на переднем плане.
+  Duration _highlightSeen = Duration.zero;
+  Duration _lastHighlightTick = Duration.zero;
+
+  /// Создаётся лениво: страница без подсветки тикера не держит.
+  Ticker? _highlightTicker;
+
+  Ticker get _ticker => _highlightTicker ??= createTicker(_onHighlightTick);
+
   String get _highlightId => widget.highlightTaskId ?? '';
+
+  /// Диагностика тестов: накопленное время пульса и состояние тикера.
+  @visibleForTesting
+  Map<String, Object> get debugHighlight => {
+        'armed': _highlightArmed,
+        'seenMs': _highlightSeen.inMilliseconds,
+        'ticker': _highlightTicker?.isActive ?? false,
+        'phase': _highlightPhase.value?.toStringAsFixed(2) ?? 'null',
+        'foreground': _foreground,
+        'scrolled': _scrolledToHighlight,
+      };
+
+  /// Приложение на переднем плане и видно. lifecycleState null - состояние
+  /// ещё не сообщалось (виртуальное окружение тестов): считается передним
+  /// планом, чтобы пульс вёл себя как прежде.
+  bool get _foreground =>
+      WidgetsBinding.instance.lifecycleState == null ||
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_highlightId.isNotEmpty) {
+      WidgetsBinding.instance.addObserver(this);
+    }
+  }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _highlightTicker?.dispose();
+    _highlightPhase.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Уход с переднего плана останавливает отсчёт, возврат - продолжает с
+    // накопленного: пульс горит свои 2,5 с именно на глазах у пользователя.
+    if (!_highlightArmed || _highlightSeen >= _highlightTotal) return;
+    if (_foreground) {
+      if (!_ticker.isActive) _startHighlight();
+    } else if (_ticker.isActive) {
+      _ticker.stop();
+    }
   }
 
   /// Подсветка тайла задачи из тапа по уведомлению: задача могла ещё не
@@ -75,8 +148,30 @@ class _TaskListViewState extends State<TaskListView> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToHighlight(index));
   }
 
+  /// Тайл [target] целиком в окне списка (по вертикали): дотяжка не нужна,
+  /// пульс начинается сразу - без лишних 300 мс анимации прокрутки.
+  static bool _tileFullyVisible(BuildContext target) {
+    final box = target.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return false;
+    final viewportObject = RenderAbstractViewport.of(box);
+    // RenderAbstractViewport - интерфейс; вьюпорт списка - RenderBox
+    // (иначе видимость по геометрии не проверить).
+    if (viewportObject is! RenderBox) return false;
+    final viewport = viewportObject as RenderBox;
+    if (!viewport.hasSize) return false;
+    final tileTop = box.localToGlobal(Offset.zero).dy;
+    final tileBottom = tileTop + box.size.height;
+    final viewportTop = viewport.localToGlobal(Offset.zero).dy;
+    // Нижняя зона занята FAB «добавить задачу» (отступ списка снизу 88):
+    // тайл за ней считаем невидимым - дотяжка выведет его из-под кнопки.
+    final viewportBottom = viewportTop + viewport.size.height - 96;
+    // Допуск в пару пикселей - сглаживание краёв (антиалиасинг рамки).
+    return tileTop >= viewportTop - 2 && tileBottom <= viewportBottom + 2;
+  }
+
   void _scrollToHighlight(int index) {
     if (!mounted) return;
+    var jumped = false;
     if (_highlightKey.currentContext == null &&
         _scrollController.hasClients &&
         index > 0) {
@@ -88,17 +183,60 @@ class _TaskListViewState extends State<TaskListView> {
         (index * estimatedExtent)
             .clamp(0.0, _scrollController.position.maxScrollExtent),
       );
+      jumped = true;
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       final target = _highlightKey.currentContext;
-      if (!mounted || target == null) return;
-      Scrollable.ensureVisible(
+      if (!mounted) return;
+      if (target == null) {
+        // Оценка высоты тайла занижена - после прыжка тайл всё ещё за
+        // окном сборки. Снимаем guard: itemBuilder перезапустит постановку,
+        // когда тайл построится (прыжок мог уйти недостаточно далеко).
+        _scrolledToHighlight = false;
+        return;
+      }
+      // Тайл был виден сразу (без прыжка) - подсветка без дотяжки; иначе -
+      // явная дотяжка (после прыжка тайл стоит у верхнего края).
+      if (!jumped && _tileFullyVisible(target)) {
+        _armHighlight();
+        return;
+      }
+      await Scrollable.ensureVisible(
         target,
         alignment: 0.3,
         duration: const Duration(milliseconds: 300),
         curve: Curves.easeOut,
       );
+      _armHighlight();
     });
+  }
+
+  /// Тайл на месте: пульс начинается на переднем плане (или с возврата на
+  /// него - didChangeAppLifecycleState), не раньше.
+  void _armHighlight() {
+    if (!mounted || _highlightArmed) return;
+    _highlightArmed = true;
+    if (_foreground) _startHighlight();
+  }
+
+  void _startHighlight() {
+    _lastHighlightTick = Duration.zero;
+    _ticker.start();
+  }
+
+  void _onHighlightTick(Duration elapsed) {
+    // Отсчёт ведётся кадрами: за время, пока приложение скрыто, кадров нет.
+    _highlightSeen += elapsed - _lastHighlightTick;
+    _lastHighlightTick = elapsed;
+    if (_highlightSeen >= _highlightTotal) {
+      _ticker.stop();
+      _highlightPhase.value = null;
+      return;
+    }
+    final cycle = (_highlightSeen.inMicroseconds % _pulsePeriod.inMicroseconds) /
+        _pulsePeriod.inMicroseconds;
+    // Треугольная волна 0 → 1 → 0 (как repeat(reverse: true) у контроллера).
+    _highlightPhase.value = cycle <= 0.5 ? cycle * 2 : (1 - cycle) * 2;
   }
 
   @override
@@ -200,9 +338,18 @@ class _TaskListViewState extends State<TaskListView> {
                       ),
                     );
                     // Пульс-подсветка тайла задачи из тапа по уведомлению
-                    // (шаг 36): снимается по таймеру внутри _HighlightBox.
+                    // (шаг 36): время пульса ведёт страница (_highlightPhase).
                     if (task.id == _highlightId) {
-                      tile = _HighlightBox(key: _highlightKey, child: tile);
+                      // Тайл построился позже прыжка (оценка высоты занижена
+                      // или пользователь доскроллил сам): поставить на место
+                      // и вооружить пульс - guard в _scheduleScrollToHighlight
+                      // уже снят, если прошлая попытка не нашла тайл.
+                      if (!_highlightArmed) _scheduleScrollToHighlight(state);
+                      tile = _HighlightBox(
+                        key: _highlightKey,
+                        phase: _highlightPhase,
+                        child: tile,
+                      );
                     }
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 4),
@@ -421,67 +568,38 @@ class _SyncPendingHintState extends State<_SyncPendingHint> {
 }
 
 /// Пульс-подсветка тайла задачи после тапа по уведомлению (шаг 36): рамка
-/// акцентного цвета пульсирует ~2.5 с и снимается по таймеру. Без новых
-/// зависимостей: AnimationController + foregroundDecoration - рамка рисуется
-/// поверх тайла и не меняет его раскладку.
-class _HighlightBox extends StatefulWidget {
-  const _HighlightBox({super.key, required this.child});
+/// акцентного цвета пульсирует ~2,5 с. Время ведёт страница ([phase]:
+/// фаза 0..1, null - подсветка снята или ещё не началась) - окно пульса
+/// считается только на переднем плане и после дотяжки списка, см.
+/// _TaskListViewState. Без новых зависимостей: foregroundDecoration -
+/// рамка рисуется поверх тайла и не меняет его раскладку.
+class _HighlightBox extends StatelessWidget {
+  const _HighlightBox({super.key, required this.child, required this.phase});
 
   final Widget child;
 
-  @override
-  State<_HighlightBox> createState() => _HighlightBoxState();
-}
-
-class _HighlightBoxState extends State<_HighlightBox>
-    with SingleTickerProviderStateMixin {
-  static const _pulsePeriod = Duration(milliseconds: 600);
-  static const _totalDuration = Duration(milliseconds: 2500);
-
-  late final AnimationController _pulse = AnimationController(
-    vsync: this,
-    duration: _pulsePeriod,
-  )..repeat(reverse: true);
-
-  // dart:async под префиксом: repository.dart экспортирует свой класс Timer.
-  async.Timer? _endTimer;
-  bool _active = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _endTimer = async.Timer(_totalDuration, () {
-      if (mounted) setState(() => _active = false);
-    });
-  }
-
-  @override
-  void dispose() {
-    _endTimer?.cancel();
-    _pulse.dispose();
-    super.dispose();
-  }
+  final ValueListenable<double?> phase;
 
   @override
   Widget build(BuildContext context) {
-    if (!_active) return widget.child;
-    return AnimatedBuilder(
-      animation: _pulse,
-      builder: (context, child) {
-        final t = Curves.easeInOut.transform(_pulse.value);
+    return ValueListenableBuilder<double?>(
+      valueListenable: phase,
+      child: child,
+      builder: (context, t, child) {
+        if (t == null) return child!;
+        final eased = Curves.easeInOut.transform(t);
         return Container(
           key: UiKeys.taskTileHighlight,
           foregroundDecoration: BoxDecoration(
             borderRadius: BorderRadius.circular(14),
             border: Border.fromBorderSide(BorderSide(
-              color: TimelinePalette.accent.withValues(alpha: 0.35 + 0.65 * t),
-              width: 2.0 + 1.5 * t,
+              color: TimelinePalette.accent.withValues(alpha: 0.35 + 0.65 * eased),
+              width: 2.0 + 1.5 * eased,
             )),
           ),
           child: child,
         );
       },
-      child: widget.child,
     );
   }
 }
