@@ -63,6 +63,9 @@ class MemoryMeshLink implements MeshLink {
   Stream<MeshLinkConnection> get incoming => _incoming.stream;
 
   @override
+  Future<String?> localLanAddress() async => null;
+
+  @override
   Future<void> start() async {
     if (_started) return;
     // stop() снимал имя с сети — возвращаем за тем же экземпляром (D10).

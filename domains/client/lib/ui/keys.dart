@@ -157,4 +157,42 @@ class UiKeys {
   /// сценарий #195: личное дело B для копии «Занят»). У свежего пользователя
   /// список один — ключ не индексируется.
   static const taskListsCard = Key('kinnee_task_lists_card');
+
+  // -- Mesh (обмен по локальной сети, шаг 51 PR 3) -----------------------------
+  /// Плитка настроек, ведущая на страницу mesh.
+  static const meshSettingsTile = Key('kinnee_mesh_settings_tile');
+
+  /// Переключатель «Обмен по локальной сети».
+  static const meshEnabledSwitch = Key('kinnee_mesh_enabled_switch');
+
+  /// Кнопка «Показать мой код» (QR-оффер сопряжения, D6).
+  static const meshShowQrButton = Key('kinnee_mesh_show_qr_button');
+
+  /// Кнопка «Сканировать код» (сканер payload оффера).
+  static const meshScanQrButton = Key('kinnee_mesh_scan_qr_button');
+
+  /// Поле ручного ввода payload оффера (без камеры — тесты и desktop).
+  static const meshPayloadField = Key('kinnee_mesh_payload_field');
+
+  /// Кнопка «Сопрячь» по введённому payload.
+  static const meshConnectButton = Key('kinnee_mesh_connect_button');
+
+  /// Кнопка «Подтвердить» в диалоге входящего запроса сопряжения.
+  static const meshApprovePairingButton =
+      Key('kinnee_mesh_approve_pairing_button');
+
+  /// Кнопка «Отклонить» в диалоге входящего запроса сопряжения.
+  static const meshRejectPairingButton =
+      Key('kinnee_mesh_reject_pairing_button');
+
+  /// Строка пира в списке сопряжённых устройств.
+  static Key meshPeerRow(String deviceId) =>
+      Key('kinnee_mesh_peer_row_$deviceId');
+
+  /// Кнопка «Забыть» у строки пира.
+  static Key meshUnpairButton(String deviceId) =>
+      Key('kinnee_mesh_unpair_$deviceId');
+
+  /// Строка health маяка в настройках mesh (sendHealthy/lastSendError).
+  static const meshBeaconHealthRow = Key('kinnee_mesh_beacon_health_row');
 }

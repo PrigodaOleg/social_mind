@@ -21,6 +21,9 @@ class LanMeshLink implements MeshLink {
   bool get isStarted => false;
 
   @override
+  Future<String?> localLanAddress() async => null;
+
+  @override
   Future<void> start() async {}
 
   @override

@@ -109,3 +109,10 @@
 - `class TimelineEvent extends Model with Schedulable, GeoTagged` — событие календаря (встреча, поездка, тренировка): занимает слот на шкале времени; в отличие от [Task], `timeRange` обязателен (`lib/repository/models/timeline_event.dart`). Бывший `DomainEvent` — доменной привязки у класса нет: событие может жить у пользователя без домена и у любых глубоких моделей.
 - Не путать с событиями bloc'ов: `TimelineCommand` (base команд `TimelineBloc`, `lib/state/timeline/timeline.dart`) и `DomainListEvent` (base событий `DomainListBloc`, `lib/state/domain_list/domain_list.dart`).
 - Поля: `timeRange`, `prepBuffer`, `recoveryDuration`, `participantIds`, `originatorId`, гео (`geoPoint`, `geoRadiusMeters`).
+
+## Mesh (p2p)
+
+- `class MeshStorage` — p2p канал доставки конвертов между СВОИМИ устройствами (`lib/repository/mesh/mesh_storage.dart`): НЕ адаптер `RemoteStorage`, вне `_remoteStorages`; контракт «доставлено или исключение» (`MeshUnavailable`: `no-peer`/`not-ready`/`peer-left`/`timeout`/`rejected`). «Доставлено пиром» ≠ «подтверждено» — подтверждение всегда облако.
+- **Пир** — сопряжённое устройство пользователя (`MeshPeerRecord`: закреплённые ключи, beaconKey, адреса; список v1 локальный, в per-user секретах `mesh.peers`). **Сопряжение** — QR `type: 'meshPair'` + подтверждение на экране первого устройства (D6); ключи устройства новые (Ed25519/X25519), секрет пользователя в протоколе не участвует.
+- **Релея** — раздача пират подтверждённых облаком хвостов: объявления голов (`Hello`/`Announce`) → входящий конвейер реестров с чтением из пира (`meshDeviceId:` в `onRemoteRegistryChange`). **Пересылка** — офлайн-правки уходят пиру напрямую (последняя версия + база из head-пакета), принимаются безопасными правилами v1; полный 3-way приём — PR 4.
+- Интеграция — `MeshSync` (`lib/repository/repository/mesh_sync.dart`): жизненный цикл D10 (`mesh.enabled`, по умолчанию выкл — полный no-op), старт после логина, stop на выходе, wake по системным сигналам. Подробно — AGENTS.md «Mesh (p2p)».

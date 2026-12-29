@@ -3600,9 +3600,14 @@ class SpyRegistryRepository extends Repository {
   Future<void> onRemoteRegistryChange(
     String registryId, {
     int? remoteLastIdx,
+    String? meshDeviceId,
   }) async {
     processedRegistryIds.add(registryId);
-    await super.onRemoteRegistryChange(registryId, remoteLastIdx: remoteLastIdx);
+    await super.onRemoteRegistryChange(
+      registryId,
+      remoteLastIdx: remoteLastIdx,
+      meshDeviceId: meshDeviceId,
+    );
   }
 }
 

@@ -393,21 +393,26 @@ class MeshTailRequestData {
 /// `Tail{rid, txs[], models{}}` — хвост цепочки (не более 100 транзакций —
 /// окно задает запрашивающий) и сопутствующие модели. `txs` и модели —
 /// непрозрачные JSON значения канонического формата облака (D1).
+/// [meta] — непрозрачные метаданные верхнего слоя (репозиторий кладёт
+/// parentId реестра); протокол их не разбирает (D11).
 class MeshTailData {
   final String registryId;
   final List<dynamic> transactions;
   final Map<String, Map<String, dynamic>> models;
+  final Map<String, dynamic> meta;
 
   const MeshTailData({
     required this.registryId,
     required this.transactions,
     this.models = const {},
+    this.meta = const {},
   });
 
   MeshFrame toFrame() => MeshFrame(kFrameTail, kMeshProtocolVersion, {
         'rid': registryId,
         'txs': transactions,
         'models': models,
+        if (meta.isNotEmpty) 'meta': meta,
       });
 
   static MeshTailData? tryParse(MeshFrame frame) {
@@ -420,11 +425,13 @@ class MeshTailData {
         if (value is Map<String, dynamic>) models[key] = value;
       });
     }
+    final rawMeta = frame.fields['meta'];
     return MeshTailData(
       registryId: rid,
       transactions:
           (frame.fields['txs'] as List<dynamic>?) ?? const <dynamic>[],
       models: models,
+      meta: rawMeta is Map<String, dynamic> ? rawMeta : const {},
     );
   }
 }
