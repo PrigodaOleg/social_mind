@@ -585,10 +585,13 @@ Future<void> runMeshE2e(String role) async {
       }
 
       // ------ P8: обрыв пира посреди передачи → peer-left, не зависание --
-      // Роль b вешает свой провайдер на пакет, видит его — и рвёт линк;
-      // роль a ждёт push и обязан получить peer-left/timeout.
+      // Роль b вешает свой провайдер на пакет (КЛЮЧ = ref пакета роли a),
+      // видит его — и рвёт линк; роль a ждёт push и обязана получить
+      // peer-left/timeout. (Ранний вариант прогонки 11.2: гейт был под
+      // ключом 'e2e-hang' при ref 'e2e-hang-a' — lookup промахнулся, b
+      // мгновенно ACKнула, push «успешно» завершился — fail 621.)
       if (role == 'b') {
-        provider.ackGates['e2e-hang'] = Completer<void>();
+        provider.ackGates['e2e-hang-a'] = Completer<void>();
         await coord.broadcastMarker('hang-gate-ready');
         await _until(() => provider.packages
             .any((p) => p.ref == 'e2e-hang-a'));

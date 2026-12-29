@@ -679,8 +679,7 @@ void main() {
     });
 
     test('stop→start на тех же экземплярах: входящие принимаются, push жив',
-        () async {
-      final f = _Fixture();
+        () async {      final f = _Fixture();
       final providerB = RecordingProvider();
       try {
         await f.start();
@@ -1156,6 +1155,147 @@ void main() {
         await f.dispose();
       }
     }, timeout: const Timeout(Duration(seconds: 60)));
+
+    test('tie-break replace + re-ready: пир становится ready на '
+        'победившей сессии (находка 2, ферма 11.1)', () async {
+      final net = MemoryMeshNetwork();
+      // Фиксированные сиды: a получает МЕНЬШИЙ deviceId — повторный
+      // confirmPairing роли a инициирует candidate, гарантированно
+      // выигрывающий tie-break и ЗАМЕЩАЮЩИЙ сессию на обеих сторонах
+      // (точный сценарий находки 2: replace + re-ready).
+      var seedsA = MeshIdentitySeeds(
+        ed25519Seed: Uint8List.fromList(List.filled(32, 0x11)),
+        x25519Seed: Uint8List.fromList(List.filled(32, 0x12)),
+      );
+      var seedsB = MeshIdentitySeeds(
+        ed25519Seed: Uint8List.fromList(List.filled(32, 0x21)),
+        x25519Seed: Uint8List.fromList(List.filled(32, 0x22)),
+      );
+      final idA =
+          (await (await MeshIdentity.fromSeeds(seedsA)).publicKey).deviceId;
+      final idB =
+          (await (await MeshIdentity.fromSeeds(seedsB)).publicKey).deviceId;
+      if (idA.compareTo(idB) > 0) {
+        final t = seedsA;
+        seedsA = seedsB;
+        seedsB = t;
+      }
+      final provider = RecordingProvider();
+      final a = MeshStorage(
+          link: net.bind('ra'),
+          config: _cfg,
+          keyStore: MemoryMeshKeyStore(),
+          peerStore: MemoryMeshPeerStore());
+      final b = MeshStorage(
+          link: net.bind('rb'),
+          config: _cfg,
+          keyStore: MemoryMeshKeyStore(),
+          peerStore: MemoryMeshPeerStore());
+      a.serve(provider);
+      b.serve(provider);
+      try {
+        await a.start('user-1');
+        await b.start('user-1');
+        // P1-аналог: a оффер, b подтверждает (b инициирует TCP → на b
+        // сессия outgoing, инициатор b).
+        final offer = await a.beginPairing(addressHost: 'ra');
+        final requestFuture = a.pairingRequests.first;
+        final confirm = b.confirmPairing(offer);
+        final request =
+            await requestFuture.timeout(const Duration(seconds: 10));
+        await a.approvePairing(request.device.deviceId);
+        await confirm.timeout(const Duration(seconds: 10));
+        await _waitReady(a, const Duration(seconds: 10));
+        await _waitReady(b, const Duration(seconds: 10));
+
+        // Повторный confirmPairing роли a: НОВАЯ сессия с инициатором a —
+        // tie-break ЗАМЕЩАЕТ существующую (инициатор b). Замена обязана
+        // завершиться re-ready у ОБОИХ: peer-left от замены не оставляет
+        // пир не-ready (находка 2 — ферма 11.1: b не стал ready).
+        final offer2 = await b.beginPairing(addressHost: 'rb');
+        final info = await a.confirmPairing(offer2);
+        expect(info.connected, isTrue);
+        await _waitReady(a, const Duration(seconds: 10));
+        await _waitReady(b, const Duration(seconds: 10));
+        expect(b.peersSnapshot.single.connected, isTrue);
+        expect(a.peersSnapshot.single.connected, isTrue);
+      } finally {
+        await a.dispose();
+        await b.dispose();
+      }
+    });
+
+    test('D3: drop + мгновенный reconnect — in-flight push разрешается '
+        'детерминированно, не висит (ферма 11.2, находка 1)', () async {
+      final f = _Fixture();
+      final providerB = RecordingProvider();
+      try {
+        await f.start();
+        f.b.serve(providerB);
+        await f.pair();
+        // Гейт: пакет висит у провайдера b (приём не завершается).
+        providerB.ackGates['g-1'] = Completer<void>();
+        // Немедленная подписка на исход push: ошибка peer-left при обрыве
+        // не должна попасть в зону до присоединения обработчика.
+        final outcomeCompleter = Completer<String>();
+        f.a
+            .push(_package(f.aId, 'g-1'), deviceId: f.bId)
+            .then((ack) => outcomeCompleter.complete('acked:${ack.ref}'),
+                onError: (Object e) => outcomeCompleter.complete(e is MeshUnavailable
+                    ? 'err:${e.code}'
+                    : 'err:${e.toString()}'));
+        final inFlight = outcomeCompleter.future;
+        await _until(() => providerB.packages
+            .any((p) => p.ref == 'g-1'));
+        // Обрыв + МГНОВЕННЫЙ рестарт + реконнект (ферма 11.2: пир уронил
+        // линк посреди gated-передачи и немедленно переподключился).
+        await f.b.stop();
+        await f.b.start('user-1');
+        await f.b.wake();
+        // Push обязан разрешиться детерминированно (peer-left/timeout —
+        // гейт висит, ACK невозможен) и не зависнуть до внешнего таймаута.
+        final outcome = await inFlight.timeout(const Duration(seconds: 30));
+        expect(outcome, startsWith('err:'),
+            reason: 'гейт провайдера висит — ACK невозможен, '
+                'обрыв обязан завершить push ошибкой D3');
+        // Обе стороны снова готовы на переподключившейся сессии.
+        await f.a.wake();
+        await _waitReady(f.a, const Duration(seconds: 10));
+        await _waitReady(f.b, const Duration(seconds: 10));
+      } finally {
+        await f.dispose();
+      }
+    });
+
+    test('tie-break replace + re-ready: пир становится ready на '
+        'победившей сессии (находка 2, ферма 11.1)', () async {
+      final f = _Fixture();
+      try {
+        await f.start();
+        await f.pair();
+        // Рестарт линка роли a: сессия рвётся У ОБОИХ; a немедленно
+        // переподключается — на b attach#1; затем a рвёт СНОВА и
+        // переподключается — attach#2 ЗАМЕЩАЕТ attach#1 (тот же
+        // инициатор). b обязан оказаться ready на замещённой сессии,
+        // peer-left от замены не должен оставлять его не-ready.
+        await f.a.link!.stop();
+        await f.a.link!.start();
+        await f.a.wake();
+        await _waitReady(f.b, const Duration(seconds: 10));
+        expect(f.b.peersSnapshot.single.connected, isTrue);
+        await f.a.link!.stop();
+        await f.a.link!.start();
+        await f.a.wake();
+        await _until(() => f.b.hasReadyPeer, const Duration(seconds: 20));
+        expect(f.b.peersSnapshot.single.connected, isTrue);
+        // Push не выполняется: вменяемость re-ready достаточна для
+        // регрессии находки 2 (push покрыт P2 и D3-тестом).
+        await _waitReady(f.a, const Duration(seconds: 10));
+        expect(f.a.hasReadyPeer, isTrue);
+      } finally {
+        await f.dispose();
+      }
+    });
   });
 }
 

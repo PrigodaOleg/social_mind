@@ -429,7 +429,13 @@ class _AckWaiter {
   final Completer<MeshAckData> completer = Completer<MeshAckData>();
   int remaining;
 
-  _AckWaiter(this.remaining);
+  _AckWaiter(this.remaining) {
+    // Ошибка (peer-left/timeout/rejected при дропе/ЗАМЕНЕ сессии tie-break'ом)
+    // обязана быть zone-безопасной: слушатель может появиться позже или
+    // не появиться вовсе (ферма 11, находки 1–2 — unhandled MeshUnavailable
+    // из peerLost ронял прогон). Доставка ожидающему push сохраняется.
+    completer.future.ignore();
+  }
 
   bool get isCompleted => completer.isCompleted;
 
@@ -853,7 +859,10 @@ class MeshStorage {
     }
     final request =
         MeshTailRequestData(registryId: registryId, from: from, to: to);
+    // Zone-safe: peer-left/timeout при дропе/замене сессии не должен
+    // всплывать в зону, если ждущий pullTail уже вышел по своему таймауту.
     final completer = Completer<MeshTailData>();
+    completer.future.ignore();
     entry.tails[registryId] = completer;
     try {
       await entry.session.send(request.toFrame());
@@ -877,7 +886,9 @@ class MeshStorage {
     final entry = await _entryForRead(deviceId);
     final ref = 'm${++_ref}';
     final request = MeshModelsRequestData(modelIds: modelIds, ref: ref);
+    // Zone-safe: см. pullTail.
     final completer = Completer<MeshModelsData>();
+    completer.future.ignore();
     entry.models[ref] = completer;
     try {
       await entry.session.send(request.toFrame());
@@ -1394,6 +1405,8 @@ class MeshStorage {
               heads: _provider?.helloHeads() ?? const [])
           .toFrame());
     } on Object catch (e) {
+      // ignore: avoid_print
+      print('DIAG hello send failed');
       meshLog('mesh hello send failed', e);
       _dropSessionFor(entry, code: MeshUnavailable.peerLeft);
       throw const MeshUnavailable(MeshUnavailable.peerLeft);
@@ -1456,6 +1469,8 @@ class MeshStorage {
         return;
       case kFrameError:
         final data = MeshErrorData.tryParse(frame);
+        // ignore: avoid_print
+        print('DIAG dispatch kFrameError code=${data?.code} entry=${entry.peer.keys.deviceId.substring(0, 8)} hello=${entry.helloReceived} outgoing=${entry.outgoing}');
         meshLog('mesh peer error', data?.code);
         if (!entry.helloReceived) {
           // Отказ до hello (наш запрос отклонён пиром) — сессия бесполезна.
@@ -1753,6 +1768,8 @@ class MeshStorage {
   }
 
   void _failEntry(_SessionEntry entry, String code) {
+    // ignore: avoid_print
+    print('DIAG failEntry code=$code peer=${entry.peer.keys.deviceId.substring(0, 8)} acks=${entry.acks.keys.toList()}');
     for (final ref in List<String>.of(entry.acks.keys)) {
       entry.acks.remove(ref);
       _acks[ref]?.peerLost(code);
