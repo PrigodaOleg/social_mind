@@ -123,7 +123,6 @@ abstract class LocalStorage {
   /// с очередью истории обязаны зеркалить (см. test/testing/memory_local_storage.dart).
   void confirmHistoryQueueHead(Iterable<String> modelIds) {}
 
-
   /// Заменяет локальную копию реестра контейнера [parentId] на [registry];
   /// null - удалить (реестра на сервере нет). Сверка реестров сбрасывает
   /// локальную «подтверждённую» без ответа сервера голову на голову удаленного.
