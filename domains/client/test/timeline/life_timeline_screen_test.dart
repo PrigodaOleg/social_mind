@@ -3949,6 +3949,56 @@ group('Полировка 13: групповой Сжатый = личные п�
           reason: 'второй домен остаётся в доке и на второй странице');
     });
   });
+
+  group('недельная лента: целая ширина страницы (регрессия точности)', () {
+    // Регрессия CI рана #202 (28.12): на ширинах экрана с повторяющейся
+    // десятичной дробью (pixel_5 440dpi: логическая 392.72727…dp → страница
+    // ленты 328.72727…) прыжок ленты в центр (страница 2600, offset
+    // ~854 691 px) ловил debug-ассерт точности SliverFixedExtentBoxAdaptor
+    // и убивал приложение при открытии таймлайна. Починка: ширина страницы
+    // целая (floor), остаток до 1px — в симметричные боковые отступы.
+    Future<void> pumpAtWidth(WidgetTester tester, double logicalWidth) async {
+      tester.view.devicePixelRatio = 3.0;
+      tester.view.physicalSize = Size(logicalWidth * 3, 800 * 3);
+      addTearDown(tester.view.reset);
+      final repo = FakeRepository(User(id: 'me', name: 'Дима'));
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SafeArea(child: LifeTimelineView(repository: repo)),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    testWidgets('ширина 392.72727…: прыжок ленты в центр без '
+        'precision-ассерта', (tester) async {
+      final errors = <FlutterErrorDetails>[];
+      final previousHandler = FlutterError.onError;
+      FlutterError.onError = errors.add;
+
+      // 4320/11 = 392.72727272727275 — ширина pixel_5 (440dpi), у которой
+      // страница ленты без починки равна 328.72727… (та же дробь).
+      await pumpAtWidth(tester, 4320 / 11);
+
+      // Гоча: expect под overridden FlutterError.onError висит до таймаута —
+      // штатный хендлер вернуть ДО ассертов (docs 10-timeline, тест-гочи).
+      FlutterError.onError = previousHandler;
+
+      final precision = errors
+          .where((d) => d.toString().contains('even multiple'))
+          .toList();
+      expect(precision, isEmpty,
+          reason: 'прыжок недельной ленты в центр не должен ловить '
+              'debug-ассерт точности SliverFixedExtentBoxAdaptor');
+      // Лента построилась: PageView ленты + канва страницы «Лично».
+      expect(find.byType(PageView), findsWidgets);
+    });
+  });
 });
 }
 

@@ -8129,7 +8129,13 @@ class _BottomControlDockState extends State<_BottomControlDock> {
   // (неделя «сегодня» по локали телефона) на (p − _kWeekAnchor) недель.
   // Якорь и первый день недели фиксируются один раз в
   // didChangeDependencies — страницы не плывут между сборками.
-  static const int _kWeekAnchor = 100000;
+  // ±50 лет (5201 страница, ~1.7 млн px максимальный offset). Больше НЕ
+  // нужно ни одному сценарию (лента следует за просматриваемым днём), а
+  // гигантский jumpTo центром списка на ширинах с повторяющейся десятичной
+  // дробью itemExtent (pixel_5: 328.7272727...) ловит debug-ассерт точности
+  // SliverFixedExtentBoxAdaptor и убивает приложение (CI ран #202 28.12,
+  // шаг 128 — открытие таймлайна; release не задет, debug-сборки задеты).
+  static const int _kWeekAnchor = 2600;
   PageController? _weekController;
   int _firstDayOfWeek = DateTime.monday;
   DateTime? _anchorWeek;
@@ -8275,9 +8281,27 @@ class _BottomControlDockState extends State<_BottomControlDock> {
                         ? const SizedBox.shrink()
                         // Горизонтальному PageView нужна явная высота:
                         // Row дока ограничивает только ширину.
-                        : SizedBox(
-                            height: 40,
-                            child: PageView.builder(
+                        : LayoutBuilder(builder: (context, constraints) {
+                            // Целая ширина страницы ленты: дробная
+                            // viewport-ширина (pixel_5 440dpi: 328.72727… —
+                            // повторяющаяся десятичная дробь) ломает оценку
+                            // maxScrollExtent в SliverFixedExtentBoxAdaptor —
+                            // debug-ассерт точности убивал приложение при
+                            // прыжке ленты в центр (2600 страниц, CI ран
+                            // #202 28.12). Остаток до 1px уходит в
+                            // симметричные боковые отступы: центрирование
+                            // ленты не смещается.
+                            final pageW =
+                                constraints.maxWidth.floorToDouble();
+                            final sidePad =
+                                (constraints.maxWidth - pageW) / 2;
+                            return Padding(
+                              padding:
+                                  EdgeInsets.symmetric(horizontal: sidePad),
+                              child: SizedBox(
+                                height: 40,
+                                width: pageW,
+                                child: PageView.builder(
                               // Конечное, но огромное число страниц
                               // («бесконечная» лента): itemBuilder ленив,
                               // а конечный maxScrollExtent нужен физике
@@ -8326,8 +8350,10 @@ class _BottomControlDockState extends State<_BottomControlDock> {
                                 ],
                               );
                             },
-                          ),
-                          ),
+                          ), // PageView.builder
+                        ), // SizedBox
+                      ); // Padding
+                    }), // LayoutBuilder
                   ),
                   GestureDetector(
                     // Долгий тап: попап-календарь (месяц/год) — выбор

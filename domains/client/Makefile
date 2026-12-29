@@ -14,7 +14,7 @@ SSH_OPTS := -i $(IMAC_KEY) -o StrictHostKeyChecking=accept-new
 # Преобразуем KEY=VALUE из build.env в аргументы --dart-define
 DART_DEFINES := $(shell [ -f "$(BUILD_ENV_FILE)" ] && sed -E 's/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$$/--dart-define \1=\2/' $(BUILD_ENV_FILE))
 
-.PHONY:all analyze build-apk build-aab build-ipa patrol-smoke patrol-smoke-debug test-emulator supabase-migrate build-linux build-web clean deps format help ios ios-build ios-sync release-version rustore-draft secrets setup-host test test-acquaintance-e2e test-auth-e2e test-auth-e2e-android test-auth-e2e-android-debug test-auth-e2e-android-interactive test-auth-e2e-debug test-auth-e2e-interactive test-auth-e2e-ios test-auth-e2e-ios-debug test-auth-e2e-ios-interactive
+.PHONY:all analyze build-apk build-aab build-ipa patrol-smoke patrol-smoke-debug patrol-visibility test-emulator supabase-migrate build-linux build-web clean deps format help ios ios-build ios-sync release-version rustore-draft secrets setup-host test test-acquaintance-e2e test-auth-e2e test-auth-e2e-android test-auth-e2e-android-debug test-auth-e2e-android-interactive test-auth-e2e-debug test-auth-e2e-interactive test-auth-e2e-ios test-auth-e2e-ios-debug test-auth-e2e-ios-interactive
 
 help: ## Показать список целей
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
@@ -83,6 +83,9 @@ patrol-smoke: ## Patrol smoke-сценарий на android-эмуляторе (
 
 patrol-smoke-debug: ## Patrol smoke-сценарий на android-эмуляторе (verbose)
 	tool/run_patrol_smoke.sh --debug
+
+patrol-visibility: ## Patrol-сценарии видимости таймлайна #195 (ферма; CLOSERS_* в окружении)
+	PATROL_TARGET=patrol_test/visibility_test.dart tool/run_patrol_smoke.sh
 
 rules-compat-check: ## Проверка обратной совместимости Firebase RTDB правил (эмулятор; old = origin/main)
 	python3 tool/check_rules_backward_compatibility.py --base origin/main

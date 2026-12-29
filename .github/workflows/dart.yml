@@ -453,10 +453,12 @@ jobs:
   # POST_NOTIFICATIONS выдается внутри прогона (MainActivityTest через
   # UiAutomation до старта Dart-теста — гонка 16.12).
   patrol-test:
-    # см. комментарий к job build: тяжёлые джобы — только прекоммит (PR) и вручную
+    # см. комментарий к job build: тяжёлые джобы — только прекоммит (PR) и вручную.
+    # Два patrol-прогона (smoke + видимость #195, каждый со своим эмулятором)
+    # — потолок джобы поднят с 60.
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 95
     steps:
       - uses: actions/checkout@v4
 
@@ -564,7 +566,36 @@ jobs:
           CLOSERS_DATABASE_URL: ${{ secrets.CLOSERS_DATABASE_URL }}
         run: |
           chmod +x tool/run_patrol_smoke.sh
-          tool/run_patrol_smoke.sh
+          # Эмулятор CI иногда умирает целиком (segfault эмулятора, гибель
+          # системных процессов — ран #202 28.12: smoke и видимость гибли
+          # бесшумно, Successful: 0 / Failed: 0, dart-результата нет).
+          # Повтор на чистом эмуляторе: ранние смерти происходят в первые
+          # минуты прогона, ретрай укладывается в таймаут степа.
+          tool/run_patrol_smoke.sh || { sleep 30; tool/run_patrol_smoke.sh; }
+
+      # Сценарии видимости таймлайна #195 (патруль): задачи домена видны всем
+      # участникам, личный день — только свои, копия «Занят» — маска. Свой
+      # эмулятор (скрипт поднимает и гасит его сам), те же CLOSERS_* секреты.
+      # Ретрай — как у smoke-шага выше: смерть эмулятора, не теста.
+      - name: Run patrol visibility test (#195)
+        working-directory: ./domains/client
+        timeout-minutes: 35
+        env:
+          CLOSERS_PROJECT_ID: ${{ secrets.CLOSERS_PROJECT_ID }}
+          CLOSERS_PROJECT_NUMBER: ${{ secrets.CLOSERS_PROJECT_NUMBER }}
+          CLOSERS_ANDROID_API_KEY: ${{ secrets.CLOSERS_ANDROID_API_KEY }}
+          CLOSERS_ANDROID_APP_ID: ${{ secrets.CLOSERS_ANDROID_APP_ID }}
+          CLOSERS_DATABASE_URL: ${{ secrets.CLOSERS_DATABASE_URL }}
+        run: |
+          chmod +x tool/run_patrol_smoke.sh
+          # Эмулятор CI иногда умирает целиком (segfault эмулятора, гибель
+          # системных процессов — раны #202 28.12: обе попытки шага гибли
+          # бесшовно, Successful: 0 / Failed: 0, dart-результата нет).
+          # Два ретрая на чистом эмуляторе: ранние смерти происходят в
+          # первые минуты, три попытки укладываются в таймаут степа.
+          PATROL_TARGET=patrol_test/visibility_test.dart tool/run_patrol_smoke.sh \
+            || { sleep 30; PATROL_TARGET=patrol_test/visibility_test.dart tool/run_patrol_smoke.sh; } \
+            || { sleep 30; PATROL_TARGET=patrol_test/visibility_test.dart tool/run_patrol_smoke.sh; }
 
       - name: Upload patrol logs
         if: always()

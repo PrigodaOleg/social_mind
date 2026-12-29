@@ -69,6 +69,7 @@ class TaskListsView extends StatelessWidget {
                     itemBuilder: (context, index) {
                       final list = lists[index];
                       return _TaskListCard(
+                        key: UiKeys.taskListsCard,
                         palette: palette,
                         title: list.title,
                         onTap: () =>
@@ -86,6 +87,7 @@ class TaskListsView extends StatelessWidget {
 /// Карточка списка задач в стиле таймлайна: тонкая рамка, иконка, шеврон.
 class _TaskListCard extends StatelessWidget {
   const _TaskListCard({
+    super.key,
     required this.palette,
     required this.title,
     required this.onTap,
