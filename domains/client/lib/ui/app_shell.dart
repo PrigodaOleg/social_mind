@@ -372,9 +372,11 @@ class _AppShellState extends State<AppShell> {
       messenger.hideCurrentMaterialBanner();
       return;
     }
-    // Тексты есть только для блокировки аккаунта - другие коды репозиторий
-    // пока не сообщает.
-    if (code != 'not-authenticated') return;
+    // Тексты есть для блокировки аккаунта и замка схемы; другие коды
+    // репозиторий пока не сообщает.
+    if (code != 'not-authenticated' && code != kSyncBlockedSchemaTooNew) {
+      return;
+    }
     if (_syncBannerDismissed) return;
     final l = AppLocalizations.of(context);
     messenger.clearMaterialBanners();
@@ -389,7 +391,11 @@ class _AppShellState extends State<AppShell> {
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 2),
-            Text(l.syncBlockedAuthBody),
+            Text(
+              code == kSyncBlockedSchemaTooNew
+                  ? l.syncBlockedSchemaBody
+                  : l.syncBlockedAuthBody,
+            ),
           ],
         ),
         actions: [

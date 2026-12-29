@@ -14,6 +14,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kinnee/repository/repository.dart';
 
 void main() {
   // Directory.current is the package root (domains/client) when running
@@ -168,6 +169,40 @@ void main() {
     expect(rules['.write'], false, reason: 'root .write must be closed');
     expect(rules['.validate'].toString(), contains('auth'),
         reason: 'every write still requires an app account');
+  });
+
+  test('schema marker node: monotonic integer version, no deletion', () {
+    // Замок схемы (шаг 10): клиент читает schema/version до первой записи;
+    // «слишком новое» хранилище он ставит на паузу сам. Форма записи
+    // ограничена правилами (деплой раньше клиента): целое >= 1, не ниже
+    // стоящей версии, БЕЗ ПОТОЛКА СВЕРХ kStorageProtocolVersion - иначе
+    // любой аккаунт приложения ставил бы всем клиентам персистентную паузу
+    // (DoS-ревью #199). Подъём версии - деплой-акт: этот инвариант заставляет
+    // править потолок правил в том же PR, где растёт kStorageProtocolVersion.
+    final rules = sanitizedRules();
+    expect(rules.keys, contains('schema'),
+        reason: 'the schema marker node must exist');
+    final schema = rules['schema'] as Map<String, dynamic>;
+    final write = schema['.write'].toString();
+    expect(write, contains('newData.exists()'),
+        reason: '.validate is not checked on null writes - deletion must be '
+            'denied by .write');
+    expect(write, contains('newData.child(\'version\').val() >= data.child(\'version\').val()'),
+        reason: 'downgrading the marker must be denied');
+    // Потолок = текущая версия контракта клиента (единый источник - Dart).
+    expect(
+      write,
+      contains("newData.child('version').val() <= $kStorageProtocolVersion"),
+      reason: 'the rules must cap the writable version at '
+          'kStorageProtocolVersion ($kStorageProtocolVersion) - raising the '
+          'version is a deploy act (rules first, then the app release)',
+    );
+    final versionValidate = ((schema['version'] as Map<String, dynamic>)['.validate']
+            as String)
+        .toString();
+    expect(versionValidate, contains('isNumber'));
+    expect(versionValidate, contains('>= 1'),
+        reason: 'the version is a positive integer');
   });
 
   test('every rule expression has balanced parentheses', () {

@@ -617,6 +617,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'Saved on this device only: sign-in to the remote storage failed. Sign out and sign in again with the correct secret.';
 
   @override
+  String get syncBlockedSchemaBody =>
+      'The storage was updated by a newer app version. Update the app — your changes are saved on this device and will sync after the update.';
+
+  @override
   String get syncBlockedDismiss => 'Dismiss';
 
   @override

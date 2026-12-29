@@ -230,6 +230,41 @@ OPERATIONS = [
        'deny'),
     op('push_intent_without_target', 'u1', 'PUT', 'push_intents/pi2',
        {'foo': 1}, 'deny'),
+    # --- маркер версии контракта хранилища (шаг 10, замок схемы) ---
+    # schema/version в корне хранилища: клиент читает маркер до первой
+    # записи и подписок, «слишком новое» хранилище ставит на паузу целиком.
+    # Читает и пишет любой аккаунт приложения (маркер общий на хранилище -
+    # его поднимает первый клиент новой версии), форма записи ограничена:
+    # целое >= 1, не ниже стоящей, без удаления. Старые правила путь не
+    # разрешали (корень закрыт) - строки с expect фиксируют явную выдачу
+    # доступа и ограничения формы, это не ужесточение прежних разрешений.
+    op('schema_read_auth', 'u3', 'GET', 'schema', None, 'allow'),
+    op('schema_write_v1', 'u1', 'PUT', 'schema',
+       {'version': 1, 'updatedAt': 1760000000000, 'updatedBy': 'u1'},
+       'allow'),
+    op('schema_write_other_account', 'u2', 'PATCH', 'schema',
+       {'updatedAt': 1760000000001}, 'allow'),
+    op('schema_write_anon', 'anon', 'PUT', 'schema', {'version': 1},
+       'deny'),
+    # Нецелое против стоящей v1: .write (1.5 >= 1) проходит - отвергает
+    # .validate узла version (целостность: % 1 == 0, .floor в правилах нет).
+    op('schema_non_integer', 'u1', 'PUT', 'schema', {'version': 1.5},
+       'deny'),
+    op('schema_below_one', 'u1', 'PUT', 'schema', {'version': 0}, 'deny'),
+    # Потолок версии в .write (ревью #199, харден DoS): любой аккаунт не
+    # может поставить версию выше kStorageProtocolVersion на момент деплоя
+    # (сегодня 1) - иначе персистентная пауза всех знающих о маркере
+    # клиентов. Подъём версии - деплой-акт: сначала правила с новым
+    # потолком (порядок «правила -> ферма -> релиз»), потом сборки.
+    op('schema_upgrade_v2', 'u1', 'PUT', 'schema',
+       {'version': 2, 'updatedAt': 1760000000002, 'updatedBy': 'u1'},
+       'deny'),
+    # Даунгрейд при потолке 1 в матрице невоспроизводим: стоящая версия
+    # всегда 1, запись 1 поверх 1 - штатный бэкфилл вторым клиентом.
+    # Монотонность (>= стоящей) остаётся в .write как задел под потолок >= 2
+    # и проверяется статическим инвариантом (test/firebase_rules_test.dart);
+    # сценарий schema_downgrade вернётся в матрицу версии 2 (PR подъёма).
+    op('schema_delete', 'u1', 'DELETE', 'schema', None, 'deny'),
     # --- invitations: canonical invitation, votes, status ---
     op('invitation_create', 'u1', 'PUT', 'invitations/inv1', DOMAIN_JOIN,
        'allow'),

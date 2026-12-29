@@ -125,6 +125,8 @@ class NotificationRules {
   Future<void> publishCoarseRules(Repository repo) async {
     final json = coarseRulesForServer();
     for (var storageEntry in repo.connectedStorages.entries) {
+      // Замок схемы: в залоченное хранилище не-модели не пишутся (шаг 10).
+      if (repo.isStorageSchemaLocked(storageEntry.value)) continue;
       try {
         await storageEntry.value.saveRaw('notification_rules/${repo.myId}', json);
       } catch (e) {
