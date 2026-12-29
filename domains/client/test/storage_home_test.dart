@@ -347,6 +347,27 @@ void main() {
       expect(attempt.outcome, LoginOutcome.storageNotConfigured);
     });
 
+    test('missing instance in user settings is unavailable, not build config', () async {
+      // Ревью #206: нет instance в настройках ПОЛЬЗОВАТЕЛЯ - это не «не
+      // настроено в этой сборке» (вводит диагностику не туда), а
+      // недоступность хранилища.
+      final storage = FakeLocalStorageWithSettings();
+      await storage.setUserSettings('u1', {
+        'remote_storages': <String, dynamic>{
+          'FirebaseRealtimeDatabase': <String, dynamic>{},
+        },
+      });
+      final repo = HomeTestRepository(localStorage: storage);
+
+      final attempt = await repo.attemptLogin(
+        'u1',
+        'secret',
+        homeStorageKey: rtdb,
+      );
+
+      expect(attempt.outcome, LoginOutcome.storageUnavailable);
+    });
+
     test('tryLogin keeps the bool contract over the classified core', () async {
       final repo = HomeTestRepository(localStorage: FakeLocalStorage());
       expect(await repo.tryLogin('u1', 'secret'), isTrue);

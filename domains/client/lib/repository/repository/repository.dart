@@ -390,11 +390,14 @@ class Repository {
   /// Уведомляет только об изменении: повторный отложенный цикл с тем же
   /// кодом не сообщается заново.
   void _setSyncBlocked(String? code) {
-    // Залоченное хранилище держит баннер: подтверждённые циклы исправных
-    // хранилищ не снимают его - снимает только совместимость маркера
-    // ([_applySchemaState]; [_schemaLockedSeen] - переживает инвалидацию).
+    // null - «пересчитать по состоянию»: замок схемы сильнее (приложение
+    // старее хранилища - глобальное условие), затем неподключенный «дом»
+    // (шаг 40: подтверждённые циклы прочих хранилищ и пустая очередь его
+    // не снимают - снимает только подключение «дома»; docs/ai/11).
     if (code == null && _schemaLockedSeen.isNotEmpty) {
       code = kSyncBlockedSchemaTooNew;
+    } else if (code == null && _isHomeUnavailable) {
+      code = 'home-unavailable';
     }
     if (code == _syncBlockedCode) return;
     _syncBlockedCode = code;
@@ -1035,11 +1038,10 @@ class Repository {
         // блокировки больше нет: иначе следующая такая же глушится дедупом
         // и баннер в этой сессии не появится.
         if (outgoingChanges.isEmpty && outgoingDeletes.isEmpty) {
-          // Исключение для неподключенного «дома» (шаг 40): пустая очередь
-          // его не чинит, чтения и подписки тоже не работают - код держится
-          // до подключения «дома» (снимется подтверждённым циклом, как
-          // остальные коды).
-          _setSyncBlocked(_isHomeUnavailable ? 'home-unavailable' : null);
+          // Пересчёт по состоянию ([_setSyncBlocked]): замок схемы и
+          // неподключенный «дом» держат баннер сами, пустая очередь их
+          // не снимает (шаг 40).
+          _setSyncBlocked(null);
           // Синить нечего: syncing и deferred гасятся (правок нет - нечего
           // ждать от сети); error('rollback') остаётся видимым исходом
           // «правка откатилась» до следующей активности - тихих процессов
@@ -1113,7 +1115,9 @@ class Repository {
     // и пустой. Снимается подтверждённым сервером циклом, как остальные
     // коды (см. finally в [_delayedSync]).
     if (_isHomeUnavailable) {
-      _setSyncBlocked('home-unavailable');
+      // Пересчёт по состоянию ([_setSyncBlocked] положит home-unavailable;
+      // при одновременном замке схемы - schema-too-new, он сильнее).
+      _setSyncBlocked(null);
     }
 
     // Если нет ни одного удаленного хранилища, то ничего не делаем.
@@ -1169,18 +1173,24 @@ class Repository {
     final deletableSnapshot = deletesSnapshot
         .where(deletionRouted)
         .toList();
-    final heldDeletions = deletesSnapshot.length - deletableSnapshot.length;
-    if (heldDeletions > 0) {
-      // Запись и удаление при неподключенном «доме» пропускаются с print
-      // (шаг 40): очередь и история остаются на месте.
-      print('Sync deferred (home-unavailable): $heldDeletions deletions routed to a disconnected storage - holding');
+    // Причины удержаний - раздельно (ревью #206): у каждой свой print.
+    final schemaHeldDeletions = deletesSnapshot
+        .where((item) => _isModelSchemaLocked(item as Model))
+        .length;
+    final homeHeldDeletions = deletesSnapshot.length -
+        deletableSnapshot.length -
+        schemaHeldDeletions;
+    if (schemaHeldDeletions > 0) {
+      print('Schema lock: $schemaHeldDeletions deletions routed to a too-new storage - holding');
+    }
+    if (homeHeldDeletions > 0) {
+      print('Sync deferred (home-unavailable): $homeHeldDeletions deletions routed to a disconnected storage - holding');
     }
     final deletesById = Map.fromEntries(deletableSnapshot.map((item) => MapEntry(item.id as String, item)));
     if (deletableSnapshot.isEmpty && deletesSnapshot.isNotEmpty) {
-      // Только залоченные/удержанные удаления: тихий пропуск фазы - без
-      // activity, без ретрая (изменится с обновлением приложения, маркера
-      // или подключением «дома»).
-      print('Schema lock: ${deletesSnapshot.length} deletions routed to a too-new storage - holding');
+      // Только удержанные удаления: тихий пропуск фазы - без activity,
+      // без ретрая (изменится с обновлением приложения, маркера
+      // или подключением «дома»); причины - в print'ах выше.
     } else {
     try {
       await _deleteFromAllRemoteStorages(deletesById);
@@ -3534,8 +3544,12 @@ class Repository {
     // сессия опустела после пропуска неконфигурированного «дома»).
     switch (result.failures[homeStorageKey]) {
       case _LoginStorageFailure.notConfigured:
-      case _LoginStorageFailure.missingInstance:
         return (outcome: LoginOutcome.storageNotConfigured, user: null);
+      case _LoginStorageFailure.missingInstance:
+        // Нет instance в НАСТРОЙКАХ пользователя (не в сборке) - вводит в
+        // заблуждение «не настроено в этой сборке» (ревью #206): честнее
+        // «недоступно - проверьте хранилище».
+        return (outcome: LoginOutcome.storageUnavailable, user: null);
       case _LoginStorageFailure.credentials:
         return (outcome: LoginOutcome.invalidCredentials, user: null);
       case _LoginStorageFailure.unavailable:
