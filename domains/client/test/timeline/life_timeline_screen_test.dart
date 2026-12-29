@@ -3999,6 +3999,134 @@ group('Полировка 13: групповой Сжатый = личные п�
       expect(find.byType(PageView), findsWidgets);
     });
   });
+
+  group('док таймлайна: центрирование вкладок на первом старте', () {
+    // Регрессия предсуществующего краша первого старта таймлайна (5
+    // повторов на устройстве): _centerActiveTab пост-фреймом читал
+    // position.viewportDimension/maxScrollExtent — в SDK суть null-check'и,
+    // и до первой разметки вьюпорта они нуллы («Null check operator used
+    // on a null value» в ScrollPosition.viewportDimension). Фикс: гвард
+    // hasPixels/hasContentDimensions + defer до кадра с применёнными
+    // размерами; центрирование не теряется и математика не менялась.
+    //
+    // (flutter_test не умеет разрезать кадр на build/layout/пост-фрейм —
+    // pumpWidget всегда доводит разметку — поэтому сюда попадает
+    // нормальный путь гварда; defer-ветка рассчитана на реальный тайминг
+    // первого кадра устройства, её инвариант — тест 2: центрирование
+    // доезжает после гварда.)
+    Future<void> pumpView(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.reset);
+      // 4 домена + «Лично» = 5 вкладок по 112px: лента скроллится
+      // (maxScrollExtent > 0) и центрирование даёт ненулевой offset.
+      final store = MemoryLocalStorage()
+        ..seed([
+          ...buildDemoGraph('me'),
+          Domain(id: 'domain-extra-1', title: 'Дом А', originatorId: 'me'),
+          Domain(id: 'domain-extra-2', title: 'Дом Б', originatorId: 'me'),
+        ]);
+      final me = store.getItem(id: 'me') as User;
+      // Реальная топология (см. группу F5): домены в me.domainsIds.
+      for (final id in [
+        'domain-family',
+        'domain-music',
+        'domain-extra-1',
+        'domain-extra-2',
+      ]) {
+        me.children.remove(id);
+        me.domainsIds.add(id);
+      }
+      final repo = FakeRepository.custom(store, me);
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SafeArea(child: LifeTimelineView(repository: repo)),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    /// Позиция ленты вкладок дока (единственный ListView в поддереве дока).
+    ScrollPosition dockTabsPosition(WidgetTester tester) {
+      final dock = tester.widget(find.byWidgetPredicate(
+          (w) => w.runtimeType.toString() == '_BottomControlDock'));
+      return tester
+          .widget<ListView>(find.descendant(
+              of: find.byWidget(dock), matching: find.byType(ListView)))
+          .controller!
+          .position;
+    }
+
+    /// Публичные поля приватного виджета дока — через dynamic.
+    dynamic dockOf(WidgetTester tester) => tester.widget(find.byWidgetPredicate(
+        (w) => w.runtimeType.toString() == '_BottomControlDock'));
+
+    testWidgets('первый build таймлайна — без исключений null-check',
+        (tester) async {
+      final errors = <FlutterErrorDetails>[];
+      final previousHandler = FlutterError.onError;
+      FlutterError.onError = (details) {
+        errors.add(details);
+        // Диагностика (гоча: expect при переопределённом onError виснет
+        // 10 минут): дампим сразу.
+        FlutterError.dumpErrorToConsole(details);
+      };
+      try {
+        await pumpView(tester);
+      } finally {
+        FlutterError.onError = previousHandler;
+      }
+
+      expect(
+        errors.where((d) => '${d.exception}'.contains('Null check')).toList(),
+        isEmpty,
+        reason: 'первый кадр таймлайна не должен ловить null-check '
+            'ScrollPosition.viewportDimension при центрировании вкладок',
+      );
+
+      // Активная вкладка «Лично» (индекс 0): центрирование держит ленту
+      // в начале диапазона; размеры позиции применены (гвард прошёл).
+      final position = dockTabsPosition(tester);
+      expect(position.hasPixels, isTrue);
+      expect(position.hasContentDimensions, isTrue);
+      expect(position.pixels, 0.0);
+    });
+
+    testWidgets('активный домен центрируется после гварда '
+        '(математика центрирования не менялась)', (tester) async {
+      await pumpView(tester);
+
+      // Тап по последней вкладке домена — штатный путь
+      // onDomainSelect -> didUpdateWidget дока -> пост-фрейм _centerActiveTab.
+      final domains = (dockOf(tester).domains as Iterable<Domain>).toList();
+      final last = domains.last;
+      dockOf(tester).onDomainSelect(last.id);
+      // Центрирование стартует пост-фреймом didUpdateWidget и едет 260 мс;
+      // каждый tester.pump - один кадр, поэтому качаем до конца анимации
+      // (bounded: фиксируем по isScrollingNotifier, максимум ~10 кадров).
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        if (!dockTabsPosition(tester).isScrollingNotifier.value) break;
+      }
+
+      // Ожидание — тот же расчёт, что в _centerActiveTab: вкладка активного
+      // домена по центру вьюпорта, clamp в диапазон ленты.
+      final position = dockTabsPosition(tester);
+      final domainsNow = (dockOf(tester).domains as Iterable<Domain>).toList();
+      final dockIndex = domainsNow.indexWhere((d) => d.id == last.id) + 1;
+      final target = (dockIndex * 112.0 +
+              112.0 / 2 -
+              position.viewportDimension / 2)
+          .clamp(0.0, position.maxScrollExtent);
+      expect(position.pixels, moreOrLessEquals(target, epsilon: 1.0),
+          reason: 'вкладка «${last.title}» центрирована лентой вкладок дока');
+    });
+  });
 });
 }
 

@@ -8235,10 +8235,22 @@ class _BottomControlDockState extends State<_BottomControlDock> {
   /// Плавное центрирование активного домена по центру экрана (animateTo).
   void _centerActiveTab() {
     if (!_tabsController.hasClients) return;
-    final viewport = _tabsController.position.viewportDimension;
+    final position = _tabsController.position;
+    // Первый кадр таймлайна: позиция вкладок прикреплена, а разметка ещё не
+    // применила размеры — viewportDimension/maxScrollExtent в SDK суть
+    // null-check'и, обращение до разметки падало «Null check operator used
+    // on a null value» (предсуществующий краш первого старта таймлайна,
+    // 5 повторов на устройстве). Гвард + defer: центрирование откладывается
+    // до кадра, где размеры известны; цепочка обрывается сама после
+    // разметки или при detach (hasClients=false).
+    if (!position.hasPixels || !position.hasContentDimensions) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _centerActiveTab());
+      return;
+    }
+    final viewport = position.viewportDimension;
     final itemWidth = _tabItemWidth;
     final target = (_activeTabIndex * itemWidth + itemWidth / 2 - viewport / 2)
-        .clamp(0.0, _tabsController.position.maxScrollExtent);
+        .clamp(0.0, position.maxScrollExtent);
     _tabsController.animateTo(
       target,
       duration: const Duration(milliseconds: 260),
