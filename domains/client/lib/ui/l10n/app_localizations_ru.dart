@@ -114,6 +114,18 @@ class AppLocalizationsRu extends AppLocalizations {
   String get loginHomeStorageHint => 'Здесь будут храниться ваши данные';
 
   @override
+  String get loginErrorInvalidCredentials =>
+      'Неверный ID или секрет — проверьте данные и хранилище';
+
+  @override
+  String get loginErrorStorageUnavailable =>
+      'Хранилище недоступно — проверьте сеть и попробуйте снова';
+
+  @override
+  String get loginErrorStorageNotConfigured =>
+      'Хранилище не настроено в этой сборке';
+
+  @override
   String get loginStorageNameFirebase => 'Firebase';
 
   @override

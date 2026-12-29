@@ -111,6 +111,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get loginHomeStorageHint => 'Your data is stored here';
 
   @override
+  String get loginErrorInvalidCredentials =>
+      'Wrong ID or secret — check them and the storage';
+
+  @override
+  String get loginErrorStorageUnavailable =>
+      'Storage is unavailable — check the network and try again';
+
+  @override
+  String get loginErrorStorageNotConfigured =>
+      'Storage is not configured in this build';
+
+  @override
   String get loginStorageNameFirebase => 'Firebase';
 
   @override
