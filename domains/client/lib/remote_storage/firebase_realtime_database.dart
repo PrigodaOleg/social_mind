@@ -476,7 +476,14 @@ class FirebaseStorage extends RemoteStorage {
         var json = Map<String, dynamic>.from(snapshot.value as Map);
         if (!json.containsKey('type')) return;
         final factory = models[json['type']];
-        if (factory == null) return;
+        if (factory == null) {
+          // Мусорный/новый тип (шаг 22: правила типы не проверяют): клиент
+          // пропускает модель как раньше, но молчание неотличимо от сбоя -
+          // называем тип и id (не содержимое) для наблюдаемости фермы/прода.
+          print('FirebaseStorage: Unknown model type \'${json['type']}\' '
+              'for model $id - skipped');
+          return;
+        }
         return factory(normalizeRemoteLists(json, factory.jsonListPaths));
       }
     } catch (error) {

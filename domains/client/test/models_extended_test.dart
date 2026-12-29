@@ -55,21 +55,23 @@ void main() {
       domain.unlink(to: task);
       expect(domain.children.containsKey(task.id), isFalse);
 
-      // link(from:) sets caller's parents only
-      domain.link(from: task);
-      expect(domain.parents[task.id], 'Task');
-      expect(task.children, isEmpty);
+      // link(from:) sets caller's parents only (вызывающий - ребёнок;
+      // пара по манифесту: Domain -> Task, шаг 22)
+      task.link(from: domain);
+      expect(task.parents[domain.id], 'Domain');
+      expect(domain.parents, isEmpty);
 
-      domain.unlink(from: task);
-      expect(domain.parents.containsKey(task.id), isFalse);
+      task.unlink(from: domain);
+      expect(task.parents.containsKey(domain.id), isFalse);
 
       // link with both arguments sets both maps on the caller
-      domain.link(to: task, from: task);
-      expect(domain.children[task.id], 'Task');
-      expect(domain.parents[task.id], 'Task');
-      domain.unlink(to: task, from: task);
-      expect(domain.children, isEmpty);
-      expect(domain.parents, isEmpty);
+      final list = TaskList(title: 'L');
+      list.link(to: task, from: domain);
+      expect(list.children[task.id], 'Task');
+      expect(list.parents[domain.id], 'Domain');
+      list.unlink(to: task, from: domain);
+      expect(list.children, isEmpty);
+      expect(list.parents, isEmpty);
     });
 
     test('link/unlink with null arguments do nothing', () {
@@ -84,12 +86,12 @@ void main() {
       final domain = Domain(originatorId: 'u');
       final t1 = Task(originatorId: 'u');
       final t2 = Task(originatorId: 'u');
-      final u1 = User(name: 'u1');
+      final l1 = TaskList(title: 'L');
       domain.link(to: t1);
       domain.link(to: t2);
-      domain.link(to: u1);
+      domain.link(to: l1);
       expect(domain.ids<Task>(), [t1.id, t2.id]);
-      expect(domain.ids<User>(), [u1.id]);
+      expect(domain.ids<TaskList>(), [l1.id]);
       expect(domain.ids<Domain>(), isEmpty);
     });
 
@@ -297,9 +299,9 @@ void main() {
 
     test('link to non-Domain uses base behavior', () {
       final user = User(name: 'u');
-      final task = Task(originatorId: 'u');
-      user.link(to: task);
-      expect(user.children[task.id], 'Task');
+      final list = TaskList(title: 'L');
+      user.link(to: list);
+      expect(user.children[list.id], 'TaskList');
       expect(user.domainsIds, isEmpty);
     });
 
@@ -314,10 +316,10 @@ void main() {
 
     test('unlink from non-Domain uses base behavior', () {
       final user = User(name: 'u');
-      final task = Task(originatorId: 'u');
-      user.link(to: task);
-      user.unlink(to: task);
-      expect(user.children.containsKey(task.id), isFalse);
+      final list = TaskList(title: 'L');
+      user.link(to: list);
+      user.unlink(to: list);
+      expect(user.children.containsKey(list.id), isFalse);
     });
 
     test('copyWith updates fields', () {

@@ -463,8 +463,11 @@ void main() {
         timeRange: personalRange,
       );
       final bMe = Repository.instance.me;
-      bMe.link(to: bEvent);
-      bEvent.link(from: bMe);
+      // Подсказки связи - прямыми записями в карты (как registerUserNode
+      // в demo_graph): User -> TimelineEvent вне манифеста link(), assert
+      // шага 22 такую связь не производит; бэклинк для правил тот же.
+      bMe.children[bEvent.id] = bEvent.type;
+      bEvent.parents[bMe.id] = 'User';
       await Repository.instance.saveModels([bEvent, bMe]);
       final busyCopyId = Exposition.busyCopyId(bEvent.id, domainId!);
 

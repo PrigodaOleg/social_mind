@@ -173,24 +173,27 @@ void main() {
     });
 
     test('link/unlink mutate children and parents', () {
+      // Пары по манифесту: TaskList -> Task и Domain -> TaskList (шаг 22:
+      // связь вне манифеста ловится assert'ом Model.link).
+      final list = TaskList(title: 'L');
       final task = Task(originatorId: 'u');
-      final child = Task(originatorId: 'u');
-      task.link(to: child, from: child);
-      expect(task.children, {child.id: 'Task'});
-      expect(task.parents, {child.id: 'Task'});
-      task.unlink(to: child, from: child);
-      expect(task.children, isEmpty);
-      expect(task.parents, isEmpty);
+      final domain = Domain(originatorId: 'u');
+      list.link(to: task, from: domain);
+      expect(list.children, {task.id: 'Task'});
+      expect(list.parents, {domain.id: 'Domain'});
+      list.unlink(to: task, from: domain);
+      expect(list.children, isEmpty);
+      expect(list.parents, isEmpty);
     });
 
     test('ids<T> filters children by type', () {
-      final task = Task(originatorId: 'u');
-      final sub = Task(originatorId: 'u');
       final domain = Domain(originatorId: 'u');
-      task.link(to: sub);
-      task.link(to: domain);
-      expect(task.ids<Task>(), [sub.id]);
-      expect(task.ids<Domain>(), [domain.id]);
+      final task = Task(originatorId: 'u');
+      final list = TaskList(title: 'L');
+      domain.link(to: task);
+      domain.link(to: list);
+      expect(domain.ids<Task>(), [task.id]);
+      expect(domain.ids<TaskList>(), [list.id]);
     });
 
     test('locationFromString maps known and unknown values', () {

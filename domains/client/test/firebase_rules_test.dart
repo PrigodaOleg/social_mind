@@ -108,46 +108,66 @@ void main() {
         reason: 'root .validate must depend on auth');
   });
 
-  // Таблица пар «тип родителя -> тип ребёнка» (models/$mid/parents/$pid).
-  // 15.12.2026: TimelineEvent и статусы пользователя в таблице отсутствовали,
-  // поэтому их запись отвергалась и роняла весь батч синка (в проде не было
-  // ни одного события таймлайна и ни одного статуса).
-  test('link-type table allows timeline events and user states', () {
+  // Шаг 22 («конверт без типов»): правила кодируют доступ и форму конверта,
+  // а не схему типов. Единственное имя типа модели в правилах - 'User' -
+  // граница владения (модель пользователя пишет только владелец, прежний и
+  // новый type). Таблица пар «тип родителя -> тип ребёнка» ушла из правил:
+  // новый тип модели = только клиент (манифест kAllowedParentTypes +
+  // debug-assert Model.link + фабрика), ни правки правил, ни деплоя.
+  test('rules name exactly one model type: User (the ownership boundary)', () {
     final sanitized = runSanitize();
     expect(sanitized.exitCode, 0, reason: 'sanitize must succeed');
     final rules = (jsonDecode(File(sanitizedPath).readAsStringSync())
         as Map<String, dynamic>)['rules'] as Map<String, dynamic>;
-    final mid = (rules['models'] as Map<String, dynamic>)['\$mid']
-        as Map<String, dynamic>;
-    final table = ((mid['parents'] as Map<String, dynamic>)['\$pid']
-            as Map<String, dynamic>)['.validate']
-        .toString();
 
-    // Блок одного родителя: от «newData.val() == '<тип>'» до следующего блока.
-    String blockFor(String parentType) {
-      final start = table.indexOf("newData.val() == '$parentType'");
-      expect(start, greaterThanOrEqualTo(0),
-          reason: 'table must have a block for parent type $parentType');
-      final next = table.indexOf("|| (newData.val() == '", start + 1);
-      return table.substring(start, next < 0 ? table.length : next);
+    // Имена типов в правилах - литералы сравнения '[!=]= \'Имя\'' в
+    // выражениях узла models (записи приглашений и маркера схемы - строки
+    // в нижнем регистре и вне models, их не касаемся).
+    final found = <String, List<String>>{};
+    void scan(Map<String, dynamic> node, String path) {
+      node.forEach((key, value) {
+        if (key.startsWith('.')) {
+          if (value is String) {
+            for (final m
+                in RegExp(r"[!=]=\s*'([A-Za-z][A-Za-z0-9]*)'")
+                    .allMatches(value)) {
+              found.putIfAbsent(m.group(1)!, () => []).add('$path/$key');
+            }
+          }
+        } else if (value is Map<String, dynamic>) {
+          scan(value, '$path/$key');
+        }
+      });
     }
 
-    final stateTypes = [
-      'FatigueState',
-      'MoodState',
-      'SleepState',
-      'HungerState',
-      'LifePhaseState',
-    ];
-    // События таймлайна создаются прямо в домене; статусы лежат под
-    // пользователем (оригиналы) и в домене (маскированные копии).
-    final domainBlock = blockFor('Domain');
-    expect(domainBlock, contains("== 'TimelineEvent'"));
-    // Профиль участника - маскированная копия User-модели (экспонирование).
-    expect(domainBlock, contains("== 'MemberProfile'"));
-    for (final type in stateTypes) {
-      expect(domainBlock, contains("== '$type'"), reason: 'Domain -> $type');
-      expect(blockFor('User'), contains("== '$type'"), reason: 'User -> $type');
+    scan(rules['models'] as Map<String, dynamic>, 'models');
+    expect(
+      found.keys.toSet(),
+      {'User'},
+      reason: 'rules must not encode the model type schema - the only type '
+          'name allowed is \'User\' (the ownership boundary): $found',
+    );
+    // Граница владения жива: и прежний, и новый type проверяются по
+    // владельцу.
+    final models = rules['models'] as Map<String, dynamic>;
+    final write = (models['\$mid'] as Map<String, dynamic>)['.write']
+        .toString();
+    expect(write, contains("data.child('type').val() != 'User'"));
+    expect(write, contains("newData.child('type').val() == 'User'"),
+        reason: 'the owner may replace a squatted model on his own uid path '
+            'with his User model');
+    // Форма конверта: type обязателен и ограничен.
+    final validate = (models['\$mid'] as Map<String, dynamic>)['.validate']
+        .toString();
+    expect(validate, contains("hasChildren(['id', 'type'])"));
+    expect(validate, contains("child('type').isString()"));
+    expect(validate, contains("child('type').val().length <= 64"));
+    // Обратные ссылки - только по четырём замороженным link-картам.
+    final parents = ((models['\$mid'] as Map<String, dynamic>)['parents']
+            as Map<String, dynamic>)['\$pid'] as Map<String, dynamic>;
+    for (final link in ['children', 'domainsIds', 'tasks', 'contactList']) {
+      expect(parents['.validate'].toString(), contains("hasChild('$link')"),
+          reason: 'the frozen link-map $link must stay in parents/$pid');
     }
   });
 
