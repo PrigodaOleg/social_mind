@@ -64,19 +64,14 @@ class HomePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MultiBlocProvider(
-      providers: [
-        BlocProvider(
-          create: (_) => SummaryBloc(repository: repository)
-            ..add(const SummaryStateInitRequested()),
-        ),
-        // «Входящие»: счётчик actionable-приглашений. Автообновление —
-        // механизм самого bloc'а (#190): своих таймеров здесь нет.
-        BlocProvider(
-          create: (_) => InvitationBloc(repository: repository)
-            ..add(const InvitationStateInitRequested()),
-        ),
-      ],
+    return BlocProvider(
+      // KPI-данные «Сводки» (этап 2). «Входящие» считает сам SummaryBloc
+      // (сервисный предикат isActionable #201) по событиям транспорта,
+      // без периодики: периодический опрос санкционирован только
+      // открытому экрану инбокса (его InvitationBloc), session-scoped
+      // «Сводка» второго поллера не заводит.
+      create: (_) => SummaryBloc(repository: repository)
+        ..add(const SummaryStateInitRequested()),
       child: HomeView(title: title, repository: repository),
     );
   }
@@ -489,12 +484,14 @@ class _TodayEmptyRow extends StatelessWidget {
   }
 }
 
-/// KPI-панель «Что происходит» (этап 2): счётчики с переходами.
-/// - «Просрочено» — из [SummaryBloc] (локальный расчёт по dueAt); тап
-///   ведёт к списку задач: одной группе — сразу в её список, в нескольких
-///   — на обзор «Списки задач». Ноль — без перехода (некуда).
-/// - «Входящие» — actionable-приглашения [InvitationBloc] (фильтр сервиса
-///   isActionable, #201); тап — инбокс.
+/// KPI-панель «Что происходит» (этап 2): счётчики с переходами, все из
+/// [SummaryBloc].
+/// - «Просрочено» — локальный расчёт по dueAt; тап ведёт к списку задач:
+///   одной группе — сразу в его список, в нескольких — на обзор «Списки
+///   задач». Ноль — без перехода (некуда).
+/// - «Входящие» — actionable-приглашения (фильтр сервиса isActionable,
+///   #201), перечитка по событиям транспорта, без периодики; тап — инбокс
+///   (он же место отправки приглашений, поэтому жив и при нуле).
 /// - «Необработанные» — бэклог таймлайна ([SummaryState.backlogCount] из
 ///   collectBacklog); тап — «Расписание», там бэклог и «Вставить в окно».
 class _KpiPanel extends StatelessWidget {
@@ -506,43 +503,38 @@ class _KpiPanel extends StatelessWidget {
     final n = Navigator.of(context);
     return BlocBuilder<SummaryBloc, SummaryState>(
       builder: (context, summary) {
-        return BlocBuilder<InvitationBloc, InvitationState>(
-          builder: (context, invitations) {
-            final incomingCount = invitations.incomingItems.length;
-            final overdue = summary.overdue;
-            return _SectionBody(
-              key: HomePage.kpiSectionKey,
-              header: l.dashboardKpiTitle,
-              children: [
-                _KpiTile(
-                  key: HomePage.kpiOverdueKey,
-                  icon: Icons.error_outline,
-                  label: l.dashboardOverdueTitle,
-                  count: overdue.length,
-                  destructive: overdue.isNotEmpty,
-                  onTap: overdue.isEmpty
-                      ? null
-                      : () => n.pushNamed(_overdueRoute(overdue)),
-                ),
-                const SizedBox(height: 4),
-                _KpiTile(
-                  key: HomePage.kpiIncomingKey,
-                  icon: Icons.inbox_outlined,
-                  label: l.dashboardIncomingTitle,
-                  count: incomingCount,
-                  onTap: () => n.pushNamed(InvitationPage.routeName),
-                ),
-                const SizedBox(height: 4),
-                _KpiTile(
-                  key: HomePage.kpiBacklogKey,
-                  icon: Icons.inventory_2_outlined,
-                  label: l.dashboardBacklogTitle,
-                  count: summary.backlogCount,
-                  onTap: () => n.pushNamed(LifeTimelinePage.routeName),
-                ),
-              ],
-            );
-          },
+        final overdue = summary.overdue;
+        return _SectionBody(
+          key: HomePage.kpiSectionKey,
+          header: l.dashboardKpiTitle,
+          children: [
+            _KpiTile(
+              key: HomePage.kpiOverdueKey,
+              icon: Icons.error_outline,
+              label: l.dashboardOverdueTitle,
+              count: overdue.length,
+              destructive: overdue.isNotEmpty,
+              onTap: overdue.isEmpty
+                  ? null
+                  : () => n.pushNamed(_overdueRoute(overdue)),
+            ),
+            const SizedBox(height: 4),
+            _KpiTile(
+              key: HomePage.kpiIncomingKey,
+              icon: Icons.inbox_outlined,
+              label: l.dashboardIncomingTitle,
+              count: summary.incomingCount,
+              onTap: () => n.pushNamed(InvitationPage.routeName),
+            ),
+            const SizedBox(height: 4),
+            _KpiTile(
+              key: HomePage.kpiBacklogKey,
+              icon: Icons.inventory_2_outlined,
+              label: l.dashboardBacklogTitle,
+              count: summary.backlogCount,
+              onTap: () => n.pushNamed(LifeTimelinePage.routeName),
+            ),
+          ],
         );
       },
     );

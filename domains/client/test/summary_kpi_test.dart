@@ -14,6 +14,7 @@ import 'package:kinnee/ui/l10n/app_localizations.dart';
 import 'package:kinnee/ui/navigation.dart';
 import 'package:kinnee/ui/pages/home.dart';
 
+import 'invitation_feedback_test.dart';
 import 'testing/memory_local_storage.dart';
 
 /// Фиксированное «сейчас»: 30.12.2026 12:00 — дедлайны сидов считаются от
@@ -247,6 +248,82 @@ void main() {
       expect(stored.completedAt, isNotNull);
 
       await bloc.close();
+    });
+  });
+
+  group('SummaryBloc: счётчик «Входящих» (сервисный предикат #201, без '
+      'периодики)', () {
+    test('готовый транспорт: счёт actionable-приглашений инбокса',
+        () async {
+      final storage = MemoryLocalStorage();
+      storage.seed([User(id: 'me', name: 'Маша')]);
+      final remote = ControllableRemoteStorage();
+      final repo = Repository(
+          localStorage: storage, remoteStorages: {'rs': remote});
+      repo.myId = 'me';
+      await remote.saveRaw(
+        'invitations/by-user/me/inv1',
+        Invitation(
+          id: 'inv1',
+          originatorId: 'user2',
+          inviteeId: 'me',
+          title: 'Знакомство с Аней',
+        ).toJson(),
+      );
+      await remote.saveRaw(
+        'invitations/by-user/me/inv2',
+        Invitation(
+          id: 'inv2',
+          originatorId: 'user3',
+          inviteeId: 'me',
+          title: 'Знакомство с Борей',
+        ).toJson(),
+      );
+
+      final bloc = SummaryBloc(repository: repo, nowSource: _fixedNow);
+      bloc.add(const SummaryStateInitRequested());
+      await _settle();
+
+      expect(bloc.state.incomingCount, 2);
+
+      await bloc.close();
+      await remote.connectionController.close();
+    });
+
+    test('транспорт не готов: счётчик не читается; готовность пришла — '
+        'перечитка по событию соединения, не по таймеру', () async {
+      final storage = MemoryLocalStorage();
+      storage.seed([User(id: 'me', name: 'Маша')]);
+      final remote = ControllableRemoteStorage();
+      final repo = Repository(
+          localStorage: storage, remoteStorages: {'rs': remote});
+      repo.myId = 'me';
+      await remote.saveRaw(
+        'invitations/by-user/me/inv1',
+        Invitation(
+          id: 'inv1',
+          originatorId: 'user2',
+          inviteeId: 'me',
+          title: 'Знакомство с Аней',
+        ).toJson(),
+      );
+
+      // Старт офлайн: счётчик честный ноль, чтения нет.
+      remote.ready = false;
+      final bloc = SummaryBloc(repository: repo, nowSource: _fixedNow);
+      bloc.add(const SummaryStateInitRequested());
+      await _settle();
+      expect(bloc.state.incomingCount, 0);
+
+      // Транспорт ожил и соединение вспыхнуло — событийная перечитка.
+      remote.ready = true;
+      remote.connectionController.add(true);
+      await _settle();
+      await _settle();
+      expect(bloc.state.incomingCount, 1);
+
+      await bloc.close();
+      await remote.connectionController.close();
     });
   });
 

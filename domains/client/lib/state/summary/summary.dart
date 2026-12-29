@@ -14,8 +14,11 @@
 /// сетевых операций не ждёт.
 library;
 
+import 'dart:async' as async;
+
 import 'package:bloc/bloc.dart';
 import 'package:equatable/equatable.dart';
+import 'package:kinnee/remote_storage/remote_storage.dart';
 import 'package:kinnee/repository/repository.dart';
 import 'package:kinnee/timeline/graph_resolver.dart';
 
@@ -50,6 +53,7 @@ class SummaryState extends Equatable {
     this.today = const [],
     this.overdue = const [],
     this.backlogCount = 0,
+    this.incomingCount = 0,
   });
 
   /// Незавершённые задачи с дедлайном сегодня (по местному времени).
@@ -63,8 +67,21 @@ class SummaryState extends Equatable {
   /// collectBacklog таймлайна.
   final int backlogCount;
 
+  /// «Входящие» — счёт actionable-приглашений (фильтр сервиса
+  /// isActionable, #201). 0 при неготовом транспорте — счётчик не стирает
+  /// последнее известное значение, перечитка вернёт его сама.
+  final int incomingCount;
+
+  /// Точечная правка счётчика «Входящих» (сбор задач не трогается).
+  SummaryState copyWithIncoming({int? incomingCount}) => SummaryState(
+        today: today,
+        overdue: overdue,
+        backlogCount: backlogCount,
+        incomingCount: incomingCount ?? this.incomingCount,
+      );
+
   @override
-  List<Object?> get props => [today, overdue, backlogCount];
+  List<Object?> get props => [today, overdue, backlogCount, incomingCount];
 }
 
 sealed class SummaryEvent extends Equatable {
@@ -96,17 +113,27 @@ final class SummaryTaskCompletionRequested extends SummaryEvent {
   List<Object?> get props => [task, isCompleted];
 }
 
+/// Перечитать счётчик «Входящих» (готовность транспорта пришла или
+/// изменилось локальное приглашение).
+final class SummaryIncomingRefreshRequested extends SummaryEvent {
+  const SummaryIncomingRefreshRequested();
+}
+
 class SummaryBloc extends Bloc<SummaryEvent, SummaryState> {
   SummaryBloc({
     required Repository repository,
     DateTime Function()? nowSource,
   })  : _repo = repository,
         _now = nowSource ?? DateTime.now,
+        _invitationService = InvitationService(repository),
         super(const SummaryState()) {
     on<SummaryStateInitRequested>(_onInit);
     on<SummaryRefreshRequested>(_onRefresh);
     on<SummaryTaskCompletionRequested>(_onComplete);
+    on<SummaryIncomingRefreshRequested>(_onIncomingRefresh);
     _subscriberId = repository.addSyncListener(_onRemoteChange, (_, __) {});
+    _inboxActivityListenerId =
+        repository.addSyncActivityListener((_) => _onTransportSignal());
   }
 
   final Repository _repo;
@@ -115,12 +142,28 @@ class SummaryBloc extends Bloc<SummaryEvent, SummaryState> {
   /// фиксированное время (тот же приём, что TaskListTile.now).
   final DateTime Function() _now;
 
+  final InvitationService _invitationService;
+
   late final int _subscriberId;
+  late final int _inboxActivityListenerId;
+
+  /// Подписки на соединение каждого подключённого хранилища — источник
+  /// перечитки «Входящих» на переходе готовности (зеркало InvitationBloc).
+  final Map<RemoteStorage, async.StreamSubscription<bool>>
+      _connectionSubscriptions = {};
+
+  /// Последнее известное значение [InvitationService.canReadIncoming] —
+  /// перечитка только на переходе false→true.
+  bool _transportWasReady = false;
 
   String get selfUserId => _repo.myId ?? '';
 
   void _onRemoteChange(String id, dynamic value) {
-    if (!isClosed) add(const SummaryRefreshRequested());
+    if (isClosed) return;
+    add(const SummaryRefreshRequested());
+    // Решение по приглашению (принять/отклонить можно и в открытом
+    // инбоксе) — локальное сохранение Invitation, счётчик перечитываем.
+    if (value is Invitation) add(const SummaryIncomingRefreshRequested());
   }
 
   Future<void> _onInit(
@@ -133,6 +176,13 @@ class SummaryBloc extends Bloc<SummaryEvent, SummaryState> {
     // никогда не доедут, и имена исполнителей на плитках останутся
     // плейсхолдерами.
     _subscribeDomainParticipants();
+    // «Входящие»: первая перечитка, если транспорт уже готов (после
+    // логина), и подписки на его события (см. блок про счётчик ниже).
+    _transportWasReady = _invitationService.canReadIncoming();
+    _watchStorageConnections();
+    if (_transportWasReady) {
+      add(const SummaryIncomingRefreshRequested());
+    }
   }
 
   Future<void> _onRefresh(
@@ -140,6 +190,70 @@ class SummaryBloc extends Bloc<SummaryEvent, SummaryState> {
     Emitter<SummaryState> emit,
   ) async {
     _collect(emit);
+  }
+
+  // # Счётчик «Входящих» без своей периодики
+  //
+  // Счёт — чтение сервиса ([InvitationService.readIncomingInvitations]:
+  // actionable-фильтр isActionable #201, схлопывание дубликатов).
+  // Периодический опрос санкционирован #190 только для ОТКРЫТОГО экрана
+  // инбокса (его InvitationBloc и остаётся единственным владельцем
+  // таймера); счётчик «Сводки» перечитывается по событиям:
+  // 1) переход готовности транспорта false→true (соединение хранилища,
+  //    исход цикла синка) — тот же событийный механизм, что у инбокса
+  //    (docs/ai/11-ui-background-work.md: без зондов сети);
+  // 2) локальное решение по приглашению (sync-событие с Invitation).
+  /// Событие транспорта: перечитать счётчик на переходе готовности
+  /// false→true. Подписки на соединения дополняются новыми хранилищами
+  /// (выпавшие отписываются) — как в InvitationBloc.
+  bool _onTransportSignal() {
+    _watchStorageConnections();
+    final ready = _invitationService.canReadIncoming();
+    final wasReady = _transportWasReady;
+    _transportWasReady = ready;
+    if (ready && !wasReady && !isClosed) {
+      add(const SummaryIncomingRefreshRequested());
+      return true;
+    }
+    return false;
+  }
+
+  /// Подписки на соединение каждого подключенного хранилища; дополняется
+  /// на событиях, выпавшие из подключенных отписываются. Ошибки потока
+  /// гасятся с записью в лог: слушатель — UI, его падение не должно
+  /// уходить необработанным исключением в зону.
+  void _watchStorageConnections() {
+    _connectionSubscriptions.removeWhere((storage, subscription) {
+      if (_repo.connectedStorages.containsValue(storage)) return false;
+      subscription.cancel();
+      return true;
+    });
+    for (final storage in _repo.connectedStorages.values) {
+      _connectionSubscriptions.putIfAbsent(
+        storage,
+        () => storage.connection.listen(
+          (_) => _onTransportSignal(),
+          onError: (Object error) =>
+              print('Connection stream of ${storage.runtimeType} failed: $error'),
+        ),
+      );
+    }
+  }
+
+  /// Перечитать счётчик «Входящих». Неготовый транспорт: чтение
+  /// невозможно, «пусто» и «ошибка» неотличимы — последнее известное
+  /// значение не стираем (как инбокс в [InvitationBloc._refreshLists]).
+  Future<void> _onIncomingRefresh(
+    SummaryIncomingRefreshRequested event,
+    Emitter<SummaryState> emit,
+  ) async {
+    if (!_invitationService.canReadIncoming()) return;
+    try {
+      final incoming = await _invitationService.readIncomingInvitations();
+      emit(state.copyWithIncoming(incomingCount: incoming.length));
+    } catch (e) {
+      print('SummaryBloc: incoming read failed: $e');
+    }
   }
 
   /// Списки задач «Сводки»: личные (children пользователя) + списки
@@ -254,6 +368,11 @@ class SummaryBloc extends Bloc<SummaryEvent, SummaryState> {
   @override
   Future<void> close() {
     _repo.removeSyncListener(_subscriberId);
+    _repo.removeSyncActivityListener(_inboxActivityListenerId);
+    for (final subscription in _connectionSubscriptions.values) {
+      subscription.cancel();
+    }
+    _connectionSubscriptions.clear();
     return super.close();
   }
 }
