@@ -17,7 +17,7 @@
 //
 // Одно устройство, пара свежих prod-аккаунтов на прогон, актёры через
 // relogin (паттерн smoke_test.dart). Селекторы — по ключам UiKeys
-// (navTimelineTab/navDashboardTab/taskListsCard добавлены под этот сценарий);
+// (navTab/taskListsCard добавлены под этот сценарий);
 // текст — придуманный тестом (имена, задачи) и продуктовая строка маски.
 //
 // Время задачам назначается прямой записью модели — той же, что делает
@@ -430,7 +430,7 @@ void main() {
       // С вкладки «Расписание» бар каркаса доступен только с корня вкладки:
       // со вложенной страницы списка — сначала назад на «Сводку».
       await goHome($);
-      await $(UiKeys.navTimelineTab).tap();
+      await $(UiKeys.navTab('timeline')).tap();
       final bPersonalSanity = await waitFor(
         $,
         () async => currentPageTexts($).contains(taskPTitle),
@@ -464,9 +464,8 @@ void main() {
       expect(threadsB[0].capsules.any((c) => c.$1 == rangeB && !c.$3), isTrue,
           reason: 'своя задача — пилюля в своей колонке');
 
-      await $(UiKeys.navDashboardTab).tap();
+      await $(UiKeys.navTab('dashboard')).tap();
       await logout($);
-
       // --------- Фаза 7: A (личный день, домен, копия «Занят») ------------
       await loginExistingUser($, id: aId, secret: aSecret);
       final taskBArrived = await waitFor(
@@ -503,7 +502,7 @@ void main() {
           reason: "B's member profile did not arrive locally");
 
       // ---- Сценарий 2 (негатив) под A: личный день A — только свои дела --
-      await $(UiKeys.navTimelineTab).tap();
+      await $(UiKeys.navTab('timeline')).tap();
       final aPersonalSanity = await waitFor(
         $,
         () async => currentPageTexts($).contains(taskATitle),

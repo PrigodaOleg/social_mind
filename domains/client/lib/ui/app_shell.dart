@@ -4,7 +4,6 @@ import 'package:kinnee/repository/repository.dart';
 import 'keys.dart';
 import 'l10n/app_localizations.dart';
 import 'theme/app_theme.dart';
-import 'keys.dart';
 
 /// Каркас приложения (шаг 32): Scaffold с нижним баром вкладок, над которым
 /// живёт единственный навигатор (история переходов). Здесь же - баннер
