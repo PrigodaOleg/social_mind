@@ -8,6 +8,7 @@
 /// репозитория.
 library;
 
+export 'mesh_compute.dart';
 export 'mesh_link.dart'; // в нём же условный экспорт LanMeshLink/MeshBeacon
 export 'mesh_link_memory.dart';
 export 'mesh_protocol.dart';

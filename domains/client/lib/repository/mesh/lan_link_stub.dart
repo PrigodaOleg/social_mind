@@ -40,10 +40,17 @@ class LanMeshLink implements MeshLink {
 
 /// Маяк требует dart:io; на web не существует. Члены — паритет с
 /// lan_link_io.dart, чтобы типизированное использование хранилищем
-/// компилировалось независимо от платформы.
+/// компилировалось независимо от платформы (анализатор резолвит условный
+/// импорт в заглушку — см. MeshBeacon.lastSendError/sendHealthy PR 2).
 class MeshBeacon {
   int tcpPort = 0;
   List<String> labels = const [];
+
+  /// Паритет io-реализации: диагностическая ошибка последней отправки.
+  Object? lastSendError;
+
+  /// Паритет io-реализации: отправка маяка жива.
+  bool get sendHealthy => lastSendError == null;
 
   MeshBeacon({
     int beaconPort = 0,

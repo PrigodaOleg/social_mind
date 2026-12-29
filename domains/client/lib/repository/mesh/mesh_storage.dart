@@ -19,6 +19,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'mesh_link.dart';
@@ -80,6 +81,7 @@ class MeshPeerInfo {
 
 /// Запись о сопряжённом устройстве (доверие). Ключи — идентичность,
 /// beaconKey — попарный секрет маяка, addresses — известные конечные точки.
+/// Сериализуется в per-user стор пиров (D6; beaconKey — секрет).
 class MeshPeerRecord {
   final MeshIdentityPublic keys;
   final String userId;
@@ -105,43 +107,196 @@ class MeshPeerRecord {
         connected: connected,
         lastSeenAt: lastSeenAt,
       );
+
+  Map<String, dynamic> toJson() => {
+        'keys': keys.toB64(),
+        'userId': userId,
+        'name': name,
+        if (beaconKey != null) 'beaconKey': base64Encode(beaconKey!),
+        'addresses': [
+          for (final a in addresses)
+            {'h': a.host, 'p': a.port},
+        ],
+        if (lastSeenAt != null) 'lastSeenAt': lastSeenAt!.toIso8601String(),
+      };
+
+  static MeshPeerRecord? tryParse(Map<String, dynamic> json) {
+    final keysJson = json['keys'];
+    final userId = json['userId'];
+    if (keysJson is! Map<String, dynamic> || userId is! String) return null;
+    MeshIdentityPublic keys;
+    try {
+      keys = MeshIdentityPublic.fromB64(keysJson);
+    } on FormatException {
+      return null;
+    }
+    final name = json['name'];
+    final beaconKeyJson = json['beaconKey'];
+    Uint8List? beaconKey;
+    if (beaconKeyJson is String) {
+      try {
+        final bytes = base64Decode(beaconKeyJson);
+        if (bytes.isNotEmpty) beaconKey = Uint8List.fromList(bytes);
+      } on FormatException {
+        return null; // битый ключ маяка — запись не восстановить по частям
+      }
+    }
+    final addresses = <MeshLinkEndpoint>[];
+    final rawAddresses = json['addresses'];
+    if (rawAddresses is List) {
+      for (final a in rawAddresses) {
+        if (a is Map<String, dynamic> &&
+            a['h'] is String &&
+            a['p'] is int) {
+          addresses.add(MeshLinkEndpoint(a['h'] as String, a['p'] as int));
+        }
+      }
+    }
+    DateTime? lastSeenAt;
+    final rawLastSeen = json['lastSeenAt'];
+    if (rawLastSeen is String) {
+      lastSeenAt = DateTime.tryParse(rawLastSeen);
+    }
+    return MeshPeerRecord(
+      keys: keys,
+      userId: userId,
+      name: name is String ? name : '',
+      beaconKey: beaconKey,
+      addresses: addresses,
+      lastSeenAt: lastSeenAt,
+    );
+  }
 }
 
-/// Хранилище ключей идентичности (D6: per-user секреты; физическая посадка
-/// через getUserSecrets/setUserSecrets — PR 2).
+/// Хранилище ключей идентичности (D6): СТРОГО per-user — смена
+/// пользователя между start/stop не видит ключей другого (контракт
+/// `start(userId)`; ревью PR 1). Физическая посадка — в per-user секретах
+/// ([MeshUserSecrets], [UserSecretsMeshKeyStore]).
 abstract class MeshKeyStore {
-  Future<MeshIdentitySeeds?> loadIdentity();
-  Future<void> saveIdentity(MeshIdentitySeeds seeds);
+  Future<MeshIdentitySeeds?> loadIdentity(String userId);
+  Future<void> saveIdentity(String userId, MeshIdentitySeeds seeds);
 }
 
 class MemoryMeshKeyStore implements MeshKeyStore {
-  MeshIdentitySeeds? _seeds;
+  final Map<String, MeshIdentitySeeds> _byUser = {};
 
   @override
-  Future<MeshIdentitySeeds?> loadIdentity() async => _seeds;
+  Future<MeshIdentitySeeds?> loadIdentity(String userId) async =>
+      _byUser[userId];
 
   @override
-  Future<void> saveIdentity(MeshIdentitySeeds seeds) async {
-    _seeds = seeds;
+  Future<void> saveIdentity(String userId, MeshIdentitySeeds seeds) async {
+    _byUser[userId] = seeds;
+  }
+}
+
+/// Per-user доступ к секретам — контракт `LocalStorage.getUserSecrets` /
+/// `setUserSecrets` (схема Isar не меняется, D6). `load` синхронный, как в
+/// интерфейсе LocalStorage; `save` заменяет КАРТУ ЦЕЛИКОМ — сохраняющий
+/// обязан смержить (чужие ключи не терять).
+abstract class MeshUserSecrets {
+  Map<String, dynamic>? load(String userId);
+  Future<void> save(String userId, Map<String, dynamic> secrets);
+}
+
+/// Сиды идентичности в per-user секретах под ключом `mesh.identity`
+/// (контракт start(userId): сессия не переживает выход, ключи — да, D10).
+class UserSecretsMeshKeyStore implements MeshKeyStore {
+  static const String _kIdentity = 'mesh.identity';
+  final MeshUserSecrets secrets;
+
+  UserSecretsMeshKeyStore(this.secrets);
+
+  @override
+  Future<MeshIdentitySeeds?> loadIdentity(String userId) async {
+    final map = secrets.load(userId);
+    final raw = map?[_kIdentity];
+    if (raw is! Map<String, dynamic>) return null;
+    final ed = raw['ed'];
+    final x = raw['x'];
+    if (ed is! String || x is! String) return null;
+    try {
+      final edBytes = base64Decode(ed);
+      final xBytes = base64Decode(x);
+      if (edBytes.length != 32 || xBytes.length != 32) return null;
+      return MeshIdentitySeeds(
+        ed25519Seed: Uint8List.fromList(edBytes),
+        x25519Seed: Uint8List.fromList(xBytes),
+      );
+    } on FormatException {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> saveIdentity(String userId, MeshIdentitySeeds seeds) async {
+    final map = Map<String, dynamic>.from(secrets.load(userId) ?? const {});
+    map[_kIdentity] = {
+      'ed': base64Encode(seeds.ed25519Seed),
+      'x': base64Encode(seeds.x25519Seed),
+    };
+    await secrets.save(userId, map);
   }
 }
 
 /// Хранилище списка сопряжённых устройств (в v1 локальный; общий список
-/// через облако — v2, D6).
+/// через облако — v2, D6). СТРОГО per-user; beaconKey и адреса пиров
+/// сериализуются в per-user секреты ([UserSecretsMeshPeerStore]).
 abstract class MeshPeerStore {
-  Future<List<MeshPeerRecord>> loadPeers();
-  Future<void> savePeers(List<MeshPeerRecord> peers);
+  Future<List<MeshPeerRecord>> loadPeers(String userId);
+  Future<void> savePeers(String userId, List<MeshPeerRecord> peers);
 }
 
 class MemoryMeshPeerStore implements MeshPeerStore {
-  List<MeshPeerRecord>? _peers;
+  final Map<String, List<MeshPeerRecord>> _byUser = {};
 
   @override
-  Future<List<MeshPeerRecord>> loadPeers() async => _peers ?? const [];
+  Future<List<MeshPeerRecord>> loadPeers(String userId) async =>
+      _byUser[userId] ?? const [];
 
   @override
-  Future<void> savePeers(List<MeshPeerRecord> peers) async {
-    _peers = List.of(peers);
+  Future<void> savePeers(String userId, List<MeshPeerRecord> peers) async {
+    _byUser[userId] = List.of(peers);
+  }
+}
+
+/// Список сопряжённых устройств (с beaconKey) в per-user секретах под
+/// ключом `mesh.peers` — JSON-список записей [MeshPeerRecord].
+class UserSecretsMeshPeerStore implements MeshPeerStore {
+  static const String _kPeers = 'mesh.peers';
+  final MeshUserSecrets secrets;
+
+  UserSecretsMeshPeerStore(this.secrets);
+
+  @override
+  Future<List<MeshPeerRecord>> loadPeers(String userId) async {
+    final map = secrets.load(userId);
+    final raw = map?[_kPeers];
+    if (raw is! String) return const [];
+    final Object decoded;
+    try {
+      decoded = jsonDecode(raw);
+    } on FormatException {
+      return const [];
+    }
+    // Битый секрет (не массив) — деградация в пустой список, а не TypeError
+    // из cast'а (ревью PR 2): start() не должен падать.
+    if (decoded is! List) return const [];
+    final peers = <MeshPeerRecord>[];
+    for (final entry in decoded) {
+      if (entry is! Map<String, dynamic>) continue;
+      final record = MeshPeerRecord.tryParse(entry);
+      if (record != null) peers.add(record);
+    }
+    return peers;
+  }
+
+  @override
+  Future<void> savePeers(String userId, List<MeshPeerRecord> peers) async {
+    final map = Map<String, dynamic>.from(secrets.load(userId) ?? const {});
+    map[_kPeers] =
+        jsonEncode(peers.map((p) => p.toJson()).toList(growable: false));
+    await secrets.save(userId, map);
   }
 }
 
@@ -274,7 +429,13 @@ class _AckWaiter {
   final Completer<MeshAckData> completer = Completer<MeshAckData>();
   int remaining;
 
-  _AckWaiter(this.remaining);
+  _AckWaiter(this.remaining) {
+    // Ошибка (peer-left/timeout/rejected при дропе/ЗАМЕНЕ сессии tie-break'ом)
+    // обязана быть zone-безопасной: слушатель может появиться позже или
+    // не появиться вовсе (ферма 11, находки 1–2 — unhandled MeshUnavailable
+    // из peerLost ронял прогон). Доставка ожидающему push сохраняется.
+    completer.future.ignore();
+  }
 
   bool get isCompleted => completer.isCompleted;
 
@@ -303,15 +464,21 @@ class _PendingPairing {
 
 class _SessionEntry {
   final MeshSession session;
-  final MeshPeerRecord peer;
+  /// Запись пира; обновляется перезаписью при обновлении beaconKey новой
+  /// сессией (не final — смотри [MeshStorage._refreshBeaconKeyFor]).
+  MeshPeerRecord peer;
   bool helloSent;
+  /// Сессия создана нашим ИСХОДЯЩИМ подключением? Определяет tie-break
+  /// встречных подключений (инициатор сессии на проводе).
+  final bool outgoing;
   bool helloReceived = false;
   final Completer<void> helloWaiter = Completer<void>();
   final Map<String, _AckWaiter> acks = {};
   final Map<String, Completer<MeshTailData>> tails = {};
   final Map<String, Completer<MeshModelsData>> models = {};
 
-  _SessionEntry(this.session, this.peer, {required this.helloSent}) {
+  _SessionEntry(this.session, this.peer,
+      {required this.helloSent, required this.outgoing}) {
     // Ошибка дропа сессии (peer-left/rejected) не должна всплывать в zone,
     // если её никто не ждёт; ожидающий _awaitHello получает её отдельно.
     helloWaiter.future.ignore();
@@ -332,6 +499,9 @@ class MeshStorage {
 
   final Map<String, MeshPeerRecord> _peers = {};
   final Map<String, _SessionEntry> _sessions = {};
+  /// Подключения в полёте (маяк+wake+push стартуют ОДНО рукопожатие —
+  /// ревью PR 1): deviceId -> future готового entry.
+  final Map<String, Future<_SessionEntry>> _connecting = {};
   final Map<String, _AckWaiter> _acks = {};
   final Map<String, _PendingPairing> _pendingPairings = {};
   MeshPairingOffer? _pairingOffer;
@@ -404,7 +574,9 @@ class MeshStorage {
 
   // -- Жизненный цикл (D10) -----------------------------------------------
 
-  /// Запускает mesh под пользователем. Идемпотентно.
+  /// Запускает mesh под пользователем. Идемпотентно. Ключи и сопряжения
+  /// читаются из per-user сторов — смена пользователя не видит чужого
+  /// (D10/ревью PR 1).
   Future<void> start(String userId) async {
     if (_started) return;
     if (userId.isEmpty) {
@@ -414,7 +586,7 @@ class MeshStorage {
     _identity = await _loadOrCreateIdentity();
     _ownKeys = await _identity!.publicKey;
 
-    final loaded = await peerStore.loadPeers();
+    final loaded = await peerStore.loadPeers(userId);
     _peers
       ..clear()
       ..addEntries(loaded.map((p) => MapEntry(p.keys.deviceId, p)));
@@ -422,7 +594,14 @@ class MeshStorage {
     _started = true;
 
     if (link != null) {
-      await link!.start();
+      try {
+        await link!.start();
+      } on Object catch (e) {
+        // Линк может не подняться (порт занят, права) — mesh продолжается:
+        // исходящие к известным адресам и адрес из QR у пира остаются
+        // (запасной путь D7/«Риски»), как и маяк при неудаче ниже.
+        meshLog('mesh link failed to start', e);
+      }
       _incomingSub = link!.incoming.listen(_handleIncoming);
     }
     await _startBeacon();
@@ -432,12 +611,12 @@ class MeshStorage {
   }
 
   Future<MeshIdentity> _loadOrCreateIdentity() async {
-    final saved = await keyStore.loadIdentity();
+    final saved = await keyStore.loadIdentity(_userId!);
     if (saved != null) {
       return MeshIdentity.fromSeeds(saved);
     }
     final identity = await MeshIdentity.generate();
-    await keyStore.saveIdentity(await identity.seeds);
+    await keyStore.saveIdentity(_userId!, await identity.seeds);
     return identity;
   }
 
@@ -467,7 +646,9 @@ class MeshStorage {
     );
   }
 
-  /// Метки на текущий и следующий интервал (стык ротации).
+  /// Метка на ТЕКУЩИЙ интервал (обе метки в одном пакете сшивали интервалы
+  /// для наблюдателя — ревью PR 1). Приёмник допускает окно {-1, 0, +1}
+  /// ([_matchBeacon]) под расхождение часов и стык ротации.
   Future<void> _updateBeaconLabels() async {
     final b = beacon;
     if (b == null) return;
@@ -478,7 +659,6 @@ class MeshStorage {
       final key = record.beaconKey;
       if (key == null) continue;
       labels.add(await meshBeaconLabel(key, interval));
-      labels.add(await meshBeaconLabel(key, interval + 1));
     }
     b.labels = labels;
   }
@@ -498,8 +678,10 @@ class MeshStorage {
       final key = record.beaconKey;
       if (key == null) continue;
       if (_sessions.containsKey(record.keys.deviceId)) continue;
-      for (final delta in [interval, interval + 1]) {
-        final label = await meshBeaconLabel(key, delta);
+      // Окно {-1, 0, +1}: часы расходятся, метка сменяется между отправкой
+      // пира и нашим приёмом (отправитель шлёт только текущую).
+      for (final delta in const [-1, 0, 1]) {
+        final label = await meshBeaconLabel(key, interval + delta);
         if (payload.labels.contains(label)) {
           final endpoint = MeshLinkEndpoint(sourceAddress, payload.tcpPort);
           unawaited(
@@ -513,7 +695,8 @@ class MeshStorage {
   }
 
   /// Останавливает mesh: сессии, маяк, линк. Ожидающие операции получают
-  /// `peer-left`/`not-ready`. Ключи и сопряжения сохраняются (D10).
+  /// `peer-left`/`not-ready`. Ключи и сопряжения остаются в per-user
+  /// сторах и вернутся при следующем [start] (D10).
   Future<void> stop() async {
     if (!_started) return;
     _started = false;
@@ -529,6 +712,7 @@ class MeshStorage {
     for (final deviceId in List<String>.of(_sessions.keys)) {
       _dropSession(deviceId, code: MeshUnavailable.peerLeft);
     }
+    _connecting.clear();
     _failAllAcks(const MeshUnavailable(MeshUnavailable.peerLeft));
     _beaconLabelsTimer?.cancel();
     _beaconLabelsTimer = null;
@@ -538,6 +722,12 @@ class MeshStorage {
     await _incomingSub?.cancel();
     _incomingSub = null;
     await link?.stop();
+    // Жизненный цикл привязан к пользователю (D10): состояние сессии не
+    // переживает stop — личность, ключи и пиров держим только до выхода.
+    _identity = null;
+    _ownKeys = null;
+    _userId = null;
+    _peers.clear();
     meshLog('mesh stopped');
   }
 
@@ -594,14 +784,27 @@ class MeshStorage {
       throw const MeshUnavailable(MeshUnavailable.notReady);
     }
     final ready = _readyEntries(deviceId: deviceId);
-    if (ready.isEmpty && deviceId != null) {
-      // Пир известен, но не подключён — одна попытка подключения (v1).
-      final record = _peers[deviceId];
-      if (record == null) {
-        throw const MeshUnavailable(
-            MeshUnavailable.noPeer, 'device is not paired');
+    if (ready.isEmpty) {
+      if (deviceId != null) {
+        // Пир известен, но не подключён — одна попытка подключения (v1).
+        final record = _peers[deviceId];
+        if (record == null) {
+          throw const MeshUnavailable(
+              MeshUnavailable.noPeer, 'device is not paired');
+        }
+        ready.add(await _connectPeer(record));
+      } else {
+        // Адресат не указан и готовых нет — пробуем подключиться ко всем
+        // известным пирам (раньше сразу no-peer: ревью PR 1). Дедуп
+        // _connectPeer схлопывает параллельные попытки.
+        for (final record in List<MeshPeerRecord>.of(_peers.values)) {
+          try {
+            ready.add(await _connectPeer(record));
+          } on Object catch (e) {
+            meshLog('mesh push connect failed', e);
+          }
+        }
       }
-      ready.add(await _connectPeer(record));
     }
     if (ready.isEmpty) {
       throw const MeshUnavailable(MeshUnavailable.noPeer);
@@ -656,7 +859,10 @@ class MeshStorage {
     }
     final request =
         MeshTailRequestData(registryId: registryId, from: from, to: to);
+    // Zone-safe: peer-left/timeout при дропе/замене сессии не должен
+    // всплывать в зону, если ждущий pullTail уже вышел по своему таймауту.
     final completer = Completer<MeshTailData>();
+    completer.future.ignore();
     entry.tails[registryId] = completer;
     try {
       await entry.session.send(request.toFrame());
@@ -680,7 +886,9 @@ class MeshStorage {
     final entry = await _entryForRead(deviceId);
     final ref = 'm${++_ref}';
     final request = MeshModelsRequestData(modelIds: modelIds, ref: ref);
+    // Zone-safe: см. pullTail.
     final completer = Completer<MeshModelsData>();
+    completer.future.ignore();
     entry.models[ref] = completer;
     try {
       await entry.session.send(request.toFrame());
@@ -701,11 +909,21 @@ class MeshStorage {
       throw const MeshUnavailable(MeshUnavailable.notReady);
     }
     var entries = _readyEntries(deviceId: deviceId);
-    if (entries.isEmpty && deviceId != null) {
-      final record = _peers[deviceId];
-      if (record != null) {
-        final entry = await _connectPeer(record);
-        entries = [entry];
+    if (entries.isEmpty) {
+      if (deviceId != null) {
+        final record = _peers[deviceId];
+        if (record != null) {
+          final entry = await _connectPeer(record);
+          entries = [entry];
+        }
+      } else {
+        for (final record in List<MeshPeerRecord>.of(_peers.values)) {
+          try {
+            entries.add(await _connectPeer(record));
+          } on Object catch (e) {
+            meshLog('mesh pull connect failed', e);
+          }
+        }
       }
     }
     if (entries.isEmpty) {
@@ -727,10 +945,11 @@ class MeshStorage {
   // -- Сопряжение (D6) -----------------------------------------------------
 
   /// Первое устройство: создаёт QR-оффер (`type: 'meshPair'`) и разрешает
-  /// входящие запросы сопряжения до [cancelPairing]/[stop]. Адрес в оффер
-  /// попадает, если передан [addressHost] (порт по умолчанию — порт
-  /// слушателя LAN-линка); без адреса сопряжение возможно только при
-  /// работающем маяке или по адресам пиров.
+  /// входящие запросы сопряжения до [cancelPairing]/[stop]/завершения
+  /// сопряжения (после успешного PairAccept окно допуска незнакомых
+  /// закрывается). Адрес в оффер попадает, если передан [addressHost]
+  /// (порт по умолчанию — порт слушателя LAN-линка); без адреса сопряжение
+  /// возможно только при работающем маяке или по адресам пиров.
   Future<MeshPairingOffer> beginPairing({
     String? name,
     String? addressHost,
@@ -811,7 +1030,8 @@ class MeshStorage {
           throw const MeshUnavailable(
               MeshUnavailable.rejected, 'pinned keys mismatch');
         }
-        final entry = await _attach(hs.session, known, helloSent: true);
+        final entry =
+            await _attach(hs.session, known, helloSent: true, outgoing: true);
         await _sendHello(entry);
         await _awaitHello(entry);
         return known.info(connected: true);
@@ -840,7 +1060,8 @@ class MeshStorage {
       );
       _peers[peerId] = record;
       unawaited(_persistPeers());
-      final entry = await _attach(hs.session, record, helloSent: true);
+      final entry =
+          await _attach(hs.session, record, helloSent: true, outgoing: true);
       await _sendHello(entry);
       await _awaitHello(entry);
       unawaited(_updateBeaconLabels());
@@ -902,7 +1123,10 @@ class MeshStorage {
     MeshHandshakeResult hs;
     try {
       hs = await MeshHandshake.responder(channel, _identity!,
-          timeout: config.handshakeTimeout);
+          timeout: config.handshakeTimeout,
+          // Допуск ДО криптографии: незнакомому канал закрывается молча
+          // (ни hs2, ни ошибки; CPU-DoS снят — ревью PR 1).
+          acceptPeer: _admitPeer);
     } on MeshHandshakeException catch (e) {
       meshLog('mesh incoming handshake failed', e);
       await channel.close();
@@ -925,6 +1149,15 @@ class MeshStorage {
     }
   }
 
+  /// Допуск на рукопожатие: известные пиры всегда; при открытом окне
+  /// сопряжения — незнакомые тоже (pairRequest проверит пользователь).
+  /// После завершённого сопряжения окно закрывается ([_incomingPairing]).
+  Future<bool> _admitPeer(MeshIdentityPublic identity) async {
+    if (!_started) return false;
+    if (_peers.containsKey(identity.deviceId)) return true;
+    return _pairingOffer != null;
+  }
+
   Future<void> _afterHandshake(MeshHandshakeResult hs) async {
     final peerId = hs.peerIdentity.deviceId;
     if (peerId == ownDeviceId) {
@@ -939,15 +1172,16 @@ class MeshStorage {
         await _rejectWith(hs.session, MeshUnavailable.rejected);
         return;
       }
-      await _attach(hs.session, known, helloSent: false);
+      await _attach(hs.session, known, helloSent: false, outgoing: false);
       return;
     }
     if (_pairingOffer != null) {
       await _incomingPairing(hs);
       return;
     }
-    // Несопряжённому — ошибка и закрытие: ни ответа, ни полезной нагрузки
-    // (раздел 2.4).
+    // Незнакомые отсечены молча ещё на hs1 (acceptPeer до криптографии,
+    // раздел 2.4) — сюда попадают только известные/сопрягающиеся. Остаётся
+    // защита от гонки (unpair между допуском и аттачем): ошибка и закрытие.
     meshLog('mesh rejected unpaired peer');
     await _rejectWith(hs.session, MeshUnavailable.rejected);
   }
@@ -995,19 +1229,38 @@ class MeshStorage {
       await session.close();
       return;
     }
-    final beaconKey = await session.beaconKey();
-    final record = MeshPeerRecord(
-      keys: hs.peerIdentity,
-      userId: req.device.userId,
-      name: req.device.name,
-      beaconKey: beaconKey,
-      lastSeenAt: DateTime.now(),
-    );
-    _peers[peerId] = record;
-    unawaited(_persistPeers());
-    await session.send(MeshPairAcceptData(device: _ownDevice()).toFrame());
-    await _attach(session, record, helloSent: false);
+    MeshPeerRecord? record;
+    try {
+      final beaconKey = await session.beaconKey();
+      await session.send(MeshPairAcceptData(device: _ownDevice()).toFrame());
+      // Запись о пире — только после УСПЕШНОГО send(PairAccept): обрыв
+      // инициатора при подтверждении не оставляет stale-запись, блокирующую
+      // повторное сопряжение (ревью PR 1).
+      record = MeshPeerRecord(
+        keys: hs.peerIdentity,
+        userId: req.device.userId,
+        name: req.device.name,
+        beaconKey: beaconKey,
+        lastSeenAt: DateTime.now(),
+      );
+      _peers[peerId] = record;
+      unawaited(_persistPeers());
+      // Сопряжение завершено — окно допуска незнакомых закрыто (acceptPeer).
+      _pairingOffer = null;
+      await _attach(session, record, helloSent: false, outgoing: false);
+    } on Object {
+      // Pending уже удалён из карты: без этого catch ожидающий
+      // approvePairing висит вечно (бросок beaconKey/send на умершей сессии
+      // не доходит до catch в _handleIncoming).
+      if (!pending.result.isCompleted) {
+        pending.result.completeError(const MeshUnavailable(
+            MeshUnavailable.peerLeft, 'pairing aborted after approval'));
+      }
+      rethrow;
+    }
     if (!pending.result.isCompleted) {
+      // catch выше всегда rethrow: сюда попадаем только при успехе —
+      // record присвоен (промоушен без `!`).
       pending.result.complete(record.info(connected: true));
     }
     unawaited(_updateBeaconLabels());
@@ -1051,6 +1304,7 @@ class MeshStorage {
     MeshSession session,
     MeshPeerRecord peer, {
     required bool helloSent,
+    required bool outgoing,
   }) async {
     if (!_started) {
       // stop() во время in-flight connect/handshake: сессию не аттачим.
@@ -1060,9 +1314,18 @@ class MeshStorage {
     final peerId = peer.keys.deviceId;
     final old = _sessions[peerId];
     if (old != null) {
+      // Tie-break встречных подключений: остаётся сессия, чей ИНИЦИАТОР
+      // (исходящая сторона на проводе) имеет меньший deviceId — решение
+      // детерминированно одинаково на обеих сторонах, иначе взаимный
+      // разрыв при одновременных wake() (ревью PR 1).
+      if (!_candidateWins(old, candidateOutgoing: outgoing, peerId: peerId)) {
+        unawaited(session.close());
+        return old;
+      }
       _dropSession(peerId, code: MeshUnavailable.peerLeft);
     }
-    final entry = _SessionEntry(session, peer, helloSent: helloSent);
+    final entry = _SessionEntry(session, peer,
+        helloSent: helloSent, outgoing: outgoing);
     _sessions[peerId] = entry;
 
     // Слушатели замкнуты на СВОЙ entry: при замене живой сессии новой
@@ -1078,7 +1341,52 @@ class MeshStorage {
       meshLog('mesh session fault', fault);
       _dropSessionFor(entry, code: MeshUnavailable.peerLeft);
     });
+    // Попарный ключ маяка выводится из sessionId: каждая новая сессия
+    // обновляет его у обоих пиров (аттачат одну и ту же физическую сессию
+    // — см. tie-break), метки маяка остаются симметричными.
+    unawaited(_refreshBeaconKeyFor(entry));
     return entry;
+  }
+
+  /// Победитель tie-break: разные инициаторы — меньше deviceId; один
+  /// инициатор (реконнект после fault) — свежая сессия заменяет.
+  bool _candidateWins(
+    _SessionEntry existing, {
+    required bool candidateOutgoing,
+    required String peerId,
+  }) {
+    final myId = _ownKeys?.deviceId;
+    if (myId == null) return true;
+    final existingInitiator = existing.outgoing ? myId : peerId;
+    final candidateInitiator = candidateOutgoing ? myId : peerId;
+    if (existingInitiator != candidateInitiator) {
+      return candidateInitiator.compareTo(existingInitiator) < 0;
+    }
+    return true;
+  }
+
+  /// Обновляет beaconKey пира из sessionId свежей сессии.
+  Future<void> _refreshBeaconKeyFor(_SessionEntry entry) async {
+    final peerId = entry.peer.keys.deviceId;
+    try {
+      final beaconKey = await entry.session.beaconKey();
+      final current = _peers[peerId] ?? entry.peer;
+      final refreshed = MeshPeerRecord(
+        keys: current.keys,
+        userId: current.userId,
+        name: current.name,
+        beaconKey: beaconKey,
+        addresses: current.addresses,
+        lastSeenAt: current.lastSeenAt,
+      );
+      entry.peer = refreshed;
+      _peers[peerId] = refreshed;
+      unawaited(_persistPeers());
+      unawaited(_updateBeaconLabels());
+    } on Object catch (e) {
+      // Сессия умерла (дропнет слушателями) — ключ обновит следующая.
+      meshLog('mesh beacon key refresh failed', e);
+    }
   }
 
   /// Дроп сессии её собственным слушателем: guard «этот entry ещё жив?».
@@ -1090,12 +1398,15 @@ class MeshStorage {
   }
 
   Future<void> _sendHello(_SessionEntry entry) async {
+    entry.helloSent = true;
     try {
       await entry.session.send(MeshHelloData(
               device: _ownDevice(),
               heads: _provider?.helloHeads() ?? const [])
           .toFrame());
     } on Object catch (e) {
+      // ignore: avoid_print
+      print('DIAG hello send failed');
       meshLog('mesh hello send failed', e);
       _dropSessionFor(entry, code: MeshUnavailable.peerLeft);
       throw const MeshUnavailable(MeshUnavailable.peerLeft);
@@ -1150,8 +1461,16 @@ class MeshStorage {
           entry.acks.remove(data.ref);
         }
         return;
+      case kFramePairRequest:
+        // pairRequest от УЖЕ известного пира: у него стёрлись данные —
+        // повторное сопряжение не должно блокироваться stale-записью
+        // (раньше кадр игнорировался, сканер вис до таймаута: ревью PR 1).
+        unawaited(_onPairRequestFromKnown(entry, frame));
+        return;
       case kFrameError:
         final data = MeshErrorData.tryParse(frame);
+        // ignore: avoid_print
+        print('DIAG dispatch kFrameError code=${data?.code} entry=${entry.peer.keys.deviceId.substring(0, 8)} hello=${entry.helloReceived} outgoing=${entry.outgoing}');
         meshLog('mesh peer error', data?.code);
         if (!entry.helloReceived) {
           // Отказ до hello (наш запрос отклонён пиром) — сессия бесполезна.
@@ -1207,6 +1526,44 @@ class MeshStorage {
           deviceId: peerId, heads: data.heads, initial: true));
     }
     unawaited(_persistPeers());
+  }
+
+  /// Повторное сопряжение от известного пира (pairRequest на живой
+  /// сессии): пир закреплён и доказал личность подписью транскрипта —
+  /// подтверждения на экране не требуется, beaconKey уже обновлён аттачем
+  /// этой сессии.
+  Future<void> _onPairRequestFromKnown(_SessionEntry entry, MeshFrame frame) async {
+    final req = MeshPairRequestData.tryParse(frame);
+    final peerId = entry.peer.keys.deviceId;
+    if (req == null ||
+        req.device.deviceId != peerId ||
+        req.device.userId != _userId) {
+      meshLog('mesh bad pairRequest from known peer');
+      await _sendError(entry, MeshUnavailable.rejected);
+      _dropSessionFor(entry, code: MeshUnavailable.rejected);
+      return;
+    }
+    if (!_started) return;
+    final current = _peers[peerId] ?? entry.peer;
+    final updated = MeshPeerRecord(
+      keys: current.keys,
+      userId: current.userId,
+      name: req.device.name,
+      beaconKey: current.beaconKey,
+      addresses: current.addresses,
+      lastSeenAt: DateTime.now(),
+    );
+    entry.peer = updated;
+    _peers[peerId] = updated;
+    unawaited(_persistPeers());
+    try {
+      await entry.session
+          .send(MeshPairAcceptData(device: _ownDevice()).toFrame());
+    } on Object {
+      // пир ушёл — дропнет слушатель сессии
+    }
+    meshLog('mesh re-paired with ${req.device.name}');
+    _emitPeers();
   }
 
   Future<void> _onTailRequest(_SessionEntry entry, MeshFrame frame) async {
@@ -1274,6 +1631,8 @@ class MeshStorage {
 
   // -- Исходящие подключения ---------------------------------------------------
 
+  /// Дедуп in-flight (ревью PR 1): маяк+wake+push при старте одновременно
+  /// получают ОДНО рукопожатие — остальные ждут его результат.
   Future<_SessionEntry> _connectPeer(MeshPeerRecord record,
       {MeshLinkEndpoint? hint}) async {
     final lnk = link;
@@ -1283,9 +1642,27 @@ class MeshStorage {
     final peerId = record.keys.deviceId;
     final existing = _sessions[peerId];
     if (existing != null && existing.helloReceived) return existing;
+    final inflight = _connecting[peerId];
+    if (inflight != null) return inflight;
+    final future = _doConnectPeer(record, hint: hint);
+    _connecting[peerId] = future;
+    // Часть ждущих может отвалиться до await — ошибка future не unhandled.
+    future.ignore();
+    try {
+      return await future;
+    } finally {
+      if (identical(_connecting[peerId], future)) {
+        _connecting.remove(peerId);
+      }
+    }
+  }
 
+  Future<_SessionEntry> _doConnectPeer(MeshPeerRecord record,
+      {MeshLinkEndpoint? hint}) async {
+    final lnk = link!;
+    final peerId = record.keys.deviceId;
     final endpoints = <MeshLinkEndpoint>[
-      if (hint != null) hint,
+      ?hint,
       ...record.addresses.where((a) => a != hint),
     ];
     if (endpoints.isEmpty) {
@@ -1293,6 +1670,9 @@ class MeshStorage {
     }
     Object? lastError;
     for (final endpoint in endpoints) {
+      if (!_started) {
+        throw const MeshUnavailable(MeshUnavailable.notReady);
+      }
       MeshLinkConnection conn;
       try {
         conn = await lnk.connect(endpoint, timeout: config.connectTimeout);
@@ -1322,7 +1702,8 @@ class MeshStorage {
         await hs.session.close();
         throw const MeshUnavailable(MeshUnavailable.notReady);
       }
-      final entry = await _attach(hs.session, record, helloSent: true);
+      final entry = await _attach(hs.session, record,
+          helloSent: true, outgoing: true);
       await _sendHello(entry);
       await _awaitHello(entry);
       return entry;
@@ -1387,6 +1768,8 @@ class MeshStorage {
   }
 
   void _failEntry(_SessionEntry entry, String code) {
+    // ignore: avoid_print
+    print('DIAG failEntry code=$code peer=${entry.peer.keys.deviceId.substring(0, 8)} acks=${entry.acks.keys.toList()}');
     for (final ref in List<String>.of(entry.acks.keys)) {
       entry.acks.remove(ref);
       _acks[ref]?.peerLost(code);
@@ -1413,8 +1796,10 @@ class MeshStorage {
   }
 
   Future<void> _persistPeers() async {
+    final userId = _userId;
+    if (userId == null) return;
     try {
-      await peerStore.savePeers(List.of(_peers.values));
+      await peerStore.savePeers(userId, List.of(_peers.values));
     } on Object catch (e) {
       meshLog('mesh peer store save failed', e);
     }

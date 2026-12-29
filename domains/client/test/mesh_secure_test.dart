@@ -25,6 +25,11 @@ Future<(MeshRawChannel, MeshRawChannel, MemoryMeshLink, MemoryMeshLink)>
   return (MeshRawChannel(client), MeshRawChannel(serverConn), linkA, linkB);
 }
 
+/// Фиксированный sessionId тестовых сессий — он же AAD конвертов
+/// (ревью PR 1: AAD = sessionId).
+final Uint8List _testSessionId =
+    Uint8List.fromList(List.filled(32, 0x33));
+
 /// Пара сессий с выбранными ключами поверх memory-пайпов — для тестов MAC.
 Future<(MeshSession, MeshSession)> _manualSessions() async {
   final net = MemoryMeshNetwork();
@@ -40,7 +45,7 @@ Future<(MeshSession, MeshSession)> _manualSessions() async {
 
   final kAB = Uint8List.fromList(List.filled(32, 0x11));
   final kBA = Uint8List.fromList(List.filled(32, 0x22));
-  final sid = Uint8List.fromList(List.filled(32, 0x33));
+  final sid = _testSessionId;
   final idPub = MeshIdentityPublic(
     ed25519: Uint8List.fromList(List.filled(32, 5)),
     x25519: Uint8List.fromList(List.filled(32, 6)),
@@ -60,9 +65,10 @@ Future<(MeshSession, MeshSession)> _manualSessions() async {
   return (a, b);
 }
 
-/// Шифрует конверт так же, как MeshSession (для подмены/повтора).
+/// Шифрует конверт так же, как MeshSession (для подмены/повтора). AAD —
+/// sessionId сессии (ревью PR 1).
 Future<List<int>> _sealOuter(Uint8List key, int seq, MeshFrame inner,
-    {bool corruptMac = false}) async {
+    {required Uint8List sessionId, bool corruptMac = false}) async {
   final innerBytes = MeshFrameCodec.encodeBody(inner);
   final nonce = Uint8List(12);
   ByteData.view(nonce.buffer).setUint64(4, seq, Endian.big);
@@ -70,7 +76,7 @@ Future<List<int>> _sealOuter(Uint8List key, int seq, MeshFrame inner,
     innerBytes,
     secretKey: SecretKey(key),
     nonce: nonce,
-    aad: utf8.encode(kMeshAadInfo),
+    aad: sessionId,
   );
   final mac = Uint8List.fromList(sealed.mac.bytes);
   if (corruptMac && mac.isNotEmpty) {
@@ -165,9 +171,9 @@ void main() {
         expect(hsA.session.isClosed, isFalse);
 
         // Решающий бисект: ключи направлений обязаны зеркалиться.
-        expect(hsA.session.sendKey, orderedEquals(hsB.session.recvKey),
+        expect(hsA.session.sendKey!, orderedEquals(hsB.session.recvKey!),
             reason: 'sendKey(A) должен равняться recvKey(B)');
-        expect(hsA.session.recvKey, orderedEquals(hsB.session.sendKey),
+        expect(hsA.session.recvKey!, orderedEquals(hsB.session.sendKey!),
             reason: 'recvKey(A) должен равняться sendKey(B)');
 
         // Зонд канального уровня: сырой enc-кадр обязан дойти до канала B.
@@ -275,6 +281,87 @@ void main() {
       await linkA.stop();
       await linkB.stop();
     });
+
+    test('acceptPeer=false: канал закрывается молча до verify (ни hs2, '
+        'ни ошибки)', () async {
+      final (chA, chB, linkA, linkB) = await _rawChannelPair();
+      final responder = await MeshIdentity.generate();
+      final hsFuture = MeshHandshake.responder(chB, responder,
+          timeout: const Duration(seconds: 5),
+          acceptPeer: (peer) async => false);
+      // Пир с корректным рукопожатием: ответ — не hs2 и не error, а
+      // закрытие канала (ревью PR 1: «незнакомому — ни ответа»).
+      await expectLater(
+        MeshHandshake.initiator(chA, await MeshIdentity.generate(),
+            timeout: const Duration(seconds: 5)),
+        throwsA(isA<MeshHandshakeException>()),
+      );
+      await expectLater(
+          hsFuture,
+          throwsA(isA<MeshHandshakeException>()
+              .having((e) => e.code, 'code', kHandshakeRejectedCode)));
+      // Канал инициатора закрыт отвечающей стороной.
+      await expectLater(
+        chA.readRawFrame(const Duration(seconds: 2)),
+        throwsA(isA<MeshLinkClosedException>()),
+      );
+      await chB.close();
+      await chA.close();
+      await linkA.stop();
+      await linkB.stop();
+    });
+
+    test('acceptPeer=false отсекает ДО проверки подписи (мусорная подпись '
+        '→ rejected, не bad-signature)', () async {
+      final (chA, chB, linkA, linkB) = await _rawChannelPair();
+      final responder = await MeshIdentity.generate();
+      final hsFuture = MeshHandshake.responder(chB, responder,
+          timeout: const Duration(seconds: 5),
+          acceptPeer: (peer) async => false);
+      // hs1 с битой подписью: если допуска сработал ДО verify — отвечающая
+      // сторона вернёт rejected (молчаливое отсечение), а не bad-signature.
+      await chA.sendRaw(MeshFrameCodec.encode(MeshFrame(
+          kFrameHandshakeInit, kMeshProtocolVersion, {
+        'e': base64Encode(Uint8List.fromList(List.filled(32, 1))),
+        'i': base64Encode(Uint8List.fromList(List.filled(32, 2))),
+        'x': base64Encode(Uint8List.fromList(List.filled(32, 3))),
+        's': base64Encode(Uint8List.fromList(List.filled(64, 4))),
+      })));
+      await expectLater(
+          hsFuture,
+          throwsA(isA<MeshHandshakeException>()
+              .having((e) => e.code, 'code', kHandshakeRejectedCode)));
+      await chB.close();
+      await chA.close();
+      await linkA.stop();
+      await linkB.stop();
+    });
+
+    test('acceptPeer=true пропускает к криптографии: рукопожатие проходит',
+        () async {
+      final (chA, chB, linkA, linkB) = await _rawChannelPair();
+      final responder = await MeshIdentity.generate();
+      final initiator = await MeshIdentity.generate();
+      final seen = <MeshIdentityPublic>[];
+      final hsFuture = MeshHandshake.responder(chB, responder,
+          timeout: const Duration(seconds: 10), acceptPeer: (peer) async {
+        seen.add(peer);
+        return true;
+      });
+      final hsA = await MeshHandshake.initiator(chA, initiator,
+          timeout: const Duration(seconds: 10));
+      final hsB = await hsFuture;
+      expect(seen, hasLength(1));
+      // Допуск видит личность ИНИЦИАТОРА (hs1).
+      expect(seen.single.fingerprint, (await initiator.publicKey).fingerprint);
+      expect(hsA.session.sendKey!, orderedEquals(hsB.session.recvKey!));
+      await hsA.session.close();
+      await hsB.session.close();
+      await chB.close();
+      await chA.close();
+      await linkA.stop();
+      await linkB.stop();
+    });
   });
 
   group('MAC-сессия', () {
@@ -316,11 +403,13 @@ void main() {
         final good = await _sealOuter(
             Uint8List.fromList(List.filled(32, 0x11)),
             0,
-            MeshAnnounceData(heads: const []).toFrame());
+            MeshAnnounceData(heads: const []).toFrame(),
+            sessionId: _testSessionId);
         final bad = await _sealOuter(
             Uint8List.fromList(List.filled(32, 0x11)),
             1,
             MeshAnnounceData(heads: const []).toFrame(),
+            sessionId: _testSessionId,
             corruptMac: true);
         await a.channel.sendRaw(good);
         await a.channel.sendRaw(bad);
@@ -342,7 +431,8 @@ void main() {
         final frame = await _sealOuter(
             Uint8List.fromList(List.filled(32, 0x11)),
             0,
-            MeshAnnounceData(heads: const []).toFrame());
+            MeshAnnounceData(heads: const []).toFrame(),
+            sessionId: _testSessionId);
         await a.channel.sendRaw(frame);
         await a.channel.sendRaw(frame); // повтор того же нонса
 
@@ -363,7 +453,8 @@ void main() {
         final alien = await _sealOuter(
             Uint8List.fromList(List.filled(32, 0xAB)), // не наш ключ
             0,
-            MeshAnnounceData(heads: const []).toFrame());
+            MeshAnnounceData(heads: const []).toFrame(),
+            sessionId: _testSessionId);
         await a.channel.sendRaw(alien);
         final fault =
             await b.faults.first.timeout(const Duration(seconds: 5));

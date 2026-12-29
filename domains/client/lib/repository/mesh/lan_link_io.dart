@@ -123,11 +123,18 @@ class LanMeshLink implements MeshLink {
     MeshLinkEndpoint endpoint, {
     Duration timeout = const Duration(seconds: 5),
   }) async {
-    final socket = await Socket.connect(
-      endpoint.host,
-      endpoint.port,
-      timeout: timeout,
-    );
+    final Socket socket;
+    try {
+      socket = await Socket.connect(
+        endpoint.host,
+        endpoint.port,
+        timeout: timeout,
+      );
+    } on Object catch (e) {
+      // Контракт линка: недоступность конечной точки — всегда
+      // MeshLinkUnreachableException, не SocketException (ревью PR 1).
+      throw MeshLinkUnreachableException('$e');
+    }
     final conn = LanMeshConnection(socket);
     _connections.add(conn);
     conn.done.then((_) => _connections.remove(conn));
@@ -157,6 +164,12 @@ class MeshBeacon {
   RawDatagramSocket? _socket;
   Timer? _timer;
   bool _started = false;
+  // ЕДИНСТВЕННЫЙ подписчик сокета живёт здесь: ошибки сокета (EPERM на
+  // send у части прошивок приходит асинхронно через reportError) consume'тся
+  // на источнике и не могут всплыть в зону теста/приложения (ферма,
+  // прогон 11: unhandled EPERM ронял прогон).
+  final _sightings = StreamController<MeshBeaconSighting>.broadcast();
+  StreamSubscription<RawSocketEvent>? _socketSub;
 
   int tcpPort = 0;
   List<String> labels = const [];
@@ -169,22 +182,73 @@ class MeshBeacon {
 
   bool get isStarted => _started;
 
+  /// Последняя ошибка отправки маяка; null = ошибок не было. Для
+  /// диагностики сред: часть прошивок (Samsung/Knox, некоторые MIUI)
+  /// блокирует UDP-send на broadcast-сокете (EPERM) — mesh продолжает
+  /// работать по адресам из QR/пиров (запасной путь D7).
+  Object? lastSendError;
+
+  /// Отправка маяка жива (ошибок send не было с момента start).
+  bool get sendHealthy => lastSendError == null;
+
   /// Порог приёма: и слушает, и может отправлять.
   Future<void> start() async {
     if (_started) return;
-    _socket = await RawDatagramSocket.bind(
-      InternetAddress.anyIPv4,
-      beaconPort,
-      reuseAddress: true,
-      reusePort: false,
-    );
+    await _bindWithRetry();
     // SO_BROADCAST обязателен: без него send на 255.255.255.255 молча
     // возвращает 0 — EACCES SDK гасит в микротаске reportError,
     // try/catch вокруг send не ловит (ревью №1).
     _socket!.broadcastEnabled = true;
+    // Ошибки сокета (в т.ч. асинхронный reportError от send) поглощаются
+    // здесь — подписка на события ЕДИНСТВЕННАЯ.
+    _socketSub = _socket!.listen((event) {
+      if (event != RawSocketEvent.read) return;
+      while (true) {
+        final datagram = _socket!.receive();
+        if (datagram == null) break;
+        final payload = MeshBeaconPayload.tryParse(datagram.data);
+        if (payload == null) continue;
+        _sightings.add(MeshBeaconSighting(
+            sourceAddress: datagram.address.address, payload: payload));
+      }
+    }, onError: (Object e) {
+      lastSendError = e;
+      meshLog('mesh beacon socket error', e);
+    }, cancelOnError: false);
     _started = true;
+    // try/catch вокруг _send: на прошивках, блокирующих UDP-send (EPERM
+    // через reportError), таймер не должен ронять зону теста/приложения.
     _send();
-    _timer = Timer.periodic(interval, (_) => _send());
+    _timer = Timer.periodic(interval, (_) {
+      try {
+        _send();
+      } on Object catch (e) {
+        lastSendError = e;
+      }
+    });
+  }
+
+  /// Bind с коротким ретраем: RawDatagramSocket.close() — void, порт
+  /// освобождается асинхронно; мгновенный rebind на stop→start (D10:
+  /// выход→вход) ловит EADDRINUSE. Не смогли — бросаем (как раньше),
+  /// запасной путь — адрес из QR.
+  Future<void> _bindWithRetry() async {
+    Object? lastError;
+    for (var attempt = 0; attempt < 6; attempt++) {
+      try {
+        _socket = await RawDatagramSocket.bind(
+          InternetAddress.anyIPv4,
+          beaconPort,
+          reuseAddress: true,
+          reusePort: false,
+        );
+        return;
+      } on Object catch (e) {
+        lastError = e;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    }
+    throw lastError!;
   }
 
   void _send() {
@@ -198,37 +262,30 @@ class MeshBeacon {
       // send не бросает: неудача — короткий возврат (0) и ошибка в
       // reportError. Логируем, чтобы маяк не умирал молча.
       if (sent < payload.length) {
+        lastSendError = 'short send: $sent of ${payload.length}';
         meshLog('mesh beacon short send', 'sent $sent of ${payload.length}');
       }
     } on Object catch (e) {
-      // Broadcast может быть зажат прошивкой/сетью — запасной путь адрес
-      // из QR (раздел «Риски»). Не роняем.
+      // Broadcast может быть зажат прошивкой/сетью (Samsung/MIUI EPERM) —
+      // запасной путь адрес из QR/пиров (раздел «Риски»). Не роняем.
+      lastSendError = e;
       meshLog('mesh beacon send failed', e);
     }
   }
 
-  /// Поток принятых датаграмм с разобранным payload. Читает сокет:
-  /// подписчик один (хранилище); до [start] поток пуст.
-  Stream<MeshBeaconSighting> get received async* {
-    final socket = _socket;
-    if (socket == null) return;
-    await for (final event in socket) {
-      if (event != RawSocketEvent.read) continue;
-      final datagram = socket.receive();
-      if (datagram == null) continue;
-      final payload = MeshBeaconPayload.tryParse(datagram.data);
-      if (payload == null) continue;
-      yield MeshBeaconSighting(
-        sourceAddress: datagram.address.address,
-        payload: payload,
-      );
-    }
-  }
+  /// Поток принятых датаграмм с разобранным payload. Сокет читает сам
+  /// маяк (единственный подписчик, ошибки поглощаются на источнике);
+  /// здесь — broadcast-трансляция разобранных sighting'ов. До [start]
+  /// поток пуст; после [stop] события не появляются (подписчики хранилища
+  /// переживают stop/start, D10).
+  Stream<MeshBeaconSighting> get received => _sightings.stream;
 
   Future<void> stop() async {
     _started = false;
     _timer?.cancel();
     _timer = null;
+    await _socketSub?.cancel();
+    _socketSub = null;
     _socket?.close();
     _socket = null;
   }
