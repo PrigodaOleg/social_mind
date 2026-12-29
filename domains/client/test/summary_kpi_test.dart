@@ -123,7 +123,7 @@ Future<AppRouterDelegate> _pump(
       args: {},
     ),
     routes: {
-      '/home': (Repository r) => HomePage(r),
+      '/home': (Repository r) => HomePage(r, summaryNow: _fixedNow),
       '/tasklist': _stubPage,
       '/tasklists': _stubPage,
       '/invitations': _stubPage,

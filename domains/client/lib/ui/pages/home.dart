@@ -57,10 +57,17 @@ class HomePage extends StatelessWidget {
     {
       super.key,
       this.title,
+      this.summaryNow,
     }
   );
   final String? title;
   final Repository repository;
+
+  /// Точка «сейчас» для KPI-дедлайнов (паттерн [TaskListTile.now]):
+  /// null — DateTime.now(). Инжект для тестов — CI живёт в другой
+  /// календарной сутки, чем локальная машина; виджет-тесты прибивают
+  /// «сегодня» фиксированным временем.
+  final DateTime Function()? summaryNow;
 
   @override
   Widget build(BuildContext context) {
@@ -70,8 +77,10 @@ class HomePage extends StatelessWidget {
       // без периодики: периодический опрос санкционирован только
       // открытому экрану инбокса (его InvitationBloc), session-scoped
       // «Сводка» второго поллера не заводит.
-      create: (_) => SummaryBloc(repository: repository)
-        ..add(const SummaryStateInitRequested()),
+      create: (_) => SummaryBloc(
+        repository: repository,
+        nowSource: summaryNow,
+      )..add(const SummaryStateInitRequested()),
       child: HomeView(title: title, repository: repository),
     );
   }
