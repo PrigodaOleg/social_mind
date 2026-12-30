@@ -1654,6 +1654,18 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'Личное'**
   String get personalDomainTitle;
+
+  /// No description provided for @workshopSizeKb.
+  ///
+  /// In ru, this message translates to:
+  /// **'{n} КБ'**
+  String workshopSizeKb(int n);
+
+  /// No description provided for @workshopSizeMb.
+  ///
+  /// In ru, this message translates to:
+  /// **'{n} МБ'**
+  String workshopSizeMb(String n);
 }
 
 class _AppLocalizationsDelegate

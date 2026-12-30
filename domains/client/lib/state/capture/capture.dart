@@ -291,9 +291,9 @@ class CaptureBloc extends Bloc<CaptureEvent, CaptureState> {
   }
 
   String _markerKind(CaptureZone zone) => switch (zone) {
-        CaptureZone.branch => ThoughtMarkerKind.branch,
-        CaptureZone.important => ThoughtMarkerKind.important,
-        CaptureZone.question => ThoughtMarkerKind.question,
+        CaptureZone.branch => ThoughtMarker.kindBranch,
+        CaptureZone.important => ThoughtMarker.kindImportant,
+        CaptureZone.question => ThoughtMarker.kindQuestion,
         CaptureZone.none => '',
       };
 
@@ -408,10 +408,3 @@ class CaptureBloc extends Bloc<CaptureEvent, CaptureState> {
   }
 }
 
-/// Виды маркеров (строки документов; дублируют ThoughtMarker.kinds для
-/// локального свитча зон).
-class ThoughtMarkerKind {
-  static const branch = 'branch';
-  static const important = 'important';
-  static const question = 'question';
-}

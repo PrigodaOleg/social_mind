@@ -7,6 +7,7 @@ import 'package:kinnee/state/state.dart';
 
 import '../keys.dart';
 import '../l10n/app_localizations.dart';
+import '../pages/workshop.dart';
 
 /// Корневой оверлей захвата (шаг 16, D11/D12): скрим, волна от реальной
 /// амплитуды, три дуги-сектора вокруг пальца, лента маркеров, карточка
@@ -331,8 +332,8 @@ class _SavedCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
                 TextButton(
-                  onPressed: () => Navigator.of(context)
-                      .pushNamed('/workshop'),
+                  onPressed: () =>
+                      Navigator.of(context).pushNamed(WorkshopPage.routeName),
                   child: Text(l.captureOpenWorkshop),
                 ),
               ],

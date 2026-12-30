@@ -1,4 +1,4 @@
-{
+﻿﻿{
     "applicationTitle": "Близкие",
     "navTabTimeline": "Расписание",
     "navTabDashboard": "Сводка",
@@ -375,6 +375,22 @@
                 "type": "int"
             },
             "size": {
+                "type": "String"
+            }
+        }
+    },
+    "workshopSizeKb": "{n} КБ",
+    "workshopSizeMb": "{n} МБ",
+    "@workshopSizeKb": {
+        "placeholders": {
+            "n": {
+                "type": "int"
+            }
+        }
+    },
+    "@workshopSizeMb": {
+        "placeholders": {
+            "n": {
                 "type": "String"
             }
         }

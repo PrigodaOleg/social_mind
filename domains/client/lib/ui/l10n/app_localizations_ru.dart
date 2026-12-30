@@ -864,4 +864,14 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get personalDomainTitle => 'Личное';
+
+  @override
+  String workshopSizeKb(int n) {
+    return '$n КБ';
+  }
+
+  @override
+  String workshopSizeMb(String n) {
+    return '$n МБ';
+  }
 }

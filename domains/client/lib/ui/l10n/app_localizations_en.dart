@@ -861,4 +861,14 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get personalDomainTitle => 'Personal';
+
+  @override
+  String workshopSizeKb(int n) {
+    return '$n KB';
+  }
+
+  @override
+  String workshopSizeMb(String n) {
+    return '$n MB';
+  }
 }

@@ -1,4 +1,4 @@
-{
+﻿﻿{
     "applicationTitle": "Kinnee",
     "navTabTimeline": "Schedule",
     "navTabDashboard": "Summary",
@@ -340,6 +340,22 @@
                 "type": "int"
             },
             "size": {
+                "type": "String"
+            }
+        }
+    },
+    "workshopSizeKb": "{n} KB",
+    "workshopSizeMb": "{n} MB",
+    "@workshopSizeKb": {
+        "placeholders": {
+            "n": {
+                "type": "int"
+            }
+        }
+    },
+    "@workshopSizeMb": {
+        "placeholders": {
+            "n": {
                 "type": "String"
             }
         }

@@ -211,9 +211,22 @@ class ThoughtCaptureController {
     try {
       result = await take.service.stop();
     } catch (error) {
+      // Исключение рекордера на остановке (5.3): данных нет - failed с
+      // причиной (карточка «Не записалось» в «Мастерской»), файл вон.
       print('ThoughtCapture: stop failed: $error');
-      await _dropThought(thought, inboxId: take.inboxId);
-      return const VoiceResult(outcome: VoiceOutcome.discarded);
+      await _repo.saveModel(thought.copyWith(
+        status: RawThought.statusFailed,
+        endReason: RawThought.endReasonError,
+        markers: take.markers,
+        durationMs: 0,
+        audioBytes: 0,
+      ));
+      await _audioStore.delete(thought.audioPath);
+      return VoiceResult(
+        outcome: VoiceOutcome.failed,
+        thoughtId: thought.id,
+        markersCount: take.markers.length,
+      );
     }
     final bytes = result.bytes;
     // < 500 мс без маркеров - отброс молча (строка и файл/blob, Q4):
@@ -364,12 +377,9 @@ class ThoughtCaptureController {
   }
 
   /// Хранилище аудио контроллера: тот же инстанс у «Мастерской» (блок
-  /// опрашивает доступность исходников на ЭТОМ устройстве) и тестов.
+  /// опрашивает доступность исходников на ЭТОМ устройстве), у плеера
+  /// карточки и у тестов (фейк-проверки файла/blob).
   CaptureAudioStore get audioStore => _audioStore;
-
-  /// Тестам: доступ к хранилищу аудио (фейк-проверки файла/blob).
-  @visibleForTesting
-  CaptureAudioStore get audioStoreForTest => _audioStore;
 
   /// Тестам: ветка восстановления прерванной записи (та же, что в
   /// ThoughtRecovery.run).

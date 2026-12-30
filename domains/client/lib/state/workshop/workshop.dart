@@ -165,6 +165,11 @@ class WorkshopBloc extends Bloc<WorkshopEvent, WorkshopState> {
   /// собственный инстанс bloc'а в тестах всегда отвечал «исходника нет».
   CaptureAudioStore get _store => _capture.audioStore;
 
+  /// Хранилище аудио для UI (плеер карточки резолвит URL ТОЛЬКО через него:
+  /// blob-реестр web инстанс-локален - свой инстанс вернул бы null и
+  /// кнопка Play молча не играла, D15/D18).
+  CaptureAudioStore get audioStore => _capture.audioStore;
+
   @override
   Future<void> close() {
     _repo.removeSyncListener(_subscriberId);
@@ -225,11 +230,16 @@ class WorkshopBloc extends Bloc<WorkshopEvent, WorkshopState> {
     final inbox = state.inbox;
     if (inbox == null) return;
     // Правит пользователь (владение полями 3.5): копией, не экземпляром
-    // из хранилища.
+    // из хранилища. Возврат из архива восстанавливает статус по источнику:
+    // текст - transcribed, голос - raw_audio (ждал расшифровки шага 17).
+    // Классифицированные/запланированные в архив вручную не уходят (UI v1).
+    final restoredStatus = event.thought.source == RawThought.sourceText
+        ? RawThought.statusTranscribed
+        : RawThought.statusRawAudio;
     final copy = event.thought.copyWith(
       status: event.archive
           ? RawThought.statusArchived
-          : RawThought.statusRawAudio,
+          : restoredStatus,
     );
     await _repo.saveModel(copy);
     add(const WorkshopRefreshRequested());

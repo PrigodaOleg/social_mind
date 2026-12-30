@@ -124,7 +124,7 @@ void main() {
     expect(finished.audioChannels, 1);
     expect(finished.audioBytes, greaterThan(32000));
     // Исходник в хранилище.
-    final store = controller.audioStoreForTest as MemoryCaptureAudioStore;
+    final store = controller.audioStore as MemoryCaptureAudioStore;
     expect(await store.has('thoughts/$id.wav'), isTrue);
     // release-метрика.
     expect(metrics.samples.map((s) => s.kind), contains('release'));
@@ -171,7 +171,7 @@ void main() {
     // Строки нет.
     expect(repo.getModel<RawThought>(id!), isNull);
     // Файла нет.
-    final store = controller.audioStoreForTest as MemoryCaptureAudioStore;
+    final store = controller.audioStore as MemoryCaptureAudioStore;
     expect(await store.has('thoughts/$id.wav'), isFalse);
     // Личный домен создан (захват был), но пуст.
     final inbox = repo.thoughtInboxOf(repo.personalDomain());

@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart' show DateFormat, Intl;
-import 'package:kinnee/capture/capture_audio_store_factory.dart';
 import 'package:kinnee/capture/thought_player.dart';
 import 'package:kinnee/repository/models/models.dart';
 import 'package:kinnee/repository/repository.dart';
@@ -106,7 +105,7 @@ class _WorkshopView extends StatelessWidget {
               Text(
                 l.workshopAudioBudget(
                   state.audioFiles,
-                  _formatBytes(state.audioBytes),
+                  _formatBytes(state.audioBytes, l),
                 ),
                 textAlign: TextAlign.center,
                 style: TextStyle(
@@ -122,9 +121,10 @@ class _WorkshopView extends StatelessWidget {
     );
   }
 
-  String _formatBytes(int bytes) {
-    if (bytes < 1024 * 1024) return '${bytes ~/ 1024} КБ';
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} МБ';
+  // Единицы - из ARB (не хардкод поверх локали).
+  String _formatBytes(int bytes, AppLocalizations l) {
+    if (bytes < 1024 * 1024) return l.workshopSizeKb(bytes ~/ 1024);
+    return l.workshopSizeMb((bytes / (1024 * 1024)).toStringAsFixed(1));
   }
 }
 
@@ -179,9 +179,10 @@ class _ThoughtCardState extends State<_ThoughtCard> {
   void _togglePlay() {
     if (!view.canPlay) return;
     if (_player == null) {
-      // URL резолвит хранилище аудио (blob web / файл IO).
+      // URL резолвит ХРАНИЛИЩЕ КОНТРОЛЛЕРА (blob web инстанс-локален -
+      // свой инстанс вернул бы null и кнопка молча не играла, D15/D18).
       () async {
-        final store = createPlatformAudioStore();
+        final store = context.read<WorkshopBloc>().audioStore;
         final url = await store.url(thought.audioPath);
         if (url == null || !mounted) return;
         final player = ThoughtPlayer.forUrl(url);

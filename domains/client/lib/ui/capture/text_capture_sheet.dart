@@ -12,6 +12,18 @@ import '../l10n/app_localizations.dart';
 /// поэтому bloc передаётся аргументом, не читается из context.
 Future<void> showTextCaptureSheet(BuildContext context, CaptureBloc bloc) async {
   final controller = TextEditingController();
+  try {
+    await _showSheet(context, bloc, controller);
+  } finally {
+    controller.dispose();
+  }
+}
+
+Future<void> _showSheet(
+  BuildContext context,
+  CaptureBloc bloc,
+  TextEditingController controller,
+) async {
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
