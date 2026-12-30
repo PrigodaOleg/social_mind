@@ -94,23 +94,32 @@ class _StorageConnectSheetState extends State<StorageConnectSheet> {
     try {
       // Повторное сканирование уже подключённого хранилища - без диалога
       // (2.5): сразу к цели. Подтверждением считается сам шаг 2 листа.
-      final connected =
-          widget.repository.isStorageConnected(offer) ||
-              await widget.repository.connectStorage(
-                offer,
-                secret: await _secretForConnect(),
-                onConfirm: (confirmedOffer) async => confirmedOffer == offer,
-              );
-      if (!connected) {
-        if (mounted) Navigator.pop(context, StorageConnectResult.invalid);
-        return;
+      var connected = widget.repository.isStorageConnected(offer);
+      try {
+        connected = connected ||
+            await widget.repository.connectStorage(
+              offer,
+              secret: await _secretForConnect(),
+              onConfirm: (confirmedOffer) async => confirmedOffer == offer,
+            );
+        if (connected) {
+          connected = await widget.repository
+              .moveDomainToStorage(widget.domain, offer.connectKey);
+        }
+      } catch (e) {
+        // Ошибка подписок/пробуждения после УСПЕШНОГО подключения не должна
+        // теряться молча (она уходит своему вызвавшему по контракту
+        // _enqueueRegistryWatch): пользователь видит честный отказ листа -
+        // подключение само восстановится сессией при возврате сети.
+        print('Storage connect sheet: $e');
+        connected = false;
       }
-      final moved =
-          await widget.repository.moveDomainToStorage(widget.domain, offer.connectKey);
       if (!mounted) return;
       Navigator.pop(
         context,
-        moved ? StorageConnectResult.connected : StorageConnectResult.invalid,
+        connected
+            ? StorageConnectResult.connected
+            : StorageConnectResult.invalid,
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -208,6 +217,9 @@ class _StorageConnectSheetState extends State<StorageConnectSheet> {
               ],
             ),
           ] else ...[
+            Text(l.storageConnectConfirmTitle,
+                style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 8),
             Text(l.storageConnectOfferedBy(
               offer.originatorName.isNotEmpty
                   ? offer.originatorName

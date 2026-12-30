@@ -56,7 +56,12 @@ class HomeTrackingStorage extends RemoteStorage {
   final Map<String, Model> stored = {};
 
   @override
-  Future<bool> init(String instance, {String? anonKey, Map<String, String>? params, String? appName}) async {
+  Future<bool> init(
+    String instance, {
+    String? anonKey,
+    Map<String, String>? params,
+    String? appName,
+  }) async {
     if (throwOnInit) throw Exception('init failed');
     initInstance = instance;
     initUnconfigured = !initResult && initUnconfiguredResult;

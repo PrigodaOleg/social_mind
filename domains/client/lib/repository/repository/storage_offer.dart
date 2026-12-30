@@ -12,7 +12,8 @@ bool isSafeRemotePathId(String? id) {
   return _safeIdRegExp.hasMatch(id);
 }
 
-/// Оффер хранилища из QR-кода `storageJoin` (шаг 11 ред. 2, K5): тип/// транспорта, инстанс (id проекта) и публичные параметры подключения
+/// Оффер хранилища из QR-кода `storageJoin` (шаг 11 ред. 2, K5): тип
+/// транспорта, инстанс (id проекта) и публичные параметры подключения
 /// проекта. Тот же QR-конверт, что у знакомства: URL лендинга
 /// [acquaintanceLinkBaseUrl] (или схема [acquaintanceAppScheme], или голый
 /// payload) с `d` = base64url от JSON
@@ -30,8 +31,8 @@ class StorageOffer {
   })  : assert(storageType.isNotEmpty),
         assert(instance.isNotEmpty);
 
-  /// Ключ [Repository.knownRemoteStorages] - тип транспорта
-  /// ('FirebaseRealtimeDatabase').
+  /// Ключ [Repository.knownRemoteStorages] -
+  /// тип транспорта ('FirebaseRealtimeDatabase').
   final String storageType;
 
   /// Инстанс (для Firebase - id проекта).

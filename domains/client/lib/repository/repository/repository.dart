@@ -2875,22 +2875,27 @@ class Repository {
   // Собираем ID всех моделей из транзакций [registries] и считываем их изменения.
   // Реестр знает только ID; чтение моделей - транспортная операция
   // ([_fetchModelsForRegistry]); моделям без локального адреса хранилище
-  // подсказывает реестр, который их принёс (докачка, шаг 11).
+  // подсказывает реестр, который их принёс (докачка, шаг 11). Читаются ВСЕ
+  // id - реестр с потерявшим готовность транспортом не выбрасывает свои
+  // модели из чтения (они идут по фолбэку, как раньше): неполная база
+  // ребейза отменяет цикл (guard read.failed ниже), а не молчит.
   Future<Map<String, Model>> _getRemoteChanges(
     Map<String, Registry> registries,
   ) async {
+    final allModels = <String>{};
     final storageById = <String, RemoteStorage>{};
     for (final entry in registries.entries) {
       final storage = _storageForRegistry(entry.key);
-      if (storage == null) continue;
       for (final transaction in entry.value.transactions.values) {
+        allModels.addAll(transaction.changes);
+        if (storage == null) continue;
         for (final id in transaction.changes) {
           storageById[id] = storage;
         }
       }
     }
     final read = await _fetchModelsForRegistry(
-      storageById.keys.toList(),
+      allModels.toList(),
       storageById: storageById,
     );
     if (read.failed.isNotEmpty) {

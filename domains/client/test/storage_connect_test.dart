@@ -6,6 +6,7 @@ import 'package:hashlib/hashlib.dart';
 import 'package:kinnee/remote_storage/firebase_realtime_database.dart';
 import 'package:kinnee/remote_storage/remote_storage.dart';
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/repository/repository/invitations.dart';
 import 'package:kinnee/repository/repository/storage_offer.dart';
 
 import 'testing/memory_local_storage.dart';
@@ -236,9 +237,7 @@ void main() {
       expect(parseStorageJoinQr(bare)!.instance, 'partner-project');
       // Чужой тип (acquaintance) - null.
       expect(
-        parseStorageJoinQr(
-          'https://prigodaoleg.github.io/social_mind/join.html?d=eyJ0eXBlIjoiYWNxdWFpbnRhbmNlIn0',
-        ),
+        parseStorageJoinQr('$acquaintanceLinkBaseUrl?d=eyJ0eXBlIjoiYWNxdWFpbnRhbmNlIn0'),
         isNull,
       );
       expect(parseStorageJoinQr('мусор'), isNull);

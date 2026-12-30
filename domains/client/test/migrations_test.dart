@@ -544,7 +544,12 @@ class _TracedRemoteStorage extends RemoteStorage {
   final List<String> trace;
 
   @override
-  Future<bool> init(String instance, {String? anonKey, Map<String, String>? params, String? appName}) async {
+  Future<bool> init(
+    String instance, {
+    String? anonKey,
+    Map<String, String>? params,
+    String? appName,
+  }) async {
     trace.add('remote-init');
     return false;
   }
