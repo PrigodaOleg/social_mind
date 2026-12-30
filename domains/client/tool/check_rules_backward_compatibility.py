@@ -54,6 +54,8 @@ from prepare_firebase_rules import sanitize  # noqa: E402
 #   u2   - second user: invitee, outsider for u1's domain
 #   u4   - participant of u1's domain (votes on invitations)
 #   u3   - stranger: authenticated, unrelated to anything
+#   u9   - the future owner of a squatted uid path (owns nothing when the
+#          squat is written by u3)
 #   bad  - authenticated with a foreign email (not an app account)
 #   anon - no token at all
 ACTORS = {
@@ -62,6 +64,7 @@ ACTORS = {
     'u4': 'u4@a.aa',
     'u5': 'u5@a.aa',  # owner of the backward-compatibility chain
     'u3': 'u3@a.aa',
+    'u9': 'u9@a.aa',
     'bad': 'someone@evil.example',
     'anon': None,
 }
@@ -203,6 +206,171 @@ OPERATIONS = [
     op('user_lists_undeclared_domain', 'u1', 'PATCH', '', {
         **tx('r1', 6, 'r1-5', 'u1', {'u1': ''}),
         'models/u1/domainsIds/d-nowhere': ''}, 'deny'),
+    # --- новый тип модели без правки правил (шаг 22, «конверт без типов») ---
+    # Правила кодируют доступ и форму конверта, а не схему типов: таблица
+    # пар «родитель -> ребёнок» ушла из parents/$pid, класс модели
+    # (контейнер/ребёнок) определяется наличием registryId. Новый тип пишут
+    # по общим путям: ребёнок - с обратной ссылкой родителя (children/
+    # domainsIds), контейнер - с genesis своего реестра. При старых правилах
+    # (таблица пар) первые две записи отвергались - expect='allow' фиксирует
+    # новое разрешение.
+    op('new_type_child_under_domain', 'u1', 'PATCH', '', {
+        'models/n1': {'id': 'n1', 'type': 'Thought', 'title': 'x',
+                      'parents': {'d1': 'Domain'}},
+        'models/d1/children/n1': 'Thought',
+        **tx('r3', 3, 'r3-2', 'u1', {'n1': '', 'd1': ''}),
+    }, 'allow'),
+    # Ребёнок для проверок ретайпа ниже: c1 уже удалён выше
+    # (delete_own_child_model), ретайп требует существующей модели.
+    op('retype_setup_link_tasklist_c2', 'u1', 'PATCH', '', {
+        'models/c2': {'id': 'c2', 'type': 'TaskList', 'title': 'List',
+                      'parents': {'d1': 'Domain'}},
+        'models/d1/children/c2': 'TaskList',
+        **tx('r3', 4, 'r3-3', 'u1', {'c2': '', 'd1': ''}),
+    }, 'allow'),
+    op('new_type_child_under_user', 'u1', 'PATCH', '', {
+        'models/n2': {'id': 'n2', 'type': 'Note', 'parents': {'u1': 'User'}},
+        'models/u1/children/n2': 'Note',
+        **tx('r1', 6, 'r1-5', 'u1', {'n2': '', 'u1': ''}),
+    }, 'allow'),
+    # Контейнер нового типа: класс определяется registryId, не типом - свой
+    # реестр с genesis-транзакцией, как у User/Domain.
+    op('new_type_container_own_registry', 'u1', 'PATCH', '', {
+        'models/n3': {'id': 'n3', 'type': 'Notebook', 'title': 'x',
+                      'registryId': 'r9'},
+        'registries/r9/metadata': {'id': 'r9', 'parentId': 'n3'},
+        **tx('r9', 0, '', 'u1', {'n3': ''}),
+    }, 'allow'),
+    # ИЗВЕСТНОЕ ОГРАНИЧЕНИЕ (было и для известных типов): членство в домене
+    # правилами не проверить - посторонний пишет не-User модель в чужой
+    # кластер. Неизвестный тип жертва не показывает (менее ощутимо, чем
+    # фейковая Task). Имя *_known_limitation фиксирует состояние, чтобы
+    # закрытие не прошло незамеченным.
+    op('new_type_by_stranger_known_limitation', 'u3', 'PATCH', '', {
+        'models/n4': {'id': 'n4', 'type': 'Thought', 'title': 'x',
+                      'parents': {'d1': 'Domain'}},
+        'models/d1/children/n4': 'Thought',
+        **tx('r3', 5, 'r3-4', 'u3', {'n4': '', 'd1': ''}),
+    }, 'allow'),
+    # Обратная ссылка по-прежнему обязательна (и по старым, и по новым
+    # правилам: отказ - не регрессия).
+    op('new_type_bad_backlink_denied', 'u1', 'PATCH', '', {
+        'models/n5': {'id': 'n5', 'type': 'Thought', 'title': 'x',
+                      'parents': {'d1': 'Domain'}},
+    }, 'deny'),
+    # Пустая строка в registryId - ни контейнер (val != ''), ни ребёнок
+    # (!exists): класс определяется registryId. Пачка с продолжением
+    # реестра (запись задевает узел контейнера d1), чтобы отказ был
+    # именно про класс, а не про транзакцию.
+    op('new_type_child_with_empty_registry_id_denied', 'u1', 'PATCH', '', {
+        'models/n6': {'id': 'n6', 'type': 'Thought', 'title': 'x',
+                      'registryId': '', 'parents': {'d1': 'Domain'}},
+        'models/d1/children/n6': 'Thought',
+        **tx('r3', 6, 'r3-5', 'u1', {'n6': '', 'd1': ''}),
+    }, 'deny'),
+    # --- неизменяемость типа существующей модели (шаг 22, D3) ---
+    # Полная перезапись чужого ребёнка с другим type: при старых правилах
+    # разрешалась таблицей (TimelineEvent под Domain) - ужесточение видно в
+    # отчёте как allowed -> denied. Без транзакции реестра - тем более
+    # отказ (контейнер пишется только с транзакцией), пачка как у клиента.
+    op('retype_foreign_child_model', 'u2', 'PATCH', '', {
+        'models/c2': {'id': 'c2', 'type': 'TimelineEvent', 'title': 'E',
+                      'originatorId': 'u1', 'parents': {'d1': 'Domain'}},
+        **tx('r3', 6, 'r3-5', 'u2', {'c2': '', 'd1': ''}),
+    }, 'deny'),
+    # Тот же ретайп своим ребёнком: исключения для владельца нет (оно -
+    # только замена сквота User-моделью).
+    op('retype_own_child_model', 'u1', 'PATCH', '', {
+        'models/c2': {'id': 'c2', 'type': 'TimelineEvent', 'title': 'E',
+                      'originatorId': 'u1', 'parents': {'d1': 'Domain'}},
+        **tx('r3', 6, 'r3-5', 'u1', {'c2': '', 'd1': ''}),
+    }, 'deny'),
+    # Ретайп в неизвестный тип: при старых правилах тоже deny (таблица
+    # пар) - ужесточение не регрессия, а смена причины отказа.
+    op('retype_foreign_child_unknown_type', 'u2', 'PUT',
+       'models/c2/type', 'Thought', 'deny'),
+    # --- форма конверта: чтение, удаление, форма type ---
+    op('new_type_read_back', 'u3', 'GET', 'models/n1', None, 'allow'),
+    op('new_type_delete', 'u1', 'PATCH', '', {'models/n1': None}, 'allow'),
+    # Форма конверта: наличие type раньше не проверялось напрямую (но
+    # косвенно таблица пар требовала у ребёнка известный тип; контейнеры
+    # без parents могли писать type любой строки и вообще без неё).
+    op('model_without_type_denied', 'u1', 'PATCH', '', {
+        'models/n7': {'id': 'n7', 'title': 'x', 'parents': {'d1': 'Domain'}},
+        'models/d1/children/n7': 'Thought',
+        **tx('r3', 6, 'r3-5', 'u1', {'n7': '', 'd1': ''}),
+    }, 'deny'),
+    op('model_type_too_long_denied', 'u1', 'PATCH', '', {
+        'models/n8': {'id': 'n8', 'type': 'T' * 65, 'title': 'x',
+                      'parents': {'d1': 'Domain'}},
+        'models/d1/children/n8': 'T' * 65,
+        **tx('r3', 6, 'r3-5', 'u1', {'n8': '', 'd1': ''}),
+    }, 'deny'),
+    # --- сквот пути uid и исключение владельца (шаг 22, T2) ---
+    # Посторонний пишет не-User модель на models/<uid> ещё не
+    # зарегистрированного пользователя (правила пропускают: модель не-User).
+    # ИЗВЕСТНОЕ ОГРАНИЧЕНИЕ T2 - владелец перезапишет (операция ниже).
+    # Задевает узел контейнера d1 - с продолжением его реестра.
+    op('squatter_writes_uid_path_known_limitation', 'u3', 'PATCH', '', {
+        'models/u9': {'id': 'u9', 'type': 'Task', 'title': 'x',
+                      'originatorId': 'u3', 'parents': {'d1': 'Domain'}},
+        'models/d1/children/u9': 'Task',
+        **tx('r3', 6, 'r3-5', 'u3', {'u9': '', 'd1': ''}),
+    }, 'allow'),
+    # Исключение из неизменяемости типа: владелец заменяет сквот на своём
+    # uid своей User-моделью (data.type 'Task' -> newData.type 'User').
+    op('owner_replaces_squatted_model', 'u9', 'PATCH', '',
+       user_with_registry('u9', 'r8'), 'allow'),
+    # ИЗВЕСТНОЕ ОГРАНИЧЕНИЕ RTDB (как vote_erasure_known_limitation):
+    # .validate не проверяется при записи null, а .write берёт тип из data -
+    # чужую не-User модель (в любом кластере) может удалить любой
+    # авторизованный. Локальные копии владельца целы (local-first), новые
+    # устройства модель не получат. Ожидание allow фиксирует текущее
+    # состояние, чтобы закрытие серверной частью не прошло незамеченным.
+    op('delete_foreign_child_model_known_limitation', 'u2', 'PATCH', '',
+       {'models/c2': None}, 'allow'),
+    # ИЗВЕСТНОЕ ОГРАНИЧЕНИЕ (обход неизменяемости типа в два PATCH, ревью
+    # #214): c2 удалена выше (T6), пересоздаём тем же id другим типом -
+    # !data.exists() пропускает неизменяемость, stale-бэклинк
+    # models/d1/children/c2 остался с удаления (добавлять в пачку не нужно).
+    # При старых правилах отвергалось таблицей пар (Thought не был в блоке
+    # Domain). Барьер мягкий, закрывается серверной частью.
+    op('recreate_deleted_model_other_type_known_limitation', 'u3', 'PATCH',
+       '', {
+        'models/c2': {'id': 'c2', 'type': 'Thought', 'title': 'x',
+                      'parents': {'d1': 'Domain'}},
+    }, 'allow'),
+    # --- форма значений link-карт и type (ревью #214, некритичное) ---
+    # Значение children - НЕ строка: isString() внутри скобок перед обоими
+    # дизъюнктами (грабль «или перед и»). Пишем в существующую пару d1/p1,
+    # чтобы при старых правилах проходил бэклинк (ужесточение видно в
+    # отчёте). Задевает узел контейнера d1 - с продолжением реестра.
+    op('children_value_not_string_denied', 'u1', 'PATCH', '', {
+        'models/d1/children/p1': 42,
+        **tx('r3', 7, 'r3-6', 'u1', {'d1': ''}),
+    }, 'deny'),
+    # То же для domainsIds (значение p1 несуществующей модели не годится -
+    # бэклинк d1 валиден). Задевает узел u1 - с продолжением r1.
+    op('domains_ids_value_not_string_denied', 'u1', 'PATCH', '', {
+        'models/u1/domainsIds/d1': 42,
+        **tx('r1', 7, 'r1-6', 'u1', {'u1': ''}),
+    }, 'deny'),
+    # Пустая строка в type контейнера: старые правила форму type не
+    # проверяли вовсе (контейнер без parents мимо таблицы пар) -
+    # ужесточение. Отвергается - реестр r10 остаётся свободным.
+    op('model_type_empty_string_denied', 'u1', 'PATCH', '', {
+        'models/n9': {'id': 'n9', 'type': '', 'title': 'x',
+                      'registryId': 'r10'},
+        'registries/r10/metadata': {'id': 'r10', 'parentId': 'n9'},
+        **tx('r10', 0, '', 'u1', {'n9': ''}),
+    }, 'deny'),
+    # Пустой parents-hint: значение связи - строка 1..64.
+    op('parents_hint_empty_string_denied', 'u1', 'PATCH', '', {
+        'models/n10': {'id': 'n10', 'type': 'Thought', 'title': 'x',
+                       'parents': {'d1': ''}},
+        'models/d1/children/n10': 'Thought',
+        **tx('r3', 7, 'r3-6', 'u1', {'n10': '', 'd1': ''}),
+    }, 'deny'),
     # --- push tokens ---
     op('push_token_own', 'u1', 'PUT', 'push_tokens/u1/dev1',
        {'token': 'tok', 'platform': 'android', 'provider': 'gms'}, 'allow'),

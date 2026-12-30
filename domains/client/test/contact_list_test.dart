@@ -62,7 +62,7 @@ void main() {
           originatorId: 'user-1',
           contactList: ['contact-a', 'contact-b'],
         );
-        list.link(to: ContactList(id: 'other', originatorId: 'user-2'));
+        list.link(to: Contact(userId: 'other', name: 'Other'));
 
         final restored = ContactList.fromJson(list.toJson());
 
@@ -225,10 +225,12 @@ void main() {
         final list = ContactList(originatorId: 'user-1');
         final other = ContactList(id: 'other', originatorId: 'user-2');
 
-        list.link(to: other);
-
+        // Единственная пара с родителем ContactList - Contact (манифест
+        // kAllowedParentTypes, шаг 22): не-Contact ребёнок ловится
+        // assert'ом Model.link до записи, а не permission-denied на
+        // устройстве.
+        expect(() => list.link(to: other), throwsA(isA<AssertionError>()));
         expect(list.contactList, isEmpty);
-        expect(list.children, {'other': 'ContactList'});
       });
 
       test('linkFrom with Contact adds its id to contactList', () {

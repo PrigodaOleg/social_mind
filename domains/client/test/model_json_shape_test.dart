@@ -2,37 +2,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kinnee/remote_storage/remote_storage.dart' as rs;
 import 'package:kinnee/repository/models/models.dart';
 
-/// Фикстуры формы JSON: экземпляр каждого типа фабрики со ВСЕМИ list-полями
-/// (включая вложенные объекты - notificationPolicy: по умолчанию он null, и
-/// его списки иначе выпадут из формы). Новый тип в фабрике без фикстуры роняет
-/// тест: декларация list-путей не может быть забыта молча.
-final _samples = <String, Model>{
-  'Domain': Domain(
-    originatorId: 'u1',
-    participantsIds: ['u1', 'u2'],
-    observersIds: ['u3'],
-    notificationPolicy: NotificationPolicy(
-      allowedDomainIds: {'d1', 'd2'},
-      allowedUserIds: {'u1', 'u2'},
-    ),
-  ),
-  'User': User(name: 'n', domainsIds: ['d1', 'd2'])
-    ..domainStorages['d1'] = 'FirebaseRealtimeDatabase',
-  'Task': Task(originatorId: 'u1', participantIds: ['u1', 'u2'])
-    ..notificationPolicy = NotificationPolicy(allowedDomainIds: {'d1', 'd2'}),
-  'TaskList': TaskList(),
-  'ContactList': ContactList(originatorId: 'u1', contactList: ['k1', 'k2']),
-  'Contact': Contact(userId: 'u1'),
-  'MemberProfile': MemberProfile(userId: 'u1'),
-  'Invitation': Invitation(originatorId: 'u1'),
-  'TimelineEvent': TimelineEvent(participantIds: ['u1', 'u2'])
-    ..notificationPolicy = NotificationPolicy(allowedUserIds: {'u1', 'u2'}),
-  'FatigueState': FatigueState()..sharedDomainIds = ['d1', 'd2'],
-  'MoodState': MoodState()..sharedDomainIds = ['d1', 'd2'],
-  'SleepState': SleepState()..sharedDomainIds = ['d1', 'd2'],
-  'HungerState': HungerState()..sharedDomainIds = ['d1', 'd2'],
-  'LifePhaseState': LifePhaseState()..sharedDomainIds = ['d1', 'd2'],
-};
+import 'testing/model_samples.dart';
+
+/// Фикстуры формы JSON - общие с test/hierarchy_manifest_test.dart
+/// (test/testing/model_samples.dart): экземпляр каждого типа фабрики со
+/// ВСЕМИ list-полями и parents у типов-детей. Новый тип в фабрике без
+/// фикстуры роняет тест: декларация list-путей не может быть забыта молча.
 
 /// Словарь-формы, в которых хранилище может вернуть список.
 final _forms = <String, Object? Function(List<Object?> list)>{
@@ -109,12 +84,12 @@ void main() {
   final factories = rs.FirebaseStorage().models;
 
   test('every factory type has a sample of its JSON form, and vice versa', () {
-    expect(factories.keys.toSet(), _samples.keys.toSet());
+    expect(factories.keys.toSet(), samples.keys.toSet());
   });
 
   test('declared list paths are exactly the lists of the model JSON form', () {
     for (final entry in factories.entries) {
-      final lists = _listPaths(_samples[entry.key]!.toJson());
+      final lists = _listPaths(samples[entry.key]!.toJson());
       expect(entry.value.jsonListPaths.toSet(), lists, reason: entry.key);
     }
   });
@@ -122,7 +97,7 @@ void main() {
   for (final form in _forms.entries) {
     test('every model reads its lists when stored as ${form.key}', () {
       for (final entry in factories.entries) {
-        final sample = _samples[entry.key]!;
+        final sample = samples[entry.key]!;
         var json = sample.toJson();
         for (final path in entry.value.jsonListPaths) {
           json = _withPath(json, path, form.value);
@@ -139,7 +114,7 @@ void main() {
     for (final entry in factories.entries) {
       for (final path in entry.value.jsonListPaths) {
         final json = _withPath(
-          _samples[entry.key]!.toJson(),
+          samples[entry.key]!.toJson(),
           path,
           (_) => _absent,
         );

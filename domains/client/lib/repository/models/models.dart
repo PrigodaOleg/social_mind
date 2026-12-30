@@ -159,9 +159,28 @@ sealed class Model extends Equatable {
         "parents": parents
       };
 
+  /// Связывает модели (children/parents) и их подсказки типов.
+  ///
+  /// Подсказка - фактический тип второй стороны (Model ID: Model Type),
+  /// правила RTDB её не сверяют (шаг 22: тип модели в правилах не
+  /// кодируется), поэтому пара «родитель -> ребёнок» проверяется манифестом
+  /// здесь: в debug связь вне [kAllowedParentTypes] - ошибка программиста
+  /// (сегодня то же ловил отказ правил по таблице пар). Манифест клиентский:
+  /// нарушение ловится тестами и assert'ом до записи, не permission-denied
+  /// на устройстве.
   void link({Model? to, Model? from}) {
-    if (to != null) children[to.id] = to.type;
-    if (from != null) parents[from.id] = from.type;
+    if (to != null) {
+      assert(canLink(parentType: type, childType: to.type),
+          'link вне манифеста: ${to.type} под $type '
+          '(kAllowedParentTypes, lib/repository/models/hierarchy.dart)');
+      children[to.id] = to.type;
+    }
+    if (from != null) {
+      assert(canLink(parentType: from.type, childType: type),
+          'link вне манифеста: $type под ${from.type} '
+          '(kAllowedParentTypes, lib/repository/models/hierarchy.dart)');
+      parents[from.id] = from.type;
+    }
   }
 
   void unlink({Model? to, Model? from}) {

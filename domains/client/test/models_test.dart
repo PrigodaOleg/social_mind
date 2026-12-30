@@ -319,4 +319,48 @@ void main() {
       expect(user.domainStorages, isEmpty);
     });
   });
+
+  group('Model.link', () {
+    // Шаг 22: таблица пар ушла из правил RTDB - пара «родитель -> ребёнок»
+    // проверяется клиентским манифестом kAllowedParentTypes: в debug связь
+    // вне манифеста - assert, связь ловится в тестах, а не permission-denied
+    // на устройстве.
+    test('разрешённая связь проходит в обе стороны', () {
+      final user = User(name: 'n');
+      final list = TaskList(title: 'L');
+      user.link(to: list);
+      list.link(from: user);
+      expect(user.children[list.id], 'TaskList');
+      expect(list.parents[user.id], 'User');
+    });
+
+    test('связь вне манифеста - assert в debug (to: ребёнок под родителем)',
+        () {
+      final task = Task(originatorId: 'u1');
+      final profile = MemberProfile(userId: 'u1');
+      expect(
+        () => task.link(to: profile), // MemberProfile под Task - пары нет
+        throwsA(isA<AssertionError>()),
+      );
+    });
+
+    test('связь вне манифеста - assert в debug (from: родитель над ребёнком)',
+        () {
+      final contact = Contact(userId: 'u1');
+      final domain = Domain(originatorId: 'u1');
+      expect(
+        () => contact.link(from: domain), // Contact под Domain - пары нет
+        throwsA(isA<AssertionError>()),
+      );
+    });
+
+    test('правильное направление той же пары - разрешено', () {
+      final list = TaskList(title: 'L');
+      final task = Task(originatorId: 'u1');
+      list.link(to: task); // TaskList -> Task есть в манифесте
+      task.link(from: list); // base link односторонний: parents у ребёнка
+      expect(list.children[task.id], 'Task');
+      expect(task.parents[list.id], 'TaskList');
+    });
+  });
 }

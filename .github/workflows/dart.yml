@@ -605,7 +605,7 @@ jobs:
           include-hidden-files: true
           path: |
             /tmp/closers_patrol_emulator.log
-            /tmp/closers_patrol_logcat.log
+            /tmp/closers_patrol_logcat_*.log
             ./domains/client/build/app/reports/androidTests*
             ./domains/client/patrol_test/screenshots/**
           if-no-files-found: ignore

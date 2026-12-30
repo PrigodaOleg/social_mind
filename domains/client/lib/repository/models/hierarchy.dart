@@ -1,18 +1,27 @@
 part of 'models.dart';
 
-/// Единственный источник таблицы пар «тип родителя -> тип ребёнка» иерархии
-/// моделей. Правила RTDB (`database/database.rules.json`, `.validate` узла
-/// `models/$mid/parents/$pid`) обязаны разрешать ровно эти пары: сверка
-/// множеств в обе стороны — `test/rules_pairs_test.dart`. Новая пара здесь
-/// без строки в правилах (и наоборот) ловится тестом до деплоя.
+/// Клиентский манифест иерархии моделей: «какой тип под каким родителем
+/// бывает». Шаг 22 («конверт без типов»): таблица пар ушла из правил RTDB -
+/// правила связи по типам больше не проверяют (только существование
+/// родителя и обратную ссылку по одной из четырёх link-карт), поэтому
+/// новый тип модели = только клиент: класс + фабрика + jsonListPaths +
+/// фикстура (test/testing/model_samples.dart) + строка здесь. Ни правки
+/// правил, ни матрицы, ни деплоя; kStorageProtocolVersion новый тип не
+/// поднимает никогда (ломающего изменения контракта нет).
+///
+/// Роли манифеста: (1) debug-assert в `Model.link` - клиент и после шага 22
+/// не производит связей вне манифеста (сегодня то же обеспечивал отказ
+/// правил); (2) полнота по фикстурам - `test/hierarchy_manifest_test.dart`;
+/// (3) общий для облака и mesh - получатель mesh-передачи валидирует
+/// конверт по нему. Сторож «правила не называют имён типов, кроме 'User'» -
+/// `test/firebase_rules_test.dart`.
 ///
 /// Ключ — тип ребёнка, значения — допустимые типы родителя: «`'Domain':
 /// ['User', …]`» читается как «Domain лежит ребёнком под User (и других
 /// перечисленных родителях)». Пользователь — корень иерархии: ключа 'User'
-/// нет, он никогда не бывает чьим-то ребёнком.
-///
-/// Новый тип модели в иерархии = запись здесь + строка в таблице правил +
-/// сценарий в `tool/check_rules_backward_compatibility.py`.
+/// нет, он никогда не бывает чьим-то ребёнком. Новый тип связывается через
+/// `children` (домен пользователя - `domainsIds`); новая link-карта -
+/// изменение контракта хранилища (правила + матрица + деплой).
 const Map<String, List<String>> kAllowedParentTypes = {
   'Domain': ['User'],
   'TaskList': ['User', 'Domain', 'Project'],
@@ -32,25 +41,3 @@ const Map<String, List<String>> kAllowedParentTypes = {
 /// Разрешена ли связь «ребёнок [childType] под родителем [parentType]».
 bool canLink({required String parentType, required String childType}) =>
     kAllowedParentTypes[childType]?.contains(parentType) ?? false;
-
-/// Готовое выражение таблицы пар для `.validate` узла
-/// `models/$mid/parents/$pid` в `database/database.rules.json`: в форме
-/// правил — блоки по родителю («newData.val() == '<тип родителя>'» и список
-/// детей в «child('type').val()»). Используется тестом-сверкой, чтобы при
-/// расхождении напечатать блок для вставки в правила.
-String buildParentsValidateExpression() {
-  final byParent = <String, List<String>>{};
-  kAllowedParentTypes.forEach((childType, parentTypes) {
-    for (final parent in parentTypes) {
-      byParent.putIfAbsent(parent, () => []).add(childType);
-    }
-  });
-  final blocks = <String>[];
-  byParent.forEach((parentType, childTypes) {
-    final conditions = childTypes
-        .map((c) => "newData.parent().parent().child('type').val() == '$c'")
-        .join('\n                       || ');
-    blocks.add("(newData.val() == '$parentType'\n                   && ($conditions))");
-  });
-  return blocks.join('\n                  || ');
-}

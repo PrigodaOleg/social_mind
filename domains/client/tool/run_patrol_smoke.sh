@@ -119,34 +119,71 @@ if [ -z "$SERIAL" ]; then
   if [ -z "${DISPLAY:-}" ]; then
     window_args+=(-no-window)
   fi
-  echo "== Booting android emulator (AVD $AVD_NAME) =="
-  "$emulator" -avd "$AVD_NAME" \
-    ${window_args[@]+"${window_args[@]}"} \
-    -no-audio -no-boot-anim -no-snapshot \
-    -gpu swiftshader_indirect \
-    &> /tmp/closers_patrol_emulator.log &
-  EMULATOR_PID=$!
 
-  echo "== Waiting for device (up to ${BOOT_TIMEOUT}s) =="
-  if ! timeout "${BOOT_TIMEOUT}" "$adb" wait-for-device; then
-    echo "ERROR: android emulator did not come online within ${BOOT_TIMEOUT}s" >&2
-    tail -40 /tmp/closers_patrol_emulator.log >&2
-    exit 1
-  fi
-  for i in $(seq 1 "$BOOT_TIMEOUT"); do
-    if [ "$("$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
-      break
-    fi
-    if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
-      echo "ERROR: android emulator exited during boot" >&2
-      tail -30 /tmp/closers_patrol_emulator.log >&2
+  # Чистый userdata на каждую загрузку: унаследованное состояние прошлой
+  # попытки смещает тайминги и маскирует первый прогон (сегфолты и ANR
+  # бута роняют ДРУГИЕ попытки той же джобы).
+  #
+  # Health-check бута: перегруженный раннер может загрузить эмулятор с
+  # ANR SystemUI (KeyguardService) - окно приложения остаётся без input
+  # focus, нативный pressBack теряется до Flutter (диагностика шага 22,
+  # PR #214: goHome падал 3/3 при здоровом коде; ферма на том же коммите
+  # зелёная). Такой эмулятор перезапускаем, а не тратим попытки теста.
+  boot_emulator() {
+    "$emulator" -avd "$AVD_NAME" \
+      ${window_args[@]+"${window_args[@]}"} \
+      -no-audio -no-boot-anim -no-snapshot -wipe-data \
+      -gpu swiftshader_indirect \
+      &> /tmp/closers_patrol_emulator.log &
+    EMULATOR_PID=$!
+  }
+
+  emulator_boot_attempt=1
+  while :; do
+    echo "== Booting android emulator (AVD $AVD_NAME, attempt $emulator_boot_attempt) =="
+    boot_emulator
+
+    echo "== Waiting for device (up to ${BOOT_TIMEOUT}s) =="
+    if ! timeout "${BOOT_TIMEOUT}" "$adb" wait-for-device; then
+      echo "ERROR: android emulator did not come online within ${BOOT_TIMEOUT}s" >&2
+      tail -40 /tmp/closers_patrol_emulator.log >&2
       exit 1
     fi
-    [ "$i" -eq "$BOOT_TIMEOUT" ] && {
-      echo "ERROR: android emulator did not boot within ${BOOT_TIMEOUT}s" >&2
-      exit 1
-    }
-    sleep 1
+    for i in $(seq 1 "$BOOT_TIMEOUT"); do
+      if [ "$("$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+        break
+      fi
+      if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+        echo "ERROR: android emulator exited during boot" >&2
+        tail -30 /tmp/closers_patrol_emulator.log >&2
+        exit 1
+      fi
+      [ "$i" -eq "$BOOT_TIMEOUT" ] && {
+        echo "ERROR: android emulator did not boot within ${BOOT_TIMEOUT}s" >&2
+        exit 1
+      }
+      sleep 1
+    done
+
+    # Системные сервисы обживают свежий бут несколько секунд (IME и
+    # keyguard в зелёных прогонах оживают за ~5с); без паузы health-check
+    # читает лог до того, как SystemUI успел упасть в ANR.
+    sleep 15
+    if "$adb" -s "$("$adb" devices | grep -E '^emulator-' | awk '{print $1}' | head -n 1)" \
+        logcat -d 2>/dev/null \
+        | grep -qE 'ANR in com\.android\.systemui|Timeout executing service: .*systemui/\.keyguard\.KeyguardService'; then
+      echo "ERROR: SystemUI boot ANR - app window gets no input focus (back key is lost). Rebooting emulator" >&2
+      kill "$EMULATOR_PID" 2>/dev/null || true
+      wait "$EMULATOR_PID" 2>/dev/null || true
+      sleep 5 # adb-запись мёртвого эмулятора должна исчезнуть до следующего wait-for-device
+      emulator_boot_attempt=$((emulator_boot_attempt + 1))
+      if [ "$emulator_boot_attempt" -gt 3 ]; then
+        echo "ERROR: emulator boot health-check failed 3 times" >&2
+        exit 1
+      fi
+      continue
+    fi
+    break
   done
   SERIAL="$("$adb" devices | grep -E '^emulator-' | awk '{print $1}' | head -n 1)"
   echo "emulator booted: $SERIAL"
@@ -171,9 +208,14 @@ adb_logcat() {
   "$(find_android_sdk)/platform-tools/adb" -s "$ANDROID_SERIAL" "$@"
 }
 adb_logcat logcat -c >/dev/null 2>&1 || true
-adb_logcat logcat -v time > /tmp/closers_patrol_logcat.log 2>&1 &
+# Файл лога - с отметкой времени: в CI тест ретраяется той же джобой на
+# том же раннере, и общий путь сохранял бы лог только последней попытки
+# (логи попыток 1-2 терялись вместе с их диагностикой).
+LOGCAT_FILE="/tmp/closers_patrol_logcat_$(date +%Y%m%d_%H%M%S).log"
+adb_logcat logcat -v time > "$LOGCAT_FILE" 2>&1 &
 LOGCAT_PID=$!
 trap 'kill $LOGCAT_PID 2>/dev/null; shutdown_emulator' EXIT
+echo "device logcat: $LOGCAT_FILE"
 
 # Параллельные Gradle-сборки запрещены (AGENTS.md): patrol test сам вызывает
 # Gradle — других сборок в это время не запускаем.

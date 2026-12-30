@@ -475,9 +475,27 @@ class FirebaseStorage extends RemoteStorage {
       if (snapshot.exists) {
         var json = Map<String, dynamic>.from(snapshot.value as Map);
         if (!json.containsKey('type')) return;
-        final factory = models[json['type']];
-        if (factory == null) return;
-        return factory(normalizeRemoteLists(json, factory.jsonListPaths));
+        final type = json['type'];
+        final factory = type is String && type.isNotEmpty && type.length <= 64
+            ? models[type]
+            : null;
+        if (factory != null) {
+          return factory(normalizeRemoteLists(json, factory.jsonListPaths));
+        }
+        if (factory == null && type is String && type.isNotEmpty) {
+          // Мусорный/новый тип (шаг 22: правила типы не проверяют): клиент
+          // пропускает модель как раньше, но молчание неотличимо от сбоя -
+          // называем тип (валидированной длины, не содержимое) и id.
+          print('FirebaseStorage: Unknown model type \'$type\' '
+              'for model $id - skipped');
+        } else {
+          // Недоверенное значение type (не строка / пустая / длиннее
+          // допустимого): в лог не интерполируется (log forging) - только
+          // факт и id.
+          print('FirebaseStorage: Unknown model type (invalid envelope) '
+              'for model $id - skipped');
+        }
+        return;
       }
     } catch (error) {
       // Отказ чтения называет id: без него отказ на корне /models в logcat
