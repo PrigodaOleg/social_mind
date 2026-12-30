@@ -36,6 +36,8 @@ const Map<String, List<String>> kAllowedParentTypes = {
   'ContactList': ['User'],
   'Contact': ['ContactList'],
   'MemberProfile': ['Domain'],
+  'ThoughtInbox': ['Domain'],
+  'RawThought': ['ThoughtInbox'],
 };
 
 /// Разрешена ли связь «ребёнок [childType] под родителем [parentType]».

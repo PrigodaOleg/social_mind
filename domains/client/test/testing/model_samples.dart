@@ -51,4 +51,22 @@ final samples = <String, Model>{
   'LifePhaseState': LifePhaseState()
     ..sharedDomainIds = ['d1', 'd2']
     ..parents['u1'] = 'User',
+  // Шаг 16: контейнер мыслей и мысль. Ид - детерминированный idFor (как
+  // в проде); у RawThought - непустые markers (скалярные строки) и parents.
+  'ThoughtInbox': ThoughtInbox(id: ThoughtInbox.idFor('d1'))
+    ..parents['d1'] = 'Domain',
+  'RawThought': RawThought(
+    source: RawThought.sourceVoice,
+    status: RawThought.statusRawAudio,
+    createdAt: DateTime.utc(2026, 12, 30, 14, 20, 13),
+    text: '',
+    transcript: '',
+    audioPath: 'thoughts/3f1c9a.wav',
+    durationMs: 92400,
+    audioBytes: 2956844,
+    audioSampleRate: 16000,
+    audioChannels: 1,
+    markers: ['branch:12500', 'important:48210'],
+    endReason: '',
+  )..parents['inbox1'] = 'ThoughtInbox',
 };
