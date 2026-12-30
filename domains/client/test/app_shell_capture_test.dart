@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kinnee/capture/capture_audio_store_stub.dart';
 import 'package:kinnee/capture/thought_capture.dart';
 import 'package:kinnee/repository/models/models.dart';
 import 'package:kinnee/repository/repository.dart';
@@ -27,7 +28,13 @@ Repository _repo() {
 
 CaptureBloc _captureBloc(Repository repo) => CaptureBloc(
       repository: repo,
-      controller: ThoughtCaptureController(repository: repo),
+      // Память-хранилище аудио: дефолтный IO-store в FakeAsync-зоне теста
+      // виснет на path_provider/Directory.create - refresh bloc'а «Мастерской»
+      // не доходит до emit'а (память «Widget-тесты каркаса»).
+      controller: ThoughtCaptureController(
+        repository: repo,
+        audioStore: MemoryCaptureAudioStore(),
+      ),
       personalDomainTitle: 'Личное',
     );
 
