@@ -28,6 +28,11 @@ class _FakeAudioService implements AudioCaptureService {
 
   final Uint8List bytes;
 
+  // Контроллер с onCancel, возвращающим Future: const Stream.empty() и
+  // broadcast-контроллеры под FakeAsync не возобновляют cancel() - финализация
+  // виснет на await _stopAmplitude() (диагностика шага 16).
+  final _amplitude = StreamController<double>(onCancel: () async {});
+
   @override
   Future<bool> hasPermission() async => true;
 
@@ -41,7 +46,7 @@ class _FakeAudioService implements AudioCaptureService {
   Future<void> cancel() async {}
 
   @override
-  Stream<double> get amplitudeDbFs => const Stream.empty();
+  Stream<double> get amplitudeDbFs => _amplitude.stream;
 
   @override
   Stream<CaptureInterruption> get interruptions => const Stream.empty();
@@ -159,8 +164,11 @@ void main() {
     final stored = repo.getModel<RawThought>(inbox.children.keys.single)!;
     expect(stored.status, RawThought.statusRawAudio);
     expect(stored.markers, hasLength(2));
-    // Карточка автозакрывается через 2 с -> idle (фейк-таймер не нужен:
-    // следующий зажатый захват работает и в saved-фазе после dismissal).
+    // Карточка автозакрывается через 2 с -> idle (6.2).
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    await tester.pump();
+    expect(bloc.state.phase, CapturePhase.idle);
   });
 
   testWidgets('короткий дубль (без маркеров) - молча в idle', (tester) async {

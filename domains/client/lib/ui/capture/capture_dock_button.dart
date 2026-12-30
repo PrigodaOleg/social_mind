@@ -146,6 +146,14 @@ class _CaptureDockButtonState extends State<CaptureDockButton> {
               key: UiKeys.navTab('capture'),
               onTap: () => _openTextSheet(bloc),
               child: Listener(
+                // opaque: SizedBox.expand без ребёнка не даёт hit-target
+                // (deferToChild-цепочка вся false) - жестовой слой не
+                // участвовал бы в hit-test и кнопка была бы мертвой
+                // (тап и зажатие ничего не делают). Listener - самый
+                // нижний узел слоя: opaque здесь делает hit всех
+                // deferToChild-предков; pointer routing по hit-test на
+                // down (D11) сохраняется.
+                behavior: HitTestBehavior.opaque,
                 onPointerMove: (event) {
                   if (bloc.state.phase == CapturePhase.recording) {
                     bloc.add(CapturePointerMoved(event.position));

@@ -171,7 +171,7 @@ class ThoughtCaptureController {
     } catch (error) {
       // Отказ старта (5.2.4): строка + путь исходника - вон, причина - UI.
       _take = null;
-      await _stopAmplitude();
+      _stopAmplitude();
       await _dropThought(thought, inboxId: take.inboxId);
       print('ThoughtCapture: start failed: $error');
       return null;
@@ -205,7 +205,7 @@ class ThoughtCaptureController {
       return const VoiceResult(outcome: VoiceOutcome.discarded);
     }
     _take = null;
-    await _stopAmplitude();
+    _stopAmplitude();
     final thought = take.thought;
     AudioStopResult result;
     try {
@@ -264,7 +264,7 @@ class ThoughtCaptureController {
       return const VoiceResult(outcome: VoiceOutcome.discarded);
     }
     _take = null;
-    await _stopAmplitude();
+    _stopAmplitude();
     final thought = take.thought;
     AudioStopResult result;
     try {
@@ -353,9 +353,12 @@ class ThoughtCaptureController {
     await _repo.localStorage.deleteItem(thought.id);
   }
 
-  /// Погасить подписку амплитуды (финализация).
-  Future<void> _stopAmplitude() async {
-    await _amplitudeSub?.cancel();
+  /// Погасить подписку амплитуды (финализация). Отмена не awaited:
+  /// подписка перестаёт доставлять события синхронно, а Future cancel()
+  /// (root-зона/broadcast) под FakeAsync не возобновляется и вешал бы
+  /// финализацию (диагностика шага 16).
+  void _stopAmplitude() {
+    _amplitudeSub?.cancel();
     _amplitudeSub = null;
     amplitudeDbFs.value = 0;
   }

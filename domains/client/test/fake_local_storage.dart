@@ -73,6 +73,18 @@ class FakeLocalStorage extends LocalStorage {
   }
 
   @override
+  Map<String, T> getItems<T>(List<String> ids) {
+    // Дефолт интерфейса возвращает {} - WorkshopBloc/Repository.getModels
+    // видели пустой инбокс (бейдж «Мастерской» не появлялся).
+    final items = <String, T>{};
+    for (final id in ids) {
+      final item = storedModels[id];
+      if (item is T) items[id] = item as T;
+    }
+    return items;
+  }
+
+  @override
   Future<void> deleteItem(String id) async {
     storedModels.remove(id);
   }

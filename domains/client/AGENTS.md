@@ -271,14 +271,23 @@
   в RawGestureDetector + Listener для move/up - pointer routing по
   hit-test'у на down, корневой оверлей событий не отбирает); удержание
   без смещения выигрывает arena свайпа вкладок, смещение до 300 мс -
-  свайп. Дуги: три сектора по 70° вокруг пальца (верх Важно, лево
+  свайп. **Прозрачному жестовому слою нужен `behavior:
+  HitTestBehavior.opaque` на нижнем `Listener`**: `SizedBox.expand` без
+  ребёнка не даёт hit-target, deferToChild-цепочка
+  (Listener/RawGestureDetector) целиком false - без opaque кнопка мертва
+  (tap/hold ничего не делают; найдено widget-тестами, шаг 16). opaque
+  ставится на Listener, не на GestureDetector - иначе Listener вне
+  hit-path и move/up не доходят до bloc. Дуги: три сектора по 70° вокруг пальца (верх Важно, лево
   Ветка, право Вопрос), радиус от 48, «перезарядка» возвратом в круг.
   Отпускание = СОХРАНИТЬ, никогда не отмена. Оверлей - корневой
   (`MaterialApp.builder` над Navigator, `CaptureOverlay`); системный back
   во время записи = финализировать; скрим - `AbsorbPointer`; анимации
   ticker-driven (явные `pump()` в тестах, `pumpAndSettle` не завершится).
   Волна - от РЕАЛЬНОЙ амплитуды (`ValueNotifier` контроллера, не стейт
-  bloc - обновления чаще событий UI).
+  bloc - обновления чаще событий UI). Под FakeAsync: `Stream.cancel()`
+  от `Stream.empty()`/broadcast не возобновляется - в фейках
+  `StreamController(onCancel: () async {})`, в контроллере отмена подписки
+  амплитуды не awaited.
 - **Каркас**: «Ядро» - слот `NavTabs.capture` в центре бара (кнопка-
   действие, `selectTab` её игнорирует - вкладкой не выбирается; маршрут
   `/capture` - контракт внешних точек входа, диплинк - follow-up),
