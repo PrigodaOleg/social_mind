@@ -264,36 +264,72 @@ void main() {
       expect(ensured.createdDomain, isTrue);
       await repoA.runSyncForTest();
 
-      // Устройство B того же пользователя: перечитывает me с «дома» -
-      // domainsIds содержит личный домен (транзакция реестра me).
-      Repository.instance = repoB;
-      User? remoteMe;
-      for (var i = 0; i < 50 && remoteMe == null; i++) {
-        remoteMe = await repoB.getModelNow<User>(userB.id);
-        if (remoteMe == null) {
-          await Future<void>.delayed(const Duration(milliseconds: 200));
+      // A: пачка [домен, контейнер, мысль, me] обязана доехать до сервера
+      // (явный цикл синка закрыл дебаунс). Диагностика раскалывает «A не
+      // записал» vs «B не прочитал»: если здесь пусто - проблема на A.
+      final fsA = repoA.connectedStorages['FirebaseRealtimeDatabase']!;
+      User? serverMe;
+      var queueAfterSync = repoA.outgoingChanges.length;
+      for (var i = 0; i < 50; i++) {
+        final item = await fsA.getItem(id: userA.id);
+        if (item is User && item.domainsIds.contains(ensured.domain.id)) {
+          serverMe = item;
+          break;
         }
+        queueAfterSync = repoA.outgoingChanges.length;
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+      expect(serverMe, isNotNull, reason:
+          'A: пачка ensurePersonalDomain не доехала до сервера; '
+          'очередь после синка: $queueAfterSync');
+
+      // Устройство B того же пользователя: читает сервер ПРЯМО (getItem).
+      // getModelNow не годится - он лок-фёрст: локальный сид me (без
+      // домена) вернулся бы сразу, сервер никогда не читался бы.
+      Repository.instance = repoB;
+      final remoteB = repoB.connectedStorages['FirebaseRealtimeDatabase']!;
+      User? remoteMe;
+      for (var i = 0; i < 50; i++) {
+        final item = await remoteB.getItem(id: userB.id);
+        if (item is User && item.domainsIds.contains(ensured.domain.id)) {
+          remoteMe = item;
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 200));
       }
       expect(remoteMe, isNotNull, reason: 'B должен увидеть me с «дома»');
-      expect(remoteMe!.domainsIds, contains(ensured.domain.id));
-      expect(remoteMe.domainStorages[ensured.domain.id],
+      expect(remoteMe!.domainStorages[ensured.domain.id],
           'FirebaseRealtimeDatabase');
+      // Локальная копия me - с domainsIds (транзакция реестра me уехала
+      // на «дом», B прочитал документ с сервера).
+      await repoB.localStorage.storeItems({userB.id: remoteMe});
 
-      // B подтягивает кластер домена: домен + его реестр (маршрутизация
-      // синка B) - как в collaboration_emulator_test.
+      // B подтягивает кластер домена: домен + его реестр + контейнер +
+      // мысли (маршрутизация синка B) - как в collaboration_emulator_test.
       final domainB = await repoB.getModelNow<Domain>(ensured.domain.id);
       expect(domainB, isNotNull, reason: 'B должен увидеть личный домен');
       expect(domainB!.isPersonal, isTrue);
-      final remoteB0 = repoB.connectedStorages['FirebaseRealtimeDatabase']!;
-      final domainRegistry = await remoteB0.readRegistry(domainB.registryId);
+      final domainRegistry = await remoteB.readRegistry(domainB.registryId);
       expect(domainRegistry, isNotNull, reason: 'B должен увидеть реестр');
-      await repoB.localStorage.storeItems({
+      final pulled = <String, Model>{
         domainRegistry!.id!: domainRegistry,
         domainB.id: domainB,
-      });
-      // Локальная копия me - с domainsIds (транзакция реестра me уехала
-      // на «дом», B прочитал документ целиком).
-      await repoB.localStorage.storeItems({userB.id: remoteMe});
+      };
+      final inboxId = domainB.children.entries
+          .firstWhere((entry) => entry.value == 'ThoughtInbox')
+          .key;
+      final inboxServer =
+          await repoB.getModelNow<ThoughtInbox>(inboxId) ??
+              await remoteB.getItem(id: inboxId) as ThoughtInbox;
+      expect(inboxServer.id, ThoughtInbox.idFor(ensured.domain.id),
+          reason: 'контейнер не дублируется (v5 id)');
+      pulled[inboxServer.id] = inboxServer;
+      for (final thoughtId in inboxServer.children.keys) {
+        final thoughtServer = await repoB.getModelNow<RawThought>(thoughtId) ??
+            await remoteB.getItem(id: thoughtId) as RawThought;
+        pulled[thoughtServer.id] = thoughtServer;
+      }
+      await repoB.localStorage.storeItems(pulled);
 
       // B собирает инбокс как «Мастерская»: personalDomain ->
       // thoughtInboxOf -> getModels<RawThought>.
@@ -301,7 +337,7 @@ void main() {
       expect(personalB, isNotNull);
       expect(personalB!.id, ensured.domain.id);
       final inboxB = repoB.thoughtInboxOf(personalB);
-      expect(inboxB, isNotNull, reason: 'контейнер не дублируется (v5 id)');
+      expect(inboxB, isNotNull);
       expect(inboxB!.id, ThoughtInbox.idFor(ensured.domain.id));
       final thoughtsB = repoB.getModels<RawThought>(
         inboxB.children.keys.toList(),
