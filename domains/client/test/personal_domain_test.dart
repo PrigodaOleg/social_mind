@@ -17,6 +17,16 @@ Repository _repo() {
 }
 
 void main() {
+  test('без пользователя personalDomain() null (старт до входа)', () {
+    // WorkshopBloc пересобирается на старте приложения до логина -
+    // personalDomain не должен бросать StateError (e2e-web/patrol).
+    final repo = Repository(localStorage: MemoryLocalStorage());
+    repo.late = false;
+    expect(repo.myId, isNull);
+    expect(repo.personalDomain(), isNull);
+    expect(repo.thoughtInboxOf(null), isNull);
+  });
+
   test('первый захват: домен isPersonal + контейнер + мысль + me одной пачкой',
       () async {
     final repo = _repo();

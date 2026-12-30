@@ -16,6 +16,10 @@ extension PersonalDomainRepository on Repository {
   /// устройствах (R11): берется первый, лишний остается обычным доменом,
   /// пользователь видит его и удаляет; предупреждение в лог.
   Domain? personalDomain() {
+    // Не залогинен (старт приложения до входа, logout): WorkshopBloc
+    // пересобирается на старте - без гварда me бросил StateError и крэшил
+    // debug-сборки (e2e-web/patrol, шаг 16).
+    if (myId == null) return null;
     final me = this.me;
     Domain? first;
     var extra = 0;

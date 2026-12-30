@@ -195,9 +195,15 @@ void main() {
   });
 
   // Создаёт «устройство» пользователя userId: своё Firebase-приложение,
-  // своя авторизация, хранилище пользователя = домашнее.
-  Future<(TestRepository, User)> createDevice(String userId) async {
-    final deviceApp = await _initApp('capture-$userId');
+  // своя авторизация, хранилище пользователя = домашнее. [first] - первый
+  // прибор пользователя регистрирует УЗ в эмуляторе (createUserAndAuth),
+  // второй входит в неё (auth): одна УЗ - одно создание (R: иначе
+  // UserAlreadyExistException).
+  Future<(TestRepository, User)> createDevice(
+    String userId, {
+    required bool first,
+  }) async {
+    final deviceApp = await _initApp('capture-$userId-${first ? 'a' : 'b'}');
     deviceApps.add(deviceApp);
     fb_auth.FirebaseAuth.instanceFor(app: deviceApp)
         .useAuthEmulator(emulatorHost, authPort);
@@ -214,7 +220,11 @@ void main() {
         id: userId, name: userId, storageKey: 'FirebaseRealtimeDatabase');
     await localStorage.storeItems({user.id: user});
     repository.myId = user.id;
-    await fs.createUserAndAuth(user.id, 'secret-$userId');
+    if (first) {
+      await fs.createUserAndAuth(user.id, 'secret-$userId');
+    } else {
+      await fs.auth(user.id, 'secret-$userId');
+    }
     user.settings['remote_storages'] = {
       'FirebaseRealtimeDatabase': {'instance': deviceApp.name}
     };
@@ -229,9 +239,10 @@ void main() {
         'двумя устройствами одного пользователя', () async {
       final stamp = DateTime.now().millisecondsSinceEpoch;
       final userId = 'cu$stamp';
-      // Два устройства ОДНОГО пользователя.
-      final (repoA, userA) = await createDevice(userId);
-      final (repoB, userB) = await createDevice(userId);
+      // Два устройства ОДНОГО пользователя: первое регистрирует УЗ,
+      // второе входит в неё.
+      final (repoA, userA) = await createDevice(userId, first: true);
+      final (repoB, userB) = await createDevice(userId, first: false);
       expect(userA.id, userB.id);
 
       // Устройство A: первый захват - личный домен + контейнер + мысль
