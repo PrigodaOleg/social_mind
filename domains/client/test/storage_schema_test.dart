@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kinnee/notifications/push_intent_publisher.dart';
 import 'package:kinnee/remote_storage/remote_storage.dart';
 import 'package:kinnee/repository/repository.dart';
 import 'package:kinnee/repository/models/models.dart';
+import 'package:kinnee/state/notifications/notifications.dart';
 
 import 'testing/memory_local_storage.dart';
 
@@ -78,7 +80,48 @@ class _SchemaRemote extends RemoteStorage {
     // Синхронная запись при вызове (как в фейке repository_test): тело
     // async*-генератора стартует микрозадачей и может отстать от expect'а.
     watchCalls.add(List<String>.from(ids));
-    return const Stream<RegistryChangeEvent>.empty();
+    // Живой режим: подписка не завершается, пока тест не проверит её снятие
+    // (кейс «подписка была до замка»).
+    return watchController?.stream ?? const Stream<RegistryChangeEvent>.empty();
+  }
+
+  /// Живая подписка: ставится тестом, чтобы переход в locked можно было
+  /// проверить по факту отписки (hasListener), а не по косвенным признакам.
+  StreamController<RegistryChangeEvent>? watchController;
+
+  /// Сверка реестров: счётчик чтений и консервированный ответ (голова,
+  /// равная локальной - сверка ничего не сбрасывает).
+  int readRegistryCalls = 0;
+  Registry? readRegistryResult;
+
+  // readRegistry нужен сверки реестров (базовый RemoteStorage отвечает
+  // canReadRegistries == false, и сверка не доходит ни до какого хранилища).
+  @override
+  bool get canReadRegistries => true;
+
+  @override
+  Future<Registry?> readRegistry(String id, {int count = 1}) async {
+    readRegistryCalls++;
+    return readRegistryResult;
+  }
+
+  @override
+  Future<Map<String, Registry>> readRegistries({
+    List<String>? ids,
+    List<(String id, int? count)>? idsCounts,
+    int count = 1,
+  }) async {
+    // Пакетное чтение голов (путь коллизии записи): тот же консервированный
+    // ответ на каждый запрошенный id - головы равны локальным.
+    readRegistryCalls++;
+    final result = readRegistryResult;
+    if (result == null) return {};
+    final requested = [
+      ...?ids,
+      for (final (id, _) in idsCounts ?? const <(String, int?)>[]) id,
+    ];
+    if (requested.isEmpty) return {};
+    return {for (final id in requested) id: result};
   }
 
   @override
@@ -475,5 +518,227 @@ void main() {
     expect(locked.isLocked, isTrue);
     expect(locked.version, 99);
     expect(kSyncBlockedSchemaTooNew, 'schema-too-new');
+  });
+
+  test('(а) live registry watch is dropped when the storage turns locked',
+      () async {
+    final home = _SchemaRemote();
+    final other = _SchemaRemote();
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion};
+    final local = MemoryLocalStorage()
+      ..seed([
+        User(id: 'me', name: 'me')
+          ..storageKey = 'a'
+          ..domainsIds.add('d1'),
+        Domain(id: 'd1', title: 'D', originatorId: 'me')
+          ..storageKey = 'b'
+          ..registryId = 'reg-d1',
+      ]);
+    await local.storeItems({
+      'reg-d1': Registry(
+        id: 'reg-d1',
+        parentId: 'd1',
+        transactions: {
+          0: Transaction.zero('me', 'genesis', 'create', ['d1'], 'Domain'),
+        },
+      ),
+    });
+    final repo = Repository(
+      localStorage: local,
+      remoteStorages: {'a': home, 'b': other},
+    )..myId = 'me';
+    repo.knownRemoteStorages.clear();
+    repo.schemaMarkerTimeout = const Duration(milliseconds: 200);
+
+    // Подписка жива ДО замка.
+    other.watchController = StreamController<RegistryChangeEvent>();
+    await repo.updateRegistryWatches();
+    expect(other.watchCalls.last, contains('reg-d1'));
+    expect(other.watchController!.hasListener, isTrue);
+
+    // Маркер «слишком новый»: переход в locked снимает ЖИВУЮ подписку.
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion + 1};
+    repo.wakeRemoteStorages();
+    await repo.runSyncForTest();
+    await Future<void>.delayed(Duration.zero); // cancel доезжает микрозадачей
+    expect(other.watchController!.hasListener, isFalse,
+        reason: 'переход в locked снял действующую подписку');
+    expect(repo.syncBlockedCode, kSyncBlockedSchemaTooNew);
+
+    // Пока залочено - updateRegistryWatches подписку не переустанавливает.
+    await repo.updateRegistryWatches();
+    expect(other.watchCalls, hasLength(1),
+        reason: 'залоченное хранилище не подписывается заново');
+  });
+
+  test('(б) registry reconcile skips a locked storage, works after unlock',
+      () async {
+    final home = _SchemaRemote();
+    final other = _SchemaRemote();
+    final local = MemoryLocalStorage()
+      ..seed([
+        User(id: 'me', name: 'me')
+          ..storageKey = 'a'
+          ..domainsIds.add('d1'),
+        Domain(id: 'd1', title: 'D', originatorId: 'me')
+          ..storageKey = 'b'
+          ..registryId = 'reg-d1',
+      ]);
+    final registry = Registry(
+      id: 'reg-d1',
+      parentId: 'd1',
+      transactions: {
+        0: Transaction.zero('me', 'genesis', 'create', ['d1'], 'Domain'),
+      },
+    );
+    await local.storeItems({'reg-d1': registry});
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion + 1};
+    final repo = Repository(
+      localStorage: local,
+      remoteStorages: {'a': home, 'b': other},
+    )..myId = 'me';
+    repo.knownRemoteStorages.clear();
+    repo.schemaMarkerTimeout = const Duration(milliseconds: 200);
+    // Голова сервера равна локальной: сверка совместимого хранилища читает
+    // реестр и ничего не сбрасывает (red/green-опора для первой фазы).
+    other.readRegistryResult = registry;
+
+    // Сверка при залоченном 'b': реестр d1 не читается и не сбрасывается.
+    repo.requestRegistryReconcile();
+    await repo.runSyncForTest();
+    expect(repo.reconcilePendingForTest, isFalse,
+        reason: 'сверка выполнена, а не отложена');
+    expect(other.readRegistryCalls, 0,
+        reason: 'реестр залоченного хранилища не сверяется');
+    expect(local.registriesMap['reg-d1'], isNotNull,
+        reason: 'локальная голова не сброшена');
+
+    // Маркер совместим: реестр 'b' сверяется, локальная голова на месте.
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion};
+    repo.wakeRemoteStorages();
+    await repo.runSyncForTest();
+    expect(other.readRegistryCalls, greaterThan(0),
+        reason: 'после снятия замка реестр сверяется (тест ловит пропуск)');
+    expect(local.registriesMap['reg-d1'], isNotNull);
+  });
+
+  test('(в) deletion of a locked cluster is held: not sent, not applied',
+      () async {
+    final home = _SchemaRemote();
+    final other = _SchemaRemote();
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion + 1};
+    final local = MemoryLocalStorage()
+      ..seed([
+        User(id: 'me', name: 'me')..storageKey = 'a',
+        Domain(id: 'd1', title: 'D', originatorId: 'me')..storageKey = 'b',
+      ]);
+    final repo = Repository(
+      localStorage: local,
+      remoteStorages: {'a': home, 'b': other},
+    )..myId = 'me';
+    repo.knownRemoteStorages.clear();
+    repo.schemaMarkerTimeout = const Duration(milliseconds: 200);
+
+    // Правка залоченного кластера, затем удаление той же модели.
+    await repo.saveModel(
+      Domain(id: 'd1', title: 'D2', originatorId: 'me')..storageKey = 'b',
+    );
+    await repo.runSyncForTest();
+    repo.deleteModel(
+      Domain(id: 'd1', title: 'D2', originatorId: 'me')..storageKey = 'b',
+    );
+    await repo.runSyncForTest();
+
+    // Не уехало и локально не применено: модель жива и в очереди.
+    expect(other.deletedBatches, isEmpty);
+    expect(other.savedBatches, isEmpty);
+    expect(local.getItem(id: 'd1'), isNotNull,
+        reason: 'залоченное удаление локально не применяется');
+    expect(repo.outgoingDeletes.map((m) => m.id), ['d1']);
+    expect(repo.pendingChangeIds, contains('d1'));
+    expect(repo.syncBlockedCode, kSyncBlockedSchemaTooNew);
+
+    // Маркер вернулся: удаление уезжает и после подтверждения применяется
+    // локально (локальная строка стирается только подтверждением).
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion};
+    repo.wakeRemoteStorages();
+    await repo.runSyncForTest();
+    expect(other.deletedBatches, isNotEmpty);
+    expect(other.deletedBatches.last.keys, contains('d1'));
+    expect(local.getItem(id: 'd1'), isNull);
+    expect(repo.outgoingDeletes, isEmpty);
+    expect(repo.syncBlockedCode, isNull);
+  });
+
+  test('(д) markers are re-read after a rollback', () async {
+    final remote = _SchemaRemote();
+    final repo = _repository({'a': remote});
+    await repo.saveModel(User(id: 'me', name: 'me-1'));
+    await repo.runSyncForTest();
+    expect(remote.markerReads, 1);
+    expect(remote.savedBatches, hasLength(1));
+
+    // Транспорт «хранит» отправленный реестр: отказ прав классифицируется
+    // как «головы равны - отказ с откатом» (denied), а не как расхождение
+    // голов (staleLocal - сверка без отката и без перечитывания маркера).
+    final sentRegistries =
+        remote.savedBatches.first.values.whereType<Registry>().toList();
+    expect(sentRegistries, isNotEmpty,
+        reason: 'пачка контейнера несёт свой реестр');
+    remote.readRegistryResult = sentRegistries.first;
+
+    // Отказ прав при равных головах - «отказ с откатом»: правка снята с
+    // очереди, локально модель откатана к последнему подтверждённому
+    // состоянию (семантика отказа прав, не потеря данных).
+    remote.throwOnSave = RemoteStorageWriteCollision('denied', 403);
+    await repo.saveModel(User(id: 'me', name: 'me-2'));
+    await repo.runSyncForTest();
+    expect(repo.outgoingChanges, isEmpty);
+    expect((repo.getModel<User>('me'))?.name, 'me-1');
+    expect(remote.savedBatches, hasLength(1));
+
+    // Ветка отката сбрасывает состояния замка: ближайший цикл ПЕРЕЧИТЫВАЕТ
+    // маркер (симптом «сохранилось, но не видно» - повод сверить версию).
+    remote.throwOnSave = null;
+    await repo.runSyncForTest();
+    expect(remote.markerReads, 2, reason: 'маркер перечитан после отката');
+    expect(repo.outgoingChanges, isEmpty);
+  });
+
+  test('(г) non-model writers honor isStorageSchemaLocked', () async {
+    final remote = _SchemaRemote();
+    remote.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion + 1};
+    final repo = _repository({'a': remote});
+    await repo.saveModel(User(id: 'me', name: 'me-1'));
+    await repo.runSyncForTest();
+    expect(repo.syncBlockedCode, kSyncBlockedSchemaTooNew);
+
+    // Залочено: ни интенты, ни грубые правила в хранилище не пишутся,
+    // хотя события до писателей дошли (запись - вне очереди синка).
+    PushIntentPublisher(repo);
+    Task makeTask(String id) => Task(
+          id: id,
+          title: 'Хлеб',
+          executorId: 'wife',
+          originatorId: 'me',
+        )..parents['d1'] = 'Domain';
+    repo.outgoingSyncListeners.values.first.call([makeTask('t1')]);
+    await Future<void>.delayed(Duration.zero);
+    await NotificationRules().publishCoarseRules(repo);
+    expect(remote.doc.keys.where((k) => k.startsWith('push_intents/')), isEmpty);
+    expect(remote.doc.containsKey('notification_rules/me'), isFalse);
+
+    // Совместимо: те же писатели пишут.
+    remote.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion};
+    repo.wakeRemoteStorages();
+    await repo.runSyncForTest();
+    // Новая задача: диф писателя публикует назначение один раз на смену
+    // исполнителя - та же модель после замка повторный интент не создаст.
+    repo.outgoingSyncListeners.values.first.call([makeTask('t2')]);
+    await Future<void>.delayed(Duration.zero);
+    await NotificationRules().publishCoarseRules(repo);
+    expect(remote.doc.keys.where((k) => k.startsWith('push_intents/')),
+        hasLength(1));
+    expect(remote.doc.containsKey('notification_rules/me'), isTrue);
   });
 }
