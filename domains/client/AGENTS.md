@@ -95,6 +95,14 @@
   появляется только после его входа в домен; карточка ниже первого экрана ListView
   не hit-testable — `scrollTo()` перед тапом. Детали — `docs/ai/05-build.md`,
   «Patrol-тесты».
+- Тотальный фриз CI-эмулятора на шаге «tap timeline после relogin» (visibility
+  #195, шаг 128; декабрь 2026) — НЕ регресс кода: Impeller (OpenGLES) поверх
+  SwiftShader клинит qemu хоста на кадре таймлайна (logcat гостя замолкает
+  ЦЕЛИКОМ, «Successful: 0 / Failed: 0», при kill segfault). Краснели и докс-PR,
+  на том же дереве бывали зелёные. Диагностика: грепать логкат артефакта на
+  тотальную тишину в момент шага — тогда это среда, rerun оправдан. Фикс —
+  `EnableImpeller=false` в debug-манифесте (тестовые сборки на Skia/GLES,
+  release не затронут).
 - Новый тест — файл `test/<name>_test.dart`, импорт кода через `package:kinnee/...`.
 - Widget-тесты с кириллическими подписями: в `flutter test` текст набран квадратным тестовым шрифтом (глиф = 1em), поэтому на ширине телефона подписи переполняют `Row`/`DropdownButton` (`RenderFlex overflowed` — тест падает ещё до expect-ов), хотя на устройстве помещаются. Рабочая пара: ширина экрана 800 + `tester.platformDispatcher.textScaleFactorTestValue = 0.75` (пример — `test/login_sheet_keyboard_test.dart`).
 - Widget-тесты, тап по подписи из ARB: локаль раннера по умолчанию en-US — без
