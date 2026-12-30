@@ -31,6 +31,10 @@ class _SchemaRemote extends RemoteStorage {
 
   /// Страж «запись сюда не доходит»: hold обязан молчать (ревью #199).
   RemoteStorageWriteCollision? throwOnSave;
+
+  /// Страж «сети нет»: предыдущий цикл заканчивается deferred(offline) -
+  /// материал для stale-activity под hold (ревью #199, follow-up 2).
+  RemoteStorageUnavailable? throwUnavailable;
   int markerReads = 0;
   int markerWrites = 0;
   int getItemsCalls = 0;
@@ -84,6 +88,8 @@ class _SchemaRemote extends RemoteStorage {
   }) async {
     final denied = throwOnSave;
     if (denied != null) throw denied;
+    final unavailable = throwUnavailable;
+    if (unavailable != null) throw unavailable;
     savedBatches.add(items);
     savedDeletions.add(deletions);
     return items.length;
@@ -178,6 +184,40 @@ void main() {
     expect(repo.syncActivity.phase, SyncActivityPhase.idle);
     expect(repo.lastOfflineBackoff, isNull,
         reason: 'ретрай по расписанию не нужен');
+  });
+
+  test('hold clears stale deferred(offline) to idle (#199 follow-up 2)',
+      () async {
+    // Сценарий ревью #199: прошлый цикл кончился deferred(offline) (сети не
+    // было), сеть вернулась, но хранилище стало «слишком новым» - hold.
+    // Исхода у hold нет (индикатор не должен показывать «отложено: сеть»
+    // при живой сети; баннер schema-too-new горит отдельно).
+    final other = _SchemaRemote();
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion};
+    final repo = _repository({'a': other});
+    other.throwUnavailable = const RemoteStorageUnavailable('offline');
+    await repo.saveModel(
+      Domain(id: 'd1', title: 'D', originatorId: 'me')..storageKey = 'a',
+    );
+    await repo.runSyncForTest();
+
+    // Прежний цикл: транспорт не подтвердил запись - «отложено: offline».
+    expect(repo.syncActivity.phase, SyncActivityPhase.deferred);
+    expect(repo.outgoingChanges.map((m) => m.id), ['d1']);
+
+    // Сеть жива (страж снят), маркер ушёл вперёд - hold обязан удержать
+    // окно молча и погасить stale deferred.
+    other.throwUnavailable = null;
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion + 1};
+    repo.wakeRemoteStorages();
+    await repo.runSyncForTest();
+
+    expect(other.savedBatches, isEmpty, reason: 'hold не пишет в залоченное');
+    expect(repo.outgoingChanges.map((m) => m.id), ['d1'],
+        reason: 'окно удержано в очереди');
+    expect(repo.syncActivity.phase, SyncActivityPhase.idle,
+        reason: 'stale deferred(offline) под hold гасится: у hold исхода нет');
+    expect(repo.syncBlockedCode, kSyncBlockedSchemaTooNew);
   });
 
   test('hold keeps the base fresh: edits survive, tombstones reach the server',
@@ -294,7 +334,6 @@ void main() {
       () async {
     final home = _SchemaRemote();
     final other = _SchemaRemote();
-    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion + 1};
     final repo = Repository(
       localStorage: MemoryLocalStorage()
         ..seed([
@@ -308,21 +347,53 @@ void main() {
     repo.schemaMarkerTimeout = const Duration(milliseconds: 200);
     final domain = Domain(id: 'd1', title: 'D', originatorId: 'me')
       ..storageKey = 'b';
+    // Кластер синкился ДО замка (прод-сценарий ревью #199: замок встанет на
+    // СУЩЕСТВУЮЩИЙ кластер, когда другое устройство поднимет маркер) - при
+    // снятии замка переустановке есть что переустанавливать: реестр d1
+    // известен локально.
     await repo.saveModels([domain]);
     await repo.runSyncForTest();
+    expect(other.savedBatches, isNotEmpty,
+        reason: 'предыстория: кластер уехал при совместимом хранилище');
+    final callsBeforeLock = other.watchCalls.length;
+    final batchesBeforeLock = other.savedBatches.length;
 
-    // Пока залочено - подписка на его реестры не ставится (переустанавливается
-    // ближайшим updateRegistryWatches после совместимости).
+    // Замок: другое устройство подняло маркер; правка ждёт в очереди.
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion + 1};
+    await repo.saveModel(
+      Domain(id: 'd1', title: 'D2', originatorId: 'me')..storageKey = 'b',
+    );
+    repo.wakeRemoteStorages();
+    await repo.runSyncForTest();
+
+    expect(other.watchCalls.length, callsBeforeLock,
+        reason: 'залоченное подписку не ставит');
+    expect(other.savedBatches.length, batchesBeforeLock,
+        reason: 'hold не пишет в залоченное');
+    expect(repo.syncBlockedCode, kSyncBlockedSchemaTooNew);
+    expect(repo.outgoingChanges.map((m) => m.id), contains('d1'),
+        reason: 'правка удержана в очереди');
+
+    // Явный updateRegistryWatches под замком тоже не ставит подписку
+    // (гвард _watchRegistries) - и потому НЕ маскирует следующий ассерт.
     await repo.updateRegistryWatches();
-    expect(other.watchCalls, isEmpty);
+    expect(other.watchCalls.length, callsBeforeLock);
 
+    // Маркер вернулся вниз: перечитывание - по событию.
     other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion};
     repo.wakeRemoteStorages();
-    await repo.runSyncForTest(); // окно уезжает, реестры сохраняются локально
-    await repo.updateRegistryWatches();
+    await repo.runSyncForTest(); // окно уезжает
 
-    expect(other.watchCalls, isNotEmpty);
+    // Ревью #199 (follow-up 3): переустановка подписок обязана случиться
+    // АВТОМАТИЧЕСКИ из _refreshSchemaStates при снятии замка; явный
+    // updateRegistryWatches после цикла маскировал бы её отсутствие -
+    // здесь явного вызова НЕТ.
+    expect(other.watchCalls.length, greaterThan(callsBeforeLock),
+        reason: '_refreshSchemaStates переустанавливает подписки сама '
+            'при переходе locked -> released');
     expect(other.watchCalls.last, isNotEmpty);
+    expect(other.savedBatches.length, greaterThan(batchesBeforeLock),
+        reason: 'удержанное окно уехало');
     expect(repo.syncBlockedCode, isNull);
   });
 

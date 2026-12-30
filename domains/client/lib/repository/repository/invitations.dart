@@ -289,10 +289,7 @@ class InvitationService {
     if (!isSafeRemotePathId(invitationId)) return null;
     final invitation = await _readInvitationAtPath('by-user/${me.id}/$invitationId');
     if (invitation == null || invitation.inviteeId != me.id) return null;
-    final decidable = invitation.status == InvitationStatus.pending ||
-        (invitation.invitationType == InvitationType.domainJoin &&
-            invitation.status == InvitationStatus.approved);
-    if (!decidable) return null;
+    if (!InvitationService.isActionable(invitation)) return null;
     return _acceptIncomingInvitation(invitation);
   }
 
@@ -308,10 +305,7 @@ class InvitationService {
     if (!isSafeRemotePathId(invitationId)) return false;
     final invitation = await _readInvitationAtPath('by-user/${me.id}/$invitationId');
     if (invitation == null || invitation.inviteeId != me.id) return false;
-    final decidable = invitation.status == InvitationStatus.pending ||
-        (invitation.invitationType == InvitationType.domainJoin &&
-            invitation.status == InvitationStatus.approved);
-    if (!decidable) return false;
+    if (!InvitationService.isActionable(invitation)) return false;
     invitation.status = InvitationStatus.declined;
     // Локальная копия - источник статуса для UI этой стороны.
     await _repo.saveModel(invitation);

@@ -1296,6 +1296,14 @@ class Repository {
       print(
         'Schema lock: ${outgoingSnapshot.length} outgoing models held (locked cluster pending)',
       );
+      // Ревью #199 (follow-up 2): stale deferred(offline) от прежнего цикла
+      // живёт «до исхода следующего цикла», а у hold исхода нет - при живой
+      // сети индикатор врал «отложено: сеть» (баннер schema-too-new при
+      // этом горит). Гасим до idle; error('rollback') не трогаем - это
+      // видимый исход «правка откатилась» (см. finally выше).
+      if (_syncActivity.phase == SyncActivityPhase.deferred) {
+        _setSyncActivity(const SyncActivity.idle());
+      }
     } else {
       try {
         saved = await syncWithRemoteStorage(
