@@ -38,8 +38,8 @@ class WebCaptureAudioStore extends CaptureAudioStore {
     final url = _blobs[logicalPath];
     if (url == null) return null;
     // Читаем blob по URL: fetch blob:-URL синхронен по сути, но API async.
-    final response = await web.window.fetch(url);
-    final buffer = await response.arrayBuffer();
+    final response = await web.window.fetch(url.toJS).toDart;
+    final buffer = await response.arrayBuffer().toDart;
     return buffer.toDart.asUint8List();
   }
 

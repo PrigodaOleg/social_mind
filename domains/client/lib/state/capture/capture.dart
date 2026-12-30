@@ -1,4 +1,4 @@
-import 'dart:async';
+import 'dart:async' as async;
 import 'dart:math' as math;
 import 'dart:ui' show Offset;
 
@@ -177,7 +177,7 @@ class CaptureBloc extends Bloc<CaptureEvent, CaptureState> {
   /// Репозиторий (оперативный флаг подсказки, «Открыть Мастерскую»).
   Repository get repository => _repository;
 
-  Timer? _ticker;
+  async.Timer? _ticker;
   StreamSubscription<CaptureInterruption>? _interruptionSub;
   bool _halfLimitSignaled = false;
 
@@ -230,7 +230,7 @@ class CaptureBloc extends Bloc<CaptureEvent, CaptureState> {
     }
     _ticker?.cancel();
     // Тик 100 мс: таймер оверлея, сигнал на 5-й минуте, потолок 10.
-    _ticker = Timer.periodic(const Duration(milliseconds: 100), (_) {
+    _ticker = async.Timer.periodic(const Duration(milliseconds: 100), (_) {
       add(const CaptureTicked());
     });
   }

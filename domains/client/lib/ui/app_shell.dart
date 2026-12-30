@@ -520,10 +520,6 @@ class NavTabRail extends StatelessWidget {
     final palette = TimelinePalette.of(Theme.of(context).brightness);
     final l = AppLocalizations.of(context);
     final tabs = NavTabs.visible;
-    var selectedIndex = -1;
-    for (var i = 0; i < tabs.length; i++) {
-      if (tabs[i].id == selectedTabId) selectedIndex = i;
-    }
     // Кнопка-действие capture - не назначение рельса, она в leading.
     final destinations = tabs.where(NavTabs.isSelectable).toList();
     // Индекс выделения - по списку назначений (без capture).

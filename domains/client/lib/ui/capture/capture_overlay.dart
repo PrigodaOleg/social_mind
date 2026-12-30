@@ -2,11 +2,11 @@ import 'dart:math' as math;
 import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:kinnee/state/state.dart';
 
 import '../keys.dart';
 import '../l10n/app_localizations.dart';
-import 'capture_dock_button.dart';
 
 /// Корневой оверлей захвата (шаг 16, D11/D12): скрим, волна от реальной
 /// амплитуды, три дуги-сектора вокруг пальца, лента маркеров, карточка
@@ -193,11 +193,11 @@ class _CaptureArcs extends StatelessWidget {
           ),
         );
     return [
-      label(l.captureMarkerImportant, const Offset(0, -radius - 14),
+      label(l.captureMarkerImportant, Offset(0, -radius - 14),
           state.zone == CaptureZone.important),
-      label(l.captureMarkerBranch, const Offset(-radius - 14, 0),
+      label(l.captureMarkerBranch, Offset(-radius - 14, 0),
           state.zone == CaptureZone.branch),
-      label(l.captureMarkerQuestion, const Offset(radius + 14, 0),
+      label(l.captureMarkerQuestion, Offset(radius + 14, 0),
           state.zone == CaptureZone.question),
     ];
   }

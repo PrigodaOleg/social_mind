@@ -8,8 +8,8 @@ import 'package:web/web.dart' as web;
 /// take_bytes.dart.
 Future<Uint8List?> readTakeBytes(String path) async {
   try {
-    final response = await web.window.fetch(path);
-    final buffer = await response.arrayBuffer();
+    final response = await web.window.fetch(path.toJS).toDart;
+    final buffer = await response.arrayBuffer().toDart;
     return buffer.toDart.asUint8List();
   } catch (_) {
     // Blob умер (перезагрузка вкладки не доходит сюда; revoke до чтения) -

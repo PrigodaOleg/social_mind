@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:kinnee/repository/models/models.dart';
 import 'package:kinnee/repository/repository.dart';
 
@@ -50,13 +51,14 @@ class ThoughtRecovery {
     final store = createPlatformAudioStore();
     for (final thought in thoughts) {
       if (thought.status != RawThought.statusRecording) continue;
-      await _recoverRecording(repo, store, thought);
+      await recoverRecording(repo, store, thought);
     }
   }
 
   /// Строка `recording` на ЭТОМ устройстве (устройство записи лечит строку
-  /// на старте, 3.4).
-  static Future<void> _recoverRecording(
+  /// на старте, 3.4). Контроллер дергает ту же ветку (testRecover).
+  @internal
+  static Future<void> recoverRecording(
     Repository repo,
     CaptureAudioStore store,
     RawThought thought,

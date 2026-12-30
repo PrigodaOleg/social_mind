@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/date_symbol_data_local.dart';
-import 'package:intl/intl.dart' show DateFormat;
+import 'package:intl/intl.dart' show DateFormat, Intl;
 import 'package:kinnee/capture/capture_audio_store_factory.dart';
 import 'package:kinnee/capture/thought_player.dart';
 import 'package:kinnee/repository/models/models.dart';

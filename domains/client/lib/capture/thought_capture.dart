@@ -9,6 +9,7 @@ import 'package:uuid/uuid.dart';
 import 'audio_capture_service.dart';
 import 'capture_audio_store_factory.dart';
 import 'capture_metrics.dart';
+import 'thought_recovery.dart';
 import 'wav_header.dart';
 
 /// Итог финализации голосового захвата (5.2).
@@ -83,8 +84,8 @@ class ThoughtCaptureController {
         _stopwatchFactory = stopwatchFactory ?? Stopwatch.new;
 
   final Repository _repo;
-  final AudioCaptureService? _audio;
-  final CaptureAudioStore? _store;
+  AudioCaptureService? _audio;
+  CaptureAudioStore? _store;
   final Stopwatch Function()? _stopwatchFactory;
 
   /// Метрика «тап → commit» (7).
@@ -344,6 +345,16 @@ class ThoughtCaptureController {
     _amplitudeSub = null;
     amplitudeDbFs.value = 0;
   }
+
+  /// Тестам: доступ к хранилищу аудио (фейк-проверки файла/blob).
+  @visibleForTesting
+  CaptureAudioStore get audioStoreForTest => _audioStore;
+
+  /// Тестам: ветка восстановления прерванной записи (та же, что в
+  /// ThoughtRecovery.run).
+  @visibleForTesting
+  Future<void> testRecover(RawThought thought) =>
+      ThoughtRecovery.recoverRecording(_repo, _audioStore, thought);
 
   /// Длительность без заголовка (web): размер / (частота·каналы·2 байта);
   /// подозрительно малый размер - секундомер.

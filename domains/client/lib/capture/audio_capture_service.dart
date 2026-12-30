@@ -59,7 +59,7 @@ abstract class AudioCaptureService {
 class RecordAudioCaptureService implements AudioCaptureService {
   RecordAudioCaptureService();
 
-  final _recorder = Record();
+  final _recorder = AudioRecorder();
 
   StreamController<double>? _amplitude;
   StreamSubscription<Amplitude>? _amplitudeSub;

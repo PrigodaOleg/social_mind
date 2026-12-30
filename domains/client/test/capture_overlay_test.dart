@@ -1,0 +1,221 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:kinnee/capture/audio_capture_service.dart';
+import 'package:kinnee/capture/capture_audio_store_stub.dart';
+import 'package:kinnee/capture/thought_capture.dart';
+import 'package:kinnee/repository/models/models.dart';
+import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/state/capture/capture.dart';
+import 'package:kinnee/ui/app_shell.dart';
+import 'package:kinnee/ui/capture/capture_overlay.dart';
+import 'package:kinnee/ui/keys.dart';
+import 'package:kinnee/ui/l10n/app_localizations.dart';
+
+import 'fake_local_storage.dart';
+import 'testing/wav_bytes.dart';
+
+// # Оверлей захвата (шаг 16, 8.3): зажатие 300 мс -> оверлей; движение в
+// левую дугу -> маркер branch; отпускание -> оверлей закрыт, мысль
+// raw_audio. Кириллица: ширина 800 + textScale 0.75, локаль ru; анимации
+// ticker-driven - явные pump, не pumpAndSettle во время записи.
+
+class _FakeAudioService implements AudioCaptureService {
+  _FakeAudioService(this.bytes);
+
+  final Uint8List bytes;
+
+  @override
+  Future<bool> hasPermission() async => true;
+
+  @override
+  Future<void> start(String logicalPath) async {}
+
+  @override
+  Future<AudioStopResult> stop() async => AudioStopResult(bytes: bytes);
+
+  @override
+  Future<void> cancel() async {}
+
+  @override
+  Stream<double> get amplitudeDbFs => const Stream.empty();
+
+  @override
+  Stream<CaptureInterruption> get interruptions => const Stream.empty();
+
+  @override
+  Future<void> dispose() async {}
+}
+
+Future<({CaptureBloc bloc, Repository repo})> _pumpApp(WidgetTester tester) async {
+  final repo = Repository(localStorage: FakeLocalStorage());
+  repo.late = false;
+  repo.me = User(id: 'me', name: 'me', storageKey: 'remote1');
+  repo.myId = 'me';
+
+  final controller = ThoughtCaptureController(
+    repository: repo,
+    audioService: _FakeAudioService(
+      buildWavBytes(sampleRate: 16000, channels: 1, dataBytes: 32000),
+    ),
+    audioStore: MemoryCaptureAudioStore(),
+    stopwatchFactory: () => Stopwatch(),
+  );
+  final bloc = CaptureBloc(
+    repository: repo,
+    controller: controller,
+    personalDomainTitle: 'Личное',
+  );
+
+  tester.platformDispatcher.textScaleFactorTestValue = 0.75;
+  addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+  tester.platformDispatcher.localesTestValue = const [Locale('ru')];
+  addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+  tester.view.physicalSize = const Size(800, 900);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+
+  await tester.pumpWidget(
+    MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      builder: (context, child) => Stack(
+        children: [
+          BlocProvider<CaptureBloc>.value(
+            value: bloc,
+            child: child ?? const SizedBox.shrink(),
+          ),
+          CaptureOverlay(bloc: bloc),
+        ],
+      ),
+      home: AppShell(
+        repository: repo,
+        selectedTabId: 'dashboard',
+        onTabSelected: (_) {},
+        child: const Scaffold(body: Center(child: Text('body-page'))),
+      ),
+    ),
+  );
+  await tester.pump();
+  return (bloc: bloc, repo: repo);
+}
+
+void main() {
+  testWidgets('зажатие 300 мс -> оверлей; движение в левую дугу -> маркер',
+      (tester) async {
+    final (:bloc) = await _pumpApp(tester);
+    final buttonCenter =
+        tester.getCenter(find.byKey(UiKeys.navTab('capture')));
+
+    // Зажатие: вниз, ожидание 300 мс (распознавание long press).
+    final gesture = await tester.startGesture(buttonCenter);
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
+    expect(bloc.state.phase, CapturePhase.recording);
+    expect(find.byKey(UiKeys.captureOverlay), findsOneWidget);
+
+    // Якорь оверлея - кнопка (палец на «Ядре»).
+    expect(bloc.state.anchor, buttonCenter);
+
+    // Движение в левую дугу (Ветка): 96 логических пикселей влево.
+    await gesture.moveBy(const Offset(-96, 0));
+    await tester.pump();
+    await tester.pump();
+    expect(bloc.state.zone, CaptureZone.branch);
+    expect(bloc.state.markers, isNotEmpty);
+    expect(bloc.state.markers.single, startsWith('branch:'));
+
+    // Перезарядка: назад в круг и снова в ту же дугу.
+    await gesture.moveBy(const Offset(60, 0));
+    await tester.pump();
+    await tester.pump();
+    expect(bloc.state.zone, CaptureZone.none);
+    await gesture.moveBy(const Offset(-40, 0));
+    await tester.pump();
+    await tester.pump();
+    expect(bloc.state.zone, CaptureZone.branch);
+    expect(bloc.state.markers, hasLength(2));
+
+    // Отпускание = сохранить (никогда не отмена).
+    await gesture.up();
+    // Финализация async: пара pump на микрозадачи.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump();
+    await tester.pump();
+
+    expect(bloc.state.phase, CapturePhase.saved);
+    // Оверлей закрылся, скрима нет - карточка результата.
+    final repo = bloc.repository;
+    final inbox = repo.thoughtInboxOf(repo.personalDomain())!;
+    final stored = repo.getModel<RawThought>(inbox.children.keys.single)!;
+    expect(stored.status, RawThought.statusRawAudio);
+    expect(stored.markers, hasLength(2));
+    // Карточка автозакрывается через 2 с -> idle (фейк-таймер не нужен:
+    // следующий зажатый захват работает и в saved-фазе после dismissal).
+  });
+
+  testWidgets('короткий дубль (без маркеров) - молча в idle', (tester) async {
+    // Контроллер с коротким аудио (200 мс данных).
+    final repo = Repository(localStorage: FakeLocalStorage());
+    repo.late = false;
+    repo.me = User(id: 'me', name: 'me', storageKey: 'remote1');
+    repo.myId = 'me';
+    final controller = ThoughtCaptureController(
+      repository: repo,
+      audioService: _FakeAudioService(
+        buildWavBytes(sampleRate: 16000, channels: 1, dataBytes: 6400),
+      ),
+      audioStore: MemoryCaptureAudioStore(),
+    );
+    final bloc = CaptureBloc(
+      repository: repo,
+      controller: controller,
+      personalDomainTitle: 'Личное',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        builder: (context, child) => Stack(
+          children: [
+            BlocProvider<CaptureBloc>.value(
+              value: bloc,
+              child: child ?? const SizedBox.shrink(),
+            ),
+            CaptureOverlay(bloc: bloc),
+          ],
+        ),
+        home: AppShell(
+          repository: repo,
+          selectedTabId: 'dashboard',
+          onTabSelected: (_) {},
+          child: const Scaffold(body: Center(child: Text('body-page'))),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final buttonCenter =
+        tester.getCenter(find.byKey(UiKeys.navTab('capture')));
+    final gesture = await tester.startGesture(buttonCenter);
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
+    expect(bloc.state.phase, CapturePhase.recording);
+
+    await gesture.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump();
+    await tester.pump();
+
+    // tooShort - молча (Q4): фаза idle, никакого тоста, строки нет.
+    expect(bloc.state.phase, CapturePhase.idle);
+    final inbox = repo.thoughtInboxOf(repo.personalDomain());
+    expect(inbox!.children, isEmpty);
+  });
+}
