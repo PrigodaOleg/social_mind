@@ -16,6 +16,10 @@ import 'storage_schema.dart';
 import 'system_connectivity.dart';
 import '../navigation/navigation_stack.dart';
 
+// Личный домен и контейнер мыслей (шаг 16): personalDomain(),
+// ensurePersonalDomain(), thoughtInboxOf() - extension на Repository.
+part 'personal_domain.dart';
+
 typedef SyncListener = void Function(String id, dynamic syncedItem);
 typedef MergeConflictListener = void Function(
   Map<String, Model> localChanges,

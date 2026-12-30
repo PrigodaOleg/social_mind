@@ -763,6 +763,12 @@ class InvitationService {
     required Contact contact,
   }) async {
     final me = _repo.me;
+    // Личный домен не приглашает (шаг 16, D19): иначе «Личное» становится
+    // общим, а isPersonal - ложью. UI действие для личного домена не
+    // показывает; на уровне сервиса - StateError (ошибка программиста).
+    if (domain.isPersonal) {
+      throw StateError('inviteToDomain: a personal domain cannot invite');
+    }
     // Приглашает участник домена (шаг 30); правила участия автора в домене
     // при создании канонической записи не проверяют - клиент обязан.
     final isParticipant = domain.participantsIds.contains(me.id) ||
