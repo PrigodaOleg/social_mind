@@ -7,5 +7,15 @@
     <!-- Debug-only: allow cleartext HTTP to the local Firebase emulator suite
          (the android emulator reaches host loopback via 10.0.2.2). -->
     <application android:networkSecurityConfig="@xml/network_security_config">
+        <!-- Debug-only: Impeller (OpenGLES) поверх SwiftShader-эмулятора
+             клинит SwiftShader внутри qemu на кадре таймлайна (CI patrol-test
+             «visibility #195», шаг 128: тап вкладки таймлайна после relogin —
+             весь эмулятор замолкает, dart-результат теряется, при kill
+             segfault; диагностика 30.12.2026). Тестовые сборки (patrol,
+             e2e-android, локальный flutter run) идут на Skia; release/profile
+             не затронуты. -->
+        <meta-data
+            android:name="io.flutter.embedding.android.EnableImpeller"
+            android:value="false" />
     </application>
 </manifest>
