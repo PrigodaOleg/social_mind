@@ -309,8 +309,9 @@ OPERATIONS = [
     # --- сквот пути uid и исключение владельца (шаг 22, T2) ---
     # Посторонний пишет не-User модель на models/<uid> ещё не
     # зарегистрированного пользователя (правила пропускают: модель не-User).
+    # ИЗВЕСТНОЕ ОГРАНИЧЕНИЕ T2 - владелец перезапишет (операция ниже).
     # Задевает узел контейнера d1 - с продолжением его реестра.
-    op('squatter_writes_uid_path', 'u3', 'PATCH', '', {
+    op('squatter_writes_uid_path_known_limitation', 'u3', 'PATCH', '', {
         'models/u9': {'id': 'u9', 'type': 'Task', 'title': 'x',
                       'originatorId': 'u3', 'parents': {'d1': 'Domain'}},
         'models/d1/children/u9': 'Task',
@@ -328,6 +329,48 @@ OPERATIONS = [
     # состояние, чтобы закрытие серверной частью не прошло незамеченным.
     op('delete_foreign_child_model_known_limitation', 'u2', 'PATCH', '',
        {'models/c2': None}, 'allow'),
+    # ИЗВЕСТНОЕ ОГРАНИЧЕНИЕ (обход неизменяемости типа в два PATCH, ревью
+    # #214): c2 удалена выше (T6), пересоздаём тем же id другим типом -
+    # !data.exists() пропускает неизменяемость, stale-бэклинк
+    # models/d1/children/c2 остался с удаления (добавлять в пачку не нужно).
+    # При старых правилах отвергалось таблицей пар (Thought не был в блоке
+    # Domain). Барьер мягкий, закрывается серверной частью.
+    op('recreate_deleted_model_other_type_known_limitation', 'u3', 'PATCH',
+       '', {
+        'models/c2': {'id': 'c2', 'type': 'Thought', 'title': 'x',
+                      'parents': {'d1': 'Domain'}},
+    }, 'allow'),
+    # --- форма значений link-карт и type (ревью #214, некритичное) ---
+    # Значение children - НЕ строка: isString() внутри скобок перед обоими
+    # дизъюнктами (грабль «или перед и»). Пишем в существующую пару d1/p1,
+    # чтобы при старых правилах проходил бэклинк (ужесточение видно в
+    # отчёте). Задевает узел контейнера d1 - с продолжением реестра.
+    op('children_value_not_string_denied', 'u1', 'PATCH', '', {
+        'models/d1/children/p1': 42,
+        **tx('r3', 7, 'r3-6', 'u1', {'d1': ''}),
+    }, 'deny'),
+    # То же для domainsIds (значение p1 несуществующей модели не годится -
+    # бэклинк d1 валиден). Задевает узел u1 - с продолжением r1.
+    op('domains_ids_value_not_string_denied', 'u1', 'PATCH', '', {
+        'models/u1/domainsIds/d1': 42,
+        **tx('r1', 7, 'r1-6', 'u1', {'u1': ''}),
+    }, 'deny'),
+    # Пустая строка в type контейнера: старые правила форму type не
+    # проверяли вовсе (контейнер без parents мимо таблицы пар) -
+    # ужесточение. Отвергается - реестр r10 остаётся свободным.
+    op('model_type_empty_string_denied', 'u1', 'PATCH', '', {
+        'models/n9': {'id': 'n9', 'type': '', 'title': 'x',
+                      'registryId': 'r10'},
+        'registries/r10/metadata': {'id': 'r10', 'parentId': 'n9'},
+        **tx('r10', 0, '', 'u1', {'n9': ''}),
+    }, 'deny'),
+    # Пустой parents-hint: значение связи - строка 1..64.
+    op('parents_hint_empty_string_denied', 'u1', 'PATCH', '', {
+        'models/n10': {'id': 'n10', 'type': 'Thought', 'title': 'x',
+                       'parents': {'d1': ''}},
+        'models/d1/children/n10': 'Thought',
+        **tx('r3', 7, 'r3-6', 'u1', {'n10': '', 'd1': ''}),
+    }, 'deny'),
     # --- push tokens ---
     op('push_token_own', 'u1', 'PUT', 'push_tokens/u1/dev1',
        {'token': 'tok', 'platform': 'android', 'provider': 'gms'}, 'allow'),
