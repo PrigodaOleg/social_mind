@@ -9,94 +9,101 @@ import '../l10n/app_localizations.dart';
 /// в листе нет (D17). Пустой текст модель не создаёт (контроллер).
 ///
 /// Лист живёт на корневом навигаторе (ВЫШЕ BlocProvider'ов из builder),
-/// поэтому bloc передаётся аргументом, не читается из context.
+/// поэтому bloc передаётся аргументом, не читается из context листа.
+/// Контроллер поля - собственность листа (StatefulWidget): dispose в
+/// State.dispose - exit-анимация шторки перестраивает TextField и после
+/// pop, внешний dispose в finally ронял «used after being disposed».
 Future<void> showTextCaptureSheet(BuildContext context, CaptureBloc bloc) async {
-  final controller = TextEditingController();
-  try {
-    await _showSheet(context, bloc, controller);
-  } finally {
-    controller.dispose();
-  }
-}
-
-Future<void> _showSheet(
-  BuildContext context,
-  CaptureBloc bloc,
-  TextEditingController controller,
-) async {
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
-    builder: (sheetContext) {
-      final l = AppLocalizations.of(sheetContext);
-      return Padding(
-        padding: EdgeInsets.fromLTRB(
-          16,
-          16,
-          16,
-          16 + MediaQuery.of(sheetContext).viewInsets.bottom,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    l.textCaptureTitle,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                    ),
+    builder: (_) => _TextCaptureSheet(bloc: bloc),
+  );
+}
+
+class _TextCaptureSheet extends StatefulWidget {
+  const _TextCaptureSheet({required this.bloc});
+
+  final CaptureBloc bloc;
+
+  @override
+  State<_TextCaptureSheet> createState() => _TextCaptureSheetState();
+}
+
+class _TextCaptureSheetState extends State<_TextCaptureSheet> {
+  final _controller = TextEditingController();
+
+  void _submit(String value) {
+    if (value.trim().isEmpty) {
+      Navigator.of(context).pop();
+      return;
+    }
+    widget.bloc.add(CaptureTextSubmitted(value));
+    Navigator.of(context).pop();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        16,
+        16,
+        16 + MediaQuery.of(context).viewInsets.bottom,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  l.textCaptureTitle,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-                IconButton(
-                  onPressed: () => Navigator.of(sheetContext).pop(),
-                  icon: const Icon(Icons.close, size: 20),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              key: UiKeys.captureTextField,
-              controller: controller,
-              autofocus: true,
-              maxLines: null,
-              minLines: 2,
-              textInputAction: TextInputAction.send,
-              decoration: InputDecoration(
-                hintText: l.textCaptureHint,
-                border: const OutlineInputBorder(),
               ),
-              onSubmitted: (value) {
-                // Сабмит по IME-действию; пустая строка - просто закрыть.
-                if (value.trim().isEmpty) {
-                  Navigator.of(sheetContext).pop();
-                  return;
-                }
-                bloc.add(CaptureTextSubmitted(value));
-                Navigator.of(sheetContext).pop();
-              },
-            ),
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton(
-                key: UiKeys.captureSubmit,
-                onPressed: () {
-                  final value = controller.text;
-                  Navigator.of(sheetContext).pop();
-                  if (value.trim().isNotEmpty) {
-                    bloc.add(CaptureTextSubmitted(value));
-                  }
-                },
-                child: Text(l.textCaptureSave),
+              IconButton(
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.close, size: 20),
               ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            key: UiKeys.captureTextField,
+            controller: _controller,
+            autofocus: true,
+            maxLines: null,
+            minLines: 2,
+            textInputAction: TextInputAction.send,
+            decoration: InputDecoration(
+              hintText: l.textCaptureHint,
+              border: const OutlineInputBorder(),
             ),
-          ],
-        ),
-      );
-    },
-  );
+            onSubmitted: _submit,
+          ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              key: UiKeys.captureSubmit,
+              onPressed: () => _submit(_controller.text),
+              child: Text(l.textCaptureSave),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
