@@ -300,9 +300,10 @@ void main() {
       expect(remoteMe, isNotNull, reason: 'B должен увидеть me с «дома»');
       expect(remoteMe!.domainStorages[ensured.domain.id],
           'FirebaseRealtimeDatabase');
-      // Локальная копия me - с domainsIds (транзакция реестра me уехала
-      // на «дом», B прочитал документ с сервера).
-      await repoB.localStorage.storeItems({userB.id: remoteMe});
+      // Кеш _cachedMe: инстанс из createDevice (без доменов) остался в кеше
+      // репозитория при init (память «Repository.me кеширует экземпляр») -
+      // обновляем сеттером, он же хранит документ в локальном хранилище.
+      repoB.me = remoteMe;
 
       // B подтягивает кластер домена: домен + его реестр + контейнер +
       // мысли (маршрутизация синка B) - как в collaboration_emulator_test.
