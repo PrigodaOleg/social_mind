@@ -31,15 +31,16 @@ WorkshopBloc _bloc(Repository repo) {
   return bloc;
 }
 
-/// Кладёт личный домен с контейнером и мыслями (сид).
+/// Кладёт личный домен с контейнером и мыслями (сид). Копия контейнера
+/// берётся из ХРАНИЛИЩА каждый раз (аккумуляция детей, как в проде).
 Future<ThoughtInbox> _seedInbox(
   Repository repo,
   List<RawThought> thoughts,
 ) async {
   final ensured = await repo.ensurePersonalDomain(title: 'Личное');
-  final inbox = ensured.inbox;
   for (final thought in thoughts) {
-    final copy = inbox.copyWith();
+    final current = repo.thoughtInboxOf(ensured.domain)!;
+    final copy = current.copyWith();
     copy.link(to: thought);
     thought.link(from: copy);
     await repo.saveModels([copy, thought]);
@@ -47,12 +48,19 @@ Future<ThoughtInbox> _seedInbox(
   return repo.thoughtInboxOf(ensured.domain)!;
 }
 
+/// Продавливает event-loop bloc'а: обработчики событий и sync-слушателей
+/// идут через несколько хопов микротасков.
+Future<void> _settle() async {
+  for (var i = 0; i < 10; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+}
+
 void main() {
   test('без личного домена: пустое состояние, бейдж 0', () async {
     final repo = _repo();
     final bloc = _bloc(repo);
-    await Future<void>.delayed(Duration.zero);
-    await Future<void>.delayed(Duration.zero);
+    await _settle();
     expect(bloc.state.domain, isNull);
     expect(bloc.state.inboxCount, 0);
     expect(bloc.state.unsorted, isEmpty);
@@ -91,8 +99,7 @@ void main() {
       ),
     ]);
     final bloc = _bloc(repo);
-    await Future<void>.delayed(Duration.zero);
-    await Future<void>.delayed(Duration.zero);
+    await _settle();
 
     expect(bloc.state.inbox!.id, ThoughtInbox.idFor(bloc.state.domain!.id));
     // Новые сверху.
@@ -142,8 +149,7 @@ void main() {
       ),
     );
     addTearDown(bloc.close);
-    await Future<void>.delayed(Duration.zero);
-    await Future<void>.delayed(Duration.zero);
+    await _settle();
 
     final byId = {
       for (final view in bloc.state.thoughts) view.thought.id: view,
@@ -164,14 +170,12 @@ void main() {
       ),
     ]);
     final bloc = _bloc(repo);
-    await Future<void>.delayed(Duration.zero);
-    await Future<void>.delayed(Duration.zero);
+    await _settle();
     expect(bloc.state.inboxCount, 1);
 
     // В архив: бейдж падает, мысль в секции архива.
     bloc.add(WorkshopArchived(bloc.state.unsorted.single.thought));
-    await Future<void>.delayed(Duration.zero);
-    await Future<void>.delayed(Duration.zero);
+    await _settle();
     expect(bloc.state.inboxCount, 0);
     expect(bloc.state.archived, hasLength(1));
 
@@ -180,14 +184,12 @@ void main() {
       bloc.state.archived.single.thought,
       archive: false,
     ));
-    await Future<void>.delayed(Duration.zero);
-    await Future<void>.delayed(Duration.zero);
+    await _settle();
     expect(bloc.state.inboxCount, 1);
 
     // Удалить: tombstone в контейнере, модель из хранилища.
     bloc.add(WorkshopDeleted(bloc.state.unsorted.single.thought));
-    await Future<void>.delayed(Duration.zero);
-    await Future<void>.delayed(Duration.zero);
+    await _settle();
     expect(bloc.state.inboxCount, 0);
     final storage = repo.localStorage as MemoryLocalStorage;
     expect(storage.modelsMap['t1'], isNull);
@@ -199,8 +201,7 @@ void main() {
     final repo = _repo();
     await _seedInbox(repo, []);
     final bloc = _bloc(repo);
-    await Future<void>.delayed(Duration.zero);
-    await Future<void>.delayed(Duration.zero);
+    await _settle();
     final before = bloc.state.revision;
 
     // Пришла новая мысль (как от синка с другого устройства).
@@ -221,8 +222,7 @@ void main() {
     repo.syncListeners.values
         .firstWhere((_) => true)
         .call(thought.id, thought);
-    await Future<void>.delayed(Duration.zero);
-    await Future<void>.delayed(Duration.zero);
+    await _settle();
 
     expect(bloc.state.revision, greaterThan(before));
     expect(bloc.state.inboxCount, 1);

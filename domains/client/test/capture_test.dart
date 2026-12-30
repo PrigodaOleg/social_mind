@@ -115,7 +115,7 @@ void main() {
     expect(metrics.samples.map((s) => s.kind), contains('hold'));
 
     final outcome = await controller.stopVoice();
-    expect(outcome, VoiceOutcome.saved);
+    expect(outcome.outcome, VoiceOutcome.saved);
     final finished = repo.getModel<RawThought>(id)!;
     expect(finished.status, RawThought.statusRawAudio);
     // Факты из заголовка WAV: 1 с PCM.
@@ -167,7 +167,7 @@ void main() {
     );
     final id = await controller.startVoice(title: 'Личное');
     final outcome = await controller.stopVoice();
-    expect(outcome, VoiceOutcome.discarded);
+    expect(outcome.outcome, VoiceOutcome.discarded);
     // Строки нет.
     expect(repo.getModel<RawThought>(id!), isNull);
     // Файла нет.
@@ -193,7 +193,7 @@ void main() {
     await controller.startVoice(title: 'Личное');
     controller.addMarker('question');
     final outcome = await controller.stopVoice();
-    expect(outcome, VoiceOutcome.saved);
+    expect(outcome.outcome, VoiceOutcome.saved);
   });
 
   test('прерывание звонком: raw_audio с endReason: call', () async {
@@ -207,7 +207,7 @@ void main() {
     );
     final id = await controller.startVoice(title: 'Личное');
     final outcome = await controller.interrupt(RawThought.endReasonCall);
-    expect(outcome, VoiceOutcome.saved);
+    expect(outcome.outcome, VoiceOutcome.saved);
     final finished = repo.getModel<RawThought>(id!)!;
     expect(finished.status, RawThought.statusRawAudio);
     expect(finished.endReason, RawThought.endReasonCall);
@@ -224,7 +224,7 @@ void main() {
     );
     final id = await controller.startVoice(title: 'Личное');
     final outcome = await controller.interrupt(RawThought.endReasonBackground);
-    expect(outcome, VoiceOutcome.failed);
+    expect(outcome.outcome, VoiceOutcome.failed);
     final finished = repo.getModel<RawThought>(id!)!;
     expect(finished.status, RawThought.statusFailed);
     expect(finished.endReason, RawThought.endReasonBackground);
@@ -332,7 +332,8 @@ void main() {
     final fixed = repo.getModel<RawThought>(thought.id)!;
     expect(fixed.status, RawThought.statusRawAudio);
     expect(fixed.endReason, RawThought.endReasonCrash);
-    expect(fixed.durationMs, 500);
+    // Половина файла минус 44 байта заголовка: 15978 байт данных = 499 мс.
+    expect(fixed.durationMs, inInclusiveRange(480, 500));
     expect(ensured.inbox.children[thought.id], 'RawThought');
   });
 

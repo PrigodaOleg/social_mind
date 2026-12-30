@@ -333,10 +333,14 @@ class ThoughtCaptureController {
     return thought;
   }
 
-  /// Отбросить мысль целиком: исходник + модель (5.2.4/5.2.5).
+  /// Отбросить мысль целиком: исходник + модель (5.2.4/5.2.5). Строка
+  /// несинхронизирована - чистится и локально (deleteModel ставит удаление
+  /// в очередь синка; без немедленной чистки «отброшенный» дубль оставался
+  /// бы виден до ближайшего цикла).
   Future<void> _dropThought(RawThought thought) async {
     await _audioStore.delete(thought.audioPath);
     _repo.deleteModel(thought);
+    await _repo.localStorage.deleteItem(thought.id);
   }
 
   /// Погасить подписку амплитуды (финализация).

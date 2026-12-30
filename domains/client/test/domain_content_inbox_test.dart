@@ -46,7 +46,10 @@ Future<void> _pumpDomainPage(
     ),
   );
   await tester.pump();
-  await tester.pump();
+  // pump(Duration): elapse продавливает нулевые таймеры setup'а
+  // (FakeLocalStorage.setUserId) - pump() без Duration чистит только
+  // микротаски (память «Widget-тесты каркаса: pump(Duration)»).
+  await tester.pump(const Duration(milliseconds: 16));
 }
 
 Domain _personalDomain() {
@@ -102,8 +105,7 @@ void main() {
 
     // Меню «⋮» — у личного домена только «Переименовать».
     await tester.tap(find.byIcon(Icons.more_vert));
-    await tester.pump();
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(find.byIcon(Icons.more_vert), findsOneWidget);
     expect(find.text('Переименовать'), findsOneWidget);
     expect(find.byType(PopupMenuItem<String>), findsOneWidget);
@@ -120,8 +122,7 @@ void main() {
     await _pumpDomainPage(tester, repo, domain);
 
     await tester.tap(find.byIcon(Icons.more_vert));
-    await tester.pump();
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(find.byType(PopupMenuItem<String>), findsNWidgets(2));
   });
 }

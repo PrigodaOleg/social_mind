@@ -375,17 +375,6 @@ class _ThoughtCardState extends State<_ThoughtCard> {
     );
   }
 
-  void initializeDateFormatting(BuildContext context) {
-    // Данные локалей intl грузит первым построенный таймлайн; страница
-    // может открыться до него (грабля AGENTS «DateFormat вне таймлайна»).
-    if (!_dateFormatInitialized) {
-      DateFormat('d MMM, HH:mm').format(DateTime.now());
-      _dateFormatInitialized = true;
-    }
-  }
-
-  bool _dateFormatInitialized = false;
-
   String _statusLabel(AppLocalizations l) => switch (thought.status) {
         RawThought.statusRecording => l.thoughtStatusRecording,
         RawThought.statusRawAudio => l.thoughtStatusWaiting,

@@ -100,14 +100,18 @@ Future<({CaptureBloc bloc, Repository repo})> _pumpApp(WidgetTester tester) asyn
       ),
     ),
   );
-  await tester.pump();
+  // pump(Duration): elapse продавливает нулевые таймеры setup'а
+  // (FakeLocalStorage.setUserId) - pump() без Duration чистит только
+  // микротаски (память «Widget-тесты каркаса: pump(Duration)»).
+  await tester.pump(const Duration(milliseconds: 16));
   return (bloc: bloc, repo: repo);
 }
 
 void main() {
   testWidgets('зажатие 300 мс -> оверлей; движение в левую дугу -> маркер',
       (tester) async {
-    final (:bloc) = await _pumpApp(tester);
+    final app = await _pumpApp(tester);
+    final bloc = app.bloc;
     final buttonCenter =
         tester.getCenter(find.byKey(UiKeys.navTab('capture')));
 

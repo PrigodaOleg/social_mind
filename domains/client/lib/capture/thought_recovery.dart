@@ -57,7 +57,6 @@ class ThoughtRecovery {
 
   /// Строка `recording` на ЭТОМ устройстве (устройство записи лечит строку
   /// на старте, 3.4). Контроллер дергает ту же ветку (testRecover).
-  @internal
   static Future<void> recoverRecording(
     Repository repo,
     CaptureAudioStore store,

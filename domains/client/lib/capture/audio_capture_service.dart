@@ -164,7 +164,8 @@ class RecordAudioCaptureService implements AudioCaptureService {
     _keepScreenOn(false);
     _amplitudeSub?.cancel();
     _amplitudeSub = null;
-    return AudioStopResult(bytes: await readTakeBytes(path));
+    final bytes = path == null ? null : await readTakeBytes(path);
+    return AudioStopResult(bytes: bytes);
   }
 
   @override

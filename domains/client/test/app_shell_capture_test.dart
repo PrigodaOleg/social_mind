@@ -147,6 +147,7 @@ void main() {
       workshopBloc: workshopBloc,
     );
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
     await tester.pump();
 
     // Бейдж с числом 1 у вкладки «Мастерская».
