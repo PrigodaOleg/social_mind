@@ -7,6 +7,7 @@
 // через MaterialApp (app.dart) и живут в OperationalBox локального
 // хранилища (per-device, не синхронизируются — app_preferences.dart).
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import '../theme/app_preferences.dart';
 import '../ui.dart';
@@ -259,7 +260,7 @@ class _AboutSection extends StatelessWidget {
                 label: l.settingsAboutApp,
                 value: l.applicationTitle,
               ),
-              _InfoRow(label: l.settingsAboutVersion, value: appBuildVersion),
+              _AppVersionRow(label: l.settingsAboutVersion),
               _InfoRow(
                 label: l.settingsAboutBuild,
                 value: appBuildLabel.isEmpty ? '—' : appBuildLabel,
@@ -269,6 +270,53 @@ class _AboutSection extends StatelessWidget {
         ),
       ],
     );
+  }
+}
+
+/// Строка «Версия»: versionName сборки ([PackageInfo.version] — pubspec /
+/// --build-name, тот же источник, что видят системные настройки и витрины).
+/// Раньше строка брала только dart-define APP_VERSION, который в сборках
+/// без него (локальный flutter run) не заполняется — «Версия» показывала
+/// 'dev' вместо настоящей версии. Умолчание до загрузки и фолбэк при
+/// недоступности плагина (widget-тесты, web до первой сборки) — dart-define
+/// APP_VERSION (ферма передаёт), крайний фолбэк — 'dev'.
+class _AppVersionRow extends StatefulWidget {
+  const _AppVersionRow({required this.label});
+
+  final String label;
+
+  @override
+  State<_AppVersionRow> createState() => _AppVersionRowState();
+}
+
+class _AppVersionRowState extends State<_AppVersionRow> {
+  String _version = appBuildVersion;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final PackageInfo info;
+    try {
+      info = await PackageInfo.fromPlatform();
+    } catch (_) {
+      // Плагин недоступен (widget-тесты, неинициализированный движок) —
+      // остаётся dart-define APP_VERSION ('dev' без него).
+      return;
+    }
+    if (!mounted) return;
+    final version = info.version.trim();
+    if (version.isNotEmpty && version != _version) {
+      setState(() => _version = version);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _InfoRow(label: widget.label, value: _version);
   }
 }
 
