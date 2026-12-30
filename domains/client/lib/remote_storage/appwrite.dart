@@ -168,7 +168,14 @@ class AppwriteStorage extends RemoteStorage {
   }, isBroadcast: true);
 
   @override
-  Future<bool> init(String instance, {String? anonKey}) async {
+  // params/appName из QR storageJoin (шаг 11) AppwriteTransport в v1 не
+  // использует: подключение второго инстанса - шаг включения Appwrite.
+  Future<bool> init(
+    String instance, {
+    String? anonKey,
+    Map<String, String>? params,
+    String? appName,
+  }) async {
     // instance - endpoint проекта Appwrite, например https://cloud.appwrite.io/v1
     // anonKey - ID проекта Appwrite (setProject).
     initUnconfigured = false;

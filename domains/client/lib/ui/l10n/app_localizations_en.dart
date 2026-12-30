@@ -496,6 +496,55 @@ class AppLocalizationsEn extends AppLocalizations {
   String get domainInviteAction => 'Invite to group';
 
   @override
+  String get domainConnectStorageAction => 'Connect to storage…';
+
+  @override
+  String get storageConnectSheetTitle => 'Connect domain to a storage';
+
+  @override
+  String get storageConnectPayloadLabel => 'Storage QR data';
+
+  @override
+  String get storageConnectContinue => 'Continue';
+
+  @override
+  String get storageConnectConfirmTitle => 'Connect to this storage?';
+
+  @override
+  String storageConnectOfferedBy(Object name) {
+    return 'Storage offered by $name';
+  }
+
+  @override
+  String storageConnectStorageAddress(Object address) {
+    return 'Storage: $address';
+  }
+
+  @override
+  String storageConnectWhatMoves(Object domain) {
+    return 'Edits of the group “$domain” and its tasks will move to this storage. Your personal data and other groups stay in your home storage. Group members will be able to work in it after connecting to this storage with the same link.';
+  }
+
+  @override
+  String get storageConnectConnect => 'Connect';
+
+  @override
+  String get storageConnectSecretTitle => 'Enter your secret';
+
+  @override
+  String get storageConnectSecretLabel => 'Secret';
+
+  @override
+  String get storageConnectSecretHint =>
+      'The secret is never stored on the device — it is needed to create your account in the offered storage.';
+
+  @override
+  String get storageConnectSuccess => 'The group is moving to the new storage';
+
+  @override
+  String get storageConnectFailed => 'Could not connect the storage';
+
+  @override
   String get domainInvitationsTitle => 'Invitations';
 
   @override

@@ -83,6 +83,26 @@ class UiKeys {
   );
 
   // -- Домены и списки задач -------------------------------------------------
+  /// Пункт меню «Подключить к хранилищу…» на странице содержимого домена.
+  static const domainConnectStorageMenu = Key(
+    'kinnee_domain_connect_storage_menu',
+  );
+
+  /// Поле «Данные QR-кода хранилища» в листе подключения (шаг 11).
+  static const storageConnectPayloadField = Key(
+    'kinnee_storage_connect_payload_field',
+  );
+
+  /// Кнопка «Дальше» (разобрать payload) в листе подключения.
+  static const storageConnectParseButton = Key(
+    'kinnee_storage_connect_parse_button',
+  );
+
+  /// Кнопка «Подключиться» в подтверждении листа подключения.
+  static const storageConnectConfirmButton = Key(
+    'kinnee_storage_connect_confirm_button',
+  );
+
   /// Строка «Добавить список задач» на странице содержимого домена.
   static const domainAddTaskListTile = Key(
     'kinnee_domain_add_task_list_tile',

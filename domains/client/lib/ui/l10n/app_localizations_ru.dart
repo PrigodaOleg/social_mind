@@ -500,6 +500,55 @@ class AppLocalizationsRu extends AppLocalizations {
   String get domainInviteAction => 'Пригласить в группу';
 
   @override
+  String get domainConnectStorageAction => 'Подключить к хранилищу…';
+
+  @override
+  String get storageConnectSheetTitle => 'Подключить домен к хранилищу';
+
+  @override
+  String get storageConnectPayloadLabel => 'Данные QR-кода хранилища';
+
+  @override
+  String get storageConnectContinue => 'Дальше';
+
+  @override
+  String get storageConnectConfirmTitle => 'Подключиться к хранилищу?';
+
+  @override
+  String storageConnectOfferedBy(Object name) {
+    return 'Хранилище предлагает $name';
+  }
+
+  @override
+  String storageConnectStorageAddress(Object address) {
+    return 'Хранилище: $address';
+  }
+
+  @override
+  String storageConnectWhatMoves(Object domain) {
+    return 'Правки домена «$domain» переедут в это хранилище вместе с его задачами. Личные данные и другие домены останутся в вашем домашнем хранилище. Участники домена смогут работать в нём, подключившись к этому хранилищу по той же ссылке.';
+  }
+
+  @override
+  String get storageConnectConnect => 'Подключиться';
+
+  @override
+  String get storageConnectSecretTitle => 'Введите ваш секрет';
+
+  @override
+  String get storageConnectSecretLabel => 'Секрет';
+
+  @override
+  String get storageConnectSecretHint =>
+      'Секрет не сохраняется на устройстве — он нужен, чтобы создать вашу учётную запись в предлагаемом хранилище.';
+
+  @override
+  String get storageConnectSuccess => 'Домен переезжает в новое хранилище';
+
+  @override
+  String get storageConnectFailed => 'Не удалось подключить хранилище';
+
+  @override
   String get domainInvitationsTitle => 'Приглашения';
 
   @override

@@ -92,7 +92,18 @@ abstract class RemoteStorage {  // todo: abstract?
     'RawThought': ModelFactory(RawThought.fromJson, RawThought.jsonListPaths),
   };
 
-  Future<bool> init(String instance, {String? anonKey}) async {return false;}
+  /// Инициализация транспорта. [params] - публичные параметры подключения
+  /// проекта из QR storageJoin (шаг 11 ред. 2; для Firebase - apiKey, appId,
+  /// messagingSenderId, databaseURL); для «домашнего» слота null - транспорт
+  /// берет приложение из конфигурации сборки. [appName] - имя именованного
+  /// FirebaseApp для второго инстанса («тип@инстанс»); без него реализациям
+  /// с именованными приложениями не обойтись.
+  Future<bool> init(
+    String instance, {
+    String? anonKey,
+    Map<String, String>? params,
+    String? appName,
+  }) async {return false;}
 
   /// Последний вызов [init] ответил false из-за ОТСУТСТВУЮЩЕЙ конфигурации
   /// сборки (нет dart-define/ключа проекта), а не из-за ошибки сети/кредов

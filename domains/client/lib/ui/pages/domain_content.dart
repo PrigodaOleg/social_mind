@@ -167,6 +167,29 @@ class DomainContentView extends StatelessWidget {
                     await _invite(context, domain, repository);
                     return;
                   }
+                  if (value == 'connectStorage') {
+                    // Подключить СВОЙ домен к хранилищу по QR-офферу
+                    // (шаг 11, storageJoin). Участник карту владельца
+                    // не переписывает - пункт только автору домена.
+                    if (domain.originatorId != repository.myId) return;
+                    final result = await showStorageConnectSheet(
+                      context,
+                      repository: repository,
+                      domain: domain,
+                    );
+                    if (!context.mounted || result == null) return;
+                    final l = AppLocalizations.of(context);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          result == StorageConnectResult.connected
+                              ? l.storageConnectSuccess
+                              : l.storageConnectFailed,
+                        ),
+                      ),
+                    );
+                    return;
+                  }
                   if (value != 'rename') return;
                   final name = await showDomainNameDialog(
                     context,
@@ -182,6 +205,15 @@ class DomainContentView extends StatelessWidget {
                   if (!domain.isPersonal)
                     PopupMenuItem(
                         value: 'invite', child: Text(l.domainInviteAction)),
+                  // storageJoin тоже не для личного домена: хранилище
+                  // подключается к общему домену.
+                  if (domain.originatorId == repository.myId &&
+                      !domain.isPersonal)
+                    PopupMenuItem(
+                      key: UiKeys.domainConnectStorageMenu,
+                      value: 'connectStorage',
+                      child: Text(l.domainConnectStorageAction),
+                    ), (feat: QR-подключение домена к хранилищу — storageJoin клиентская часть (шаг 11 PR 3))
                   PopupMenuItem(
                       value: 'rename', child: Text(l.renameDomain)),
                 ],

@@ -3,9 +3,9 @@ import 'dart:convert';
 import 'package:equatable/equatable.dart';
 import 'package:kinnee/repository/models/models.dart';
 import 'package:kinnee/remote_storage/remote_storage.dart';
-import 'package:hashlib/hashlib.dart';
 
 import 'repository.dart';
+import 'storage_offer.dart';
 
 /// Базовый URL лендинга приглашений (статическая страница web/join.html на
 /// GitHub Pages). Центральная константа: при покупке доменов closee.app /
@@ -20,15 +20,6 @@ const String acquaintanceAppScheme = 'kinnee';
 
 /// Host кастомной схемы [acquaintanceAppScheme].
 const String acquaintanceAppSchemeHost = 'join';
-
-/// Строгий allowlist для ID, попадающих в пути удаленного хранилища.
-/// Защита от path injection через поля QR-кодов (/, ., $, #, [, ] - спецсимволы путей).
-final _safeIdRegExp = RegExp(r'^[A-Za-z0-9_-]+$');
-
-bool isSafeRemotePathId(String? id) {
-  if (id == null || id.isEmpty || id.length > 128) return false;
-  return _safeIdRegExp.hasMatch(id);
-}
 
 /// Строгий формат UUID v4 - как клиент генерирует id моделей (Uuid().v4
 /// в Model). QR-приглашение кладет копию в путь by-user/<userId>: payload
@@ -68,6 +59,17 @@ Map<String, dynamic>? _decodeQrPayload(String encoded) {
 String _buildInvitationUrl(Map<String, dynamic> payload) {
   return '$acquaintanceLinkBaseUrl?d=${_encodeQrPayload(payload)}';
 }
+
+/// Публичный мост к общему QR-конверту приглашений для соседних форматов
+/// (storageJoin, шаг 11): тот же URL лендинга/схемы и то же кодирование `d`.
+String buildQrPayloadUrl(Map<String, dynamic> payload) =>
+    _buildInvitationUrl(payload);
+
+/// Публичный мост к разбору общего QR-конверта (URL лендинга, схема
+/// приложения или голый payload). Возвращает декодированный JSON-payload
+/// из параметра `d` или null.
+Map<String, dynamic>? parseQrPayloadJson(String qrData) =>
+    _parseInvitationUrl(qrData);
 
 /// Разобрать QR-данные приглашения (общая часть для знакомства и домена).
 ///
@@ -1331,13 +1333,36 @@ class InvitationService {
     final storage = storageFactory() as RemoteStorage;
     final anonKey = me.settings.getDeep('remote_storages.$storageKey.anon_key');
     if (!await storage.init(instance, anonKey: anonKey)) return false;
-    // Регистрируем пользователя с его собственным секретом
-    final password = scrypt(utf8.encode(me.secret ?? ''), utf8.encode('$storageKey$instance')).toString();
+    // Регистрируем пользователя с его собственным секретом. Пароль -
+    // ЕДИНАЯ функция вывода с логином (dklen 32): hashlib без dklen
+    // выводил 64 байта, и учетки, созданные этим путем, не совпадали с
+    // производными при логине (ред. 2 дизайна, п. 8.2). Секрета нет в
+    // памяти (после перезапуска он не хранится) - пароль не выводится,
+    // подключение отклоняется (fail-closed, 2.5): лист подключения
+    // попросит ввести секрет.
+    final secret = me.secret;
+    if (secret == null || secret.isEmpty) {
+      print(
+        'Storage connect: secret is not in memory - cannot derive password for $storageKey',
+      );
+      return false;
+    }
+    // Соль включает инстанс (он же endpoint для слота типа; вторые инстансы
+    // с params из QR подключает Repository.connectStorage с солью endpoint).
+    final password = Repository.deriveStoragePassword(secret, '$storageKey$instance');
     final success = await storage.createUserAndAuth(me.id, password);
     if (success) {
       me.secrets.setDeep('remote_storages.$storageKey.hashed_password', password);
       if (me.storageKey.isEmpty) me.storageKey = storageKey;
       await _repo.saveModel(me);
+      // Per-user боксы: settings/secrets модели не синхронизируются, без
+      // записи в них подключение терялось после перезапуска (п. 8.4).
+      final localSettings = _repo.localStorage.getUserSettings(me.id) ?? me.settings;
+      localSettings.setDeep('remote_storages.$storageKey.instance', instance);
+      await _repo.localStorage.setUserSettings(me.id, localSettings);
+      final localSecrets = _repo.localStorage.getUserSecrets(me.id) ?? me.secrets;
+      localSecrets.setDeep('remote_storages.$storageKey.hashed_password', password);
+      await _repo.localStorage.setUserSecrets(me.id, localSecrets);
       await storage.auth(me.id, password);
       _repo.addConnectedStorage(storageKey, storage);
     }

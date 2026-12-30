@@ -323,8 +323,23 @@ class FirebaseStorage extends RemoteStorage {
     _reconnectProbe = null;
   }
 
+  /// Публичные параметры подключения проекта из QR storageJoin (шаг 11
+  /// ред. 2, K2): все обязательны, без любого подключение второго инстанса
+  /// не начинается - фолбэка на дефолтное приложение нет.
+  static const requiredConnectParams = <String>{
+    'apiKey',
+    'appId',
+    'messagingSenderId',
+    'databaseURL',
+  };
+
   @override
-  Future<bool> init(String instance, {String? anonKey}) async {
+  Future<bool> init(
+    String instance, {
+    String? anonKey,
+    Map<String, String>? params,
+    String? appName,
+  }) async {
     // Валидация instance: идентификатор Firebase-проекта (allowlist).
     // Защита от подключения к враждебному инстансу по данным из QR.
     if (instance.isEmpty ||
@@ -333,13 +348,78 @@ class FirebaseStorage extends RemoteStorage {
       print('FirebaseStorage: invalid instance (project id): $instance');
       return false;
     }
-    // Приложение ищем по имени инстанса (e2e-харнесс регистрирует
-    // Firebase.initializeApp(name: instance)) или по projectId; если такого
-    // нет - фолбэк на дефолтное приложение: main.dart инициализирует Firebase
-    // БЕЗ name ([DEFAULT]), т.к. name: projectId ломает web без dart-define.
-    // Без фолбэка на свежем устройстве Firebase.app(instance) кидает no-app,
-    // tryLogin падает с необработанным исключением и логин существующего
-    // пользователя никогда не завершается переходом на /home.
+    if (params != null) {
+      // Второй инстанс («тип@инстанс», шаг 11 ред. 2): именованное приложение
+      // с параметрами из QR. БЕЗ фолбэка на дефолт: раньше незнакомый инстанс
+      // молча подменялся дефолтным приложением (его projectId не совпадает с
+      // инстансом) - запись уезжала на свой, а не на предложенный сервер.
+      // Обязательные параметры: конфигурация проекта публична, но неполная -
+      // не повод молча подключаться не туда.
+      final missing = requiredConnectParams
+          .where((key) => (params[key] ?? '').isEmpty)
+          .toList();
+      if (missing.isNotEmpty) {
+        print(
+          'FirebaseStorage: connect params for $instance miss $missing - rejected',
+        );
+        return false;
+      }
+      final databaseUrl = params['databaseURL']!;
+      final url = Uri.tryParse(databaseUrl);
+      // https-эндпоинт Firebase (firebasedatabase.app / firebaseio.com);
+      // http разрешен только локальному эмулятору (e2e, EMULATOR_*).
+      final localhost = url != null &&
+          url.scheme == 'http' &&
+          const ['localhost', '127.0.0.1', '10.0.2.2'].contains(url.host);
+      final firebaseHost = url != null &&
+          url.scheme == 'https' &&
+          (url.host.endsWith('.firebasedatabase.app') ||
+              url.host.endsWith('.firebaseio.com'));
+      if (url == null || url.host.isEmpty || !(localhost || firebaseHost)) {
+        print(
+          'FirebaseStorage: invalid databaseURL for $instance: $databaseUrl',
+        );
+        return false;
+      }
+      final options = FirebaseOptions(
+        apiKey: params['apiKey']!,
+        appId: params['appId']!,
+        messagingSenderId: params['messagingSenderId']!,
+        projectId: instance,
+        databaseURL: databaseUrl,
+      );
+      final name = (appName == null || appName.isEmpty) ? instance : appName;
+      try {
+        app = Firebase.app(name);
+        // Приложение уже зарегистрировано (повторное подключение): параметры
+        // обязаны совпадать - известный инстанс с другими params - отказ (K6).
+        if (!_sameOptions(app.options, options)) {
+          print(
+            'FirebaseStorage: app "$name" already exists with different params - rejected',
+          );
+          return false;
+        }
+      } catch (_) {
+        try {
+          app = await Firebase.initializeApp(name: name, options: options);
+        } catch (e) {
+          print('FirebaseStorage: cannot create app "$name" for $instance: $e');
+          return false;
+        }
+      }
+      database = FirebaseDatabase.instanceFor(app: app).ref();
+      _ready = true;
+      _listenConnection();
+      return true;
+    }
+    // «Домашний» слот: приложение ищем по имени инстанса (e2e-харнесс
+    // регистрирует Firebase.initializeApp(name: instance)) или по projectId;
+    // если такого нет - фолбэк на дефолтное приложение: main.dart
+    // инициализирует Firebase БЕЗ name ([DEFAULT]), т.к. name: projectId
+    // ломает web без dart-define. Без фолбэка на свежем устройстве
+    // Firebase.app(instance) кидает no-app, tryLogin падает с
+    // необработанным исключением и логин существующего пользователя
+    // никогда не завершается переходом на /home.
     try {
       // Точное совпадение по имени приоритетнее совпадения по projectId:
       // на android с google-services авто-инициализацией [DEFAULT] имеет
@@ -362,6 +442,15 @@ class FirebaseStorage extends RemoteStorage {
     _listenConnection();
     return true;
   }
+
+  /// Совпадают ли наборы параметров подключения (сравнение известных
+  /// полей [FirebaseOptions]; неизвестные поля SDK-версии не учитываются).
+  static bool _sameOptions(FirebaseOptions a, FirebaseOptions b) =>
+      a.apiKey == b.apiKey &&
+      a.appId == b.appId &&
+      a.messagingSenderId == b.messagingSenderId &&
+      a.projectId == b.projectId &&
+      a.databaseURL == b.databaseURL;
 
   static final RegExp _projectIdRegExp = RegExp(r'^[A-Za-z0-9_-]+$');
 

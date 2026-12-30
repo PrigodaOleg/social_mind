@@ -182,6 +182,41 @@
     "invitationsConfirmDomainJoinTitle": "Join a shared group?",
     "invitationsConfirmDomainJoinBody": "This is not a new acquaintance: this code carries an invitation to join a shared group.",
     "domainInviteAction": "Invite to group",
+    "domainConnectStorageAction": "Connect to storage…",
+    "storageConnectSheetTitle": "Connect domain to a storage",
+    "storageConnectPayloadLabel": "Storage QR data",
+    "storageConnectContinue": "Continue",
+    "storageConnectConfirmTitle": "Connect to this storage?",
+    "storageConnectOfferedBy": "Storage offered by {name}",
+    "@storageConnectOfferedBy": {
+        "placeholders": {
+            "name": {
+                "type": "Object"
+            }
+        }
+    },
+    "storageConnectStorageAddress": "Storage: {address}",
+    "@storageConnectStorageAddress": {
+        "placeholders": {
+            "address": {
+                "type": "Object"
+            }
+        }
+    },
+    "storageConnectWhatMoves": "Edits of the group “{domain}” and its tasks will move to this storage. Your personal data and other groups stay in your home storage. Group members will be able to work in it after connecting to this storage with the same link.",
+    "@storageConnectWhatMoves": {
+        "placeholders": {
+            "domain": {
+                "type": "Object"
+            }
+        }
+    },
+    "storageConnectConnect": "Connect",
+    "storageConnectSecretTitle": "Enter your secret",
+    "storageConnectSecretLabel": "Secret",
+    "storageConnectSecretHint": "The secret is never stored on the device — it is needed to create your account in the offered storage.",
+    "storageConnectSuccess": "The group is moving to the new storage",
+    "storageConnectFailed": "Could not connect the storage",
     "domainInvitationsTitle": "Invitations",
     "domainInviteProposal": "{inviter} invites {invitee}",
     "domainInviteApprove": "Approve",

@@ -274,7 +274,7 @@ class TrackingRemoteStorage extends RemoteStorage {
   final Map<String, Model> remoteModels = {};
 
   @override
-  Future<bool> init(String instance, {String? anonKey}) async {
+  Future<bool> init(String instance, {String? anonKey, Map<String, String>? params, String? appName}) async {
     if (throwOnInit) {
       throw Exception('init failed');
     }
@@ -445,7 +445,7 @@ class _FakeSdkStorage extends RemoteStorage {
   bool disposed = false;
 
   @override
-  Future<bool> init(String instance, {String? anonKey}) async => true;
+  Future<bool> init(String instance, {String? anonKey, Map<String, String>? params, String? appName}) async => true;
 
   @override
   bool get isConnected => state.connected;
