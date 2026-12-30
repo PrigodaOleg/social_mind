@@ -11,6 +11,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
   firebase_auth
   firebase_database
   isar_plus_flutter_libs
+  record_windows
   url_launcher_windows
   share_plus
   window_to_front
