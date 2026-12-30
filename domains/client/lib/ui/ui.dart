@@ -26,4 +26,8 @@ export 'pages/invitation.dart';
 export 'pages/notifications.dart';
 export 'pages/qr_scanner.dart';
 export 'pages/settings_page.dart';
+export 'pages/workshop.dart';
+export 'capture/capture_dock_button.dart';
+export 'capture/capture_overlay.dart';
+export 'capture/text_capture_sheet.dart';
 export 'timeline/life_timeline_screen.dart';

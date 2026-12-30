@@ -722,4 +722,143 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsAboutBuild => 'Build';
+
+  @override
+  String get captureCoreLabel => 'Capture a thought';
+
+  @override
+  String get captureHoldHint => 'Hold to record';
+
+  @override
+  String get textCaptureTitle => 'New thought';
+
+  @override
+  String get textCaptureHint => 'Your thought…';
+
+  @override
+  String get textCaptureSave => 'Save';
+
+  @override
+  String get captureMarkerBranch => 'Branch';
+
+  @override
+  String get captureMarkerImportant => 'Important';
+
+  @override
+  String get captureMarkerQuestion => 'Question';
+
+  @override
+  String get captureRecordingStarted => 'Recording started';
+
+  @override
+  String captureSavedAnnouncement(String time) {
+    return 'Thought saved, $time';
+  }
+
+  @override
+  String get captureSavedTitle => 'Thought saved';
+
+  @override
+  String captureMarkersCount(int count) {
+    return '$count markers';
+  }
+
+  @override
+  String get captureOpenWorkshop => 'Open Workshop';
+
+  @override
+  String get captureErrorMicDenied => 'Microphone permission needed';
+
+  @override
+  String get captureErrorMicStart => 'Could not start recording';
+
+  @override
+  String get captureErrorRecording => 'Recording failed';
+
+  @override
+  String get navTabWorkshop => 'Workshop';
+
+  @override
+  String get workshopTitle => 'Workshop';
+
+  @override
+  String get workshopEmpty =>
+      'No thoughts yet — hold the button in the center of the bottom bar';
+
+  @override
+  String get workshopInboxSection => 'Unsorted';
+
+  @override
+  String get workshopArchiveSection => 'Archive';
+
+  @override
+  String workshopInboxCard(int count) {
+    return 'Unsorted thoughts · $count';
+  }
+
+  @override
+  String workshopAudioBudget(int count, String size) {
+    return 'Audio: $count files · $size';
+  }
+
+  @override
+  String get workshopPlaying => 'Playing';
+
+  @override
+  String get workshopPlayA11y => 'Play';
+
+  @override
+  String get workshopSourceUnavailable =>
+      'Source unavailable: on the web audio lives until the tab reloads';
+
+  @override
+  String get workshopArchiveAction => 'Archive';
+
+  @override
+  String get workshopUnarchiveAction => 'Back to unsorted';
+
+  @override
+  String get workshopDeleteAction => 'Delete';
+
+  @override
+  String get thoughtStatusRecording => 'Recording';
+
+  @override
+  String get thoughtStatusWaiting => 'Waiting for transcription';
+
+  @override
+  String get thoughtStatusTranscribed => 'Transcribed';
+
+  @override
+  String get thoughtStatusClassified => 'Ready to sort';
+
+  @override
+  String get thoughtStatusScheduled => 'Scheduled';
+
+  @override
+  String get thoughtStatusArchived => 'Archived';
+
+  @override
+  String get thoughtStatusFailed => 'Not recorded';
+
+  @override
+  String get thoughtEndReasonCall => 'Interrupted by a call';
+
+  @override
+  String get thoughtEndReasonBackground => 'Interrupted by backgrounding';
+
+  @override
+  String get thoughtEndReasonCrash => 'Interrupted by a crash';
+
+  @override
+  String get thoughtEndReasonLimit => 'Recording limit reached';
+
+  @override
+  String get thoughtEndReasonError => 'Recording error';
+
+  @override
+  String get thoughtEndReasonLost => 'Source lost';
+
+  @override
+  String get personalDomainTitle => 'Personal';
 }

@@ -157,4 +157,36 @@ class UiKeys {
   /// сценарий #195: личное дело B для копии «Занят»). У свежего пользователя
   /// список один — ключ не индексируется.
   static const taskListsCard = Key('kinnee_task_lists_card');
+
+  // -- Захват мысли (шаг 16) ---------------------------------------------------
+  /// «Ядро» — центральный слот бара (кнопка-действие, не вкладка):
+  /// UiKeys.navTab('capture'). Оверлей поверх каркаса.
+  static const captureOverlay = Key('kinnee_capture_overlay');
+
+  /// Лента поставленных маркеров в оверлее.
+  static const captureMarkerStrip = Key('kinnee_capture_marker_strip');
+
+  /// Карточка результата («Мысль сохранена»).
+  static const captureResult = Key('kinnee_capture_result');
+
+  /// Поле текстового листа и кнопка «Сохранить».
+  static const captureTextField = Key('kinnee_capture_text_field');
+  static const captureSubmit = Key('kinnee_capture_submit');
+
+  // -- Мастерская (шаг 16) -----------------------------------------------------
+  /// Список «Мастерской».
+  static const workshopList = Key('kinnee_workshop_list');
+
+  /// Карточка мысли, плеер, «В архив», «Удалить» — по id мысли.
+  static Key workshopTile(String thoughtId) =>
+      Key('kinnee_workshop_tile_$thoughtId');
+  static Key workshopTilePlay(String thoughtId) =>
+      Key('kinnee_workshop_tile_play_$thoughtId');
+  static Key workshopTileArchive(String thoughtId) =>
+      Key('kinnee_workshop_tile_archive_$thoughtId');
+  static Key workshopTileDelete(String thoughtId) =>
+      Key('kinnee_workshop_tile_delete_$thoughtId');
+
+  /// Карточка «Неразобранные мысли · N» на странице домена.
+  static const thoughtInboxCard = Key('kinnee_thought_inbox_card');
 }

@@ -1,4 +1,4 @@
-﻿{
+{
     "applicationTitle": "Kinnee",
     "navTabTimeline": "Schedule",
     "navTabDashboard": "Summary",
@@ -269,5 +269,79 @@
     "settingsSectionAbout": "About",
     "settingsAboutApp": "App",
     "settingsAboutVersion": "Version",
-    "settingsAboutBuild": "Build"
+    "settingsAboutBuild": "Build",
+    "captureCoreLabel": "Capture a thought",
+    "captureHoldHint": "Hold to record",
+    "textCaptureTitle": "New thought",
+    "textCaptureHint": "Your thought…",
+    "textCaptureSave": "Save",
+    "captureMarkerBranch": "Branch",
+    "captureMarkerImportant": "Important",
+    "captureMarkerQuestion": "Question",
+    "captureRecordingStarted": "Recording started",
+    "captureSavedAnnouncement": "Thought saved, {time}",
+    "captureSavedTitle": "Thought saved",
+    "captureMarkersCount": "{count} markers",
+    "captureOpenWorkshop": "Open Workshop",
+    "captureErrorMicDenied": "Microphone permission needed",
+    "captureErrorMicStart": "Could not start recording",
+    "captureErrorRecording": "Recording failed",
+    "navTabWorkshop": "Workshop",
+    "workshopTitle": "Workshop",
+    "workshopEmpty": "No thoughts yet — hold the button in the center of the bottom bar",
+    "workshopInboxSection": "Unsorted",
+    "workshopArchiveSection": "Archive",
+    "workshopInboxCard": "Unsorted thoughts · {count}",
+    "workshopAudioBudget": "Audio: {count} files · {size}",
+    "workshopPlaying": "Playing",
+    "workshopPlayA11y": "Play",
+    "workshopSourceUnavailable": "Source unavailable: on the web audio lives until the tab reloads",
+    "workshopArchiveAction": "Archive",
+    "workshopUnarchiveAction": "Back to unsorted",
+    "workshopDeleteAction": "Delete",
+    "thoughtStatusRecording": "Recording",
+    "thoughtStatusWaiting": "Waiting for transcription",
+    "thoughtStatusTranscribed": "Transcribed",
+    "thoughtStatusClassified": "Ready to sort",
+    "thoughtStatusScheduled": "Scheduled",
+    "thoughtStatusArchived": "Archived",
+    "thoughtStatusFailed": "Not recorded",
+    "thoughtEndReasonCall": "Interrupted by a call",
+    "thoughtEndReasonBackground": "Interrupted by backgrounding",
+    "thoughtEndReasonCrash": "Interrupted by a crash",
+    "thoughtEndReasonLimit": "Recording limit reached",
+    "thoughtEndReasonError": "Recording error",
+    "thoughtEndReasonLost": "Source lost",
+    "personalDomainTitle": "Personal",
+    "@captureSavedAnnouncement": {
+        "placeholders": {
+            "time": {
+                "type": "String"
+            }
+        }
+    },
+    "@captureMarkersCount": {
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "@workshopInboxCard": {
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "@workshopAudioBudget": {
+        "placeholders": {
+            "count": {
+                "type": "int"
+            },
+            "size": {
+                "type": "String"
+            }
+        }
+    }
 }

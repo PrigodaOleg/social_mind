@@ -350,6 +350,9 @@ AppRouterDelegate({
   void selectTab(String tabId) {
     final tab = NavTabs.byId(tabId);
     if (tab == null || !tab.visible || navStack.isEmpty) return;
+    // Кнопка-действие «Ядро» (шаг 16) вкладкой не выбирается: тап по ней
+    // открывает лист захвата, маршрут /capture - контракт внешних точек.
+    if (!NavTabs.isSelectable(tab)) return;
     final head = navStack.last;
     if (currentTabId == tabId) {
       // Своя вкладка: в корне этой вкладки - прыжок не спамит историю.

@@ -1,12 +1,18 @@
 ﻿import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:kinnee/capture/thought_capture.dart';
+import 'package:kinnee/capture/thought_recovery.dart';
 import 'ui/ui.dart';
+import 'ui/capture/capture_overlay.dart';
 import 'ui/navigation.dart';
 import 'ui/theme/app_preferences.dart';
 import 'repository/repository.dart';
 import 'notifications/push_notification_service.dart';
 import 'notifications/push_intent_publisher.dart';
+import 'state/capture/capture.dart';
+import 'state/workshop/workshop.dart';
 
 class App extends StatefulWidget {
   const App({super.key});
@@ -19,6 +25,13 @@ class _AppState extends State<App> {
   late final AppRouterDelegate _routerDelegate = _createRouterDelegate();
   DeepLinkHandler? _deepLinks;
   AppLifecycleListener? _lifecycle;
+
+  // Захват мысли (шаг 16): контроллер и app-scoped bloc'и живут весь
+  // запуск (создание лениво - при первой сборке builder'а, когда готов
+  // контекст локализаций для заголовка «Личное»).
+  ThoughtCaptureController? _captureController;
+  CaptureBloc? _captureBloc;
+  WorkshopBloc? _workshopBloc;
 
   @override
   void initState() {
@@ -47,6 +60,10 @@ class _AppState extends State<App> {
       try {
         Repository.instance.wakeRemoteStorages();
       } catch (_) {}
+    }, onPause: () {
+      // Свернули/заблокировали экран при записи (5.3): финализировать,
+      // не терять. bloc игнорирует в idle-фазе - без записи no-op.
+      _captureBloc?.add(const CaptureLifecyclePaused());
     });
   }
 
@@ -101,6 +118,9 @@ class _AppState extends State<App> {
     // отсутствующие копии - профиль, «Занят», расшаренные статусы).
     // Идемпотентна, ошибок не роняет.
     repository.reconcileExposition();
+    // Захват мысли (шаг 16): восстановление прерванных записей (краш
+    // события не даёт - строка лечится на старте устройства записи).
+    unawaited(ThoughtRecovery.run(repository));
     // Публикатор push-интертов: мои модели уехали в облако -> интент для
     // релея (см. lib/notifications/push_intent_publisher.dart). Самозакрепляется
     // подпиской в репозитории; пуш-фича не критична, ошибки пишутся в логи.
@@ -144,7 +164,8 @@ class _AppState extends State<App> {
         InvitationPage.routeName: InvitationPage.new,
         NotificationsPage.routeName: NotificationsPage.new,
         LifeTimelinePage.routeName: LifeTimelinePage.new,
-        SettingsPage.routeName: SettingsPage.new
+        SettingsPage.routeName: SettingsPage.new,
+        WorkshopPage.routeName: WorkshopPage.new,
       });
   }
 
@@ -172,12 +193,39 @@ class _AppState extends State<App> {
         // Единая точка амбиентного индикатора сетевой работы
         // (docs/ai/11-ui-background-work.md): одна вставка над Navigator'ом
         // покрывает все экраны - Scaffold'ы каждого экрана не оборачиваем.
-        builder: (context, child) => Stack(
-          children: [
-            child ?? const SizedBox.shrink(),
-            SyncActivityIndicator(repository: _routerDelegate.repository),
-          ],
-        ),
+        // Рядом - захват мысли (шаг 16): app-scoped bloc'и над деревом
+        // (кнопка «Ядро» в каркасе, бейдж «Мастерской») и корневой оверлей
+        // захвата (D11). Лист текстового захвата живёт на корневом
+        // навигаторе - ВЫШЕ этих провайдеров, bloc передаётся аргументом.
+        builder: (context, child) {
+          final captureBloc = _captureBloc ??= CaptureBloc(
+            repository: _routerDelegate.repository,
+            controller: _captureController ??= ThoughtCaptureController(
+              repository: _routerDelegate.repository,
+            ),
+            personalDomainTitle:
+                AppLocalizations.of(context).personalDomainTitle,
+          );
+          final workshopBloc = _workshopBloc ??= WorkshopBloc(
+            repository: _routerDelegate.repository,
+            captureController: captureBloc.controller,
+          );
+          return Stack(
+            children: [
+              MultiBlocProvider(
+                providers: [
+                  BlocProvider<CaptureBloc>.value(value: captureBloc),
+                  BlocProvider<WorkshopBloc>.value(value: workshopBloc),
+                ],
+                child: child ?? const SizedBox.shrink(),
+              ),
+              SyncActivityIndicator(repository: _routerDelegate.repository),
+              // Корневой оверлей захвата: скрим/дуги/результат; в idle -
+              // SizedBox.shrink.
+              CaptureOverlay(bloc: captureBloc),
+            ],
+          );
+        },
         // Браузеры могут отдавать локали без языка (und/ничего) или локали,
         // не входящие в supportedLocales с непарсимым для Intl кодом —
         // intl.Intl.canonicalizedLocale бросает RangeError и приложение
