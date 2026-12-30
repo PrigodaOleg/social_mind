@@ -178,7 +178,7 @@ class CaptureBloc extends Bloc<CaptureEvent, CaptureState> {
   Repository get repository => _repository;
 
   async.Timer? _ticker;
-  StreamSubscription<CaptureInterruption>? _interruptionSub;
+  async.StreamSubscription<CaptureInterruption>? _interruptionSub;
   bool _halfLimitSignaled = false;
 
   /// Контроллер захвата (оверлей читает амплитуду, лист - контроллер).
@@ -196,12 +196,15 @@ class CaptureBloc extends Bloc<CaptureEvent, CaptureState> {
   String get personalDomainTitle => _personalDomainTitle;
 
   /// Подписка на события контроллера (прерывания платформы - событиями
-  /// bloc; амплитуда идёт мимо стейта - ValueNotifier контроллера). Лениво:
-  /// сервис создаётся при первом зажатии, до этого подписываться не на что.
+  /// bloc; амплитуда идёт мимо стейта - ValueNotifier контроллера). Лениво
+  /// и повторно: сервис создаётся при первом зажатии - до него потоков
+  /// нет, поэтому вызывается и до, и после startVoice.
   void _listenController() {
-    _interruptionSub ??= _controller.serviceInterruptions?.listen((reason) {
-      add(CaptureInterrupted(reason));
-    });
+    if (_interruptionSub == null) {
+      _interruptionSub = _controller.serviceInterruptions?.listen((reason) {
+        add(CaptureInterrupted(reason));
+      });
+    }
   }
 
   Future<void> _onHoldStarted(
@@ -228,6 +231,8 @@ class CaptureBloc extends Bloc<CaptureEvent, CaptureState> {
       ));
       return;
     }
+    // Сервис создан при старте - теперь есть поток прерываний.
+    _listenController();
     _ticker?.cancel();
     // Тик 100 мс: таймер оверлея, сигнал на 5-й минуте, потолок 10.
     _ticker = async.Timer.periodic(const Duration(milliseconds: 100), (_) {
