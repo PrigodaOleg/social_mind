@@ -51,6 +51,24 @@ class AppLocalizationsRu extends AppLocalizations {
   String get dashboardMoreMenu => 'Ещё';
 
   @override
+  String get dashboardKpiTitle => 'Что происходит';
+
+  @override
+  String get dashboardTodayTitle => 'Сегодня';
+
+  @override
+  String get dashboardTodayEmpty => 'На сегодня всё чисто';
+
+  @override
+  String get dashboardOverdueTitle => 'Просрочено';
+
+  @override
+  String get dashboardIncomingTitle => 'Входящие';
+
+  @override
+  String get dashboardBacklogTitle => 'Необработанные';
+
+  @override
   String get menuNotificationRules => 'Правила уведомлений';
 
   @override

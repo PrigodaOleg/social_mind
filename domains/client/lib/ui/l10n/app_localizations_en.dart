@@ -50,6 +50,24 @@ class AppLocalizationsEn extends AppLocalizations {
   String get dashboardMoreMenu => 'More';
 
   @override
+  String get dashboardKpiTitle => 'What\'s up';
+
+  @override
+  String get dashboardTodayTitle => 'Today';
+
+  @override
+  String get dashboardTodayEmpty => 'All clear for today';
+
+  @override
+  String get dashboardOverdueTitle => 'Overdue';
+
+  @override
+  String get dashboardIncomingTitle => 'Incoming';
+
+  @override
+  String get dashboardBacklogTitle => 'Unsorted';
+
+  @override
   String get menuNotificationRules => 'Notification rules';
 
   @override

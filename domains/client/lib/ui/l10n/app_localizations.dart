@@ -173,6 +173,42 @@ abstract class AppLocalizations {
   /// **'Ещё'**
   String get dashboardMoreMenu;
 
+  /// No description provided for @dashboardKpiTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Что происходит'**
+  String get dashboardKpiTitle;
+
+  /// No description provided for @dashboardTodayTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Сегодня'**
+  String get dashboardTodayTitle;
+
+  /// No description provided for @dashboardTodayEmpty.
+  ///
+  /// In ru, this message translates to:
+  /// **'На сегодня всё чисто'**
+  String get dashboardTodayEmpty;
+
+  /// No description provided for @dashboardOverdueTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Просрочено'**
+  String get dashboardOverdueTitle;
+
+  /// No description provided for @dashboardIncomingTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Входящие'**
+  String get dashboardIncomingTitle;
+
+  /// No description provided for @dashboardBacklogTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Необработанные'**
+  String get dashboardBacklogTitle;
+
   /// No description provided for @menuNotificationRules.
   ///
   /// In ru, this message translates to:

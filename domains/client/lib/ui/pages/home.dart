@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/state/state.dart';
+import 'package:kinnee/ui/widgets/task_list_tile.dart';
 import '../ui.dart';
 
 
@@ -11,14 +14,18 @@ import '../ui.dart';
 /// (AppShell, шаг 32): один экземпляр, виден на любой вкладке — здесь его
 /// не дублировать.
 ///
-/// Данных для ленты «что происходит» пока нет (P0-9) — секция появится
-/// отдельным шагом; «Сводка» остаётся точкой входа.
-///
 /// RFC #191, этап 1: раскладка по [LayoutBuilder] ([AdaptiveBreakpoints]).
 /// Compact — секции столбцом как на шаге 32-PR2; Medium и Expanded —
-/// бенто: секции «Группы»/«Списки задач» сеткой 2 колонки, на Expanded
-/// группы внутри панели — плитками сеткой 2 колонки. Материал секций
-/// (строки/плитки, ключи-якоря тестов) общий у обеих раскладок.
+/// бенто: секции сеткой 2 колонки, на Expanded группы внутри панели —
+/// плитками сеткой 2 колонки. Материал секций (строки/плитки, ключи-якоря
+/// тестов) общий у обеих раскладок.
+///
+/// RFC #191, этап 2 — KPI-виджеты данных: панель «Что происходит»
+/// (Просрочено / Входящие / Необработанные — счётчики с переходами) и
+/// панель «Сегодня» (задачи с дедлайном сегодня, тайлы #168). Данные —
+/// из [SummaryBloc] (локальный расчёт по dueAt и collectBacklog
+/// таймлайна) и [InvitationBloc] (actionable-инбокс #201); своих
+/// таймеров нет. Панели одного ряда бенто — одной высоты.
 class HomePage extends StatelessWidget {
   static const routeName = '/home';
 
@@ -31,22 +38,51 @@ class HomePage extends StatelessWidget {
   static const allGroupsKey = Key('dashboardAllGroups');
   static const taskListsKey = Key('dashboardTaskLists');
 
+  // KPI-виджеты (этап 2).
+  static const kpiSectionKey = Key('dashboardKpi');
+  static const kpiOverdueKey = Key('dashboardKpiOverdue');
+  static const kpiIncomingKey = Key('dashboardKpiIncoming');
+  static const kpiBacklogKey = Key('dashboardKpiBacklog');
+  static const todaySectionKey = Key('dashboardToday');
+  static const todayEmptyKey = Key('dashboardTodayEmpty');
+
   /// Якорь строки группы в секции «Группы».
   static Key groupKey(String domainId) => Key('dashboardGroup_$domainId');
+
+  /// Якорь плитки задачи в панели «Сегодня».
+  static Key todayTaskKey(String taskId) => Key('dashboardTask_$taskId');
 
   const HomePage(
     this.repository,
     {
       super.key,
       this.title,
+      this.summaryNow,
     }
   );
   final String? title;
   final Repository repository;
 
+  /// Точка «сейчас» для KPI-дедлайнов (паттерн [TaskListTile.now]):
+  /// null — DateTime.now(). Инжект для тестов — CI живёт в другой
+  /// календарной сутки, чем локальная машина; виджет-тесты прибивают
+  /// «сегодня» фиксированным временем.
+  final DateTime Function()? summaryNow;
+
   @override
   Widget build(BuildContext context) {
-    return HomeView(title: title, repository: repository);
+    return BlocProvider(
+      // KPI-данные «Сводки» (этап 2). «Входящие» считает сам SummaryBloc
+      // (сервисный предикат isActionable #201) по событиям транспорта,
+      // без периодики: периодический опрос санкционирован только
+      // открытому экрану инбокса (его InvitationBloc), session-scoped
+      // «Сводка» второго поллера не заводит.
+      create: (_) => SummaryBloc(
+        repository: repository,
+        nowSource: summaryNow,
+      )..add(const SummaryStateInitRequested()),
+      child: HomeView(title: title, repository: repository),
+    );
   }
 }
 
@@ -139,7 +175,9 @@ List<Widget> _groupRows({
   ];
 }
 
-/// Compact (< 600dp): секции столбцом, как на шаге 32-PR2.
+/// Compact (< 600dp): секции столбцом, как на шаге 32-PR2. KPI-панель и
+/// «Сегодня» идут первыми — «3-секундное сканирование состояния дел»
+/// (RFC #191).
 class _CompactDashboard extends StatelessWidget {
   const _CompactDashboard({
     required this.repository,
@@ -163,6 +201,10 @@ class _CompactDashboard extends StatelessWidget {
         children: [
           _DashboardHeader(me: me, repository: repository),
           const SizedBox(height: 16),
+          _KpiPanel(),
+          const SizedBox(height: 16),
+          _TodayPanel(),
+          const SizedBox(height: 16),
           Text(l.domainListPageName, style: _summarySectionTitle(palette)),
           const SizedBox(height: 8),
           _SectionBody(
@@ -182,9 +224,10 @@ class _CompactDashboard extends StatelessWidget {
   }
 }
 
-/// Medium/Expanded — бенто «Сводки» (RFC #191, этап 1): секции «Группы» и
-/// «Списки задач» сеткой 2 колонки (левая тяжелее — 2/3 ширины), на
-/// [groupsGrid] группы внутри панели — плитками сеткой 2 колонки.
+/// Medium/Expanded — бенто «Сводки» (RFC #191): ряд KPI — панель
+/// «Сегодня» (2/3) и «Что происходит» (1/3) одной высоты, ниже ряд
+/// «Группы»/«Списки задач» этапа 1 (на [groupsGrid] группы внутри панели —
+/// плитками сеткой 2 колонки).
 class _BentoDashboard extends StatelessWidget {
   const _BentoDashboard({
     required this.repository,
@@ -237,6 +280,19 @@ class _BentoDashboard extends StatelessWidget {
             children: [
               _DashboardHeader(me: me, repository: repository),
               const SizedBox(height: 16),
+              // Панели ряда — одной высоты (IntrinsicHeight + stretch):
+              // «Сегодня» и KPI заканчиваются на одной линии.
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(flex: 2, child: _TodayPanel()),
+                    const SizedBox(width: 16),
+                    Expanded(flex: 1, child: _KpiPanel()),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -269,6 +325,314 @@ class _BentoDashboard extends StatelessWidget {
                   ),
                 ],
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Панель «Сегодня» (этап 2): задачи с дедлайном сегодня — тайлы #168
+/// ([TaskListTile]); тап по задаче — страница её списка задач. Пустое
+/// состояние — данные («На сегодня всё чисто»), не заглушка.
+class _TodayPanel extends StatelessWidget {
+  const _TodayPanel();
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final n = Navigator.of(context);
+    final summary = context.read<SummaryBloc>();
+    return BlocBuilder<SummaryBloc, SummaryState>(
+      builder: (context, state) {
+        return _SectionBody(
+          key: HomePage.todaySectionKey,
+          header: state.today.isEmpty
+              ? l.dashboardTodayTitle
+              : '${l.dashboardTodayTitle} · ${state.today.length}',
+          children: [
+            if (state.today.isEmpty)
+              _TodayEmptyRow(
+                key: HomePage.todayEmptyKey,
+                label: l.dashboardTodayEmpty,
+              )
+            else
+              for (final entry in state.today)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: _SummaryTaskTile(
+                    key: HomePage.todayTaskKey(entry.task.id),
+                    entry: entry,
+                    executorLabel: _executorLabel(summary, l, entry),
+                    onOpenList: () {
+                      // Тап по названию фокусирует поле и открывает
+                      // клавиатуру — гасим фокус до перехода, иначе при
+                      // возврате на «Сводку» клавиатура останется.
+                      FocusManager.instance.primaryFocus?.unfocus();
+                      n.pushNamed('${TaskListPage.routeName}/${entry.listId}');
+                    },
+                    onComplete: (value) => summary.add(
+                        SummaryTaskCompletionRequested(entry.task, value)),
+                  ),
+                ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// Подпись исполнителя на плитке «Сводки» — зеркало _executorLabel
+  /// списка задач: «Вы»/имя из профиля участника/плейсхолдер, пока
+  /// профиль не приехал (форматит UI, bloc отдаёт только имя).
+  String _executorLabel(
+      SummaryBloc bloc, AppLocalizations l, SummaryTaskEntry entry) {
+    final executorId = entry.task.executorId;
+    if (executorId.isEmpty) return '';
+    if (executorId == bloc.selfUserId) return l.taskTileYou;
+    final name = bloc.userName(executorId, entry.domainId);
+    return name.isNotEmpty ? name : l.taskDetailsExecutor;
+  }
+}
+
+/// Плитка задачи «Сегодня»: переиспользованный тайл с дедлайном и
+/// исполнителем (#168) в материале списка задач (Material + рамка).
+/// Тап мимо поля ввода и по названию — переход к списку задачи; чекбокс —
+/// завершение прямо с «Сводки» (та же семантика, что в списке).
+class _SummaryTaskTile extends StatelessWidget {
+  const _SummaryTaskTile({
+    super.key,
+    required this.entry,
+    required this.executorLabel,
+    required this.onOpenList,
+    required this.onComplete,
+  });
+
+  final SummaryTaskEntry entry;
+  final String executorLabel;
+  final VoidCallback onOpenList;
+  final ValueChanged<bool> onComplete;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = TimelinePalette.of(Theme.of(context).brightness);
+    final l = AppLocalizations.of(context);
+    return Material(
+      color: palette.card,
+      // Клип обязателен: внутренний colorField тайла квадратный и без
+      // клипа вылезает за скруглённые углы (см. список задач).
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: palette.border),
+      ),
+      child: InkWell(
+        onTap: onOpenList,
+        child: TaskListTile(
+          title: entry.task.title,
+          value: entry.task.isCompleted,
+          executorName: executorLabel,
+          dueAt: entry.task.dueAt,
+          dueLabel: entry.task.dueAt == null
+              ? null
+              : taskDueLabel(entry.task.dueAt!, l.localeName),
+          backgroundColor: palette.card,
+          onValueChanged: onComplete,
+          onTitleTap: onOpenList,
+        ),
+      ),
+    );
+  }
+}
+
+/// Пустая «Сегодня»-строка — данные, а не заглушка: спокойное «На сегодня
+/// всё чисто» с иконкой. Некликабельна: действия «создать задачу» живут в
+/// списках задач.
+class _TodayEmptyRow extends StatelessWidget {
+  const _TodayEmptyRow({super.key, required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = TimelinePalette.of(Theme.of(context).brightness);
+    return Semantics(
+      header: true,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+        child: Row(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: palette.chipBg,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: palette.border),
+              ),
+              child: const Icon(Icons.wb_sunny_outlined,
+                  size: 20, color: TimelinePalette.statusAwake),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: palette.textPrimary,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// KPI-панель «Что происходит» (этап 2): счётчики с переходами, все из
+/// [SummaryBloc].
+/// - «Просрочено» — локальный расчёт по dueAt; тап ведёт к списку задач:
+///   одной группе — сразу в его список, в нескольких — на обзор «Списки
+///   задач». Ноль — без перехода (некуда).
+/// - «Входящие» — actionable-приглашения (фильтр сервиса isActionable,
+///   #201), перечитка по событиям транспорта, без периодики; тап — инбокс
+///   (он же место отправки приглашений, поэтому жив и при нуле).
+/// - «Необработанные» — бэклог таймлайна ([SummaryState.backlogCount] из
+///   collectBacklog); тап — «Расписание», там бэклог и «Вставить в окно».
+class _KpiPanel extends StatelessWidget {
+  const _KpiPanel();
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final n = Navigator.of(context);
+    return BlocBuilder<SummaryBloc, SummaryState>(
+      builder: (context, summary) {
+        final overdue = summary.overdue;
+        return _SectionBody(
+          key: HomePage.kpiSectionKey,
+          header: l.dashboardKpiTitle,
+          children: [
+            _KpiTile(
+              key: HomePage.kpiOverdueKey,
+              icon: Icons.error_outline,
+              label: l.dashboardOverdueTitle,
+              count: overdue.length,
+              destructive: overdue.isNotEmpty,
+              onTap: overdue.isEmpty
+                  ? null
+                  : () => n.pushNamed(_overdueRoute(overdue)),
+            ),
+            const SizedBox(height: 4),
+            _KpiTile(
+              key: HomePage.kpiIncomingKey,
+              icon: Icons.inbox_outlined,
+              label: l.dashboardIncomingTitle,
+              count: summary.incomingCount,
+              onTap: () => n.pushNamed(InvitationPage.routeName),
+            ),
+            const SizedBox(height: 4),
+            _KpiTile(
+              key: HomePage.kpiBacklogKey,
+              icon: Icons.inventory_2_outlined,
+              label: l.dashboardBacklogTitle,
+              count: summary.backlogCount,
+              onTap: () => n.pushNamed(LifeTimelinePage.routeName),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// Куда ведёт «Просрочено»: вся просрочка в одном списке — сразу в него,
+  /// в нескольких — обзор списков задач.
+  String _overdueRoute(List<SummaryTaskEntry> overdue) {
+    final listId = overdue.first.listId;
+    final singleList = overdue.every((entry) => entry.listId == listId);
+    return singleList
+        ? '${TaskListPage.routeName}/$listId'
+        : TaskListsPage.routeName;
+  }
+}
+
+/// Счётчик-KPI «Сводки»: иконка в чипе, подпись, число (табличные
+/// цифры), шеврон — только при живом переходе. Просрочка > 0 тонируется
+/// статусным кораллом таймлайна.
+class _KpiTile extends StatelessWidget {
+  const _KpiTile({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.count,
+    this.onTap,
+    this.destructive = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final int count;
+  final VoidCallback? onTap;
+  final bool destructive;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = TimelinePalette.of(Theme.of(context).brightness);
+    final tone = destructive ? TimelinePalette.statusFatigue : palette.textPrimary;
+    return Semantics(
+      button: onTap != null,
+      label: label,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+          child: Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: palette.chipBg,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: palette.border),
+                ),
+                child: Icon(icon, size: 20, color: tone),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: tone,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              Text(
+                '$count',
+                style: TextStyle(
+                  color: tone,
+                  fontSize: 16,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              if (onTap != null) ...[
+                const SizedBox(width: 4),
+                Icon(
+                  Icons.chevron_right,
+                  size: 20,
+                  color: palette.textSecondary,
+                ),
+              ],
             ],
           ),
         ),
