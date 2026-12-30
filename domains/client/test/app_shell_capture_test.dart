@@ -65,7 +65,10 @@ Future<void> _pumpShell(
       ),
     ),
   );
-  await tester.pump();
+  // pump(Duration): elapse продавливает нулевые таймеры setup'а
+  // (FakeLocalStorage.setUserId через repository.myId=/me=) - pump() без
+  // Duration чистит только микротаски (память «pump(Duration)»).
+  await tester.pump(const Duration(milliseconds: 16));
 }
 
 void main() {

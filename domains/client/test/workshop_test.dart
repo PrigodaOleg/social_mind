@@ -193,7 +193,9 @@ void main() {
     expect(bloc.state.inboxCount, 0);
     final storage = repo.localStorage as MemoryLocalStorage;
     expect(storage.modelsMap['t1'], isNull);
-    expect(inbox.children, isEmpty);
+    // tombstone в ХРАНИЛИЩЕ контейнера (инстанс из сида - устаревший снапшот).
+    final inboxAfter = repo.thoughtInboxOf(repo.personalDomain())!;
+    expect(inboxAfter.children, isEmpty);
   });
 
   test('sync-событие мысли пересобирает состояние (revision растёт)',
@@ -218,10 +220,10 @@ void main() {
     thought.link(from: copy);
     await repo.saveModels([copy, thought]);
 
-    // Sync-слушатель получает событие - bloc пересобирается сам.
-    repo.syncListeners.values
-        .firstWhere((_) => true)
-        .call(thought.id, thought);
+    // Sync-слушатель получает событие - bloc пересобирается сам. В
+    // syncListeners и дефолтный подписчик репозитория (лениво, при первом
+    // сохранении) - bloc зарегистрирован последним.
+    repo.syncListeners.values.last.call(thought.id, thought);
     await _settle();
 
     expect(bloc.state.revision, greaterThan(before));

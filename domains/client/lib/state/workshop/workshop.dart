@@ -159,7 +159,11 @@ class WorkshopBloc extends Bloc<WorkshopEvent, WorkshopState> {
   final Repository _repo;
   final ThoughtCaptureController _capture;
   late final int _subscriberId;
-  final CaptureAudioStore _store = createPlatformAudioStore();
+
+  /// Хранилище аудио КОНТРОЛЛЕРА (тот же инстанс, что пишет исходники):
+  /// на VM/десктопе createPlatformAudioStore() недоступен (path_provider) -
+  /// собственный инстанс bloc'а в тестах всегда отвечал «исходника нет».
+  CaptureAudioStore get _store => _capture.audioStore;
 
   @override
   Future<void> close() {

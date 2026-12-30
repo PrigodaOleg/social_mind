@@ -161,7 +161,7 @@ class ThoughtCaptureController {
       commitMs = stopwatch.elapsedMilliseconds;
     } catch (error) {
       _take = null;
-      await _dropThought(thought);
+      await _dropThought(thought, inboxId: null);
       print('ThoughtCapture: commit failed: $error');
       return null;
     }
@@ -172,7 +172,7 @@ class ThoughtCaptureController {
       // Отказ старта (5.2.4): строка + путь исходника - вон, причина - UI.
       _take = null;
       await _stopAmplitude();
-      await _dropThought(thought);
+      await _dropThought(thought, inboxId: take.inboxId);
       print('ThoughtCapture: start failed: $error');
       return null;
     }
@@ -212,7 +212,7 @@ class ThoughtCaptureController {
       result = await take.service.stop();
     } catch (error) {
       print('ThoughtCapture: stop failed: $error');
-      await _dropThought(thought);
+      await _dropThought(thought, inboxId: take.inboxId);
       return const VoiceResult(outcome: VoiceOutcome.discarded);
     }
     final bytes = result.bytes;
@@ -220,7 +220,7 @@ class ThoughtCaptureController {
     // порог по байтам данных (детерминирован и в тестах).
     if (bytes == null ||
         (bytes.length < kMinAudioBytes && take.markers.isEmpty)) {
-      await _dropThought(thought);
+      await _dropThought(thought, inboxId: take.inboxId);
       return const VoiceResult(outcome: VoiceOutcome.discarded);
     }
     // Истина - заголовок WAV (D6): длительность/фактические частота и
@@ -333,12 +333,22 @@ class ThoughtCaptureController {
     return thought;
   }
 
-  /// Отбросить мысль целиком: исходник + модель (5.2.4/5.2.5). Строка
-  /// несинхронизирована - чистится и локально (deleteModel ставит удаление
-  /// в очередь синка; без немедленной чистки «отброшенный» дубль оставался
-  /// бы виден до ближайшего цикла).
-  Future<void> _dropThought(RawThought thought) async {
+  /// Отбросить мысль целиком (5.2.4/5.2.5): исходник, ссылка в контейнере
+  /// (tombstone children/<id>, как при удалении пользователем 4.5) и сама
+  /// строка. Строка несинхронизирована - чистится и ЛОКАЛЬНО: deleteModel
+  /// ставит удаление в очередь синка, без немедленной чистки «отброшенный»
+  /// дубль оставался бы в хранилище (и в children контейнера) до ближайшего
+  /// цикла.
+  Future<void> _dropThought(RawThought thought, {String? inboxId}) async {
     await _audioStore.delete(thought.audioPath);
+    if (inboxId != null && inboxId.isNotEmpty) {
+      final inbox = _repo.getModel<ThoughtInbox>(inboxId);
+      if (inbox != null && inbox.children.containsKey(thought.id)) {
+        final inboxCopy = inbox.copyWith();
+        inboxCopy.unlink(to: thought);
+        await _repo.saveModels([inboxCopy]);
+      }
+    }
     _repo.deleteModel(thought);
     await _repo.localStorage.deleteItem(thought.id);
   }
@@ -349,6 +359,10 @@ class ThoughtCaptureController {
     _amplitudeSub = null;
     amplitudeDbFs.value = 0;
   }
+
+  /// Хранилище аудио контроллера: тот же инстанс у «Мастерской» (блок
+  /// опрашивает доступность исходников на ЭТОМ устройстве) и тестов.
+  CaptureAudioStore get audioStore => _audioStore;
 
   /// Тестам: доступ к хранилищу аудио (фейк-проверки файла/blob).
   @visibleForTesting
@@ -370,13 +384,16 @@ class ThoughtCaptureController {
   }
 
   /// Удаление мысли пользователем (4.5): tombstone ссылки в контейнере,
-  /// deleteModel, исходник - сразу (local-first).
+  /// deleteModel, исходник - сразу (local-first). Строка чистится и
+  /// локально (deleteModel ставит удаление в очередь синка - без этого
+  /// документ оставался бы в хранилище до ближайшего цикла).
   Future<void> deleteThought(ThoughtInbox inbox, RawThought thought) async {
     final inboxCopy = inbox.copyWith();
     inboxCopy.unlink(to: thought);
     await _repo.saveModels([inboxCopy]);
     await _audioStore.delete(thought.audioPath);
     _repo.deleteModel(thought);
+    await _repo.localStorage.deleteItem(thought.id);
   }
 }
 
