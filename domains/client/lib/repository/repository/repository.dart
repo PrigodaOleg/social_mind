@@ -1643,6 +1643,11 @@ class Repository {
       print(
         'Schema lock: ${blockedByRef.length} outgoing models held (reference a not-yet-synced domain on the locked storage): ${blockedByRef.map((m) => m.id).join(', ')}',
       );
+      // Тот же принцип follow-up 2 #199: у тихого hold исхода нет - stale
+      // deferred(offline) прежнего цикла гасится до idle (как в S1-ветке).
+      if (_syncActivity.phase == SyncActivityPhase.deferred) {
+        _setSyncActivity(const SyncActivity.idle());
+      }
     } else if (lockedPending && sendableSnapshot.isEmpty) {
       // В очереди только залоченные кластеры (sendable = ∅, S1): записи нет
       // вообще - тихий пропуск, как в ветвь 2 минимального фикса #199
