@@ -99,6 +99,7 @@ lib/
 | Доступ к данным — удалённое хранилище | `lib/remote_storage/` | `lib/remote_storage/remote_storage.dart` (абстрактный класс `RemoteStorage`), реализация `lib/remote_storage/firebase_realtime_database.dart` (класс `FirebaseStorage`) |
 | Координация хранилищ / синхронизация | `lib/repository/repository/repository.dart` | класс `Repository` — использует `LocalStorage` и `RemoteStorage` (`lib/repository/repository/repository.dart:6-7, 89-98`) |
 | Модели данных | `lib/repository/models/` | `lib/repository/models/models.dart` (базовый `sealed class Model`), `user.dart`, `domain.dart`, `task.dart`, `registry.dart` — подключены как `part of 'models.dart'` (`lib/repository/models/models.dart:10-13`, `lib/repository/models/user.dart:1`) |
+| Захват мысли (шаг 16) | `lib/capture/`, `lib/state/capture/`, `lib/state/workshop/` | `lib/capture/thought_capture.dart` (контроллер), `lib/capture/audio_capture_service.dart` (`record`), `lib/capture/wav_header.dart`, `lib/capture/capture_audio_store_{io,web,stub}.dart` (условный импорт), `lib/capture/thought_{recovery,pipeline,player}.dart`, `lib/capture/capture_metrics.dart`; `lib/state/capture/capture.dart` (CaptureBloc), `lib/state/workshop/workshop.dart` (WorkshopBloc) |
 | Навигационная модель | `lib/repository/navigation/navigation_stack.dart` | класс `NavStackEntry extends Equatable` с полями `path`, `args` (`Map<String, dynamic>`), методами `toJson()`/`fromJson()` (`lib/repository/navigation/navigation_stack.dart:8-31`); используется в `lib/ui/navigation.dart` |
 
 ## 4. State management
