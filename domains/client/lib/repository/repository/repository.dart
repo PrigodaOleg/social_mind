@@ -255,15 +255,43 @@ class HomeStorageInfo {
   });
 }
 
+/// Версия приложения этой сборки (dart-define APP_VERSION - тот же источник,
+/// что у страницы настроек; без dart-define - 'dev', как и там). Смена
+/// значения между запусками - сигнал одноразового прохода дочитывания
+/// пропущенного ([Repository._refetchSkippedModels], D11 дизайна шага 22):
+/// новая сборка читает фабрикой типы, которых прежняя не знала.
+const String kAppVersion = String.fromEnvironment(
+  'APP_VERSION',
+  defaultValue: 'dev',
+);
+
+/// Ключ OperationalBox: версия приложения, для которой проход дочитывания
+/// уже выполнен. Отсутствие - проход ещё не выполнялся (сборка без этого
+/// механизма могла уже накопить пропуски - проход запускается и тогда).
+const String kRefetchLastAppVersionKey = 'schema.refetch_last_app_version';
+
+/// Сколько последних транзакций одного реестра просматривает проход
+/// дочитывания. Новые типы приезжают свежими транзакциями; глубокий хвост
+/// давно неизменявшихся id (создан и удалён до обновления) проход не
+/// догоняет - ограничение держит стоимость прохода (jsonDecode строк
+/// реестра на старте) предсказуемой.
+const int kRefetchScanTransactions = 1000;
+
 class Repository {
   static late Repository instance;
   Repository({
     LocalStorage? localStorage,
     Map<String, RemoteStorage>? remoteStorages,
     Stream<void>? systemWake,
+    String appVersion = kAppVersion,
   }) : _localStorage = localStorage ?? IsarStorage(),
        _remoteStorages = remoteStorages ?? <String, RemoteStorage>{},
-       _systemWake = systemWake;
+       _systemWake = systemWake,
+       _appVersion = appVersion;
+
+  /// Версия приложения этой сборки (см. [kAppVersion]); инъекция - для
+  /// тестов смены версии.
+  final String _appVersion;
 
   bool late = true;
 
@@ -804,6 +832,10 @@ class Repository {
     // (кнопки создать молча умирают - см. app.dart::locateUser, который
     // ловит исключение из init() и продолжает работу офлайн).
     instance = this;
+    // Дочитывание пропущенного при смене версии приложения (D11 дизайна
+    // шага 22): до транспортов и таймера синка - проход идет только по
+    // локальным данным и очереди входящих; ближайший цикл дочитает.
+    await _refetchSkippedModels();
     if (myId != null) {
       try {
         await initRemoteStorages();
@@ -831,6 +863,95 @@ class Repository {
     // печатается и никого не роняет. Repository живёт весь запуск - без
     // отдельного dispose.
     _listenSystemWake();
+  }
+
+  // # Дочитывание пропущенного после обновления приложения (D11 дизайна 22).
+  //
+  // [_getFromAllRemoteStorages] помечает ответившими все id батча, включая
+  // не разобранные фабрикой транспорта: неизвестный этой сборке тип модели
+  // getItem отвечает null (FirebaseStorage.getItem), а голова реестра к
+  // этому моменту уже сохранена локально ([onRemoteRegistryChange]). Такой
+  // id попадает в syncedThisTime и никогда не перечитывается: реестровых
+  // событий по старым транзакциям больше не будет (головы равны), а полного
+  // пересинхрона нет по принципу local-first («Isar - единственная точка
+  // истины»). После обновления до сборки, знающей тип, модель так и
+  // осталась бы невидимой на этом устройстве.
+  //
+  // Одноразовый проход при смене версии приложения (kAppVersion, persisted
+  // last-seen версия - ключ kRefetchLastAppVersionKey в OperationalBox)
+  // возвращает пропуск
+  // в очередь синка: id из changes локальных реестров отслеживаемых
+  // контейнеров (тот же набор, что у updateRegistryWatches: me и домены;
+  // реестры покинутых контейнеров ссылаются на сознательно сброшенные
+  // модели - их проход не поднимает), которых НЕТ локально, встают в
+  // очередь, и ближайший цикл дочитывает их уже знающей фабрикой. Отбор
+  // именно по отсутствию локально (а не сброс всех помеченных - это был бы
+  // пересинхрон): пропущенное фабрикой никогда не попадает в локальную базу
+  // (транспорт возвращает только разобранное), а локальное удаление
+  // стирает документ только после подтверждения сервером (deleteItem в
+  // цикле синка), так что «нет локально» - точный признак пропуска;
+  // удалённые на сервере модели дают один лишний GET на обновление -
+  // допустимо по D11.
+  //
+  // Идемпотентно и безотказно: проход не пишет модели и не трогает
+  // транспорты - только очередь входящих; чтения идут обычным циклом,
+  // поэтому пер-хранилищная готовность и замок схемы не нарушаются
+  // (неготовое или залоченное хранилище оставит id запрошенным).
+  // Версия запоминается после успешного прохода: упавший - повторится при
+  // следующем старте. Без пользователя (myId == null, свежая установка)
+  // пропусков нет - версия не запоминается, проход повторится после
+  // следующего старта уже с данными.
+  Future<void> _refetchSkippedModels() async {
+    if (myId == null) return;
+    try {
+      final lastSeen = _localStorage.getOperational(kRefetchLastAppVersionKey);
+      if (lastSeen == _appVersion) return;
+      final meUser = me;
+      final registryIds = <String>{};
+      final meRegistryId = _watchRegistryIdOf(meUser);
+      if (meRegistryId.isNotEmpty) registryIds.add(meRegistryId);
+      for (final domainId in meUser.domainsIds) {
+        final domain = _localStorage.getItem(id: domainId);
+        if (domain is! Domain) continue;
+        final registryId = _watchRegistryIdOf(domain);
+        if (registryId.isNotEmpty) registryIds.add(registryId);
+      }
+      var queued = 0;
+      for (final registryId in registryIds) {
+        final registry = _localStorage.getRegistry(
+          id: registryId,
+          count: kRefetchScanTransactions,
+        );
+        if (registry == null) continue;
+        for (final transaction in registry.transactions.values) {
+          for (final id in transaction.changes) {
+            if (id.isEmpty ||
+                incomingSyncIds.containsKey(id) ||
+                _localStorage.getItem(id: id) != null) {
+              continue;
+            }
+            // Без подписчика (как onRemoteRegistryChange для недиализированного):
+            // цикл прочтёт id одной батч-пачкой и сохранит модель; кто спросит
+            // её у UI, подпишется штатно - subscribeToSync добавит слушателя
+            // в существующий набор, а пока id не в syncedThisTime (чтение не
+            // отвечало), цикл его перечитает и доложит слушателю.
+            incomingSyncIds.putIfAbsent(id, () => {});
+            queued++;
+          }
+        }
+      }
+      await _localStorage.setOperational(kRefetchLastAppVersionKey, _appVersion);
+      if (queued > 0) {
+        print(
+          'Refetch skipped models: $queued id(s) queued '
+          '($lastSeen -> $_appVersion)',
+        );
+      }
+    } catch (error) {
+      // Проход не должен валить init(): версия не запомнится - повтор при
+      // следующем старте.
+      print('Refetch skipped models failed: $error');
+    }
   }
 
   StreamSubscription<void>? _listenSystemWake() {
