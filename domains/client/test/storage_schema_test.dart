@@ -124,6 +124,9 @@ class _SchemaRemote extends RemoteStorage {
     List<(String id, int? count)>? idsCounts,
     int count = 1,
   }) async {
+    // Счётчик чтений #210 (его тесты (а)-(д) считают и пакетные чтения):
+    // после удаления дубля эта реализация - единственная.
+    readRegistryCalls++;
     final wanted = <String, int?>{
       for (final id in ids ?? const <String>[]) id: null,
     };
@@ -178,25 +181,6 @@ class _SchemaRemote extends RemoteStorage {
   Future<Registry?> readRegistry(String id, {int count = 1}) async {
     readRegistryCalls++;
     return readRegistryResult;
-  }
-
-  @override
-  Future<Map<String, Registry>> readRegistries({
-    List<String>? ids,
-    List<(String id, int? count)>? idsCounts,
-    int count = 1,
-  }) async {
-    // Пакетное чтение голов (путь коллизии записи): тот же консервированный
-    // ответ на каждый запрошенный id - головы равны локальным.
-    readRegistryCalls++;
-    final result = readRegistryResult;
-    if (result == null) return {};
-    final requested = [
-      ...?ids,
-      for (final (id, _) in idsCounts ?? const <(String, int?)>[]) id,
-    ];
-    if (requested.isEmpty) return {};
-    return {for (final id in requested) id: result};
   }
 
   @override
@@ -962,6 +946,88 @@ void main() {
     expect((storage.historyQueue['me'] as User?)?.name, 'me-2');
     expect((storage.historyQueue['p1'] as User?)?.name, 'p1');
     expect(storage.historyQueue['d1']?.title, 'D');
+  });
+
+  test('C13: full-window denied rollback restores only the batch (Q2/R4)',
+      () async {
+    // Универсальный фильтр oldItems (шаг 57): откат восстанавливает ТОЛЬКО
+    // пачку. Два положительных эффекта без регресс-теста (ревью #215):
+    // (а) входящая с remote модель того же окна не откатывается к дооконному
+    // снимку; (б) удалённая модель не воскресает по мёртвой строке базы
+    // (storeItems при cur == null идёт по ветке новой модели).
+    final home = _SchemaRemote();
+    final repo = _repository({'a': home});
+    final storage = repo.localStorage as MemoryLocalStorage;
+
+    // Входящая с remote X: head-строка X1 (дооконный снимок), cur X2 -
+    // X в очереди не состоит.
+    await storage.storeItem(User(id: 'x', name: 'x1'));
+    await storage.storeItem(User(id: 'x', name: 'x2'));
+    // Мёртвая строка: d записана (head-строка + cur), затем удалена.
+    await storage.storeItem(User(id: 'd', name: 'd0'));
+    await storage.deleteItem('d');
+
+    // Отказ прав на полном окне (me): denied -> откат.
+    home.throwOnSave = RemoteStorageWriteCollision('denied', 403);
+    await repo.saveModel(User(id: 'me', name: 'me-1'));
+    await repo.runSyncForTest();
+
+    // Пачка откатана, остальные не тронуты.
+    expect(repo.outgoingChanges, isEmpty,
+        reason: 'me покинула очередь (откачена)');
+    expect((storage.modelsMap['me'] as User).name, 'me',
+        reason: 'правка me восстановлена к базе');
+    expect((storage.modelsMap['x'] as User).name, 'x2',
+        reason: '(а) входящая с remote не откатилась к дооконному X1');
+    expect(storage.modelsMap.containsKey('d'), isFalse,
+        reason: '(б) удалённая модель не воскресла по мёртвой строке');
+    // Голова после clear согласована: базой X стало её pend-состояние.
+    expect((storage.historyQueue['x'] as User).name, 'x2');
+    expect(repo.syncActivity.phase, SyncActivityPhase.error);
+  });
+
+  test('C9b: guard hold clears stale deferred(offline) to idle', () async {
+    // Расширение семантики follow-up 2 #199 на guard-ветку (9108c5a):
+    // у тихого hold исхода нет - stale deferred(offline) прежнего цикла
+    // гасится до idle, как в S1.
+    final home = _SchemaRemote();
+    final other = _SchemaRemote();
+    // Замок с самого старта: 'b' залочено до первого цикла.
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion + 1};
+    final repo = Repository(
+      localStorage: MemoryLocalStorage()
+        ..seed([
+          User(id: 'me', name: 'me')
+            ..storageKey = 'a'
+            ..domainsIds.add('d1'),
+        ]),
+      remoteStorages: {'a': home, 'b': other},
+    )..myId = 'me';
+    repo.knownRemoteStorages.clear();
+    repo.schemaMarkerTimeout = const Duration(milliseconds: 200);
+
+    // Цикл 1: транспорт не подтвердил запись me - deferred(offline).
+    home.throwUnavailable = const RemoteStorageUnavailable('offline');
+    await repo.saveModel(
+      User.fromJson((repo.getModel<User>('me')!).toJson()).copyWith(name: 'me-1'),
+    );
+    await repo.runSyncForTest();
+    expect(repo.syncActivity.phase, SyncActivityPhase.deferred);
+    expect(repo.outgoingChanges.map((m) => m.id), ['me']);
+
+    // Цикл 2: d1 встаёт в очередь залоченного хранилища, me ссылается на
+    // него без записи в карте - guard hold; stale deferred гасится.
+    await repo.saveModels([Domain(id: 'd1', title: 'D', originatorId: 'me')
+      ..storageKey = 'b']);
+    home.throwUnavailable = null;
+    await repo.runSyncForTest();
+
+    expect(home.savedBatches, isEmpty,
+        reason: 'guard: запись me без домена в пачке была бы denied');
+    expect(repo.outgoingChanges.map((m) => m.id).toSet(), {'me', 'd1'});
+    expect(repo.syncActivity.phase, SyncActivityPhase.idle,
+        reason: 'stale deferred(offline) под guard hold гасится');
+    expect(repo.syncBlockedCode, kSyncBlockedSchemaTooNew);
   });
 
   test('classifySchemaMarker', () {
