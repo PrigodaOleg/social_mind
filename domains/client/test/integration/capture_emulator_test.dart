@@ -311,7 +311,7 @@ void main() {
       expect(domainB!.isPersonal, isTrue);
       final domainRegistry = await remoteB.readRegistry(domainB.registryId);
       expect(domainRegistry, isNotNull, reason: 'B должен увидеть реестр');
-      final pulled = <String, Model>{
+      final pulled = <String, dynamic>{
         domainRegistry!.id!: domainRegistry,
         domainB.id: domainB,
       };
