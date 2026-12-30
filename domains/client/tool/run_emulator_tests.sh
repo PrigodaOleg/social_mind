@@ -76,7 +76,8 @@ for test_file in \
   test/integration/collaboration_emulator_test.dart \
   test/integration/rules_access_emulator_test.dart \
   test/integration/domain_storage_map_emulator_test.dart \
-  test/integration/schema_lock_emulator_test.dart; do
+  test/integration/schema_lock_emulator_test.dart \
+  test/integration/capture_emulator_test.dart; do
   clean_database
   log="$EMULATOR_DIR/$(basename "$test_file").log"
   # ОДИН НАБОР defines для всех файлов: второй namespace карты «домен →
