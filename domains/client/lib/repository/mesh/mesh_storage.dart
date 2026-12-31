@@ -689,9 +689,42 @@ class MeshStorage {
     unawaited(_matchBeacon(sighting.sourceAddress, sighting.payload));
   }
 
+  /// Последняя проверка собственного LAN-адреса (самоприём broadcast'а).
+  String? _ownLanAddress;
+  DateTime _ownLanAddressAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  Future<String?> _ownLanAddressCached() async {
+    final now = DateTime.now();
+    if (now.difference(_ownLanAddressAt) < const Duration(seconds: 60)) {
+      return _ownLanAddress;
+    }
+    String? address;
+    try {
+      address = await link?.localLanAddress();
+    } on Object {
+      address = null;
+    }
+    _ownLanAddress = address;
+    _ownLanAddressAt = now;
+    return address;
+  }
+
   Future<void> _matchBeacon(
       String sourceAddress, MeshBeaconPayload payload) async {
     if (!_started) return;
+    // Самоприём broadcast'а (петля на части сетей/прошивок - ферма A15,
+    // 31.12.2026): sighting с СОБСТВЕННОГО адреса И СВОЕГО listener-порта
+    // - это наше же эхо; метка в нём - наша метка ДЛЯ пира (HMAC попарного
+    // ключа) - матчит запись пира и даёт dial-to-self (пир коннектится к
+    // собственному listener'у). Пир на той же машине отличается портом
+    // listener'а - его sighting проходит (loopback-тесты живого маяка).
+    final ownPort = link?.listenPort;
+    if (ownPort != null && payload.tcpPort == ownPort) {
+      final ownAddress = await _ownLanAddressCached();
+      if (ownAddress != null && sourceAddress == ownAddress) {
+        return;
+      }
+    }
     final interval =
         meshBeaconIntervalIndex(DateTime.now().millisecondsSinceEpoch);
     for (final record in _peers.values) {
