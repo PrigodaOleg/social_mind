@@ -13,6 +13,7 @@ import 'package:kinnee/ui/pages/home.dart';
 import 'package:kinnee/ui/pages/settings_page.dart';
 import 'package:kinnee/ui/theme/app_preferences.dart';
 import 'package:kinnee/ui/theme/app_theme.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import 'fake_local_storage.dart';
 
@@ -322,5 +323,38 @@ void main() {
     // (ферма сверяет сборки по BUILD_HASH).
     expect(find.text('dev'), findsOneWidget);
     expect(find.text('—'), findsOneWidget);
+  });
+
+  testWidgets('о приложении: без PackageInfo версия — dart-define',
+      (tester) async {
+    // Явный фолбэк строки «Версия»: платформенный канал в widget-тестах
+    // недоступен (MissingPluginException), строка остаётся на dart-define
+    // APP_VERSION (сборки фермы передают его, локальный flutter run — нет).
+    // Идёт ДО мок-теста ниже: setMockInitialValues кешируется статически
+    // на весь файл.
+    final repo = _repo();
+    await _pumpSettings(tester, repo);
+
+    expect(find.text('Версия'), findsOneWidget);
+    expect(find.text(appBuildVersion), findsOneWidget);
+  });
+
+  testWidgets('о приложении: «Версия» показывает versionName сборки',
+      (tester) async {
+    // versionName (pubspec / --build-name) - тот же источник, что видят
+    // системные настройки и витрины; сборки без dart-define APP_VERSION
+    // больше не показывают 'dev' вместо настоящей версии.
+    PackageInfo.setMockInitialValues(
+      appName: 'Kinnee',
+      packageName: 'app.kinnee',
+      version: '2.7.8',
+      buildNumber: '42',
+      buildSignature: '',
+    );
+    final repo = _repo();
+    await _pumpSettings(tester, repo);
+
+    expect(find.text('Версия'), findsOneWidget);
+    expect(find.text('2.7.8'), findsOneWidget);
   });
 }

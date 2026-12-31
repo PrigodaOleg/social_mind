@@ -70,6 +70,27 @@ class _SchemaRemote extends RemoteStorage {
   }
 
   @override
+  Future<bool> saveRawChild(String path, Object? value) async {
+    // Как в ControllableRemoteStorage (invitation_feedback_test): значение -
+    // к ближайшему существующему родительскому пути; без родителей путь
+    // хранится под полным ключом (readRaw того же пути читает обратно).
+    final segments = path.split('/');
+    for (var depth = segments.length - 1; depth > 0; depth--) {
+      final parent = doc[segments.sublist(0, depth).join('/')];
+      if (parent is! Map) continue;
+      Map<dynamic, dynamic> node = parent;
+      for (final key in segments.sublist(depth, segments.length - 1)) {
+        final child = node[key];
+        node = child is Map ? child : (node[key] = <String, dynamic>{});
+      }
+      node[segments.last] = value;
+      return true;
+    }
+    doc[path] = value;
+    return true;
+  }
+
+  @override
   Future<Map<String, Model>> getItems(List ids) async {
     getItemsCalls++;
     return {};
@@ -740,5 +761,84 @@ void main() {
     expect(remote.doc.keys.where((k) => k.startsWith('push_intents/')),
         hasLength(1));
     expect(remote.doc.containsKey('notification_rules/me'), isTrue);
+  });
+
+  test('(е) invitation raw writers honor isStorageSchemaLocked (#210)',
+      () async {
+    final remote = _SchemaRemote();
+    remote.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion + 1};
+    final repo = _repository({'a': remote});
+    // Контакт знакомства пишется Model.linkTo - через синглтон.
+    Repository.instance = repo;
+    await repo.saveModel(User(id: 'me', name: 'me-1'));
+    await repo.runSyncForTest();
+    expect(repo.syncBlockedCode, kSyncBlockedSchemaTooNew);
+
+    final service = InvitationService(repo);
+
+    // Залочено: знакомство не пишется (_putInvitationAtPath), исход
+    // отправки честный - подтверждённых хранилищ нет (у raw-записи очереди
+    // с повтором нет, «не отправлено» - окончательный исход до снятия
+    // замка).
+    final send = await service.sendAcquaintanceInvitation(
+      initiatorId: 'initiator1',
+      initiatorName: 'Инициатор',
+      storageKey: 'a',
+      storageInstance: 'closers-cd24f',
+    );
+    expect(send.sent, isFalse);
+    expect(
+      remote.doc.keys.where((k) => k.startsWith('invitations/')),
+      isEmpty,
+      reason: 'залочено: инбокс знакомства не пишется',
+    );
+
+    // Залочено: отзыв предложения не пишет ни статус дочерним путём
+    // (_putInvitationChild), ни записи индекса (_deleteIndexEntries).
+    final proposal = Invitation(
+      id: 'invX',
+      originatorId: 'me',
+      inviteeId: 'other',
+      invitationType: InvitationType.domainJoin,
+      status: InvitationStatus.pending,
+      domainId: 'dom1',
+      title: 'Дом',
+      storageKey: 'a',
+    );
+    expect(await service.withdrawDomainProposal(proposal), isTrue);
+    expect(
+      remote.doc.keys.where((k) => k.startsWith('invitations/')),
+      isEmpty,
+      reason: 'залочено: статус и индекс предложения не пишутся',
+    );
+
+    // Замок снят: те же писатели пишут (и saveRaw, и saveRawChild).
+    remote.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion};
+    repo.wakeRemoteStorages();
+    await repo.runSyncForTest();
+    final send2 = await service.sendAcquaintanceInvitation(
+      initiatorId: 'initiator2',
+      initiatorName: 'Второй',
+      storageKey: 'a',
+      storageInstance: 'closers-cd24f',
+    );
+    expect(send2.sent, isTrue);
+    expect(
+      remote.doc.keys
+          .where((k) => k.startsWith('invitations/by-user/initiator2/')),
+      hasLength(1),
+    );
+    final proposal2 = Invitation(
+      id: 'invY',
+      originatorId: 'me',
+      inviteeId: 'other2',
+      invitationType: InvitationType.domainJoin,
+      status: InvitationStatus.pending,
+      domainId: 'dom1',
+      title: 'Дом',
+      storageKey: 'a',
+    );
+    expect(await service.withdrawDomainProposal(proposal2), isTrue);
+    expect(remote.doc['invitations/invY/status'], 'canceled');
   });
 }
