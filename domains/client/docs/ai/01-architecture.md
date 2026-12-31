@@ -6,6 +6,7 @@
 - **State (BLoC)** — `lib/state/task_list/task_list.dart`, `lib/state/domain_list/domain_list.dart`, `lib/state/contact_list/contact_list.dart`, экспортируются через `lib/state/state.dart`.
 - **Repository (координация)** — `lib/repository/repository/repository.dart` (класс `Repository`).
 - **Capture (захват мысли, шаг 16)** — `lib/capture/*` (`thought_capture.dart` — контроллер, `audio_capture_service.dart` — `record`, `wav_header.dart` — RIFF, `capture_audio_store_*.dart` — IO/web/память условным импортом, `thought_recovery.dart`, `thought_pipeline.dart` — контракт стадий шагов 17/18, `capture_metrics.dart`, `thought_player.dart` — `just_audio`). Слой над Repository, UI не знает про него деталей.
+- **Mesh (p2p, шаг 51)** — движок `lib/repository/mesh/` (`MeshStorage`, линк, протокол, крипто — не знают ни репозитория, ни типов его данных), интеграция `lib/repository/repository/mesh_sync.dart` (`MeshSync`). Канал доставки конвертов между своими устройствами рядом с remote-транспортами: `remote_storage` и mesh друг друга не знают, repository знает оба. Направления: `mesh → models` (фабрики парсинга — только в `mesh_sync`), `repository → mesh`, `ui → repository.mesh` (страница настроек).
 - **Models (данные)** — `lib/repository/models/models.dart` (`Model`), `user.dart` (`User`), `domain.dart` (`Domain`), `task.dart` (`Task`), `registry.dart` (`Registry`, `Transaction`).
 - **LocalStorage** — `lib/local_storage/local_storage.dart` (абстракция `LocalStorage`), реализация `lib/local_storage/isar/isar_storage.dart` (`IsarStorage`).
 - **RemoteStorage** — `lib/remote_storage/remote_storage.dart` (абстракция `RemoteStorage`), реализация `lib/remote_storage/firebase_realtime_database.dart` (`FirebaseStorage`).
@@ -162,3 +163,10 @@ UI не импортирует `local_storage`/`remote_storage` напрямую
 - **Конвейер шагов 17/18** — контракт `ThoughtStage`/`ThoughtPipeline` (`lib/capture/thought_pipeline.dart`): стадия декларирует статус-источник и переводит копию мысли дальше; состояния — ValueListenable (амбиентный сигнал, docs/ai/11).
 - **Метрика «тап → commit»** — `CaptureMetrics` (лог `CaptureMetrics:` + Timeline-событие; цель < 200 мс). Содержание мысли в логах запрещено (только id/длительность/причина).
 - **Приватность**: чтение `RawThought` по id любым аккаунтом — известное ограничение до релиза (release-gate RG1: класс доступа «только владелец» или шифрованный/локальный домен шага 23; критерий — мысли не читаемы по id никем, кроме владельца).
+
+## Mesh (p2p, шаг 51)
+
+- `MeshStorage` — дополнительный канал доставки конвертов между СВОИМИ устройствами в LAN, вне `_remoteStorages` (D9): облако подтверждает запись, mesh ускоряет доставку и работает без интернета (D4). Путь записи, сверка реестров и ленивые чтения облака mesh не трогает; индикатор синка и `syncBlockedCode` от mesh не меняются.
+- Крючки (таблица 2.3 дизайна, реализованы в `mesh_sync.dart` + `repository.dart`): релея (объявления подтверждённых голов → `onRemoteRegistryChange(..., meshDeviceId:)` с чтением хвоста/моделей из пира; отдача — `MeshEnvelopeProvider` из локального хранилища), пересылка офлайн-правок в ветках `RemoteStorageUnavailable` и выхода без хранилищ, приём пакетов безопасными правилами v1 (состояние равно базе / эхо / дедуп по `ref`; спорные — отказ, 3-way приём — PR 4).
+- Жизненный цикл привязан к пользователю (D10): настройка `mesh.enabled` (по умолчанию выкл — полный no-op), старт после логина, stop на выходе, `wake()` в `wakeRemoteStorages()`. Ключи и сопряжения — в per-user секретах. Сопряжение — QR `meshPair` + подтверждение на экране (D6). Детали и гочи — AGENTS.md «Mesh (p2p)».
+

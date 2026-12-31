@@ -871,4 +871,108 @@ class AppLocalizationsEn extends AppLocalizations {
   String workshopSizeMb(String n) {
     return '$n MB';
   }
+
+  @override
+  String get settingsSectionMesh => 'Local network';
+
+  @override
+  String get settingsMeshOpen => 'Devices and pairing';
+
+  @override
+  String get meshPageTitle => 'Local network sharing';
+
+  @override
+  String get meshEnabledLabel => 'Share over local network';
+
+  @override
+  String get meshEnabledHint =>
+      'Delivers changes directly between your paired devices on the same Wi-Fi. The cloud still stores everything as before.';
+
+  @override
+  String get meshDeviceLabel => 'This device';
+
+  @override
+  String get meshBeaconHealthy => 'Beacon: working';
+
+  @override
+  String get meshBeaconSendError =>
+      'Beacon: the network blocks discovery — pairing by QR code still works';
+
+  @override
+  String get meshPairingSection => 'Pair a device';
+
+  @override
+  String get meshPairingHint =>
+      'Show this devices code and scan it with the other device, or paste the other devices code below.';
+
+  @override
+  String get meshShowQr => 'Show my code';
+
+  @override
+  String get meshScanQr => 'Scan code';
+
+  @override
+  String get meshPayloadHint => 'Code from the other device';
+
+  @override
+  String get meshConnectButton => 'Pair';
+
+  @override
+  String get meshQrDialogTitle => 'Pairing code';
+
+  @override
+  String get meshQrDialogHint => 'Scan this code with the other device.';
+
+  @override
+  String get meshQrDialogUnavailable =>
+      'Mesh is off — turn it on to show the code';
+
+  @override
+  String get meshPairingWaiting =>
+      'Waiting for confirmation on the other device…';
+
+  @override
+  String meshPairingSuccess(String name) {
+    return 'Paired with $name';
+  }
+
+  @override
+  String get meshPairingFailed => 'Pairing failed';
+
+  @override
+  String get meshIncomingTitle => 'Pairing request';
+
+  @override
+  String meshIncomingText(String name) {
+    return 'Device “$name” wants to pair with this device over the local network.';
+  }
+
+  @override
+  String get meshApprove => 'Confirm';
+
+  @override
+  String get meshReject => 'Decline';
+
+  @override
+  String get meshPeersSection => 'Paired devices';
+
+  @override
+  String get meshNoPeers => 'No paired devices yet';
+
+  @override
+  String get meshPeerConnected => 'connected';
+
+  @override
+  String get meshPeerOffline => 'offline';
+
+  @override
+  String get meshUnpair => 'Forget';
+
+  @override
+  String get meshUnpairConfirmTitle => 'Forget this device?';
+
+  @override
+  String meshUnpairConfirmText(String name) {
+    return '$name will no longer receive changes from this device. Forget it on the other device too.';
+  }
 }

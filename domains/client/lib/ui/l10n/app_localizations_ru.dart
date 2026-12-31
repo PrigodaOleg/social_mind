@@ -874,4 +874,108 @@ class AppLocalizationsRu extends AppLocalizations {
   String workshopSizeMb(String n) {
     return '$n МБ';
   }
+
+  @override
+  String get settingsSectionMesh => 'Локальная сеть';
+
+  @override
+  String get settingsMeshOpen => 'Устройства и сопряжение';
+
+  @override
+  String get meshPageTitle => 'Обмен по локальной сети';
+
+  @override
+  String get meshEnabledLabel => 'Обмен по локальной сети';
+
+  @override
+  String get meshEnabledHint =>
+      'Передаёт изменения напрямую между сопряжёнными вашими устройствами в одной Wi‑Fi сети. Облако по-прежнему хранит всё как раньше.';
+
+  @override
+  String get meshDeviceLabel => 'Это устройство';
+
+  @override
+  String get meshBeaconHealthy => 'Маяк: работает';
+
+  @override
+  String get meshBeaconSendError =>
+      'Маяк: сеть блокирует обнаружение — сопряжение по QR-коду работает';
+
+  @override
+  String get meshPairingSection => 'Сопряжение устройства';
+
+  @override
+  String get meshPairingHint =>
+      'Покажите код этого устройства и отсканируйте его вторым устройством или вставьте код другого устройства ниже.';
+
+  @override
+  String get meshShowQr => 'Показать мой код';
+
+  @override
+  String get meshScanQr => 'Сканировать код';
+
+  @override
+  String get meshPayloadHint => 'Код с другого устройства';
+
+  @override
+  String get meshConnectButton => 'Сопрячь';
+
+  @override
+  String get meshQrDialogTitle => 'Код сопряжения';
+
+  @override
+  String get meshQrDialogHint => 'Отсканируйте этот код на другом устройстве.';
+
+  @override
+  String get meshQrDialogUnavailable =>
+      'Mesh выключен — включите обмен, чтобы показать код';
+
+  @override
+  String get meshPairingWaiting =>
+      'Ожидаем подтверждение на другом устройстве…';
+
+  @override
+  String meshPairingSuccess(String name) {
+    return 'Сопряжено с $name';
+  }
+
+  @override
+  String get meshPairingFailed => 'Сопряжение не удалось';
+
+  @override
+  String get meshIncomingTitle => 'Запрос сопряжения';
+
+  @override
+  String meshIncomingText(String name) {
+    return 'Устройство «$name» хочет сопрячься с этим по локальной сети.';
+  }
+
+  @override
+  String get meshApprove => 'Подтвердить';
+
+  @override
+  String get meshReject => 'Отклонить';
+
+  @override
+  String get meshPeersSection => 'Сопряжённые устройства';
+
+  @override
+  String get meshNoPeers => 'Пока нет сопряжённых устройств';
+
+  @override
+  String get meshPeerConnected => 'на связи';
+
+  @override
+  String get meshPeerOffline => 'не в сети';
+
+  @override
+  String get meshUnpair => 'Забыть';
+
+  @override
+  String get meshUnpairConfirmTitle => 'Забыть устройство?';
+
+  @override
+  String meshUnpairConfirmText(String name) {
+    return 'Устройство $name больше не будет получать изменения с этого. Отключите его и на другом устройстве.';
+  }
 }

@@ -52,6 +52,12 @@ dependencies:
   isar_plus_flutter_libs: ^1.2.6
   path_provider: ^2.1.6
 
+  # versionName сборки на «О приложении» (PackageInfo.version): читает то
+  # же значение, что видят системные настройки и витрины (--build-name).
+  # Уже был транзитивной зависимостью, promoted в прямую (lint
+  # depend_on_referenced_packages).
+  package_info_plus: ^10.2.2
+
   # remote_storage
   cloud_firestore: ^6.10.2
   firebase_database: ^12.4.1

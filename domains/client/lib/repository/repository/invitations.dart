@@ -960,6 +960,9 @@ class InvitationService {
     for (final key in keys) {
       final storage = _repo.connectedStorages[key];
       if (storage == null) continue;
+      // Замок схемы: в залоченное хранилище не-модели не пишутся (шаг 10,
+      // follow-up #199/#210 - как в PushIntentPublisher.publishIntent).
+      if (_repo.isStorageSchemaLocked(storage)) continue;
       try {
         await storage.saveRaw('invitations/$path', json, merge: true);
       } catch (e) {
@@ -983,6 +986,9 @@ class InvitationService {
     for (final key in storageKeys) {
       final storage = _repo.connectedStorages[key];
       if (storage == null) continue;
+      // Замок схемы: в залоченное хранилище не-модели не пишутся (шаг 10,
+      // follow-up #199/#210 - как в PushIntentPublisher.publishIntent).
+      if (_repo.isStorageSchemaLocked(storage)) continue;
       try {
         await storage.saveRaw('invitations/$path', {
           'originatorId': invitation.originatorId,
@@ -1000,6 +1006,9 @@ class InvitationService {
     final path = 'by-domain/${invitation.domainId}/${invitation.id}';
     if (!path.split('/').every(isSafeRemotePathId)) return;
     for (var storageEntry in _repo.connectedStorages.entries) {
+      // Замок схемы: в залоченное хранилище не-модели не пишутся (шаг 10,
+      // follow-up #199/#210 - как в PushIntentPublisher.publishIntent).
+      if (_repo.isStorageSchemaLocked(storageEntry.value)) continue;
       try {
         await storageEntry.value.saveRawChild('invitations/$path', null);
       } catch (e) {
@@ -1346,6 +1355,9 @@ class InvitationService {
       return;
     }
     for (var storageEntry in _repo.connectedStorages.entries) {
+      // Замок схемы: в залоченное хранилище не-модели не пишутся (шаг 10,
+      // follow-up #199/#210 - как в PushIntentPublisher.publishIntent).
+      if (_repo.isStorageSchemaLocked(storageEntry.value)) continue;
       try {
         await storageEntry.value.saveRawChild('invitations/$path', value);
       } catch (e) {
@@ -1384,6 +1396,9 @@ class InvitationService {
     final myId = _repo.myId ?? '';
     final ownVote = myId.isEmpty ? null : invitation.approvals[myId];
     for (var storageEntry in _repo.connectedStorages.entries) {
+      // Замок схемы: в залоченное хранилище не-модели не пишутся (шаг 10,
+      // follow-up #199/#210 - как в PushIntentPublisher.publishIntent).
+      if (_repo.isStorageSchemaLocked(storageEntry.value)) continue;
       try {
         final saved = await storageEntry.value.saveRaw('invitations/$path', json, merge: true);
         if (!saved) continue;

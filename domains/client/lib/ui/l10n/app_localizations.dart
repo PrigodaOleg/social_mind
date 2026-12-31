@@ -1666,6 +1666,192 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'{n} МБ'**
   String workshopSizeMb(String n);
+
+  /// No description provided for @settingsSectionMesh.
+  ///
+  /// In ru, this message translates to:
+  /// **'Локальная сеть'**
+  String get settingsSectionMesh;
+
+  /// No description provided for @settingsMeshOpen.
+  ///
+  /// In ru, this message translates to:
+  /// **'Устройства и сопряжение'**
+  String get settingsMeshOpen;
+
+  /// No description provided for @meshPageTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Обмен по локальной сети'**
+  String get meshPageTitle;
+
+  /// No description provided for @meshEnabledLabel.
+  ///
+  /// In ru, this message translates to:
+  /// **'Обмен по локальной сети'**
+  String get meshEnabledLabel;
+
+  /// No description provided for @meshEnabledHint.
+  ///
+  /// In ru, this message translates to:
+  /// **'Передаёт изменения напрямую между сопряжёнными вашими устройствами в одной Wi‑Fi сети. Облако по-прежнему хранит всё как раньше.'**
+  String get meshEnabledHint;
+
+  /// No description provided for @meshDeviceLabel.
+  ///
+  /// In ru, this message translates to:
+  /// **'Это устройство'**
+  String get meshDeviceLabel;
+
+  /// No description provided for @meshBeaconHealthy.
+  ///
+  /// In ru, this message translates to:
+  /// **'Маяк: работает'**
+  String get meshBeaconHealthy;
+
+  /// No description provided for @meshBeaconSendError.
+  ///
+  /// In ru, this message translates to:
+  /// **'Маяк: сеть блокирует обнаружение — сопряжение по QR-коду работает'**
+  String get meshBeaconSendError;
+
+  /// No description provided for @meshPairingSection.
+  ///
+  /// In ru, this message translates to:
+  /// **'Сопряжение устройства'**
+  String get meshPairingSection;
+
+  /// No description provided for @meshPairingHint.
+  ///
+  /// In ru, this message translates to:
+  /// **'Покажите код этого устройства и отсканируйте его вторым устройством или вставьте код другого устройства ниже.'**
+  String get meshPairingHint;
+
+  /// No description provided for @meshShowQr.
+  ///
+  /// In ru, this message translates to:
+  /// **'Показать мой код'**
+  String get meshShowQr;
+
+  /// No description provided for @meshScanQr.
+  ///
+  /// In ru, this message translates to:
+  /// **'Сканировать код'**
+  String get meshScanQr;
+
+  /// No description provided for @meshPayloadHint.
+  ///
+  /// In ru, this message translates to:
+  /// **'Код с другого устройства'**
+  String get meshPayloadHint;
+
+  /// No description provided for @meshConnectButton.
+  ///
+  /// In ru, this message translates to:
+  /// **'Сопрячь'**
+  String get meshConnectButton;
+
+  /// No description provided for @meshQrDialogTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Код сопряжения'**
+  String get meshQrDialogTitle;
+
+  /// No description provided for @meshQrDialogHint.
+  ///
+  /// In ru, this message translates to:
+  /// **'Отсканируйте этот код на другом устройстве.'**
+  String get meshQrDialogHint;
+
+  /// No description provided for @meshQrDialogUnavailable.
+  ///
+  /// In ru, this message translates to:
+  /// **'Mesh выключен — включите обмен, чтобы показать код'**
+  String get meshQrDialogUnavailable;
+
+  /// No description provided for @meshPairingWaiting.
+  ///
+  /// In ru, this message translates to:
+  /// **'Ожидаем подтверждение на другом устройстве…'**
+  String get meshPairingWaiting;
+
+  /// No description provided for @meshPairingSuccess.
+  ///
+  /// In ru, this message translates to:
+  /// **'Сопряжено с {name}'**
+  String meshPairingSuccess(String name);
+
+  /// No description provided for @meshPairingFailed.
+  ///
+  /// In ru, this message translates to:
+  /// **'Сопряжение не удалось'**
+  String get meshPairingFailed;
+
+  /// No description provided for @meshIncomingTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Запрос сопряжения'**
+  String get meshIncomingTitle;
+
+  /// No description provided for @meshIncomingText.
+  ///
+  /// In ru, this message translates to:
+  /// **'Устройство «{name}» хочет сопрячься с этим по локальной сети.'**
+  String meshIncomingText(String name);
+
+  /// No description provided for @meshApprove.
+  ///
+  /// In ru, this message translates to:
+  /// **'Подтвердить'**
+  String get meshApprove;
+
+  /// No description provided for @meshReject.
+  ///
+  /// In ru, this message translates to:
+  /// **'Отклонить'**
+  String get meshReject;
+
+  /// No description provided for @meshPeersSection.
+  ///
+  /// In ru, this message translates to:
+  /// **'Сопряжённые устройства'**
+  String get meshPeersSection;
+
+  /// No description provided for @meshNoPeers.
+  ///
+  /// In ru, this message translates to:
+  /// **'Пока нет сопряжённых устройств'**
+  String get meshNoPeers;
+
+  /// No description provided for @meshPeerConnected.
+  ///
+  /// In ru, this message translates to:
+  /// **'на связи'**
+  String get meshPeerConnected;
+
+  /// No description provided for @meshPeerOffline.
+  ///
+  /// In ru, this message translates to:
+  /// **'не в сети'**
+  String get meshPeerOffline;
+
+  /// No description provided for @meshUnpair.
+  ///
+  /// In ru, this message translates to:
+  /// **'Забыть'**
+  String get meshUnpair;
+
+  /// No description provided for @meshUnpairConfirmTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Забыть устройство?'**
+  String get meshUnpairConfirmTitle;
+
+  /// No description provided for @meshUnpairConfirmText.
+  ///
+  /// In ru, this message translates to:
+  /// **'Устройство {name} больше не будет получать изменения с этого. Отключите его и на другом устройстве.'**
+  String meshUnpairConfirmText(String name);
 }
 
 class _AppLocalizationsDelegate

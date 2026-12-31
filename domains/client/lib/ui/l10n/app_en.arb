@@ -1,4 +1,4 @@
-﻿﻿{
+﻿{
     "applicationTitle": "Kinnee",
     "navTabTimeline": "Schedule",
     "navTabDashboard": "Summary",
@@ -356,6 +356,58 @@
     "@workshopSizeMb": {
         "placeholders": {
             "n": {
+                "type": "String"
+            }
+        }
+    },
+    "settingsSectionMesh": "Local network",
+    "settingsMeshOpen": "Devices and pairing",
+    "meshPageTitle": "Local network sharing",
+    "meshEnabledLabel": "Share over local network",
+    "meshEnabledHint": "Delivers changes directly between your paired devices on the same Wi-Fi. The cloud still stores everything as before.",
+    "meshDeviceLabel": "This device",
+    "meshBeaconHealthy": "Beacon: working",
+    "meshBeaconSendError": "Beacon: the network blocks discovery — pairing by QR code still works",
+    "meshPairingSection": "Pair a device",
+    "meshPairingHint": "Show this device's code and scan it with the other device, or paste the other device's code below.",
+    "meshShowQr": "Show my code",
+    "meshScanQr": "Scan code",
+    "meshPayloadHint": "Code from the other device",
+    "meshConnectButton": "Pair",
+    "meshQrDialogTitle": "Pairing code",
+    "meshQrDialogHint": "Scan this code with the other device.",
+    "meshQrDialogUnavailable": "Mesh is off — turn it on to show the code",
+    "meshPairingWaiting": "Waiting for confirmation on the other device…",
+    "meshPairingSuccess": "Paired with {name}",
+    "@meshPairingSuccess": {
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "meshPairingFailed": "Pairing failed",
+    "meshIncomingTitle": "Pairing request",
+    "meshIncomingText": "Device “{name}” wants to pair with this device over the local network.",
+    "@meshIncomingText": {
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "meshApprove": "Confirm",
+    "meshReject": "Decline",
+    "meshPeersSection": "Paired devices",
+    "meshNoPeers": "No paired devices yet",
+    "meshPeerConnected": "connected",
+    "meshPeerOffline": "offline",
+    "meshUnpair": "Forget",
+    "meshUnpairConfirmTitle": "Forget this device?",
+    "meshUnpairConfirmText": "{name} will no longer receive changes from this device. Forget it on the other device too.",
+    "@meshUnpairConfirmText": {
+        "placeholders": {
+            "name": {
                 "type": "String"
             }
         }

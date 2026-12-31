@@ -1,4 +1,4 @@
-﻿library ui;
+library ui;
 
 export 'l10n/app_localizations.dart';
 export 'keys.dart';
@@ -30,4 +30,6 @@ export 'pages/workshop.dart';
 export 'capture/capture_dock_button.dart';
 export 'capture/capture_overlay.dart';
 export 'capture/text_capture_sheet.dart';
+export 'pages/mesh_page.dart';
+export 'widgets/mesh_pairing_listener.dart';
 export 'timeline/life_timeline_screen.dart';

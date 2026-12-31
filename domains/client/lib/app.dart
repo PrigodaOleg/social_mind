@@ -7,6 +7,7 @@ import 'package:kinnee/capture/thought_recovery.dart';
 import 'ui/ui.dart';
 import 'ui/capture/capture_overlay.dart';
 import 'ui/navigation.dart';
+import 'ui/pages/mesh_page.dart';
 import 'ui/theme/app_preferences.dart';
 import 'repository/repository.dart';
 import 'notifications/push_notification_service.dart';
@@ -165,7 +166,9 @@ class _AppState extends State<App> {
         NotificationsPage.routeName: NotificationsPage.new,
         LifeTimelinePage.routeName: LifeTimelinePage.new,
         SettingsPage.routeName: SettingsPage.new,
+        SettingsPage.routeName: SettingsPage.new,
         WorkshopPage.routeName: WorkshopPage.new,
+        MeshPage.routeName: MeshPage.new
       });
   }
 
@@ -220,6 +223,9 @@ class _AppState extends State<App> {
                 child: child ?? const SizedBox.shrink(),
               ),
               SyncActivityIndicator(repository: _routerDelegate.repository),
+              // Диалог подтверждения входящего запроса сопряжения mesh (D6):
+              // виден на любом экране.
+              MeshPairingListener(repository: _routerDelegate.repository),
               // Корневой оверлей захвата: скрим/дуги/результат; в idle -
               // SizedBox.shrink.
               CaptureOverlay(bloc: captureBloc),

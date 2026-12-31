@@ -84,6 +84,26 @@ class LanMeshLink implements MeshLink {
   @override
   bool get isStarted => _started;
 
+  @override
+  Future<String?> localLanAddress() async {
+    try {
+      final interfaces = await NetworkInterface.list(
+        type: InternetAddressType.IPv4,
+        includeLoopback: false,
+      );
+      for (final interface in interfaces) {
+        for (final address in interface.addresses) {
+          // link-local (169.254.x) не годится для оффера: у пира другой
+          // интерфейс; первый обычный приватный адрес LAN.
+          if (!address.isLinkLocal && !address.isLoopback) return address.address;
+        }
+      }
+    } on Object catch (e) {
+      meshLog('mesh local address lookup failed', e);
+    }
+    return null;
+  }
+
   /// Реально забинденный порт (после [start]); 0 — не слушает.
   int get boundPort => _server?.port ?? 0;
 

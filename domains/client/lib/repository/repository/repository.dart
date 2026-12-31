@@ -11,7 +11,9 @@ import 'package:flutter/widgets.dart';
 import 'package:hashlib/hashlib.dart';
 
 import '../models/models.dart';
+import '../mesh/mesh.dart';
 import 'exposition.dart';
+import 'mesh_sync.dart';
 import 'storage_schema.dart';
 import 'system_connectivity.dart';
 import '../navigation/navigation_stack.dart';
@@ -287,10 +289,12 @@ class Repository {
     LocalStorage? localStorage,
     Map<String, RemoteStorage>? remoteStorages,
     Stream<void>? systemWake,
+    MeshStorage? mesh,
     String appVersion = kAppVersion,
   }) : _localStorage = localStorage ?? IsarStorage(),
        _remoteStorages = remoteStorages ?? <String, RemoteStorage>{},
        _systemWake = systemWake,
+       _mesh = mesh,
        _appVersion = appVersion;
 
   /// Версия приложения этой сборки (см. [kAppVersion]); инъекция - для
@@ -298,6 +302,137 @@ class Repository {
   final String _appVersion;
 
   bool late = true;
+
+  // # Mesh (p2p, шаг 51) — канал доставки конвертов между своими
+  // устройствами, ВНЕ `_remoteStorages` (D9): облако подтверждает, mesh
+  // ускоряет (D4). Жизненный цикл привязан к пользователю (D10): экземпляр
+  // создаётся при включённой настройке `mesh.enabled` (по умолчанию выкл -
+  // посадка полностью no-op: ни линка, ни маяка, ни потоков), стартует
+  // после логина, останавливается на выходе. Инъекция [mesh] - для тестов
+  // (MemoryMeshLink); прод создаёт LAN-линк и маяк лениво при первом
+  // включении настройки ([_createDefaultMesh], web - null: нет dart:io).
+  final MeshStorage? _mesh;
+  MeshStorage? _defaultMesh;
+  MeshSync? _meshSync;
+
+  /// Текущий mesh (null - mesh выключен или сборка без dart:io).
+  MeshStorage? get mesh => _mesh ?? _defaultMesh;
+
+  /// Включён ли обмен по локальной сети в настройках пользователя (D10:
+  /// стартует после логина только при включённой настройке).
+  static bool isMeshEnabled(Map<String, dynamic> settings) =>
+      settings.getDeep('mesh.enabled', defaultValue: false) == true;
+
+  /// Пересобирает mesh-сессию по настройке текущего пользователя: стартует
+  /// (создавая при необходимости прод-инстанс) или останавливает. Ошибки -
+  /// только в лог (D12).
+  Future<void> applyMeshSettings() async {
+    final userId = myId;
+    if (userId == null) {
+      await _stopMesh();
+      return;
+    }
+    final enabled = isMeshEnabled(_localStorage.getUserSettings(userId) ?? {});
+    if (!enabled) {
+      await _stopMesh();
+      return;
+    }
+    var storage = mesh;
+    storage ??= _createDefaultMesh();
+    if (storage == null) return; // web/платформа без линка - no-op
+    _defaultMesh ??= storage;
+    _meshSync ??= MeshSync(this, storage)..attach();
+    _forwardPairingRequests(storage);
+    if (!storage.isStarted) {
+      try {
+        await storage.start(userId);
+        print('Mesh started for user ${_shortId(userId)}');
+      } on Object catch (e) {
+        print('Mesh start failed: $e');
+      }
+    }
+    // Объявить пирам свои головы после старта: у включившего настройку
+    // устройства и у его пиров сразу начинается догон.
+    unawaited(_meshSync?.announceConfirmedHeads());
+  }
+
+  /// Включает/выключает обмен по локальной сети для текущего пользователя
+  /// (D5: настройка называется честно; D10: старт/стоп сессии) и пересобирает
+  /// mesh. Настройка персистится в per-user боксе; вызов из UI (тумблер).
+  Future<void> setMeshEnabled(bool enabled) async {
+    final userId = myId;
+    if (userId == null) return;
+    try {
+      final meUser = me;
+      final settings = Map<String, dynamic>.from(meUser.settings);
+      settings['mesh'] = {'enabled': enabled};
+      meUser.settings = settings;
+      await _localStorage.setUserSettings(userId, settings);
+    } on Object catch (e) {
+      print('Mesh setting persist failed: $e');
+      return;
+    }
+    await applyMeshSettings();
+  }
+
+  /// Прод-инстанс: LAN-линк + маяк + per-user сторы в секретах локального
+  /// хранилища (D6, схема Isar не меняется). null - платформа без dart:io
+  /// (заглушки линка бросают UnsupportedError) или упавший подъём I/O.
+  MeshStorage? _createDefaultMesh() {
+    try {
+      return MeshStorage(
+        link: LanMeshLink(),
+        beacon: MeshBeacon(),
+        keyStore: UserSecretsMeshKeyStore(_LocalStorageMeshSecrets(this)),
+        peerStore:
+            UserSecretsMeshPeerStore(_LocalStorageMeshSecrets(this)),
+      );
+    } on Object catch (e) {
+      // web (нет dart:io) - mesh не существует, посадка no-op.
+      print('Mesh is not available on this platform: $e');
+      return null;
+    }
+  }
+
+  Future<void> _stopMesh() async {
+    try {
+      await _meshSync?.dispose();
+    } on Object catch (e) {
+      print('Mesh sync dispose failed: $e');
+    }
+    _meshSync = null;
+    try {
+      // Резолвер (инъекция или лениво созданный прод-инстанс).
+      await mesh?.stop();
+    } on Object catch (e) {
+      print('Mesh stop failed: $e');
+    }
+  }
+
+  /// Безопасный префикс id для логов (тестовые id короче 8 символов).
+  static String _shortId(String id) =>
+      id.length <= 8 ? id : id.substring(0, 8);
+
+  // Стабильный поток запросов сопряжения для UI (D6): mesh создаётся лениво
+  // при включении настройки, а слушатель диалога живёт всегда - события
+  // форвардятся из текущего экземпляра, подписка UI не пересоздаётся.
+  final StreamController<MeshPairingRequest> _meshPairingEvents =
+      StreamController<MeshPairingRequest>.broadcast();
+  StreamSubscription<MeshPairingRequest>? _meshPairingForwardSub;
+
+  /// Входящие запросы сопряжения (вне зависимости от жизни mesh-инстанса).
+  Stream<MeshPairingRequest> get meshPairingRequests =>
+      _meshPairingEvents.stream;
+
+  void _forwardPairingRequests(MeshStorage storage) {
+    _meshPairingForwardSub?.cancel();
+    _meshPairingForwardSub = storage.pairingRequests.listen(
+      (request) {
+        if (!_meshPairingEvents.isClosed) _meshPairingEvents.add(request);
+      },
+      onError: (Object error) => print('Mesh pairing stream failed: $error'),
+    );
+  }
 
   // Системный сигнал «сеть изменилась» (инъекция для тестов; без инъекции
   // init() создаёт реальный источник [systemConnectivityChanges] лениво).
@@ -389,6 +524,8 @@ class Repository {
     _kickOfflineTransports();
     _invalidateSchemaStates();
     requestRegistryReconcile();
+    // Догон по LAN (D10): discovery маяком и hello к известным пирам.
+    unawaited(_meshSync?.wake());
     postponeSync(5);
   }
 
@@ -525,7 +662,7 @@ class Repository {
       .any((entry) => _isStorageKeySchemaPaused(entry.key));
 
   /// Публичный предикат для писателей мимо очереди синка (пуш-интенты,
-  /// пуш-токены, правила уведомлений; приглашения - после F1): в залоченное
+  /// пуш-токены, правила уведомлений, приглашения): в залоченное
   /// хранилище не-модели не пишутся. Строгий замок (только locked): пауза
   /// проверки писателей мимо очереди не глушит - записи моделей и так идут
   /// через цикл, где unchecked-хранилища проверены до отправки.
@@ -795,11 +932,12 @@ class Repository {
   // Их может быть много
   //Map<String, RemoteStorage> _coldStorages = {}
 
-  // Распределенное хранилище предназначено для хранения данных на устройствах других пользователей,
-  // хранения данных других пользователей на этом устройстве,
-  // а также прямого обмеда данными между устройствами пользователей.
-  // По сути, представляет собой вычислительную сеть.
-  //late final MeshStorage _mashStorage;
+  // Распределенное хранилище (шаг 51) — посажено выше: [mesh], [MeshSync]
+  // (lib/repository/repository/mesh_sync.dart). Канал доставки конвертов
+  // между СВОИМИ устройствами, вне `_remoteStorages`: облако подтверждает,
+  // mesh ускоряет (D4). «Хранение на устройствах других пользователей» и
+  // вычислительная сеть — будущий публичный контур (раздел 10 дизайна,
+  // отдельный RFC рядом с #127).
 
   final knownRemoteStorages = <String, Function()>{
     'FirebaseRealtimeDatabase': () => FirebaseStorage(),
@@ -850,6 +988,9 @@ class Repository {
       // Локальные реестры могли быть «подтверждены» без ответа сервера
       // (предыдущая сессия офлайн): первый цикл сверяет их с удаленными.
       requestRegistryReconcile();
+      // Mesh (D10): при включённой настройке стартует сразу на старте
+      // приложения (автологин); выключенный - полный no-op.
+      unawaited(applyMeshSettings());
     }
     // Таймер фоновой синхронизации стартует только после того, как попытка
     // инициализации удаленных хранилищ завершена (успешно или нет).
@@ -1041,6 +1182,13 @@ class Repository {
     model.secrets = previous.secrets;
     model.secret = previous.secret;
     _cachedMe = model;
+  }
+
+  /// Публичный крючок mesh-конвейера ([MeshSync]): приехавшая по LAN
+  /// модель текущего пользователя становится кешем `me` (настройки и
+  /// секреты переносятся из прежнего кеша). Правило 7 раздела 2.3.
+  void adoptMeIfMine(Model model) {
+    _adoptMeIfMine(model);
   }
 
   void _defaultMergeConflictListener(
@@ -1247,6 +1395,9 @@ class Repository {
 
     // Если нет ни одного удаленного хранилища, то ничего не делаем.
     if (_remoteStorages.isEmpty) {
+      // Пересылка (D4): выход без хранилищ - свои правки уходят пирам по
+      // mesh (при включённой настройке и готовом пире; иначе no-op).
+      _meshSync?.forwardPendingEdits();
       return;
     }
     _watchConnections();
@@ -1324,6 +1475,8 @@ class Repository {
       // удаление и правки ждут следующего цикла - его будит событие
       // соединения (см. [_onRemoteConnected]) или новое изменение.
       print('Sync deferred (${e.code}): ${deletesSnapshot.length} deletions stay queued');
+      // Пересылка (D4): отложенные удаления и правки уходят пирам по mesh.
+      _meshSync?.forwardPendingEdits();
       if (runId == _syncRunId) {
         _setSyncActivity(SyncActivity.deferred(e.code));
       }
@@ -1442,6 +1595,9 @@ class Repository {
         // или новое изменение. Раньше транспорт «проглатывал» сетевые ошибки
         // и возвращал число, пачка считалась залитой и терялась.
         print('Sync deferred (${e.code}): ${outgoingSnapshot.length} models stay queued');
+        // Пересылка (D4): отложенная пачка уходит пирам по mesh напрямую;
+        // облако подтвердит её позже как обычно.
+        _meshSync?.forwardPendingEdits();
         if (runId == _syncRunId) {
           _setSyncActivity(SyncActivity.deferred(e.code));
         }
@@ -1477,6 +1633,9 @@ class Repository {
         if (runId == _syncRunId) {
           _setSyncActivity(const SyncActivity.idle());
         }
+        // Релея, исходящая (D4): объявить пирам головы подтверждённых
+        // в этой сессии реестров - у пиров начинается догон по LAN.
+        unawaited(_meshSync?.announceConfirmedHeads());
       }
       // Побочные эффекты успешно отправленных СВОИХ моделей (push-интерты):
       // только после успешного syncWithRemoteStorage - интент публикуется тогда
@@ -1832,11 +1991,16 @@ class Repository {
   /// и кладем в локальное хранилище, после чего уведомляем sync-слушателей
   /// ([_onIncomingModelsStored]) и отдаем бизнес-событие [ModelsChangedEvent]
   /// (без деталей реестров).
+  ///
+  /// [meshDeviceId] - источник события ПИР (релея, раздел 2.3): хвост и
+  /// модели читаются из него ([MeshSync]); расхождение prevHash - игнор,
+  /// остаётся облако.
   Future<void> onRemoteRegistryChange(
     String registryId, {
     int? remoteLastIdx,
+    String? meshDeviceId,
   }) async {
-    if (_remoteStorages.isEmpty) return;
+    if (_remoteStorages.isEmpty && meshDeviceId == null) return;
     try {
       final localRegistry = _localStorage.getRegistry(id: registryId, count: 1);
       final lastLocalIndex = localRegistry?.lastTransactionIndex ?? -1;
@@ -1857,9 +2021,35 @@ class Repository {
                   ? 100
                   : remoteLastIdx - lastLocalIndex));
       // Читаем транзакции, опережающие локальную голову
-      final remoteRegistries = await _readRegistriesRoutedCounts([
-        (registryId, window),
-      ]);
+      Map<String, Registry> remoteRegistries;
+      Map<String, Map<String, dynamic>> meshTailModels = const {};
+      if (meshDeviceId != null) {
+        final sync = _meshSync;
+        if (sync == null) return;
+        final tail = await sync.storage.pullTail(
+          registryId,
+          lastLocalIndex + 1,
+          remoteLastIdx,
+          deviceId: meshDeviceId,
+        );
+        final remoteRegistry = sync.registryFromTail(
+          tail,
+          from: lastLocalIndex + 1,
+          localRegistry: localRegistry,
+        );
+        if (remoteRegistry == null) {
+          // Хвост не прошёл валидацию (расхождение prevHash, чужая форма):
+          // остаётся облако (D8).
+          print('Mesh tail of $registryId rejected: chain mismatch');
+          return;
+        }
+        remoteRegistries = {registryId: remoteRegistry};
+        meshTailModels = tail.models;
+      } else {
+        remoteRegistries = await _readRegistriesRoutedCounts([
+          (registryId, window),
+        ]);
+      }
       final remoteRegistry = remoteRegistries[registryId];
       if (remoteRegistry == null) return;
       final freshTransactions = remoteRegistry.transactions.entries
@@ -1869,6 +2059,12 @@ class Repository {
       if (freshTransactions.isEmpty) return;
       // Сохраняем реестр локально
       await _localStorage.storeItems({registryId: remoteRegistry});
+      // Релея (D4): реестр приехал из облака (не от пира) - его голову
+      // можно объявлять пирам.
+      if (meshDeviceId == null) {
+        _meshSync?.noteConfirmedRegistries([registryId]);
+        unawaited(_meshSync?.announceConfirmedHeads());
+      }
       // Определяем изменившиеся модели и дочитываем их: реестр знает только
       // ID, чтение моделей - транспортная операция.
       final changedModelIds = freshTransactions
@@ -1876,7 +2072,13 @@ class Repository {
           .toSet()
           .toList();
       if (changedModelIds.isNotEmpty) {
-        final read = await _fetchModelsForRegistry(changedModelIds);
+        final read = meshDeviceId != null
+            ? await _fetchModelsFromMesh(
+                changedModelIds,
+                meshTailModels,
+                meshDeviceId,
+              )
+            : await _fetchModelsForRegistry(changedModelIds);
         final remoteModels = read.items.cast<String, Model>();
         // Ребейзим с локальными копиями, если они изменены локально
         await _localStorage.storeItems(read.items);
@@ -1935,6 +2137,54 @@ class Repository {
   // Готовность и отказ - по-хранилищно (см. [_getFromAllRemoteStorages]).
   Future<RemoteRead> _fetchModelsForRegistry(List<String> ids) {
     return _getFromAllRemoteStorages(ids);
+  }
+
+  // Дочитываем модели у ПИРА (релея, раздел 2.3): сперва модели, приехавшие
+  // вместе с хвостом, недостающие - адресным запросом [MeshSync].
+  // Неизвестный тип (фабрики нет) - «не отвечено»: облако дочитает позже.
+  Future<RemoteRead> _fetchModelsFromMesh(
+    List<String> ids,
+    Map<String, Map<String, dynamic>> tailModels,
+    String deviceId,
+  ) async {
+    final items = <String, dynamic>{};
+    final answered = <String>{};
+    final missing = <String>[];
+    for (final id in ids) {
+      final raw = tailModels[id];
+      if (raw == null) {
+        missing.add(id);
+        continue;
+      }
+      final (parsed, unknown) = _meshSync!.parseTailModels({id: raw});
+      final model = parsed[id];
+      if (model == null) {
+        if (!unknown.contains(id)) missing.add(id);
+        continue;
+      }
+      items[id] = model;
+      answered.add(id);
+    }
+    if (missing.isNotEmpty) {
+      try {
+        final pulled = await _meshSync!.storage.pullModels(
+          missing,
+          deviceId: deviceId,
+        );
+        final (parsed, unknown) = _meshSync!.parseTailModels(pulled);
+        items.addAll(parsed);
+        for (final id in missing) {
+          // Ответ пира получен: отсутствие объекта и известный тип - ответ
+          // (как в облаке); неизвестный тип остаётся «не отвеченным».
+          if (!unknown.contains(id)) answered.add(id);
+        }
+      } on Object catch (e) {
+        // Пир не ответил: недостающие остаются запрошенными - дочитаются
+        // следующим циклом (из облака или пира).
+        print('Mesh pullModels failed: $e');
+      }
+    }
+    return (items: items, answered: answered, failed: <String>{});
   }
 
   // После сохранения приехавших моделей: помечаем их синхронизированными в этой
@@ -2233,6 +2483,9 @@ class Repository {
           }
         }
         _localStorage.clearHistoryQueueHead();
+        // Релея (D4): реестры этой записи подтверждены облаком - их головы
+        // можно объявлять пирам (исходящие объявления идут только по ним).
+        _meshSync?.noteConfirmedRegistries(localRegistries.keys.toSet());
       } on RemoteStorageWriteCollision {
         // Не залилось
         isRemoteRegistriesActual = false;
@@ -4151,8 +4404,15 @@ class Repository {
       // счётчика прошлой сессии.
       _offlineBackoffIdx = 0;
       unawaited(_resetRemoteSessions());
+      // Mesh останавливается вместе с signOut хранилищ (D10): сессия не
+      // переживает выход, ключи и сопряжения остаются в per-user сторах.
+      unawaited(_stopMesh());
     } else {
       _localStorage.setUserId(id);
+      // Логин: mesh стартует, если у пользователя включена настройка (D10).
+      // До этого момента (вход/смена пользователя) сессия прежнего
+      // пользователя уже остановлена выше или при предыдущем null.
+      unawaited(applyMeshSettings());
     }
   }
 
@@ -4613,4 +4873,21 @@ class Repository {
     }
     return paretnItems;
   }
+}
+
+/// Адаптер per-user секретов локального хранилища для mesh-сторов (D6):
+/// `getUserSecrets`/`setUserSecrets` - схема Isar не меняется, ключи и
+/// сопряжения живут в per-user боксах и переживают выход.
+class _LocalStorageMeshSecrets implements MeshUserSecrets {
+  _LocalStorageMeshSecrets(this._repo);
+
+  final Repository _repo;
+
+  @override
+  Map<String, dynamic>? load(String userId) =>
+      _repo.localStorage.getUserSecrets(userId);
+
+  @override
+  Future<void> save(String userId, Map<String, dynamic> secrets) =>
+      _repo.localStorage.setUserSecrets(userId, secrets);
 }

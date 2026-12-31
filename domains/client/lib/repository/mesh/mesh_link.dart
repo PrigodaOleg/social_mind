@@ -95,6 +95,11 @@ abstract class MeshLink {
     MeshLinkEndpoint endpoint, {
     Duration timeout = const Duration(seconds: 5),
   });
+
+  /// Локальный адрес в LAN (для QR-оффера сопряжения, D6): первый не-loopback
+  /// IPv4 интерфейса. null - адреса нет (оффер без адреса сопрягается только
+  /// по маяку); линк без собственных адресов возвращает null.
+  Future<String?> localLanAddress();
 }
 
 /// Конечная точка недоступна (нет слушателя, сеть недоступна).

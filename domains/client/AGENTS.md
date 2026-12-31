@@ -953,6 +953,59 @@ Isar НЕ мигрирует старые БД: `Isar.open` падает (`no su
 `_ready` (деградация в офлайн). Утилиты — `web_idb_web.dart`/`web_idb_stub.dart`
 (условный импорт: `package:web` ломает VM-тесты через dart:js_interop).
 
+### Mesh (p2p, шаг 51): посадка в repository
+
+Дизайн — `reports/51-mesh-storage-design.md` (D1–D12, раздел 10); движок — PR #186
++ #200, посадка — PR 3. Слои: `lib/repository/mesh/` (линк, протокол, крипто,
+`MeshStorage` — НЕ знает моделей и `remote_storage`) и
+`lib/repository/repository/mesh_sync.dart` (`MeshSync(this._repo)` по образцу
+Exposition — вся интеграция).
+
+- **Mesh — канал доставки конвертов, НЕ `RemoteStorage`**: вне `_remoteStorages`
+  (D9), `_remotesConnected`/`_storagesReady`/`syncBlockedCode`/индикатор синка
+  mesh не меняет. «Облако подтверждает, mesh ускоряет» (D4): локальные
+  транзакции mesh не строит, очередь и сверка облака не трогаются.
+- **«Доставлено пиром» ≠ «подтверждено»** (D3): ACK mesh — только про приём
+  конверта; метки «не подтверждено» и подтверждение — только облако.
+- **Жизненный цикл привязан к пользователю (D10):** экземпляр создаётся при
+  включённой настройке `mesh.enabled` (по умолчанию ВЫКЛ — посадка полный
+  no-op, ни линка, ни маяка, ни потоков; web — `null` без dart:io),
+  `applyMeshSettings` стартует/останавливает; крючки: init() (автологин),
+  `myId`-сеттер (логин → старт, выход → stop), `wakeRemoteStorages()` →
+  `mesh.wake()` (discovery + hello = догон по LAN). Ключи и пиры — в per-user
+  секретах (`mesh.identity`/`mesh.peers`), переживают выход.
+- **Релея:** источник события — ПИР (`onRemoteRegistryChange(..., meshDeviceId:)`):
+  хвост (`pullTail`) и модели (`pullModels`) читаются из пира; расхождение
+  `prevHash` — игнор (остаётся облако). Объявления пирам — ТОЛЬКО головы,
+  подтверждённые облаком в этой сессии (`noteConfirmedRegistries` в
+  syncWithRemoteStorage и после входящих из облака; `helloHeads` — все
+  локальные). `MeshTailData.meta` несёт parentId — протокол его не разбирает.
+- **Пересылка (v1, безопасные правила):** ветки `RemoteStorageUnavailable` и
+  выход без хранилищ зовут `forwardPendingEdits` — последняя версия модели +
+  база (head-пакет очереди). Приём: повтор — дедуп по `ref`; эхо (состояние
+  равно присланному) — skip; нет ожидающей правки И состояние равно базе —
+  применить + очередь; спорные случаи (своя правка в очереди, состояние != базе,
+  неизвестная модель с базой) — ОТКАЗ пакета (правка доедет облаком от автора).
+  3-way приём (правила 3–4) и снятие эха — PR 4 (`getHistoryHeadItem`).
+- **Проверки вместо правил (D8):** получатель валидирует конверт — известные
+  фабрики (`FirebaseStorage().models`), цепочка по `prevHash`/`tHash()`,
+  пары `kAllowedParentTypes` для опознанных контейнеров; отправитель фильтрует
+  (v1 — только свои устройства, `Hello.userId == myId`). Валидация ЦЕЛОГО
+  пакета до применения (полуприменённых конвертов не бывает).
+- **Сопряжение (D6):** QR `type: 'meshPair'` (оффер: ключи + адрес LAN) +
+  подтверждение на экране первого устройства (глобальный диалог —
+  `MeshPairingListener` в app.dart builder, поток `Repository.meshPairingRequests`
+  — стабильный форвардер поверх ленивого mesh-инстанса). Ручной ввод payload —
+  на странице mesh. Health маяка (`sendHealthy`/`lastSendError`) — в настройках
+  mesh: сети, блокирующие broadcast (находка A15: EPERM при таргете broadcast,
+  unicast работает), показываются честной подписью.
+- **Не перевозится (D1):** приглашения, push-токены, интенты, правила
+  уведомлений, секреты, настройки. Перевозится тот же канонический JSON, что
+  едет в облако.
+- Тесты: движок — `test/mesh_storage_test.dart` (+соседи `mesh_*`), посадка —
+  `test/mesh_landing_test.dart`, интеграция — `test/mesh_repository_relay_test.dart`,
+  UI — `test/mesh_page_test.dart`.
+
 ## 4. Правила правки кода
 
 - Модели данных → `lib/repository/models/` (новый файл — `part of 'models.dart'`, см. `user.dart`, `task.dart`).
@@ -963,6 +1016,7 @@ Isar НЕ мигрирует старые БД: `Isar.open` падает (`no su
 - Экраны → `lib/ui/pages/`, общие виджеты → `lib/ui/widgets/`, экспорт — в `lib/ui/ui.dart`.
 - Роутинг/маршруты → добавлять страницу в таблицу `routes` в `lib/app.dart`. Каркас (нижний бар вкладок, реестр `NavTabs`) — `lib/ui/app_shell.dart`; история переходов с веткой «вперёд» (курсор, метки вкладок, `openExternalEntry`, выход) — `lib/ui/navigation.dart`, принцип — `docs/ai/04-navigation.md` («Каркас и история переходов»).
 - **AppNavigatorState переопределяет pushNamed/pushReplacementNamed/pushNamedAndRemoveUntil** — прочие штатные методы NavigatorState (`popAndPushNamed` и прочие `*_until`) не переопределены и в router-режиме (`pages:` без `onGenerateRoute`) кидают null-check в `_routeNamed`; стектрейс `_routeNamed` — признак такого вызова, стек менять через `replaceNavigationStack` (регресс — `test/app_navigator_logout_test.dart`). С шага 32 у `AppNavigatorState` есть и API истории (`historyBack/Forward`, `selectNavTab`, `logout`) — выход через `logout()`, он стирает историю и ветку «вперёд».
+- **Вложенные пути: зарегистрированный маршрут приоритетнее эвристики «последний сегмент = id»** (`_parseRouteName`/`_entryFromUri`, фикс 30.12 — серый экран mesh-страницы PR 3): pushNamed('/settings/mesh') НЕ сворачивается в ('/settings', {id}), иначе страница без параметра id падает NoSuchMethodError'ом; свёртка остаётся для незарегистрированных вложенных путей (диплинки '/tasklist/<id>'). Новый вложенный маршрут — просто регистрируй в таблице routes. Stale-записи истории со «старыми» аргументами заживляются сборкой без аргументов (`_buildPage`, NoSuchMethodError → fallback) — тесты `test/navigation_registered_nested_path_test.dart`.
 - Локализация → строки в `lib/ui/l10n/app_en.arb` и `app_ru.arb`.
 - **`DateFormat` вне таймлайна — сам вызывает `initializeDateFormatting(locale)`**
   (`package:intl/date_symbol_data_local.dart`, образец — `week_strip.dart`):
