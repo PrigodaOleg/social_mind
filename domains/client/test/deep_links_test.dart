@@ -61,6 +61,81 @@ void main() {
     });
   });
 
+  group('mapMeshPairLinkToRouterUri (шаг 51 PR 4)', () {
+    test('kinnee://meshPair maps to /meshPair', () {
+      final mapped = mapMeshPairLinkToRouterUri(Uri.parse('kinnee://meshPair'));
+      expect(mapped, Uri(path: kMeshPairRouteName));
+    });
+
+    test('payload d is passed through (case-insensitive scheme/host)', () {
+      final mapped =
+          mapMeshPairLinkToRouterUri(Uri.parse('KINNEE://MESHPAIR?d=%7B%22x%22%3A1%7D'));
+      expect(mapped!.path, kMeshPairRouteName);
+      expect(mapped.queryParameters['d'], '{"x":1}');
+    });
+
+    test('other hosts and schemes are not mesh links (null)', () {
+      expect(mapMeshPairLinkToRouterUri(Uri.parse('kinnee://join')), isNull);
+      expect(mapMeshPairLinkToRouterUri(Uri.parse('kinnee://meshpair2')), isNull);
+      expect(mapMeshPairLinkToRouterUri(Uri.parse('https://meshPair')), isNull);
+    });
+
+    test('combined mapper: mesh first, invitations second', () {
+      expect(
+        mapDeepLinkToRouterUri(Uri.parse('kinnee://meshPair'))!.path,
+        kMeshPairRouteName,
+      );
+      expect(
+        mapDeepLinkToRouterUri(Uri.parse('kinnee://join?d=abc'))!.path,
+        '/invitations',
+      );
+      expect(mapDeepLinkToRouterUri(Uri.parse('https://example.com/')), isNull);
+    });
+  });
+
+  group('meshPair link via setNewRoutePath', () {
+    late AppRouterDelegate delegate;
+
+    setUp(() {
+      delegate = AppRouterDelegate(
+        initialRoute: (path: '/splash', constructor: _dummyPageBuilder, args: {}),
+        unknownRoute: (path: '/unknown', constructor: _dummyPageBuilder, args: {}),
+        routes: {
+          '/login': _dummyPageBuilder,
+          // Ровно как в app.dart: зарегистрированный маршрут /meshPair -
+          // свёртка «последний сегмент = id» к нему не применяется.
+          kMeshPairRouteName: _dummyPageBuilder,
+        },
+      );
+    });
+
+    test('logged in: /meshPair lands on the stack with the payload arg', () async {
+      delegate.repository = _testRepository(userId: 'u1');
+
+      await delegate.setNewRoutePath(
+          mapMeshPairLinkToRouterUri(Uri.parse('kinnee://meshPair?d=offer1'))!);
+
+      expect(delegate.navStack.last.path, kMeshPairRouteName);
+      expect(delegate.navStack.last.args['d'], 'offer1');
+    });
+
+    test('logged out: login first, deferred /meshPair applied after login', () async {
+      delegate.repository = _testRepository();
+
+      await delegate
+          .setNewRoutePath(mapMeshPairLinkToRouterUri(Uri.parse('kinnee://meshPair'))!);
+
+      expect(delegate.navStack.single.path, '/login');
+
+      delegate.repository.myId = 'u1';
+      await delegate.pushReplacementNamed('/login');
+
+      expect(delegate.navStack.single.path, kMeshPairRouteName);
+      expect(delegate.navStack.single.args.containsKey('d'), isFalse,
+          reason: 'без payload аргумента d нет');
+    });
+  });
+
   group('join links via setNewRoutePath', () {
     late AppRouterDelegate delegate;
 

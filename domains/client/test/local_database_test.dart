@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isar_plus/isar_plus.dart';
 
+import 'testing/memory_local_storage.dart';
+
 void main() async {
 
   late IsarStorage storage;
@@ -456,5 +458,50 @@ void main() async {
       storage.clearHistoryQueueHead();
     });
 
+    test('getHistoryHeadItem: адресная база одной модели (шаг 51 PR 4)', () async {
+      storage = await resetStorage();
+
+      // Новая модель: база - само создание (строка в head-пакете).
+      final m1 = User(name: 'h1');
+      await storage.storeItem(m1);
+      expect(storage.getHistoryHeadItem(m1.id), m1);
+      expect(storage.getHistoryHeadItem('no-such-model'), isNull);
+
+      // Правка той же модели: базой остаётся до-изменение состояние -
+      // та же строка, что читает getNextItemsFromHistoryQueue.
+      final m2 = User.fromJson(m1.toJson())..registryId = 'reg-h1-v2';
+      await storage.storeItem(m2);
+      expect(storage.getHistoryHeadItem(m1.id), m1);
+      final viaGetNext = storage.getNextItemsFromHistoryQueue();
+      expect(storage.getHistoryHeadItem(m1.id), viaGetNext[m1.id]);
+
+      // Вторая модель в том же окне читается адресно, без обхода пакета.
+      final other = Task(title: 't1', originatorId: 'u1');
+      await storage.storeItem(other);
+      expect(storage.getHistoryHeadItem(other.id), other);
+      expect(storage.getHistoryHeadItem(m1.id), m1);
+
+      // Неразрушающе: повторное чтение до clear возвращает ту же базу.
+      expect(storage.getHistoryHeadItem(m1.id), m1);
+      storage.clearHistoryQueueHead();
+    });
+
+    test('memory mirror: getHistoryHeadItem == getNext по id', () async {
+      // Зеркало MemoryLocalStorage обязано иметь ту же семантику, что и
+      // IsarStorage (рассинхрон маскирует баги - см. AGENTS, знакомства).
+      final memory = MemoryLocalStorage();
+      final m1 = User(name: 'hm1');
+      await memory.storeItem(m1);
+      expect(memory.getHistoryHeadItem(m1.id), m1);
+      expect(memory.getHistoryHeadItem('no-such-model'), isNull);
+      final m2 = User.fromJson(m1.toJson())..registryId = 'reg-hm1-v2';
+      await memory.storeItem(m2);
+      expect(memory.getHistoryHeadItem(m1.id), m1);
+      expect(memory.getHistoryHeadItem(m1.id),
+          memory.getNextItemsFromHistoryQueue()[m1.id]);
+      memory.clearHistoryQueueHead();
+      expect(memory.getHistoryHeadItem(m1.id), m2);
+    });
+
   });
-}
+}

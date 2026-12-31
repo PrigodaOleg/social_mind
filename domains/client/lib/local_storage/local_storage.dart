@@ -99,6 +99,15 @@ abstract class LocalStorage {
     return <String, dynamic>{};
   }
 
+  /// Строка head-пакета очереди истории для ОДНОЙ модели — база 3-way
+  /// приёма mesh-пакета (шаг 51, правила 3-4 раздела 2.3 дизайна; для
+  /// новой модели базой остаётся само создание). Неразрушающее чтение:
+  /// пакет живёт до [clearHistoryQueueHead], как у [getNextItemsFromHistoryQueue].
+  /// null - строки нет (очередь пуста, модель не в текущем окне).
+  dynamic getHistoryHeadItem(String id) {
+    return null;
+  }
+
   // Increments history queue head index and deletes these historical data.
   void clearHistoryQueueHead() {}
 

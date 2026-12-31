@@ -52,7 +52,8 @@ class _Provider implements MeshEnvelopeProvider {
   final Map<String, Completer<void>> ackGates = {};
 
   @override
-  Future<void> onPackage(MeshPackageFrame package) async {
+  Future<void> onPackage(MeshPackageFrame package,
+      {required String deviceId}) async {
     packages.add(package);
     final gate = ackGates[package.ref];
     if (gate != null) {
@@ -61,7 +62,8 @@ class _Provider implements MeshEnvelopeProvider {
   }
 
   @override
-  Future<MeshTailData> onTailRequest(MeshTailRequestData request) async {
+  Future<MeshTailData> onTailRequest(MeshTailRequestData request,
+      {required String deviceId}) async {
     return const MeshTailData(
       registryId: 'mesh-e2e-rid',
       transactions: [
@@ -75,7 +77,8 @@ class _Provider implements MeshEnvelopeProvider {
 
   @override
   Future<Map<String, Map<String, dynamic>>> onModelsRequest(
-      List<String> modelIds) async {
+      List<String> modelIds,
+      {required String deviceId}) async {
     return {
       for (final id in modelIds)
         if (id == 'mesh-e2e-m1') id: {'json': {'k': 'v'}},
@@ -83,7 +86,7 @@ class _Provider implements MeshEnvelopeProvider {
   }
 
   @override
-  List<MeshRegistryHead> helloHeads() => const [];
+  List<MeshRegistryHead> helloHeads({String? deviceId}) => const [];
 }
 
 class _PeerInfo {

@@ -35,23 +35,26 @@ class _Provider implements MeshEnvelopeProvider {
   final packages = <MeshPackageFrame>[];
 
   @override
-  Future<void> onPackage(MeshPackageFrame package) async {
+  Future<void> onPackage(MeshPackageFrame package,
+      {required String deviceId}) async {
     packages.add(package);
   }
 
   @override
-  Future<MeshTailData> onTailRequest(MeshTailRequestData request) async {
+  Future<MeshTailData> onTailRequest(MeshTailRequestData request,
+      {required String deviceId}) async {
     return const MeshTailData(registryId: 'rid', transactions: []);
   }
 
   @override
   Future<Map<String, Map<String, dynamic>>> onModelsRequest(
-      List<String> modelIds) async {
+      List<String> modelIds,
+      {required String deviceId}) async {
     return const {};
   }
 
   @override
-  List<MeshRegistryHead> helloHeads() => const [];
+  List<MeshRegistryHead> helloHeads({String? deviceId}) => const [];
 }
 
 MeshStorage _storage(int port, {MeshKeyStore? keyStore}) => MeshStorage(

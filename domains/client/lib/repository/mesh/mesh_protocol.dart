@@ -11,7 +11,6 @@
 library;
 
 import 'dart:convert';
-import 'dart:developer' as developer;
 import 'dart:typed_data';
 
 /// Версия протокола mesh. Растёт при ломающих изменениях кадров.
@@ -97,9 +96,13 @@ class MeshFrameOverflowException extends MeshFrameFormatException {
 }
 
 /// Нелетальный лог слоя mesh: сбои пишутся в лог и не роняют процесс (D12).
-/// dart:developer — без зависимостей от flutter (D11, будущий вынос слоя).
+/// print (а не только developer.log): у standalone-APK на устройстве фермы
+/// developer.log в logcat НЕ попадает - путь сопряжения/доставки был
+/// невидим для диагностики (ферма PR 4, 31.12.2026). События редки,
+/// объём мал; наружу идут только факты и коды, без ключей и payload'ов.
 void meshLog(String message, [Object? error]) {
-  developer.log(error == null ? message : '$message ($error)', name: 'mesh');
+  // ignore: avoid_print
+  print('mesh: ${error == null ? message : '$message ($error)'}');
 }
 
 /// Голый кадр протокола: тип, версия, поля. Прикладные сообщения читаются

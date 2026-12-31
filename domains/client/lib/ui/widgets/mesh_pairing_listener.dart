@@ -1,10 +1,19 @@
 // Глобальный слушатель входящих запросов сопряжения mesh (D6): «первое
-// устройство подтверждает на экране». Живёт над Navigator'ом (app.dart
-// builder) - диалог виден на любом экране, а не только в настройках mesh.
+// устройство подтверждает на экране». Живёт над Router'ом (app.dart
+// builder) — диалог виден на любом экране, а не только в настройках mesh.
+//
+// ВАЖНО (баг фермы 31.12.2026): в router-режиме Navigator создаётся
+// ВНУТРИ Router'а (AppRouterDelegate), у context'а слушателя из builder
+// предка-Navigator НЕТ — showDialog по этому context бросает
+// «Navigator operation requested with a context that does not include a
+// Navigator», запрос терялся, обе стороны сидели до 120-секундного
+// таймаута одобрения. Диалог показывается через navigatorKey делегата
+// ([MeshPairingListener.navigatorKey]); сбой показа не залипает в
+// очереди (finally) и честно отклоняет запрос пиру.
 //
 // Запросы встают в очередь: сопрягающие устройства могут прийти одновременно,
-// ни один запрос не теряется; отказ/таймаутmesh (120 с) сам закрывает запрос
-// на стороне MeshStorage - диалог при этом показан не останется (решение
+// ни один запрос не теряется; отказ/таймаут mesh (120 с) сам закрывает запрос
+// на стороне MeshStorage — диалог при этом показан не останется (решение
 // завершает approve/reject, дальше сессию дропает движок).
 import 'dart:async';
 
@@ -16,9 +25,18 @@ import '../keys.dart';
 import '../l10n/app_localizations.dart';
 
 class MeshPairingListener extends StatefulWidget {
-  const MeshPairingListener({super.key, required this.repository});
+  const MeshPairingListener({
+    super.key,
+    required this.repository,
+    this.navigatorKey,
+  });
 
   final Repository repository;
+
+  /// Navigator приложения (контекст с предком-Navigator): builder живёт
+  /// НАД Router'ом (см. шапку). Ключ из [AppRouterDelegate.navigatorKey]
+  /// (GlobalKey<AppNavigatorState> — подтип, ковариантность GlobalKey).
+  final GlobalKey<NavigatorState>? navigatorKey;
 
   @override
   State<MeshPairingListener> createState() => _MeshPairingListenerState();
@@ -45,7 +63,7 @@ class _MeshPairingListenerState extends State<MeshPairingListener> {
 
   void _onRequest(MeshPairingRequest request) {
     _queue.add(request);
-    _showNext();
+    unawaited(_showNext());
   }
 
   Future<void> _showNext() async {
@@ -57,28 +75,42 @@ class _MeshPairingListenerState extends State<MeshPairingListener> {
       _dialogOpen = false;
       return;
     }
-    final l = AppLocalizations.of(context);
-    final approved = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => AlertDialog(
-        title: Text(l.meshIncomingTitle),
-        content: Text(l.meshIncomingText(request.device.name)),
-        actions: [
-          TextButton(
-            key: UiKeys.meshRejectPairingButton,
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(l.meshReject),
-          ),
-          TextButton(
-            key: UiKeys.meshApprovePairingButton,
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(l.meshApprove),
-          ),
-        ],
-      ),
-    );
-    _dialogOpen = false;
+    bool? approved;
+    try {
+      final l = AppLocalizations.of(context);
+      // Context НАД Navigator'ом не годится (шапка): ключ делегата даёт
+      // context, под которым живёт Navigator приложения.
+      final navigatorContext =
+          widget.navigatorKey?.currentContext ?? context;
+      approved = await showDialog<bool>(
+        context: navigatorContext,
+        useRootNavigator: true,
+        barrierDismissible: false,
+        builder: (context) => AlertDialog(
+          title: Text(l.meshIncomingTitle),
+          content: Text(l.meshIncomingText(request.device.name)),
+          actions: [
+            TextButton(
+              key: UiKeys.meshRejectPairingButton,
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(l.meshReject),
+            ),
+            TextButton(
+              key: UiKeys.meshApprovePairingButton,
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(l.meshApprove),
+            ),
+          ],
+        ),
+      );
+    } on Object catch (e) {
+      // Показ не состоялся: НЕ залипать в очереди (баг фермы: флаг остался
+      // true, следующие запросы молча копились) и честно отказать пиру -
+      // иначе он висит до 120-секундного таймаута одобрения.
+      meshLog('pairing dialog failed', e);
+    } finally {
+      _dialogOpen = false;
+    }
     try {
       if (approved == true) {
         await mesh.approvePairing(request.device.deviceId);
@@ -90,7 +122,7 @@ class _MeshPairingListenerState extends State<MeshPairingListener> {
       // нечего сообщить сверх диалога.
       print('Mesh pairing decision failed: $e');
     }
-    _showNext();
+    unawaited(_showNext());
   }
 
   @override

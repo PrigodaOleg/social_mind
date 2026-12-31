@@ -597,6 +597,23 @@ class IsarStorage extends LocalStorage {
     return items;
   }
 
+  // База 3-way приёма mesh-пакета для ОДНОЙ модели (шаг 51, PR 4): та же
+  // строка head-пакета, что читает getNextItemsFromHistoryQueue, но адресно
+  // и без обхода пакета. Неразрушающе: пакет живёт до clearHistoryQueueHead.
+  @override
+  dynamic getHistoryHeadItem(String id) {
+    if (!_ready) return null;
+    final headIdx = isar.historyQueueHeadIdxs.get(0) ?? HistoryQueueHeadIdx();
+    final ModelBox? row = isar.modelBoxs.where()
+        .modelIdEqualTo(id)
+        .historyIdxEqualTo(headIdx.value)
+        .findFirst();
+    final String? data = row?.modelData;
+    if (data == null) return null;
+    final json = jsonDecode(data);
+    return models[json['type']]?.call(json);
+  }
+
   // Отработавший пакет head удаляется; слитое/отправленное состояние из
   // пакета head+1 становится базой следующего окна синхронизации (blocker-2
   // ревью): иначе базой оставалась pre-rebase состояние, второй раунд давал
