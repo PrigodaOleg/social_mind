@@ -25,11 +25,9 @@ import 'dart:math';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isar_plus/isar_plus.dart';
-import 'package:kinnee/local_storage/isar/isar_storage.dart';
 import 'package:kinnee/local_storage/local_storage.dart';
 import 'package:kinnee/remote_storage/remote_storage.dart';
 import 'package:kinnee/repository/mesh/mesh.dart';
-import 'package:kinnee/repository/models/models.dart';
 import 'package:kinnee/repository/repository.dart';
 
 import 'testing/memory_local_storage.dart';
@@ -313,7 +311,7 @@ class _Fuzz {
     )..myId = 'me';
     repo.knownRemoteStorages.clear();
     repo.schemaMarkerTimeout = const Duration(milliseconds: 200);
-    syncListenerId = repo.addSyncListener((_, __) {}, (_a, _b) {});
+    syncListenerId = repo.addSyncListener((_, _) {}, (_, _) {});
   }
 
   /// Сверка книги с хранилищем после каждой операции.
@@ -668,7 +666,7 @@ void main() async {
   });
 
   Future<IsarStorage> resetStorage() async {
-    await currentIsar.isar.close(deleteFromDisk: true);
+    currentIsar.isar.close(deleteFromDisk: true);
     final fresh = IsarStorage();
     await fresh.init();
     currentIsar = fresh;
@@ -844,7 +842,7 @@ void main() async {
         seq: seq,
         ref: ref,
         edits: [
-          {'model': model, if (base != null) 'base': base},
+          {'model': model, 'base': ?base},
         ],
         deletes: const [],
       ));

@@ -1839,7 +1839,6 @@ class Repository {
     if (read.failed.isNotEmpty) {
       postponeSync(30);
     }
-    return;
   }
 
   void _findAndCallListeners(String id) async {
