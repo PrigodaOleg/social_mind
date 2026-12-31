@@ -16,6 +16,7 @@ import '../mesh/mesh.dart';
 import 'exposition.dart';
 import 'mesh_sync.dart';
 import 'storage_schema.dart';
+import 'sync_window.dart';
 import 'system_connectivity.dart';
 import '../navigation/navigation_stack.dart';
 
@@ -1478,6 +1479,21 @@ class Repository {
     // Следим за каждый удаленным хранилищем, все они должны быть проинициализированы, во всех должны быть аутентифицированы пользователи.
     // todo: сделать проверку на инициализацию и аутентификацию.
 
+    // Фазы цикла (шаг 56, вердикт 5.4 #215): удаления, запись, входящее
+    // чтение разнесены по методам; последовательность, ранние выходы
+    // (deferred, зомби-цикл) и побочные эффекты не менялись
+    // (байт-в-байт рефакторинг).
+    if (!await _syncDeletionsPhase(runId)) return;
+    if (!await _syncWritePhase(runId)) return;
+    await _syncIncomingPhase();
+  }
+
+  /// Фаза удалений цикла синка (шаг 56): снапшот, по-хранилищные фильтры
+  /// (замок схемы, неподключенный «дом»), отправка, локальное удаление и
+  /// снятие строк окна подтверждённых удалений
+  /// ([LocalStorage.confirmHistoryQueueHead], шаг 57, I8).
+  /// false - цикл завершён (deferred или зомби-выход); true - продолжать.
+  Future<bool> _syncDeletionsPhase(int runId) async {
     // Отправляем локальные удаления в удаленное хранилище.
     // Снапшот удалений снимается до отправки (тот же паттерн, что для
     // outgoingChanges ниже): удаления, добавленные в очередь ПОСЛЕ снапшота
@@ -1530,7 +1546,7 @@ class Repository {
       }
       _rescheduleAfter(e.code);
       _reportSyncBlock(e.code);
-      return;
+      return false;
     } on RemoteStorageWriteCollision {
       // Нет прав на удаление в remote: локально модель не трогаем, а
       // удаление из очереди убираем - иначе оно навсегда блокировало бы
@@ -1550,7 +1566,7 @@ class Repository {
     // за зомби не допускаем.
     if (runId != _syncRunId) {
       print('Sync: stale cycle aborted after deletions');
-      return;
+      return false;
     }
     // Если все прошло успешно, то вызываем событие, по которому произойдет удаление такого объекта.
     // Из очереди убираем только отправленные удаления.
@@ -1581,7 +1597,15 @@ class Repository {
       _notifyPendingChanges();
     }
     }
+    return true;
+  }
 
+  /// Фаза записи цикла синка (шаг 56): план окна (planSyncWindow), switch
+  /// по виду исхода (print + activity), вызов syncWithRemoteStorage,
+  /// обработка исходов и очистка очереди по снапшоту.
+  /// false - цикл завершён (deferred или зомби-выход); true - продолжать
+  /// (входящая фаза идёт и после hold).
+  Future<bool> _syncWritePhase(int runId) async {
     // Отправляем локальные изменения в удаленное хранилище (реестровый
     // конвейер: транзакции, ребейз, коллизии записи - syncWithRemoteStorage).
     // Снапшот пачки снимается до отправки: правки, добавленные в очередь
@@ -1594,172 +1618,162 @@ class Repository {
     // Зомби-цикл: не строим пачку записи - очередью владеет новый цикл.
     if (runId != _syncRunId) {
       print('Sync: stale cycle aborted before write');
-      return;
+      return false;
     }
-    final outgoingSnapshot = outgoingChanges.toList();
-    // Один проход: отправляемые и залоченные id (для guard'а кросс-ссылок).
-    final sendableSnapshot = <Model>[];
-    final heldLockedIds = <String>{};
-    for (final item in outgoingSnapshot) {
-      if (_isModelSchemaLocked(item)) {
-        heldLockedIds.add(item.id);
-      } else {
-        sendableSnapshot.add(item);
-      }
-    }
-    final lockedPending = heldLockedIds.isNotEmpty;
-    // Guard кросс-ссылок (шаг 57, Q1): частичная пачка может быть отвергнута
-    // правилами RTDB там, где целая прошла бы - `domainsIds/$did` требует
-    // домен в итоговом дереве models (или запись в domainStorages). `me`,
-    // ссылающийся на залоченный непросинканный домен (registryId пуст,
-    // записи в карте нет), удерживается ЦЕЛИКОМ: его запись без домена в той
-    // же пачке ответила бы permission-denied - разрушительный откат правок
-    // `me` на всё время замка. Ложное срабатывание - цена hold (сегодняшнее
-    // поведение), потеря данных невозможна (R9).
-    final blockedByRef = <Model>[
-      for (final item in sendableSnapshot)
-        if (_blockedByLockedRef(item, heldLockedIds)) item,
-    ];
-    // Неподключенный «дом» (шаг 40): окно записи удерживается ЦЕЛИКОМ, как
-    // при замке схемы - правка не покидает очередь, пока «дом» не подключится
-    // (переброса на другое хранилище нет); баннер - home-unavailable.
-    // Изоляция частичного окна на home-unavailable (#206) - отдельный шаг
-    // (follow-up дизайна 57, Q4).
-    final heldByHome = sendableSnapshot
-        .where((item) => !_isRoutable(item))
-        .toList();
+    final outgoingSnapshot = outgoingChanges.toList().cast<Model>();
+    // План окна (шаг 56, вердикт 5.4 #215 «Структура repository.dart»):
+    // таблица решений - чистый planSyncWindow (sync_window.dart), тестируется
+    // без Repository и транспортов; в цикле остаётся switch по виду исхода
+    // (print + activity) и один вызов отправки. Предикаты: замок схемы,
+    // маршрутизируемость «дома» (шаг 40) и guard кросс-ссылок (шаг 57, Q1).
+    final plan = planSyncWindow(
+      outgoingSnapshot,
+      isLocked: _isModelSchemaLocked,
+      isRoutable: _isRoutable,
+      isBlockedByRef: _blockedByLockedRef,
+    );
+    final sendableSnapshot = plan.sendable;
+    final lockedPending = plan.lockedPending;
     int saved = 0;
-    if (heldByHome.isNotEmpty) {
-      // Запись при неподключенном «доме» пропускается с print (шаг 40):
-      // очередь и история на месте, ретрай не нужен - изменится с
-      // подключением «дома» (событие соединения будит цикл).
-      print(
-        'Sync deferred (home-unavailable): ${heldByHome.length} outgoing models routed to a disconnected storage - holding',
-      );
-    } else if (lockedPending && blockedByRef.isNotEmpty) {
-      // Hold из-за кросс-ссылки на залоченный непросинканный домен (шаг 57,
-      // R5): тихо - индикатор не крутится, ретрай не нужен - изменится со
-      // снятием замка или записью карты хранилищ.
-      print(
-        'Schema lock: ${blockedByRef.length} outgoing models held (reference a not-yet-synced domain on the locked storage): ${blockedByRef.map((m) => m.id).join(', ')}',
-      );
-      // Тот же принцип follow-up 2 #199: у тихого hold исхода нет - stale
-      // deferred(offline) прежнего цикла гасится до idle (как в S1-ветке).
-      if (_syncActivity.phase == SyncActivityPhase.deferred) {
-        _setSyncActivity(const SyncActivity.idle());
-      }
-    } else if (lockedPending && sendableSnapshot.isEmpty) {
-      // В очереди только залоченные кластеры (sendable = ∅, S1): записи нет
-      // вообще - тихий пропуск, как в ветвь 2 минимального фикса #199
-      // (индикатор не крутится, ретрай по расписанию не нужен - изменится
-      // с обновлением приложения или маркера). Пустой outgoingSnapshot
-      // (wake/удаления-циклы) сюда не попадает: lockedPending false - цикл
-      // уходит в штатный no-op без «Schema lock» в логе.
-      print(
-        'Schema lock: ${outgoingSnapshot.length} outgoing models held (locked cluster pending)',
-      );
-      // Ревью #199 (follow-up 2): stale deferred(offline) от прежнего цикла
-      // живёт «до исхода следующего цикла», а у hold исхода нет - при живой
-      // сети индикатор врал «отложено: сеть» (баннер schema-too-new при
-      // этом горит). Гасим до idle; error('rollback') не трогаем - это
-      // видимый исход «правка откатилась» (см. finally выше).
-      if (_syncActivity.phase == SyncActivityPhase.deferred) {
-        _setSyncActivity(const SyncActivity.idle());
-      }
-    } else {
-      if (lockedPending) {
-        // Частичное окно (изоляция, шаг 57): отправляемые кластеры уходят,
-        // залоченные остаются в очереди. Окно закрывается только для
-        // отправленной пачки (confirmHistoryQueueHead) - база ребейза
-        // удержанных правок остаётся свежей (инварианты I1-I11 дизайна 57).
+    switch (plan.kind) {
+      case SyncWindowKind.holdHome:
+        // Запись при неподключенном «доме» пропускается с print (шаг 40):
+        // очередь и история на месте, ретрай не нужен - изменится с
+        // подключением «дома» (событие соединения будит цикл).
         print(
-          'Schema lock: ${heldLockedIds.length} models held, ${sendableSnapshot.length} sent (partial window)',
+          'Sync deferred (home-unavailable): ${plan.heldByHome.length} outgoing models routed to a disconnected storage - holding',
         );
-      }
-      try {
-        saved = await syncWithRemoteStorage(
-          Map.fromEntries(sendableSnapshot.map((item) => MapEntry(item.id, item))),
-          runId: runId,
-          partial: lockedPending,
+      case SyncWindowKind.holdReference:
+        // Hold из-за кросс-ссылки на залоченный непросинканный домен (шаг 57,
+        // R5): тихо - индикатор не крутится, ретрай не нужен - изменится со
+        // снятием замка или записью карты хранилищ.
+        print(
+          'Schema lock: ${plan.blockedByRef.length} outgoing models held (reference a not-yet-synced domain on the locked storage): ${plan.blockedByRef.map((m) => m.id).join(', ')}',
         );
-      } on RemoteStorageUnavailable catch (e) {
-        // Транспорт не подтвердил запись сервером. Очередь и голова истории
-        // не тронуты: та же пачка уйдет следующим циклом - его будит событие
-        // соединения после повторной авторизации (см. [_onRemoteConnected])
-        // или новое изменение. Раньше транспорт «проглатывал» сетевые ошибки
-        // и возвращал число, пачка считалась залитой и терялась.
-        print('Sync deferred (${e.code}): ${outgoingSnapshot.length} models stay queued');
-        // Пересылка (D4): отложенная пачка уходит пирам по mesh напрямую;
-        // облако подтвердит её позже как обычно.
-        _meshSync?.forwardPendingEdits();
-        if (runId == _syncRunId) {
-          _setSyncActivity(SyncActivity.deferred(e.code));
-        }
-        _rescheduleAfter(e.code);
-        _reportSyncBlock(e.code);
-        return;
-      }
-      // Зомби-цикл: подтверждением пачки (очередь, голова истории, слушатели)
-      // владеет новый цикл.
-      if (runId != _syncRunId) {
-        print('Sync: stale cycle aborted after write');
-        return;
-      }
-      // 0 - отказ по правам или неразрешимый конфликт: правки уже откачены
-      // внутри syncWithRemoteStorage, подтверждения сервером не было.
-      final confirmed = sendableSnapshot.isNotEmpty && saved > 0;
-      if (!confirmed && sendableSnapshot.isNotEmpty && runId == _syncRunId) {
-        // Пачка откачена (права, неразрешимый конфликт) - индикатор показывает
-        // исход цикла, слушатели счётчика видят опустевшую очередь.
-        _setSyncActivity(const SyncActivity.error('rollback'));
-        // Современный симптом «сохранилось, но не видно» - повод сверить
-        // версию маркера (шаг 10): отказ прав мог означать смену контракта.
-        // Перечитывание и дочитывания не ждут внешнего триггера.
-        _invalidateSchemaStates();
-        postponeSync(5);
-      }
-      if (confirmed) {
-        print('Sync completed: ${sendableSnapshot.length} models confirmed by the server');
-        // Запись подтверждена сервером: блокировка синхронизации снята,
-        // офлайн-бэкофф отработал - счётчик с начала.
-        _setSyncBlocked(null);
-        _offlineBackoffIdx = 0;
-        if (runId == _syncRunId) {
+        // Тот же принцип follow-up 2 #199: у тихого hold исхода нет - stale
+        // deferred(offline) прежнего цикла гасится до idle (как в S1-ветке).
+        if (_syncActivity.phase == SyncActivityPhase.deferred) {
           _setSyncActivity(const SyncActivity.idle());
         }
-        // Релея, исходящая (D4): объявить пирам головы подтверждённых
-        // в этой сессии реестров - у пиров начинается догон по LAN.
-        unawaited(_meshSync?.announceConfirmedHeads());
-      }
-      // Побочные эффекты успешно отправленных СВОИХ моделей (push-интерты):
-      // только после успешного syncWithRemoteStorage - интент публикуется тогда
-      // же, когда данные доехали до облака; при неудаче сеть повторит весь цикл.
-      if (confirmed && outgoingSyncListeners.isNotEmpty) {
-        // Дедуп по id (очередь может держать несколько правок одной модели в
-        // пачке) - слушателю уходит финальное состояние каждой модели.
-        final syncedModels = <String, Model>{
-          for (final item in sendableSnapshot) item.id: item,
-        }.values.toList();
-        for (final listener in outgoingSyncListeners.values.toList()) {
-          listener(syncedModels);
+      case SyncWindowKind.holdLocked:
+        // В очереди только залоченные кластеры (sendable = ∅, S1): записи нет
+        // вообще - тихий пропуск, как в ветвь 2 минимального фикса #199
+        // (индикатор не крутится, ретрай по расписанию не нужен - изменится
+        // с обновлением приложения или маркера). Пустой outgoingSnapshot
+        // (wake/удаления-циклы) сюда не попадает: lockedPending false - цикл
+        // уходит в штатный no-op без «Schema lock» в логе.
+        print(
+          'Schema lock: ${plan.outgoing.length} outgoing models held (locked cluster pending)',
+        );
+        // Ревью #199 (follow-up 2): stale deferred(offline) от прежнего цикла
+        // живёт «до исхода следующего цикла», а у hold исхода нет - при живой
+        // сети индикатор врал «отложено: сеть» (баннер schema-too-new при
+        // этом горит). Гасим до idle; error('rollback') не трогаем - это
+        // видимый исход «правка откатилась» (см. finally выше).
+        if (_syncActivity.phase == SyncActivityPhase.deferred) {
+          _setSyncActivity(const SyncActivity.idle());
         }
-      }
-      // Вызываем для каждого синхронизированного элемента событие для слушателя
-      if (confirmed) {
-        for (final id in sendableSnapshot.map((item) => item.id).toSet()) {
-          _findAndCallListeners(id);
+      case SyncWindowKind.full:
+      case SyncWindowKind.partial:
+        if (plan.kind == SyncWindowKind.partial) {
+          // Частичное окно (изоляция, шаг 57): отправляемые кластеры уходят,
+          // залоченные остаются в очереди. Окно закрывается только для
+          // отправленной пачки (confirmHistoryQueueHead) - база ребейза
+          // удержанных правок остаётся свежей (инварианты I1-I11 дизайна 57).
+          print(
+            'Schema lock: ${plan.heldLockedIds.length} models held, ${plan.sendable.length} sent (partial window)',
+          );
         }
-      }
-      // Из очереди убираем отправленные (или откаченные по отказу прав -
-      // их локальные строки восстановлены из базы ребейза) модели снапшота:
-      // при сработавшем holdе снапшот равен всей очереди и ветка не
-      // выполняется.
-      for (final item in sendableSnapshot) {
-        outgoingChanges.remove(item);
-      }
+        try {
+          saved = await syncWithRemoteStorage(
+            Map.fromEntries(sendableSnapshot.map((item) => MapEntry(item.id, item))),
+            runId: runId,
+            partial: lockedPending,
+          );
+        } on RemoteStorageUnavailable catch (e) {
+          // Транспорт не подтвердил запись сервера. Очередь и голова истории
+          // не тронуты: та же пачка уйдет следующим циклом - его будит событие
+          // соединения после повторной авторизации (см. [_onRemoteConnected])
+          // или новое изменение. Раньше транспорт «проглатывал» сетевые ошибки
+          // и возвращал число, пачка считалась залитой и терялась.
+          print('Sync deferred (${e.code}): ${plan.outgoing.length} models stay queued');
+          // Пересылка (D4): отложенная пачка уходит пирам по mesh напрямую;
+          // облако подтвердит её позже как обычно.
+          _meshSync?.forwardPendingEdits();
+          if (runId == _syncRunId) {
+            _setSyncActivity(SyncActivity.deferred(e.code));
+          }
+          _rescheduleAfter(e.code);
+          _reportSyncBlock(e.code);
+          return false;
+        }
+        // Зомби-цикл: подтверждением пачки (очередь, голова истории, слушатели)
+        // владеет новый цикл.
+        if (runId != _syncRunId) {
+          print('Sync: stale cycle aborted after write');
+          return false;
+        }
+        // 0 - отказ по правам или неразрешимый конфликт: правки уже откачены
+        // внутри syncWithRemoteStorage, подтверждения сервера не было.
+        final confirmed = sendableSnapshot.isNotEmpty && saved > 0;
+        if (!confirmed && sendableSnapshot.isNotEmpty && runId == _syncRunId) {
+          // Пачка откачена (права, неразрешимый конфликт) - индикатор показывает
+          // исход цикла, слушатели счётчика видят опустевшую очередь.
+          _setSyncActivity(const SyncActivity.error('rollback'));
+          // Современный симптом «сохранилось, но не видно» - повод сверить
+          // версию маркера (шаг 10): отказ прав мог означать смену контракта.
+          // Перечитывание и дочитывания не ждут внешнего триггера.
+          _invalidateSchemaStates();
+          postponeSync(5);
+        }
+        if (confirmed) {
+          print('Sync completed: ${sendableSnapshot.length} models confirmed by the server');
+          // Запись подтверждена сервером: блокировка синхронизации снята,
+          // офлайн-бэкофф отработал - счётчик с начала.
+          _setSyncBlocked(null);
+          _offlineBackoffIdx = 0;
+          if (runId == _syncRunId) {
+            _setSyncActivity(const SyncActivity.idle());
+          }
+          // Релея, исходящая (D4): объявить пирам головы подтверждённых
+          // в этой сессии реестров - у пиров начинается догон по LAN.
+          unawaited(_meshSync?.announceConfirmedHeads());
+        }
+        // Побочные эффекты успешно отправленных СВОИХ моделей (push-интерты):
+        // только после успешного syncWithRemoteStorage - интент публикуется тогда
+        // же, когда данные доехали до облака; при неудаче сеть повторит весь цикл.
+        if (confirmed && outgoingSyncListeners.isNotEmpty) {
+          // Дедуп по id (очередь может держать несколько правок одной модели в
+          // пачке) - слушателю уходит финальное состояние каждой модели.
+          final syncedModels = <String, Model>{
+            for (final item in sendableSnapshot) item.id: item,
+          }.values.toList();
+          for (final listener in outgoingSyncListeners.values.toList()) {
+            listener(syncedModels);
+          }
+        }
+        // Вызываем для каждого синхронизированного элемента событие для слушателя
+        if (confirmed) {
+          for (final id in sendableSnapshot.map((item) => item.id).toSet()) {
+            _findAndCallListeners(id);
+          }
+        }
+        // Из очереди убираем отправленные (или откаченные по отказу прав -
+        // их локальные строки восстановлены из базы ребейза) модели снапшота:
+        // при сработавшем holdе снапшот равен всей очереди и ветка не
+        // выполняется.
+        for (final item in sendableSnapshot) {
+          outgoingChanges.remove(item);
+        }
     }
     _notifyPendingChanges();
+    return true;
+  }
 
+  /// Входящая фаза цикла синка (шаг 56): дочитывание запрошенных id из
+  /// готовых хранилищ, запись приехавших моделей и уведомление слушателей.
+  /// Зомби-безопасна: только чтение и storeItems.
+  Future<void> _syncIncomingPhase() async {
     // Актуализируем элементы, на синхронизацию которых поступил запрос от слушателей
     var idsToSync = incomingSyncIds.keys
         .toSet()
@@ -1787,6 +1801,7 @@ class Repository {
     if (read.failed.isNotEmpty) {
       postponeSync(30);
     }
+    return;
   }
 
   void _findAndCallListeners(String id) async {
@@ -2410,6 +2425,26 @@ class Repository {
   // ребейз и обработка коллизий записи выполняются здесь же; транспортные
   // операции (маршрутизация записи/чтения моделей) - соседние приватные
   // методы. Автор транзакций - локальный пользователь.
+  /// Закрывает окно истории (шаг 56: одно место на все точки вызова -
+  /// вместо трёх одинаковых тернарников). Частичное окно -
+  /// [LocalStorage.confirmHistoryQueueHead] только для пачки ([ids]);
+  /// полное - [LocalStorage.clearHistoryQueueHead] (все модели, H += 1,
+  /// сброс счётчиков при пустом пакете).
+  ///
+  /// I5/R6 (инварианты дизайна 57): вызов синхронно следом за storeItems
+  /// состояния окна, без await между - правка пользователя не может
+  /// вклиниться в pend и уехать в базу ребейза как «не изменённая
+  /// локально». Частичное окно закрывается только для пачки (I7): строки
+  /// удержанных моделей и индекс головы не трогаются - их база остаётся
+  /// свежей (I3/I6).
+  void _closeHistoryWindow({bool partial = false, Iterable<String>? ids}) {
+    if (partial) {
+      _localStorage.confirmHistoryQueueHead(ids!);
+    } else {
+      _localStorage.clearHistoryQueueHead();
+    }
+  }
+
   @visibleForTesting
   Future<int> syncWithRemoteStorage(
     Map<String, Model> localItems, {
@@ -2507,9 +2542,7 @@ class Repository {
           _rollbackLastTransaction(oldItems, localRegistries);
           // Окно закрывается только для пачки (I7): в частичном - строки
           // удержанных моделей и индекс головы не трогаются (шаг 57).
-          partial
-              ? _localStorage.confirmHistoryQueueHead(localItems.keys)
-              : _localStorage.clearHistoryQueueHead();
+          _closeHistoryWindow(partial: partial, ids: localItems.keys);
           _accessDeniedCallback(localchanges);
           return 0; // Ошибка доступа
         }
@@ -2528,9 +2561,7 @@ class Repository {
         if (mergeConflict) {
           _rollbackLastTransaction(oldItems, localRegistries);
           // Окно закрывается только для пачки (I7) - как в denied-ветке выше.
-          partial
-              ? _localStorage.confirmHistoryQueueHead(localItems.keys)
-              : _localStorage.clearHistoryQueueHead();
+          _closeHistoryWindow(partial: partial, ids: localItems.keys);
           _informListenersMergeConflict(localUpdates, remoteUpdates);
           return 0; // Конфликт слияния
         }
@@ -2594,14 +2625,9 @@ class Repository {
             _adoptMeIfMine(model);
           }
         }
-        // Перестановка базы окна (I5): синхронно следом за storeItems, без
-        // await между - правка пользователя не может вклиниться в pend и
-        // уехать в базу как «не изменённая локально» (R6). Частичное окно
-        // закрывается только для пачки (confirm): строки удержанных моделей
-        // и индекс головы не трогаются - их база остаётся свежей (I3/I6).
-        partial
-            ? _localStorage.confirmHistoryQueueHead(localItems.keys)
-            : _localStorage.clearHistoryQueueHead();
+        // Перестановка базы окна: синхронно следом за storeItems (I5/R6 -
+        // см. [_closeHistoryWindow]).
+        _closeHistoryWindow(partial: partial, ids: localItems.keys);
         // Релея (D4): реестры этой записи подтверждены облаком - их головы
         // можно объявлять пирам (исходящие объявления идут только по ним).
         _meshSync?.noteConfirmedRegistries(localRegistries.keys.toSet());
