@@ -304,5 +304,57 @@
     "settingsSectionAbout": "О приложении",
     "settingsAboutApp": "Приложение",
     "settingsAboutVersion": "Версия",
-    "settingsAboutBuild": "Сборка"
+    "settingsAboutBuild": "Сборка",
+    "settingsSectionMesh": "Локальная сеть",
+    "settingsMeshOpen": "Устройства и сопряжение",
+    "meshPageTitle": "Обмен по локальной сети",
+    "meshEnabledLabel": "Обмен по локальной сети",
+    "meshEnabledHint": "Передаёт изменения напрямую между сопряжёнными вашими устройствами в одной Wi‑Fi сети. Облако по-прежнему хранит всё как раньше.",
+    "meshDeviceLabel": "Это устройство",
+    "meshBeaconHealthy": "Маяк: работает",
+    "meshBeaconSendError": "Маяк: сеть блокирует обнаружение — сопряжение по QR-коду работает",
+    "meshPairingSection": "Сопряжение устройства",
+    "meshPairingHint": "Покажите код этого устройства и отсканируйте его вторым устройством или вставьте код другого устройства ниже.",
+    "meshShowQr": "Показать мой код",
+    "meshScanQr": "Сканировать код",
+    "meshPayloadHint": "Код с другого устройства",
+    "meshConnectButton": "Сопрячь",
+    "meshQrDialogTitle": "Код сопряжения",
+    "meshQrDialogHint": "Отсканируйте этот код на другом устройстве.",
+    "meshQrDialogUnavailable": "Mesh выключен — включите обмен, чтобы показать код",
+    "meshPairingWaiting": "Ожидаем подтверждение на другом устройстве…",
+    "meshPairingSuccess": "Сопряжено с {name}",
+    "@meshPairingSuccess": {
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "meshPairingFailed": "Сопряжение не удалось",
+    "meshIncomingTitle": "Запрос сопряжения",
+    "meshIncomingText": "Устройство «{name}» хочет сопрячься с этим по локальной сети.",
+    "@meshIncomingText": {
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "meshApprove": "Подтвердить",
+    "meshReject": "Отклонить",
+    "meshPeersSection": "Сопряжённые устройства",
+    "meshNoPeers": "Пока нет сопряжённых устройств",
+    "meshPeerConnected": "на связи",
+    "meshPeerOffline": "не в сети",
+    "meshUnpair": "Забыть",
+    "meshUnpairConfirmTitle": "Забыть устройство?",
+    "meshUnpairConfirmText": "Устройство {name} больше не будет получать изменения с этого. Отключите его и на другом устройстве.",
+    "@meshUnpairConfirmText": {
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    }
 }

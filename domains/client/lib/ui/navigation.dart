@@ -385,18 +385,37 @@ AppRouterDelegate({
           for (var i = first; i < navStack.length; i++)
             MaterialPage(
               key: ObjectKey(navStack[i]),
-              child: Function.apply(
+              child: _buildPage(
                 _routes[navStack[i].path] ?? unknownRoute.constructor,
-                [repository],
-                _routes[navStack[i].path] != null ?
-                  navStack[i].args.map((key, value) => MapEntry(Symbol(key), value)) :
-                  unknownRoute.args.map((key, value) => MapEntry(Symbol(key), value))
-              )
+                navStack[i].path,
+                _routes[navStack[i].path] != null
+                    ? navStack[i].args
+                    : unknownRoute.args,
+              ),
             )
         ],
         onDidRemovePage: handlePageRemoved,
       ),
     );
+  }
+
+  /// Сборка страницы из записи истории. Stale-записи (страница изменила
+  /// набор аргументов между сохранением стека и сборкой - например,
+  /// сломанная запись '(/settings, {id: mesh})' с устройства до фикса
+  /// свёртки вложенных путей) заживляют сборкой без аргументов: страница
+  /// умеет строиться сама, потеря id при возврате по истории безвозвратна
+  /// только для записи, у которой аргументы больше не имеют смысла.
+  Widget _buildPage(Function constructor, String path, Map args) {
+    try {
+      return Function.apply(
+        constructor,
+        [repository],
+        args.map((key, value) => MapEntry(Symbol(key), value)),
+      ) as Widget;
+    } on NoSuchMethodError catch (error) {
+      print('Page $path rejected stale args, rebuilding without them: $error');
+      return Function.apply(constructor, [repository]) as Widget;
+    }
   }
 
   // Преобразуем веб-ссылку в запись стека: известный маршрут - как есть,
@@ -471,6 +490,21 @@ AppRouterDelegate({
   ) {
     final uri = Uri.parse(routeName);
     final symbolArguments = (arguments ?? Map<String, dynamic>()) as Map<String, dynamic>;
+
+    // Зарегистрированный маршрут - самостоятельная страница: свёртка
+    // «последний сегмент = id» (для '/tasklist/<id>') к нему не применяется,
+    // иначе '/settings/mesh' давал бы SettingsPage({id: 'mesh'}) -
+    // NoSuchMethodError и серый экран на каждом открытии (баг 30.12, PR 3).
+    if (_routes.containsKey(uri.path)) {
+      return (
+        entry: NavStackEntry(
+          uri.path,
+          {...symbolArguments, ...uri.queryParameters},
+          tab: _inheritTab(uri.path),
+        ),
+        uri: uri,
+      );
+    }
 
     // Достаем идентификатор из маршрута
     final id = uri.path.split('/').last;

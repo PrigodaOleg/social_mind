@@ -26,4 +26,6 @@ export 'pages/invitation.dart';
 export 'pages/notifications.dart';
 export 'pages/qr_scanner.dart';
 export 'pages/settings_page.dart';
+export 'pages/mesh_page.dart';
+export 'widgets/mesh_pairing_listener.dart';
 export 'timeline/life_timeline_screen.dart';

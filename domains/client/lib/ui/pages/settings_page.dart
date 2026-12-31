@@ -58,6 +58,8 @@ class SettingsPage extends StatelessWidget {
           const SizedBox(height: 16),
           _StoragesSection(repository: repository),
           const SizedBox(height: 16),
+          _MeshSection(repository: repository),
+          const SizedBox(height: 16),
           _AboutSection(titleStyle: sectionTitleStyle),
         ],
       ),
@@ -231,6 +233,49 @@ class _StoragesSection extends StatelessWidget {
     return _InfoRow(
       label: entry.key,
       value: enabled ? instance : '$instance · ${l.settingsStorageDisabled}',
+    );
+  }
+}
+
+/// Секция «Локальная сеть» (шаг 51): вход на страницу mesh (включение
+/// обмена, сопряжение по QR, список сопряжённых устройств, health маяка).
+class _MeshSection extends StatelessWidget {
+  const _MeshSection({required this.repository});
+
+  final Repository repository;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final palette = TimelinePalette.of(Theme.of(context).brightness);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          l.settingsSectionMesh,
+          style: TextStyle(
+            color: palette.textSecondary,
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            letterSpacing: 0.2,
+          ),
+        ),
+        const SizedBox(height: 8),
+        _SectionCard(
+          child: Material(
+            type: MaterialType.transparency,
+            // Material-обёртка: фон карточки (DecoratedBox) глушит чернила
+            // ListTile - фреймворк требует Material под ним.
+            child: ListTile(
+              key: UiKeys.meshSettingsTile,
+              leading: const Icon(Icons.lan_outlined),
+              title: Text(l.settingsMeshOpen),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).pushNamed(MeshPage.routeName),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
