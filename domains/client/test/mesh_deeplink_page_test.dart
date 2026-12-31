@@ -12,7 +12,7 @@ import 'package:kinnee/ui/pages/mesh_page.dart';
 
 import 'fake_local_storage.dart';
 
-/// FakeLocalStorage сpersist-ом настроек пользователя (базовый класс их
+/// FakeLocalStorage с persist-ом настроек пользователя (базовый класс их
 /// не хранит): без этого тумблер не «прилипает» и mesh не стартует.
 class _SettingsFakeStorage extends FakeLocalStorage {
   final userSettings = <String, Map<String, dynamic>>{};

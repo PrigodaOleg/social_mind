@@ -107,7 +107,7 @@ class _MeshPairingListenerState extends State<MeshPairingListener> {
       // Показ не состоялся: НЕ залипать в очереди (баг фермы: флаг остался
       // true, следующие запросы молча копились) и честно отказать пиру -
       // иначе он висит до 120-секундного таймаута одобрения.
-      print('Mesh pairing dialog failed: $e');
+      meshLog('pairing dialog failed', e);
     } finally {
       _dialogOpen = false;
     }

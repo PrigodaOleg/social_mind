@@ -695,8 +695,12 @@ class MeshStorage {
 
   Future<String?> _ownLanAddressCached() async {
     final now = DateTime.now();
-    if (now.difference(_ownLanAddressAt) < const Duration(seconds: 60)) {
-      return _ownLanAddress;
+    final cached = _ownLanAddress;
+    // null не кешируется: транзиентный сбой localLanAddress не должен
+    // выключать фильтр самоприёма на минуту (окно dial-to-self).
+    if (cached != null &&
+        now.difference(_ownLanAddressAt) < const Duration(seconds: 60)) {
+      return cached;
     }
     String? address;
     try {
@@ -704,8 +708,10 @@ class MeshStorage {
     } on Object {
       address = null;
     }
-    _ownLanAddress = address;
-    _ownLanAddressAt = now;
+    if (address != null) {
+      _ownLanAddress = address;
+      _ownLanAddressAt = now;
+    }
     return address;
   }
 

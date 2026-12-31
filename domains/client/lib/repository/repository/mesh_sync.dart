@@ -461,11 +461,13 @@ class MeshSync {
     // «принято по mesh» больше не нужны: следующая правка той же модели -
     // уже своя, она переотправляется свободно (правило 8).
     _pruneReceivedStates();
-    final bases = _repo.localStorage.getNextItemsFromHistoryQueue();
     final edits = <String, Map<String, dynamic>>{};
     for (final item in editsSnapshot) {
       if (item is! Model) continue;
-      final base = bases[item.id];
+      // База - адресная строка head-пакета (getHistoryHeadItem): тот же
+      // снимок, что читает getNextItemsFromHistoryQueue, но по одной
+      // модели (шаг 51, правила 3-4).
+      final base = _repo.localStorage.getHistoryHeadItem(item.id);
       edits[item.id] = {
         'model': item.toJson(),
         if (base is Model) 'base': base.toJson(),
@@ -729,12 +731,12 @@ class MeshSync {
     // повтор того же пакета ничего не изменит: ref помечаем принятым.
     _rememberRef(package.ref);
     if (conflictsLocal.isNotEmpty) {
-      print('Mesh: package conflicts on ${conflictsLocal.keys.length} '
+      meshLog('package conflicts on ${conflictsLocal.keys.length} '
           'model(s) - local state kept, cloud will settle');
       _repo.informMergeConflictFromMesh(conflictsLocal, conflictsRemote);
     }
     if (toApply.isNotEmpty || toDelete.isNotEmpty) {
-      print('Mesh: accepted forwarded package '
+      meshLog('accepted forwarded package '
           '(${toApply.length} edits, ${toDelete.length} deletes)');
       // Счётчик «не подтверждено» обновляется сразу (находка ревью PR 3).
       _repo.notifyPendingChangesFromMesh();
