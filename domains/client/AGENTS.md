@@ -914,6 +914,23 @@ Exposition — вся интеграция).
   (`kMeshPairRouteName`, таблица routes app.dart; `MeshPage(repo, {d})`)
   — payload попадает в поле ручного ввода, подключения по ссылке нет
   (D6: подтверждает второй экран).
+- **Ферма-грабли mesh (31.12.2026, PR 4):** (1) самоприём broadcast'а маяка
+  на части сетей — sighting с собственного LAN-адреса И своего
+  listener-порта режется в `_matchBeacon` (иначе dial-to-self: метка своя
+  для пира = HMAC попарного ключа; peer на той же машине отличается
+  портом — проходит, loopback-тесты живого маяка зелёные); (2) LAN-линк
+  биндит ЭФЕМЕРНЫЙ порт — рестарт приложения делает все адреса пиров
+  устаревшими, переучивание маяком ~15-45 с (не рестартовать между
+  сопряжением и сценарием); (3) debug-JIT криптора рукопожатия на low-end
+  (MT6771) ~5.5 с — бюджет handshakeTimeout 30 с, ферменные mesh-e2e
+  гонять на debug терпеливо (сопряжение ~10-14 с) или на release; (4)
+  `dart:developer.log` в logcat standalone-APK НЕ попадает — meshLog
+  печатает print'ом; (5) «aviation+Wi-Fi» на стенде фермы НЕ изолирует
+  от облака (роутер с uplink: RTDB достижим из Wi-Fi) — честный офлайн
+  для доставки по mesh требует сети без uplink, иначе 'Sync deferred
+  (offline)' не появится и пересылка не триггерится; (6) MeshPairingListener
+  в builder'е MaterialApp.router живёт НАД Navigator'ом — диалог одобрения
+  только через navigatorKey делегата (тест mesh_pairing_listener_test).
 - **Сопряжение (D6):** QR `type: 'meshPair'` (оффер: ключи + адрес LAN) +
   подтверждение на экране первого устройства (глобальный диалог —
   `MeshPairingListener` в app.dart builder, поток `Repository.meshPairingRequests`
