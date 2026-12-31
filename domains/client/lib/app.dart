@@ -183,8 +183,14 @@ class _AppState extends State<App> {
             child ?? const SizedBox.shrink(),
             SyncActivityIndicator(repository: _routerDelegate.repository),
             // Диалог подтверждения входящего запроса сопряжения mesh (D6):
-            // виден на любом экране.
-            MeshPairingListener(repository: _routerDelegate.repository),
+            // виден на любом экране. navigatorKey делегата обязателен:
+            // builder живёт НАД Router'ом, у этого context предка-Navigator
+            // нет (баг фермы 31.12.2026: showDialog бросал, запрос сопряжения
+            // терялся, обе стороны висели до таймаута одобрения).
+            MeshPairingListener(
+              repository: _routerDelegate.repository,
+              navigatorKey: _routerDelegate.navigatorKey,
+            ),
           ],
         ),
         // Браузеры могут отдавать локали без языка (und/ничего) или локали,

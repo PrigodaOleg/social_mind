@@ -1064,8 +1064,11 @@ class MeshStorage {
       await hs.session
           .send(MeshPairRequestData(device: _ownDevice()).toFrame());
       final acceptFrame = await _firstFrame(hs.session,
-          const {kFramePairAccept}, config.pairingApprovalTimeout);
+          const {kFramePairAccept}, config.pairingApprovalTimeout,
+          what: 'pairAccept');
       if (acceptFrame == null) {
+        // Причина - в логе _firstFrame (frame error/closed/timeout).
+        meshLog('mesh pairing failed', 'peer did not confirm');
         throw const MeshUnavailable(
             MeshUnavailable.rejected, 'pairing was not confirmed');
       }
@@ -1215,7 +1218,8 @@ class MeshStorage {
     final session = hs.session;
     final peerId = hs.peerIdentity.deviceId;
     final reqFrame = await _firstFrame(session, const {kFramePairRequest},
-        config.pairingApprovalTimeout);
+        config.pairingApprovalTimeout,
+        what: 'pairRequest');
     MeshPairRequestData? req;
     if (reqFrame != null) req = MeshPairRequestData.tryParse(reqFrame);
     if (req == null ||
@@ -1251,6 +1255,12 @@ class MeshStorage {
     }
     _pendingPairings.remove(peerId);
     if (!approved) {
+      // Причина в логе обязательна: молчаливый таймаут одобрения (пир
+      // висел 120 с, вторая сторона - «pairing was not confirmed») не
+      // отличить от обрыва канала (ферма 31.12.2026).
+      meshLog(
+          'mesh incoming pairing ${pending.decision.isCompleted ? 'declined' : 'timed out'}',
+          req.device.name);
       if (!pending.result.isCompleted) {
         pending.result.completeError(
             const MeshUnavailable(MeshUnavailable.rejected, 'declined'));
@@ -1306,6 +1316,7 @@ class MeshStorage {
   }
 
   Future<void> _rejectWith(MeshSession session, String code) async {
+    meshLog('mesh rejecting peer', code);
     try {
       await session.send(MeshErrorData(code: code).toFrame());
     } on Object {
@@ -1315,22 +1326,40 @@ class MeshStorage {
   }
 
   /// Первый кадр заданного типа. `null` = неожиданный кадр/таймаут/закрытие.
+  /// Причина завершения - в лог: молчаливый null не отличить от обрыва
+  /// (ферма 31.12.2026 - запрос одобрения терялся в UI незаметно).
   Future<MeshFrame?> _firstFrame(
-      MeshSession session, Set<String> types, Duration timeout) async {
+    MeshSession session,
+    Set<String> types,
+    Duration timeout, {
+    String what = 'frame',
+  }) async {
     final completer = Completer<MeshFrame?>();
     late StreamSubscription<MeshFrame> sub;
     sub = session.frames.listen((frame) {
       if (!completer.isCompleted) {
-        completer.complete(types.contains(frame.type) ? frame : null);
+        if (types.contains(frame.type)) {
+          completer.complete(frame);
+        } else {
+          completer.complete(null);
+          meshLog('mesh first frame $what: unexpected frame ${frame.type}');
+        }
       }
       sub.cancel();
     }, onError: (Object e) {
-      if (!completer.isCompleted) completer.complete(null);
+      if (!completer.isCompleted) {
+        completer.complete(null);
+        meshLog('mesh first frame $what: stream error', e);
+      }
     }, onDone: () {
-      if (!completer.isCompleted) completer.complete(null);
+      if (!completer.isCompleted) {
+        completer.complete(null);
+        meshLog('mesh first frame $what: stream closed');
+      }
     });
     return completer.future.timeout(timeout, onTimeout: () {
       unawaited(sub.cancel());
+      meshLog('mesh first frame $what: timeout', timeout.toString());
       return null;
     });
   }
