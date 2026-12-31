@@ -1305,6 +1305,125 @@ void main() {
       }
     });
   });
+
+  group('бюджет рукопожатия (ферма 31.12.2026: debug-JIT крипто на low-end)', () {
+    test('конфиг: бюджет рукопожатия покрывает медленную криптоработу', () {
+      // Ответчик на MT6771 в debug считает ~5.5 с (>5 с старого бюджета) -
+      // молчаливый таймаут рвал сопряжение живых устройств.
+      expect(
+        const MeshStorageConfig().handshakeTimeout,
+        greaterThanOrEqualTo(const Duration(seconds: 30)),
+      );
+    });
+
+    test('медленный ответчик: сопряжение сходится в бюджете инициатора',
+        () async {
+      final logs = <String>[];
+      await runZoned(() async {
+        final net = MemoryMeshNetwork();
+        // Ответчик (оффер-сторона) получает байты с задержкой - как debug
+        // крипторабота low-end.
+        final offer = MeshStorage(
+            link: _SlowResponderLink(net.bind('a'),
+                delay: const Duration(milliseconds: 150)),
+            config: const MeshStorageConfig(
+              pushTimeout: Duration(seconds: 3),
+              handshakeTimeout: Duration(seconds: 3),
+              connectTimeout: Duration(seconds: 3),
+            ),
+            keyStore: MemoryMeshKeyStore(),
+            peerStore: MemoryMeshPeerStore());
+        final confirm = MeshStorage(
+            link: net.bind('b'),
+            // Бюджет инициатора больше пути hs1+hs2 задержки+крипто.
+            config: const MeshStorageConfig(
+              pushTimeout: Duration(seconds: 3),
+              handshakeTimeout: Duration(milliseconds: 400),
+              connectTimeout: Duration(seconds: 3),
+            ),
+            keyStore: MemoryMeshKeyStore(),
+            peerStore: MemoryMeshPeerStore());
+        try {
+          await offer.start('user-1');
+          await confirm.start('user-1');
+          final requestFuture = offer.pairingRequests.first;
+          final offerMesh = await offer.beginPairing(addressHost: 'a');
+          final confirmFuture = confirm.confirmPairing(offerMesh);
+          final request = await requestFuture.timeout(const Duration(seconds: 5));
+          await offer.approvePairing(request.device.deviceId);
+          await confirmFuture.timeout(const Duration(seconds: 10));
+          expect(offer.peersSnapshot.single.connected, isTrue);
+          expect(confirm.peersSnapshot.single.connected, isTrue);
+        } finally {
+          await offer.dispose();
+          await confirm.dispose();
+        }
+      }, zoneSpecification: ZoneSpecification(print: (self, parent, zone, line) {
+        logs.add(line);
+        parent.print(zone, line);
+      }));
+      expect(logs.any((l) => l.contains('mesh pairing failed')), isFalse,
+          reason: 'в бюджете инициатора сопряжение проходит без отказа');
+    });
+
+    test('медленный ответчик вне бюджета: таймаут инициатора в лог, '
+        'сессия на мёртвом канале не строится', () async {
+      final logs = <String>[];
+      await runZoned(() async {
+        final net = MemoryMeshNetwork();
+        final offer = MeshStorage(
+            link: _SlowResponderLink(net.bind('a'),
+                delay: const Duration(milliseconds: 300)),
+            config: const MeshStorageConfig(
+              pushTimeout: Duration(seconds: 3),
+              handshakeTimeout: Duration(seconds: 3),
+              connectTimeout: Duration(seconds: 3),
+            ),
+            keyStore: MemoryMeshKeyStore(),
+            peerStore: MemoryMeshPeerStore());
+        final confirm = MeshStorage(
+            link: net.bind('b'),
+            // Вне бюджета: 100 мс < 300 мс задержки - сигнатура фермы.
+            config: const MeshStorageConfig(
+              pushTimeout: Duration(seconds: 3),
+              handshakeTimeout: const Duration(milliseconds: 100),
+              connectTimeout: Duration(seconds: 3),
+            ),
+            keyStore: MemoryMeshKeyStore(),
+            peerStore: MemoryMeshPeerStore());
+        try {
+          await offer.start('user-1');
+          await confirm.start('user-1');
+          final offerMesh = await offer.beginPairing(addressHost: 'a');
+          await expectLater(
+            confirm.confirmPairing(offerMesh),
+            throwsA(isA<MeshUnavailable>()
+                .having((e) => e.code, 'code', MeshUnavailable.timeout)),
+          );
+          // Ответчик успевает отметить отказ канала; сессия НЕ строится.
+          await Future<void>.delayed(const Duration(milliseconds: 600));
+        } finally {
+          await offer.dispose();
+          await confirm.dispose();
+        }
+      }, zoneSpecification: ZoneSpecification(print: (self, parent, zone, line) {
+        logs.add(line);
+        parent.print(zone, line);
+      }));
+      expect(
+        logs.any((l) => l.contains('mesh pairing failed')),
+        isTrue,
+        reason: 'инициатор пишет причину отказа (было: молча)',
+      );
+      expect(
+        logs.any((l) => l.contains('mesh session ended')),
+        isFalse,
+        reason: 'сессия на мёртвом канале не строится - сигнатура фермы '
+            "('channel done' + 'link closed' без лога ошибки) закреплена "
+            'как регрессия',
+      );
+    });
+  });
 }
 
 MeshPackageFrame _package(String deviceId, String ref) => MeshPackageFrame(
@@ -1314,6 +1433,74 @@ MeshPackageFrame _package(String deviceId, String ref) => MeshPackageFrame(
       edits: const [],
       deletes: const [],
     );
+
+/// Линк с ЗАДЕРЖКОЙ входящих байт у ответчика - воспроизведение бюджетной
+/// проблемы фермы (debug-JIT крипторабота low-end длиннее бюджета
+/// инициатора) на memory-линке.
+class _SlowResponderLink implements MeshLink {
+  final MemoryMeshLink inner;
+  final Duration delay;
+
+  _SlowResponderLink(this.inner, {required this.delay});
+
+  @override
+  String get name => 'memory-slow';
+
+  @override
+  int? get listenPort => inner.listenPort;
+
+  @override
+  bool get isStarted => inner.isStarted;
+
+  @override
+  Future<void> start() => inner.start();
+
+  @override
+  Future<void> stop() => inner.stop();
+
+  @override
+  Future<String?> localLanAddress() => inner.localLanAddress();
+
+  @override
+  Stream<MeshLinkConnection> get incoming =>
+      inner.incoming.map((conn) => _DelayedConnection(conn, delay));
+
+  @override
+  Future<MeshLinkConnection> connect(
+    MeshLinkEndpoint endpoint, {
+    Duration timeout = const Duration(seconds: 5),
+  }) =>
+      inner.connect(endpoint, timeout: timeout);
+}
+
+class _DelayedConnection implements MeshLinkConnection {
+  final MeshLinkConnection inner;
+  final Duration delay;
+
+  _DelayedConnection(this.inner, this.delay);
+
+  @override
+  Stream<List<int>> get bytes async* {
+    // Отмена слушателя (пир ушёл по таймауту) не рождает ошибок: генератор
+    // просто прекращает доставку на ближайшей точке остановки.
+    await for (final chunk in inner.bytes) {
+      await Future<void>.delayed(delay);
+      yield chunk;
+    }
+  }
+
+  @override
+  Future<void> get done => inner.done;
+
+  @override
+  Future<void> send(List<int> bytes) => inner.send(bytes);
+
+  @override
+  Future<void> close() => inner.close();
+
+  @override
+  String get description => '${inner.description} (slow)';
+}
 
 /// Внешний enc-кадр с испорченным MAC (AAD = sessionId сессии) — для
 /// проверки fault-пути и реконнекта после него.

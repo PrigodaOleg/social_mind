@@ -36,7 +36,13 @@ class MeshStorageConfig {
 
   const MeshStorageConfig({
     this.pushTimeout = const Duration(seconds: 10),
-    this.handshakeTimeout = const Duration(seconds: 5),
+    // Бюджет криптоработы ОБЕИХ сторон, не только сети: чистый Dart-крипто
+    // в debug-JIT на low-end (MT6771) считает ответчика ~5.5 с, инициатора
+    // ~3-4 с (замер фермы 31.12.2026) - 5 с рвал рукопожатие на живых
+    // устройствах (release/AOT в 3-5 раз быстрее, поэтому mesh-test3
+    // проходил). Таймаут лишь ограничивает отчёт о мёртвом пире; успех
+    // возвращается сразу по завершении обеих сторон.
+    this.handshakeTimeout = const Duration(seconds: 30),
     this.connectTimeout = const Duration(seconds: 5),
     this.pairingApprovalTimeout = const Duration(seconds: 120),
   });
@@ -1017,6 +1023,10 @@ class MeshStorage {
       hs = await MeshHandshake.initiator(channel, _identity!,
           timeout: config.handshakeTimeout);
     } on MeshHandshakeException catch (e) {
+      // В logcat standalone-APK иначе пусто: ферма 31.12.2026 - таймаут
+      // рукопожатия дебажился вслепую (медленная debug-JIT крипто на
+      // low-end ответчике длиннее бюджета инициатора).
+      meshLog('mesh pairing failed', e);
       await channel.close();
       throw MeshUnavailable(
           e.code == kHandshakeTimeoutCode
@@ -1024,6 +1034,7 @@ class MeshStorage {
               : MeshUnavailable.rejected,
           'handshake: ${e.code}');
     } on Object catch (e) {
+      meshLog('mesh pairing failed', e);
       await channel.close();
       throw MeshUnavailable(MeshUnavailable.rejected, 'handshake failed: $e');
     }
@@ -1210,6 +1221,18 @@ class MeshStorage {
     if (req == null ||
         req.device.deviceId != peerId ||
         req.device.userId != _userId) {
+      // Диагностика фермы: молчаливый отказ ответчика не отличить от
+      // обрыва канала - причина обязательна (пустой кадр = пир ушёл,
+      // не разобрался = битый запрос, расхождение id/userId = чужой).
+      meshLog(
+          'mesh incoming pairing rejected',
+          reqFrame == null
+              ? 'no pairRequest (peer left)'
+              : req == null
+                  ? 'bad pairRequest'
+                  : req.device.deviceId != peerId
+                      ? 'deviceId mismatch'
+                      : 'userId mismatch');
       await _rejectWith(session, MeshUnavailable.rejected);
       return;
     }
@@ -1705,6 +1728,9 @@ class MeshStorage {
         hs = await MeshHandshake.initiator(channel, _identity!,
             timeout: config.handshakeTimeout);
       } on Object catch (e) {
+        // Причину в лог: таймаут криптоработы ответчика vs сеть не отличить
+        // молча (ферма 31.12.2026).
+        meshLog('mesh connect handshake failed ($endpoint)', e);
         await channel.close();
         lastError = e;
         continue;
