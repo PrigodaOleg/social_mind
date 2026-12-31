@@ -22,9 +22,13 @@ import 'qr_scanner.dart';
 class MeshPage extends StatefulWidget {
   static const routeName = '/settings/mesh';
 
-  const MeshPage(this.repository, {super.key});
+  const MeshPage(this.repository, {super.key, this.d});
 
   final Repository repository;
+
+  /// Payload QR-оффера из диплинка `/meshPair?d=<payload>` (шаг 51 PR 4):
+  /// заполняет поле ручного ввода - подключение остаётся за пользователем.
+  final String? d;
 
   @override
   State<MeshPage> createState() => _MeshPageState();
@@ -34,6 +38,17 @@ class _MeshPageState extends State<MeshPage> {
   final _payloadController = TextEditingController();
   bool _pairingBusy = false;
   String? _pairingError;
+
+  @override
+  void initState() {
+    super.initState();
+    // Payload из диплинка - в поле ручного ввода (автоподключения нет:
+    // сопряжение подтверждается на втором устройстве, решение за юзером).
+    final d = widget.d;
+    if (d != null && d.isNotEmpty) {
+      _payloadController.text = d;
+    }
+  }
 
   @override
   void dispose() {

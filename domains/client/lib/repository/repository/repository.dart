@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:kinnee/local_storage/local_storage.dart';
 import 'package:kinnee/local_storage/migrations.dart';
 import 'package:kinnee/remote_storage/remote_storage.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/widgets.dart';
 import 'package:hashlib/hashlib.dart';
 
@@ -384,8 +385,10 @@ class Repository {
             UserSecretsMeshPeerStore(_LocalStorageMeshSecrets(this)),
       );
     } on Object catch (e) {
-      // web (нет dart:io) - mesh не существует, посадка no-op.
-      print('Mesh is not available on this platform: $e');
+      // web (нет dart:io) - mesh не существует, посадка no-op (D10): шум
+      // «не доступно» на каждый логин/тумблер не печатается (ревью PR 3) -
+      // на web это штатный путь, а не сбой. Не-web платформа - сбой в лог.
+      if (!kIsWeb) print('Mesh is not available on this platform: $e');
       return null;
     }
   }
@@ -1185,6 +1188,33 @@ class Repository {
   /// секреты переносятся из прежнего кеша). Правило 7 раздела 2.3.
   void adoptMeIfMine(Model model) {
     _adoptMeIfMine(model);
+  }
+
+  /// Публичный крючок mesh-конвейера ([MeshSync]): очередь исходящих
+  /// изменилась вне saveModel/deleteModel (приём mesh-пакета пересылки,
+  /// PR 4) — счётчик «не подтверждено» и метки обновляются сразу,
+  /// а не на ближайшем цикле (находка ревью PR 3).
+  void notifyPendingChangesFromMesh() {
+    _notifyPendingChanges();
+  }
+
+  /// Публичный крючок mesh-конвейера ([MeshSync]): 3-way слияние при приёме
+  /// пакета пересылки (правила 3-4 раздела 2.3 дизайна, PR 4) — тот же
+  /// ребейз, что на коллизии облака ([_rebaseModel]). null — одно поле
+  /// изменили обе стороны по-разному: правило 3 оставляет своё получателю,
+  /// правило 4 — подтверждённое состояние.
+  Model? rebaseModelForMesh(Model localModel, Model remoteModel, Model? oldModel) {
+    return _rebaseModel(localModel, remoteModel, oldModel);
+  }
+
+  /// Публичный крючок mesh-конвейера ([MeshSync]): уведомить слушателей о
+  /// конфликте слияния при приёме пакета (правило 3: окончательно решит
+  /// облако). Тот же конвейер, что у конфликта облака.
+  void informMergeConflictFromMesh(
+    Map<String, Model> localItems,
+    Map<String, Model> remoteItems,
+  ) {
+    _informListenersMergeConflict(localItems, remoteItems);
   }
 
   void _defaultMergeConflictListener(

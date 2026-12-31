@@ -20,6 +20,7 @@ const _cfg = MeshStorageConfig(
 /// Поставщик конвертов-рекордер: гибкие сценарии ACK/отказа.
 class RecordingProvider implements MeshEnvelopeProvider {
   final packages = <MeshPackageFrame>[];
+  final tailRequests = <(String, MeshTailRequestData)>[];
   final ackGates = <String, Completer<void>>{};
   bool throwOnPackage = false;
   bool hangPackages = false;
@@ -28,7 +29,8 @@ class RecordingProvider implements MeshEnvelopeProvider {
   List<MeshRegistryHead> heads = const [];
 
   @override
-  Future<void> onPackage(MeshPackageFrame package) async {
+  Future<void> onPackage(MeshPackageFrame package,
+      {required String deviceId}) async {
     packages.add(package);
     if (hangPackages) {
       return Completer<void>().future;
@@ -43,7 +45,9 @@ class RecordingProvider implements MeshEnvelopeProvider {
   }
 
   @override
-  Future<MeshTailData> onTailRequest(MeshTailRequestData request) async {
+  Future<MeshTailData> onTailRequest(MeshTailRequestData request,
+      {required String deviceId}) async {
+    tailRequests.add((deviceId, request));
     final hook = onTail;
     if (hook == null) {
       throw StateError('no tail');
@@ -53,7 +57,8 @@ class RecordingProvider implements MeshEnvelopeProvider {
 
   @override
   Future<Map<String, Map<String, dynamic>>> onModelsRequest(
-      List<String> modelIds) async {
+      List<String> modelIds,
+      {required String deviceId}) async {
     return {
       for (final id in modelIds)
         if (models.containsKey(id)) id: models[id]!,
@@ -61,7 +66,7 @@ class RecordingProvider implements MeshEnvelopeProvider {
   }
 
   @override
-  List<MeshRegistryHead> helloHeads() => heads;
+  List<MeshRegistryHead> helloHeads({String? deviceId}) => heads;
 }
 
 /// Два хранилища на одной memory-сети.
@@ -561,6 +566,9 @@ void main() {
         expect(seenRequest!.registryId, 'r1');
         expect(seenRequest!.from, 0);
         expect(seenRequest!.to, isNull);
+        // D8 (PR 4): колбэк провайдера несёт ПИРА (B запрашивал - для A
+        // пир это B) - фильтр «какому пиру какие кластеры» решает поставщик.
+        expect(f.providerA.tailRequests.single.$1, f.bId);
       } finally {
         await f.dispose();
       }

@@ -127,6 +127,13 @@ class MemoryLocalStorage extends LocalStorage {
   }
 
   @override
+  dynamic getHistoryHeadItem(String id) {
+    // Зеркало IsarStorage.getHistoryHeadItem: адресная строка head-пакета -
+    // база 3-way приёма mesh-пакета (шаг 51, правила 3-4).
+    return historyQueue[id];
+  }
+
+  @override
   void clearHistoryQueueHead() {
     // Зеркало IsarStorage (blocker-2 ревью): слитое/отправленное состояние
     // становится базой следующего окна, а не пустой базой - иначе второй

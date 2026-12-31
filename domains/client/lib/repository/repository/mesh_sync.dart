@@ -12,11 +12,18 @@
 ///   - **Пересылка**: при отложенном облаке ([RemoteStorageUnavailable] и
 ///     выход без хранилищ) свои правки из очереди уходят пиру напрямую —
 ///     последняя версия модели + база (снимок head-пакета очереди истории).
-///   - **Приём пакета пересылки**: только БЕЗОПАСНЫЕ правила (v1):
+///   - **Приём пакета пересылки** (PR 4 — полный набор правил 2.5):
 ///     нет ожидающей правки И состояние равно базе — применить и поставить
-///     в очередь; повторы отсекаются по `ref` и равенству состояний;
-///     спорные случаи (у получателя своя правка, состояние != базе) —
-///     отказ: правка доедет облаком от автора («Риски» дизайна).
+///     в очередь; есть ожидающая правка или состояние разошлось с базой —
+///     полевой 3-way ребейз ([Repository.rebaseModelForMesh], база —
+///     head-пакет отправителя через `getHistoryHeadItem`); одно поле
+///     изменили обе стороны — остаётся своё получателя (правило 3) или
+///     подтверждённое (правило 4), слушатели конфликта уведомляются,
+///     окончательно решит облако; новая модель — только с известным
+///     родителем (правило 5); повторы отсекаются по `ref`, эхо — по
+///     равенству состояний; принятое от пира не переотправляется ему
+///     обратно (правило 8). Пакеты обрабатываются по одному (сериализация:
+///     окно «решение → очередь» у параллельных пакетов — находка ревью PR 3).
 ///
 /// Сбои mesh — только в лог (D12), облачный цикл от mesh не зависит.
 library;
@@ -52,6 +59,14 @@ class MeshSync {
   // запускали бы десятки параллельных входящих конвейеров.
   Future<void> _announceChain = Future<void>.value();
 
+  // Пакеты пересылки тоже обрабатываются по одному (PR 4, находка ревью
+  // PR 3): решение «применить/пропустить» читает исходящие очереди и
+  // локальное состояние, а после решения мутирует их - у параллельных
+  // пакетов окно между решением и очередью сходилось к последнему
+  // состоянию (потеря промежуточной правки). 3-way приём читает-мутирует
+  // тем же образом - та же сериализация.
+  Future<void> _packageChain = Future<void>.value();
+
   /// Реестры, подтверждённые облаком В ЭТОЙ СЕССИИ процесса (D4):
   /// исходящие объявления идут только по ним.
   final Set<String> _confirmedRegistries = {};
@@ -65,6 +80,12 @@ class MeshSync {
 
   /// Дедуп принятых пакетов (идемпотентность по `ref`, 2.5).
   final Set<String> _seenPackageRefs = {};
+
+  /// Состояния, принятые по mesh (правило 8, снятие эха): модель ->
+  /// устройство-источник -> JSON. Принятое от пира не переотправляется ему
+  /// обратно; отметка живёт, пока правка модели стоит в исходящей очереди
+  /// (см. [_pruneReceivedStates]).
+  final Map<String, Map<String, dynamic>> _receivedViaMesh = {};
 
   /// Фабрики моделей для разбора конвертов (тот же канонический JSON, что
   /// едет в облако, D1). Неизвестный тип = отказ конверта (D8).
@@ -136,8 +157,10 @@ class MeshSync {
     }
   }
 
-  /// Головы всех кластеров устройства (me + домены, D2) для Hello.
-  List<MeshRegistryHead> helloHeads() {
+  /// Головы всех кластеров устройства (me + домены, D2) для Hello — пирам,
+  /// которым эти кластеры разрешены (D8).
+  List<MeshRegistryHead> helloHeads({String? deviceId}) {
+    if (deviceId != null && !clustersAllowedFor(deviceId)) return const [];
     final heads = <MeshRegistryHead>[];
     for (final registryId in _clusterRegistryIds()) {
       final head = _headOf(registryId);
@@ -204,12 +227,34 @@ class MeshSync {
     _announceChain = run.then((_) {}, onError: (Object _) {});
   }
 
+  // -- D8, отправитель: какому пиру какие кластеры ---------------------------
+
+  /// Фильтр отправителя (D8, расширяемый контракт PR 4): v1 — все кластеры
+  /// СВОИМ устройствам (сопряжение и протокол уже отбивают чужой userId);
+  /// v2 сузит набор по `participantsIds` общего домена. Неизвестный пир —
+  /// запрет (defense in depth: сессия без записи пира конвертов не получает).
+  bool clustersAllowedFor(String deviceId) {
+    if (_repo.myId == null) return false;
+    for (final peer in _mesh.peersSnapshot) {
+      if (peer.deviceId == deviceId) return peer.userId == _repo.myId;
+    }
+    return false;
+  }
+
   // -- Релея, отдача ---------------------------------------------------------
 
   /// Хвост реестра с моделями (запрос пира). Реестр с чужим parentId не
   /// отдаётся: метаданные сверяются с тем, что заявлено в запросе — их там
   /// нет, поэтому сверяем только сам факт локального реестра с этим id.
-  Future<MeshTailData> serveTail(MeshTailRequestData request) async {
+  Future<MeshTailData> serveTail(String deviceId, MeshTailRequestData request) async {
+    if (!clustersAllowedFor(deviceId)) {
+      // Пиру эти кластеры не разрешены (D8): пустой ответ - он останется
+      // на облаке, как при отсутствующем реестре.
+      return MeshTailData(
+        registryId: request.registryId,
+        transactions: const [],
+      );
+    }
     final registry =
         _repo.localStorage.getRegistry(id: request.registryId, count: 1);
     if (registry == null) {
@@ -251,11 +296,15 @@ class MeshSync {
     );
   }
 
-  /// Адресные чтения моделей (запрос пира). v1 — все свои кластеры (D2):
-  /// сессия уже доказала совпадение пользователя.
+  /// Адресные чтения моделей (запрос пира). Фильтр D8 применяется до
+  /// чтения; в v1 — все свои кластеры (сессия уже доказала совпадение
+  /// пользователя).
   Future<Map<String, Map<String, dynamic>>> serveModels(
-      List<String> modelIds) async {
+    String deviceId,
+    List<String> modelIds,
+  ) async {
     final models = <String, Map<String, dynamic>>{};
+    if (!clustersAllowedFor(deviceId)) return models;
     for (final id in modelIds) {
       final model = _repo.localStorage.getItem(id: id);
       if (model is Model) models[id] = model.toJson();
@@ -408,45 +457,139 @@ class MeshSync {
     final editsSnapshot = _repo.outgoingChanges.toList();
     final deletesSnapshot = _repo.outgoingDeletes.toList();
     if (editsSnapshot.isEmpty && deletesSnapshot.isEmpty) return;
+    // Правка покинула очередь (облако подтвердило или откат) - отметки
+    // «принято по mesh» больше не нужны: следующая правка той же модели -
+    // уже своя, она переотправляется свободно (правило 8).
+    _pruneReceivedStates();
     final bases = _repo.localStorage.getNextItemsFromHistoryQueue();
-    final edits = <Map<String, dynamic>>[];
+    final edits = <String, Map<String, dynamic>>{};
     for (final item in editsSnapshot) {
       if (item is! Model) continue;
       final base = bases[item.id];
-      edits.add({
+      edits[item.id] = {
         'model': item.toJson(),
         if (base is Model) 'base': base.toJson(),
-      });
+      };
     }
-    final deletes = <Map<String, dynamic>>[
+    final deletes = <String, Map<String, dynamic>>{
       for (final item in deletesSnapshot)
-        if (item is Model) item.toJson(),
-    ];
+        if (item is Model) item.id: item.toJson(),
+    };
     if (edits.isEmpty && deletes.isEmpty) return;
     final seq = ++_forwardSeq;
-    final package = MeshPackageFrame(
-      deviceId: _mesh.ownDeviceId ?? '',
-      seq: seq,
-      ref: 'f${_mesh.ownDeviceId ?? ''}-$seq',
-      edits: edits,
-      deletes: deletes,
-    );
+
+    // Правило 8 (снятие эха): принятое от пира не переотправляется ему
+    // обратно - пакеты собираются ПО ПИРНО. Пир, от которого модель приехала,
+    // получает пакет без неё; прочие пиры - полный пакет (v1: пересылка
+    // между своими устройствами; delpoi-цепочки A-B-C доходят через B).
+    final peerIds = [
+      for (final peer in _mesh.peersSnapshot) peer.deviceId,
+    ];
+    if (peerIds.isEmpty) {
+      // Пиров нет вовсе: один пакет всем готовым (push сам подключит
+      // известных и вернёт no-peer) - как раньше.
+      final package = MeshPackageFrame(
+        deviceId: _mesh.ownDeviceId ?? '',
+        seq: seq,
+        ref: 'f${_mesh.ownDeviceId ?? ''}-$seq',
+        edits: edits.values.toList(growable: false),
+        deletes: deletes.values.toList(growable: false),
+      );
+      await _pushForward(package);
+      return;
+    }
+    var sentAny = false;
+    var pushFailures = 0;
+    for (var i = 0; i < peerIds.length; i++) {
+      final deviceId = peerIds[i];
+      // Одинаковый ref у всех пиров - пакет один, квитанция от любого из
+      // живых закрывает ожидание; повтор от другого пира отсечётся дедупом.
+      final peerEdits = [
+        for (final entry in edits.entries)
+          if (!_isEchoFor(deviceId, entry.key, entry.value['model']))
+            entry.value,
+      ];
+      final peerDeletes = [
+        for (final entry in deletes.entries)
+          if (!_isEchoFor(deviceId, entry.key, entry.value)) entry.value,
+      ];
+      if (peerEdits.isEmpty && peerDeletes.isEmpty) continue;
+      sentAny = true;
+      final package = MeshPackageFrame(
+        deviceId: _mesh.ownDeviceId ?? '',
+        seq: seq,
+        ref: 'f${_mesh.ownDeviceId ?? ''}-$seq',
+        edits: peerEdits,
+        deletes: peerDeletes,
+      );
+      try {
+        await _mesh.push(package, deviceId: deviceId);
+        meshLog('mesh forwarded to ${_shortId(deviceId)}: '
+            '${peerEdits.length} edits, ${peerDeletes.length} deletes (seq $seq)');
+      } on Object catch (e) {
+        // Нет готового пира / пир ушёл / таймаут: следующий отложенный цикл
+        // повторит (очередь облака не тронута, D3/D4).
+        pushFailures++;
+        meshLog('mesh forward deferred', e);
+      }
+    }
+    if (!sentAny && pushFailures == 0) {
+      // Всё отфильтровано как эхо - переотправлять нечего (правило 8).
+      meshLog('mesh forward skipped: everything is echo');
+    }
+  }
+
+  Future<void> _pushForward(MeshPackageFrame package) async {
     try {
       await _mesh.push(package);
-      meshLog('mesh forwarded ${edits.length} edits, '
-          '${deletes.length} deletes (seq $seq)');
+      meshLog('mesh forwarded ${package.edits.length} edits, '
+          '${package.deletes.length} deletes (seq ${package.seq})');
     } on Object catch (e) {
-      // Нет готового пира / пир ушёл / таймаут: следующий отложенный цикл
-      // повторит (очередь облака не тронута, D3/D4).
       meshLog('mesh forward deferred', e);
     }
   }
+
+  /// Правило 8: состояние [modelJson] уже приезжало этому пиру по mesh -
+  /// обратно не переотправляется.
+  bool _isEchoFor(String deviceId, String modelId, Object? modelJson) {
+    final received = _receivedViaMesh[modelId]?[deviceId];
+    if (received == null) return false;
+    if (modelJson is! Map<String, dynamic>) return false;
+    return _jsonEquals(received, modelJson);
+  }
+
+  /// Отмечает состояние, принятое от пира (правило 8): переотправка ему
+  /// того же состояния - эхо.
+  void _noteReceivedState(String deviceId, Model model) {
+    (_receivedViaMesh[model.id] ??= <String, dynamic>{})[deviceId] =
+        model.toJson();
+  }
+
+  /// Чистит отметки моделей, чьи правки покинули исходящие очереди.
+  void _pruneReceivedStates() {
+    final queuedIds = <String>{
+      for (final item in _repo.outgoingChanges) (item as Model).id,
+      for (final item in _repo.outgoingDeletes) (item as Model).id,
+    };
+    _receivedViaMesh.removeWhere((id, _) => !queuedIds.contains(id));
+  }
+
+  /// Безопасный префикс id для логов (тестовые id короче 8 символов).
+  static String _shortId(String id) => id.length <= 8 ? id : id.substring(0, 8);
 
   // -- Пересылка, входящая -------------------------------------------------------
 
   /// Принимает пакет пересылки (D3: ACK только после надёжной записи).
   /// Бросок любого исключения = отказ: отправитель повторит позже.
-  Future<void> receivePackage(MeshPackageFrame package) async {
+  /// Пакеты обрабатываются по одному ([_packageChain], находка ревью PR 3).
+  Future<void> receivePackage(String deviceId, MeshPackageFrame package) {
+    final run = _packageChain.then((_) => _receivePackage(deviceId, package));
+    _packageChain = run.then((_) {}, onError: (Object _) {});
+    return run;
+  }
+
+  Future<void> _receivePackage(
+      String sourceDeviceId, MeshPackageFrame package) async {
     final myId = _repo.myId;
     if (myId == null) {
       throw const MeshUnavailable(MeshUnavailable.notReady);
@@ -457,109 +600,162 @@ class MeshSync {
     if (_seenPackageRefs.contains(package.ref)) {
       return; // повтор: пакет уже применён ранее (2.5)
     }
-    // Разбираем ВЕСЬ пакет до применения: отказ на половине пути оставил
-    // бы полуприменённый конверт (отправитель повторит его целиком).
-    final parsedEdits = <(Model, Model?)>[];
+    if (!clustersAllowedFor(sourceDeviceId)) {
+      // D8, получатель: этому пиру эти кластеры не разрешены.
+      throw const MeshUnavailable(
+          MeshUnavailable.rejected, 'peer may not write these clusters');
+    }
+    // Структурный разбор ВЕСЬ пакет до применения: не-Map JSON - отказ
+    // пакета целиком (протокольное нарушение; отправитель повторит его).
+    // Неизвестный получателю ТИП модели - не отказ пакета: правка
+    // пропускается и доедет облаком от автора (тип, которого нет у клиента,
+    // пропускается фабрикой - контракт слоя моделей).
+    final parsedEdits = <(Model?, Model?)>[];
     for (final edit in package.edits) {
       final modelJson = edit['model'];
       if (modelJson is! Map<String, dynamic>) {
         throw const MeshUnavailable(MeshUnavailable.rejected, 'bad edit');
       }
-      final model = _parseModel(modelJson);
-      if (model == null) {
-        throw const MeshUnavailable(MeshUnavailable.rejected, 'unknown model');
-      }
       final baseJson = edit['base'];
-      Model? base;
-      if (baseJson != null) {
-        if (baseJson is! Map<String, dynamic>) {
-          throw const MeshUnavailable(MeshUnavailable.rejected, 'bad base');
-        }
-        base = _parseModel(baseJson);
-        if (base == null) {
-          // База должна быть того же типа, что и модель: разобрать её
-          // обязаны, иначе сравнение состояний бессмысленно.
-          throw const MeshUnavailable(MeshUnavailable.rejected, 'bad base');
-        }
+      if (baseJson != null && baseJson is! Map<String, dynamic>) {
+        throw const MeshUnavailable(MeshUnavailable.rejected, 'bad base');
+      }
+      final model = _parseModel(modelJson);
+      final base = baseJson == null ? null : _parseModel(baseJson);
+      // База известного типа обязана разбираться тем же набором фабрик:
+      // иначе сравнение состояний бессмысленно (битый пакет).
+      if (model != null && baseJson != null && base == null) {
+        throw const MeshUnavailable(MeshUnavailable.rejected, 'bad base');
       }
       parsedEdits.add((model, base));
     }
-    final parsedDeletes = <Model>[];
-    for (final deleteJson in package.deletes) {
-      final model = _parseModel(deleteJson);
-      if (model == null) {
-        throw const MeshUnavailable(MeshUnavailable.rejected, 'bad delete');
-      }
-      parsedDeletes.add(model);
-    }
+    final parsedDeletes = <Model?>[
+      // Элементы deletes гарантированно Map (тип кадра протокола);
+      // неизвестный получателю тип -> null, правка пропускается.
+      for (final deleteJson in package.deletes) _parseModel(deleteJson),
+    ];
 
-    // Решения по правкам (безопасные правила v1; 3-way прием - PR 4).
-    final toApply = <Model>[];
+    // Решения по правкам (правила 2.5; 3-way приём - PR 4). Модели,
+    // применённые ТЕМ ЖЕ пакетом раньше по списку, видны следующим
+    // решениям (внутрипакетная цепочка: домен -> список -> задачи).
+    final appliedInPackage = <String, Model>{};
+    // Элемент: (модель к постановке в очередь, необработанный конверт -
+    // для отметки правила 8; merged может отличаться от конверта).
+    final toApply = <(Model, Model)>[];
+    final conflictsLocal = <String, Model>{};
+    final conflictsRemote = <String, Model>{};
     for (final (model, base) in parsedEdits) {
-      if (_hasPendingWrite(model.id)) {
-        // Правило 3: у получателя своя правка - спорный случай, не применяем.
-        throw const MeshUnavailable(
-            MeshUnavailable.rejected, 'local pending edit');
-      }
-      final local = _repo.localStorage.getItem(id: model.id);
+      if (model == null) continue; // неизвестный тип - пропуск, доедет облаком
+      final local =
+          appliedInPackage[model.id] ?? _repo.localStorage.getItem(id: model.id);
       if (local is Model) {
         if (_jsonEquals(local.toJson(), model.toJson())) {
           continue; // эхо/повтор: состояние уже равно присланному
         }
-        // Известная модель без базы: правку без базы применить нельзя
-        // (не с чем сравнить состояние) - отказ.
+        if (_hasPendingWrite(model.id)) {
+          // Правило 3: у получателя своя правка - 3-way тем же ребейзом,
+          // что на коллизии облака (local - получатель, remote - приславший,
+          // old - база отправителя из его head-пакета).
+          final merged = _repo.rebaseModelForMesh(local, model, base);
+          if (merged == null) {
+            // Одно поле изменили обе стороны по-разному: на получателе
+            // остаётся своё, слушатели конфликта уведомляются, окончательно
+            // решит облако.
+            conflictsLocal[model.id] = local;
+            conflictsRemote[model.id] = model;
+            continue;
+          }
+          appliedInPackage[merged.id] = merged;
+          toApply.add((merged, model));
+          continue;
+        }
+        // Правило 4: состояние получателя разошлось с базой без своей
+        // правки (у получателя подтверждённое новее) - 3-way (local -
+        // приславший, remote - подтверждённое состояние получателя);
+        // конфликт поля - подтверждённое выигрывает.
         if (base == null) {
-          throw const MeshUnavailable(
-              MeshUnavailable.rejected, 'no base for known model');
+          // Правку без базы не с чем сравнить - не применяем, доедет
+          // облаком от автора (правило 5).
+          continue;
         }
-        if (!_jsonEquals(local.toJson(), base.toJson())) {
-          // Правило 4/5: состояние не равно базе - не применяем, правка
-          // доедет облаком от автора.
-          throw const MeshUnavailable(
-              MeshUnavailable.rejected, 'state diverged from base');
+        final merged = _repo.rebaseModelForMesh(model, local, base);
+        if (merged == null) {
+          continue; // подтверждённое состояние получателя выигрывает
         }
-      } else {
-        // Новая модель: применять можно только создающий конверт без базы
-        // (правило 5: модель без родителя и с базой не применять).
-        if (base != null) {
-          throw const MeshUnavailable(
-              MeshUnavailable.rejected, 'unknown model with base');
-        }
+        appliedInPackage[merged.id] = merged;
+        toApply.add((merged, model));
+        continue;
       }
-      toApply.add(model);
+      // Правила 2/5: модель получателю неизвестна. Создающий конверт
+      // применяется, только если модель не сирота - есть известный родитель
+      // (или это модель самого пользователя): сироту не маршрутизировать
+      // ни в облако, ни в UI, дождёмся облака/релея родителя.
+      if (!_isNewModelAdoptable(myId, model, appliedInPackage.keys.toSet())) {
+        continue;
+      }
+      appliedInPackage[model.id] = model;
+      toApply.add((model, model));
     }
     // Удаления (правило 6): без ожидающей правки - в очередь; с правкой -
-    // отказ пакета (удаление дождётся облака).
-    final toDelete = <Model>[];
+    // правка остаётся, удаление дождётся облака (по модели, не пакет).
+    final toDelete = <(Model, Model)>[];
     for (final model in parsedDeletes) {
-      if (_hasPendingWrite(model.id)) {
-        throw const MeshUnavailable(
-            MeshUnavailable.rejected, 'delete vs pending edit');
-      }
-      toDelete.add(model);
+      if (model == null) continue; // неизвестный тип - пропуск
+      if (_hasPendingWrite(model.id)) continue;
+      toDelete.add((model, model));
     }
 
     // Применяем: запись в локальное хранилище (head-пакет снимет базу, как
     // у ленивых чтений облака) + очередь исходящих - подтверждает облако.
     if (toApply.isNotEmpty) {
       await _repo.localStorage
-          .storeItems({for (final m in toApply) m.id: m});
-      for (final model in toApply) {
+          .storeItems({for (final (m, _) in toApply) m.id: m});
+      for (final (model, incoming) in toApply) {
         if (model is User && model.id == myId) {
           _repo.adoptMeIfMine(model);
         }
         _repo.outgoingChanges.add(model);
+        // Правило 8: отметка ПРИНЯТОГО конверта (не слияния) - то, что
+        // приехало от пира, ему не переотправляется; слияние может уйти
+        // источнику как ускорение (облако всё равно подтвердит).
+        _noteReceivedState(sourceDeviceId, incoming);
       }
     }
-    for (final model in toDelete) {
+    for (final (model, incoming) in toDelete) {
       _repo.outgoingDeletes.add(model);
+      _noteReceivedState(sourceDeviceId, incoming);
     }
+    // Решения по всем правкам пакета терминальны (применено/эхо/конфликт) -
+    // повтор того же пакета ничего не изменит: ref помечаем принятым.
     _rememberRef(package.ref);
+    if (conflictsLocal.isNotEmpty) {
+      print('Mesh: package conflicts on ${conflictsLocal.keys.length} '
+          'model(s) - local state kept, cloud will settle');
+      _repo.informMergeConflictFromMesh(conflictsLocal, conflictsRemote);
+    }
     if (toApply.isNotEmpty || toDelete.isNotEmpty) {
       print('Mesh: accepted forwarded package '
           '(${toApply.length} edits, ${toDelete.length} deletes)');
+      // Счётчик «не подтверждено» обновляется сразу (находка ревью PR 3).
+      _repo.notifyPendingChangesFromMesh();
       _repo.postponeSync();
     }
+  }
+
+  /// Правило 5: новая модель принимается, только если получатель знает
+  /// её родитель (или это модель самого пользователя); [appliedInPackage] -
+  /// модели, применённые тем же пакетом раньше по списку.
+  bool _isNewModelAdoptable(
+    String myId,
+    Model model,
+    Set<String> appliedInPackage,
+  ) {
+    if (model is User && model.id == myId) return true;
+    for (final parentId in model.parents.keys) {
+      if (appliedInPackage.contains(parentId)) return true;
+      if (_repo.localStorage.getItem(id: parentId) != null) return true;
+    }
+    return false;
   }
 
   /// Есть ли в исходящих очередях правка/удаление этой модели.
@@ -612,24 +808,34 @@ class MeshSync {
 
 /// Поставщик конвертов от репозитория (раздел 2.3, «Релея, отдача»):
 /// хвост - из строк реестра локального хранилища, модели - из Isar.
+/// Доверие по пиру - [MeshSync.clustersAllowedFor] (D8).
 class _MeshRepositoryProvider implements MeshEnvelopeProvider {
   _MeshRepositoryProvider(this._sync);
 
   final MeshSync _sync;
 
   @override
-  Future<MeshTailData> onTailRequest(MeshTailRequestData request) =>
-      _sync.serveTail(request);
+  Future<MeshTailData> onTailRequest(
+    MeshTailRequestData request, {
+    required String deviceId,
+  }) =>
+      _sync.serveTail(deviceId, request);
 
   @override
   Future<Map<String, Map<String, dynamic>>> onModelsRequest(
-          List<String> modelIds) =>
-      _sync.serveModels(modelIds);
+    List<String> modelIds, {
+    required String deviceId,
+  }) =>
+      _sync.serveModels(deviceId, modelIds);
 
   @override
-  Future<void> onPackage(MeshPackageFrame package) =>
-      _sync.receivePackage(package);
+  Future<void> onPackage(
+    MeshPackageFrame package, {
+    required String deviceId,
+  }) =>
+      _sync.receivePackage(deviceId, package);
 
   @override
-  List<MeshRegistryHead> helloHeads() => _sync.helloHeads();
+  List<MeshRegistryHead> helloHeads({String? deviceId}) =>
+      _sync.helloHeads(deviceId: deviceId);
 }

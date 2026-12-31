@@ -303,22 +303,36 @@ class UserSecretsMeshPeerStore implements MeshPeerStore {
 /// Поставщик конвертов (раздел 2.3, «Релея, отдача»). Репозиторий
 /// регистрирует его в PR 2/3: хвост — из строк реестра, модели — из Isar.
 ///
+/// Колбэки получают пира ([deviceId]) — фильтр отправителя D8 «какому
+/// пиру какие кластеры» живёт у поставщика: v1 пропускает всё своим
+/// устройствам, v2 сузит набор по `participantsIds` домена. Контракт
+/// расширяемый: сигнатура меняться не будет.
+///
 /// Контракт ACK (D3): [onPackage] отвечает успехом ТОЛЬКО после того,
 /// как конверт принят к надёжному локальному хранению (для получателя —
 /// записан в Isar). Бросок любого исключения = отказ (`rejected`).
 abstract class MeshEnvelopeProvider {
   /// Хвост реестра с моделями: `Tail{rid, txs[], models{}}`.
-  Future<MeshTailData> onTailRequest(MeshTailRequestData request);
+  Future<MeshTailData> onTailRequest(
+    MeshTailRequestData request, {
+    required String deviceId,
+  });
 
   /// Адресные чтения моделей (repository :3303-3334).
   Future<Map<String, Map<String, dynamic>>> onModelsRequest(
-      List<String> modelIds);
+    List<String> modelIds, {
+    required String deviceId,
+  });
 
   /// Принять пакет пересылки. Успех = конверт надёжно принят (D3).
-  Future<void> onPackage(MeshPackageFrame package);
+  Future<void> onPackage(
+    MeshPackageFrame package, {
+    required String deviceId,
+  });
 
-  /// Головы для `Hello` (объявления о подтверждённых головах).
-  List<MeshRegistryHead> helloHeads() => const [];
+  /// Головы для `Hello` (объявления о подтверждённых головах) — пиры,
+  /// которым эти кластеры разрешены (D8).
+  List<MeshRegistryHead> helloHeads({String? deviceId}) => const [];
 }
 
 /// QR-оффер сопряжения (D6): `type: 'meshPair'` несёт публичные ключи
@@ -1402,11 +1416,12 @@ class MeshStorage {
     try {
       await entry.session.send(MeshHelloData(
               device: _ownDevice(),
-              heads: _provider?.helloHeads() ?? const [])
+              heads: _provider?.helloHeads(
+                    deviceId: entry.peer.keys.deviceId,
+                  ) ??
+                  const [])
           .toFrame());
     } on Object catch (e) {
-      // ignore: avoid_print
-      print('DIAG hello send failed');
       meshLog('mesh hello send failed', e);
       _dropSessionFor(entry, code: MeshUnavailable.peerLeft);
       throw const MeshUnavailable(MeshUnavailable.peerLeft);
@@ -1469,8 +1484,6 @@ class MeshStorage {
         return;
       case kFrameError:
         final data = MeshErrorData.tryParse(frame);
-        // ignore: avoid_print
-        print('DIAG dispatch kFrameError code=${data?.code} entry=${entry.peer.keys.deviceId.substring(0, 8)} hello=${entry.helloReceived} outgoing=${entry.outgoing}');
         meshLog('mesh peer error', data?.code);
         if (!entry.helloReceived) {
           // Отказ до hello (наш запрос отклонён пиром) — сессия бесполезна.
@@ -1573,8 +1586,10 @@ class MeshStorage {
       return;
     }
     try {
-      final tail =
-          await _provider!.onTailRequest(request).timeout(config.pushTimeout);
+      final tail = await _provider!.onTailRequest(
+        request,
+        deviceId: entry.peer.keys.deviceId,
+      ).timeout(config.pushTimeout);
       await entry.session.send(tail.toFrame());
     } on Object catch (e) {
       meshLog('mesh tail request failed', e);
@@ -1589,9 +1604,10 @@ class MeshStorage {
       return;
     }
     try {
-      final models = await _provider!
-          .onModelsRequest(request.modelIds)
-          .timeout(config.pushTimeout);
+      final models = await _provider!.onModelsRequest(
+        request.modelIds,
+        deviceId: entry.peer.keys.deviceId,
+      ).timeout(config.pushTimeout);
       await entry.session
           .send(MeshModelsData(ref: request.ref, models: models).toFrame());
     } on Object catch (e) {
@@ -1613,7 +1629,10 @@ class MeshStorage {
       return;
     }
     try {
-      await provider.onPackage(package).timeout(config.pushTimeout);
+      await provider.onPackage(
+        package,
+        deviceId: entry.peer.keys.deviceId,
+      ).timeout(config.pushTimeout);
       await entry.session.send(MeshAckData(ref: package.ref).toFrame());
     } on Object catch (e) {
       meshLog('mesh package rejected', e);
@@ -1768,8 +1787,6 @@ class MeshStorage {
   }
 
   void _failEntry(_SessionEntry entry, String code) {
-    // ignore: avoid_print
-    print('DIAG failEntry code=$code peer=${entry.peer.keys.deviceId.substring(0, 8)} acks=${entry.acks.keys.toList()}');
     for (final ref in List<String>.of(entry.acks.keys)) {
       entry.acks.remove(ref);
       _acks[ref]?.peerLost(code);
