@@ -1030,6 +1030,243 @@ void main() {
     expect(repo.syncBlockedCode, kSyncBlockedSchemaTooNew);
   });
 
+  test('C14: guard reads the map of the sent instance, not the me cache (a)',
+      () async {
+    final home = _SchemaRemote();
+    final other = _SchemaRemote();
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion + 1};
+    final repo = Repository(
+      localStorage: MemoryLocalStorage()
+        ..seed([
+          User(id: 'me', name: 'me')
+            ..storageKey = 'a'
+            ..domainsIds.add('d1'),
+          Domain(id: 'd1', title: 'D', originatorId: 'me')..storageKey = 'b',
+        ]),
+      remoteStorages: {'a': home, 'b': other},
+    )..myId = 'me';
+    repo.knownRemoteStorages.clear();
+    repo.schemaMarkerTimeout = const Duration(milliseconds: 200);
+
+    // d1 в очереди залоченного хранилища; me с записью карты у
+    // ОТПРАВЛЯЕМОГО экземпляра - частичное окно: me уезжает, d1 держится.
+    await repo.saveModels([
+      Domain(id: 'd1', title: 'D', originatorId: 'me')..storageKey = 'b',
+      User(id: 'me', name: 'me-1')
+        ..storageKey = 'a'
+        ..domainsIds.add('d1')
+        ..domainStorages['d1'] = 'b',
+    ]);
+    await repo.runSyncForTest();
+    expect(home.savedBatches, hasLength(1),
+        reason: 'запись в карте отправляемого экземпляра пропускает ссылку');
+    expect((home.savedBatches.single['me'] as User).name, 'me-1');
+    expect(repo.outgoingChanges.map((m) => m.id), ['d1']);
+
+    // (а): правка БЕЗ записи в карте - победитель пачки без карты -
+    // hold. Пачку пишет последний экземпляр id; его карта пуста,
+    // ссылка на залоченный непросинканный домен не доказана.
+    await repo.saveModel(
+      User(id: 'me', name: 'me-2')
+        ..storageKey = 'a'
+        ..domainsIds.add('d1'),
+    );
+    await repo.runSyncForTest();
+    expect(home.savedBatches, hasLength(1),
+        reason: 'карта отправляемого экземпляра пуста - ссылка не доказана');
+    expect(repo.outgoingChanges.map((m) => m.id).toSet(), {'d1', 'me'});
+
+    // Победитель С записью в карте - правила пропускают ссылку, окно
+    // уезжает частичным (состыковано с C9).
+    await repo.saveModel(
+      User(id: 'me', name: 'me-3')
+        ..storageKey = 'a'
+        ..domainsIds.add('d1')
+        ..domainStorages['d1'] = 'b',
+    );
+    await repo.runSyncForTest();
+    expect(home.savedBatches, hasLength(2));
+    expect((home.savedBatches.last['me'] as User).name, 'me-3');
+    expect(repo.outgoingChanges.map((m) => m.id), ['d1']);
+  });
+
+  test('C15: guard holds on a legacy children reference (в)', () async {
+    // Легаси: домен в children (domainsIds пуст) - правило children/$chid
+    // то же, что domainsIds/$did: ссылка на залоченный непросинканный
+    // домен без записи карты удерживает me.
+    final home = _SchemaRemote();
+    final other = _SchemaRemote();
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion + 1};
+    final repo = Repository(
+      localStorage: MemoryLocalStorage()
+        ..seed([
+          User(id: 'me', name: 'me')..storageKey = 'a',
+          Domain(id: 'd1', title: 'D', originatorId: 'me')..storageKey = 'b',
+        ]),
+      remoteStorages: {'a': home, 'b': other},
+    )..myId = 'me';
+    repo.knownRemoteStorages.clear();
+    repo.schemaMarkerTimeout = const Duration(milliseconds: 200);
+
+    await repo.saveModels([
+      Domain(id: 'd1', title: 'D', originatorId: 'me')..storageKey = 'b',
+      User(id: 'me', name: 'me-1')
+        ..storageKey = 'a'
+        ..children['d1'] = 'Domain',
+    ]);
+    await repo.runSyncForTest();
+    expect(home.savedBatches, isEmpty,
+        reason: 'легаси-ссылка на залоченный непросинканный домен - hold');
+    expect(repo.outgoingChanges.map((m) => m.id).toSet(), {'d1', 'me'});
+  });
+
+  test('C16: guard checks the domain route outside the queue (г, R8)',
+      () async {
+    final home = _SchemaRemote();
+    final other = _SchemaRemote();
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion + 1};
+    final repo = Repository(
+      localStorage: MemoryLocalStorage()
+        ..seed([
+          User(id: 'me', name: 'me')
+            ..storageKey = 'a'
+            ..domainsIds.add('d1'),
+          Domain(id: 'd1', title: 'D', originatorId: 'me')..storageKey = 'b',
+        ]),
+      remoteStorages: {'a': home, 'b': other},
+    )..myId = 'me';
+    repo.knownRemoteStorages.clear();
+    repo.schemaMarkerTimeout = const Duration(milliseconds: 200);
+
+    // R8: после перезапуска под замком d1 в очереди НЕТ (очередь в
+    // памяти), но маршрут d1 залочен - me удерживается независимо от
+    // очереди: его запись без домена получила бы denied-откат.
+    await repo.saveModel(
+      User(id: 'me', name: 'me-1')
+        ..storageKey = 'a'
+        ..domainsIds.add('d1'),
+    );
+    await repo.runSyncForTest();
+    expect(home.savedBatches, isEmpty,
+        reason: 'маршрут d1 залочен - me удержан независимо от очереди');
+    expect(repo.outgoingChanges.map((m) => m.id), ['me']);
+
+    // Замок снят (перечитывание - по событию wake): me уезжает.
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion};
+    repo.wakeRemoteStorages();
+    await repo.runSyncForTest();
+    expect(home.savedBatches, hasLength(1));
+    expect(repo.outgoingChanges, isEmpty);
+  });
+
+  test('C17: unknown domain holds only under a locked window (б)', () async {
+    // dX нет ни локально, ни в очереди. При замке в очереди ссылка me не
+    // доказуема - hold; в разблокированном полном окне - штатный переход
+    // «домен ещё доезжает»: hold без дела задерживал бы правки профиля
+    // на каждом свежем устройстве.
+    final home = _SchemaRemote();
+    final other = _SchemaRemote();
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion + 1};
+    final repo = Repository(
+      localStorage: MemoryLocalStorage()
+        ..seed([
+          User(id: 'me', name: 'me')
+            ..storageKey = 'a'
+            ..domainsIds.add('dX'),
+          Domain(id: 'd1', title: 'D', originatorId: 'me')..storageKey = 'b',
+        ]),
+      remoteStorages: {'a': home, 'b': other},
+    )..myId = 'me';
+    repo.knownRemoteStorages.clear();
+    repo.schemaMarkerTimeout = const Duration(milliseconds: 200);
+
+    // d1 (замок) в очереди + правка me со ссылкой на неизвестный dX.
+    await repo.saveModels([
+      Domain(id: 'd1', title: 'D', originatorId: 'me')..storageKey = 'b',
+      User(id: 'me', name: 'me-1')
+        ..storageKey = 'a'
+        ..domainsIds.add('dX'),
+    ]);
+    await repo.runSyncForTest();
+    expect(home.savedBatches, isEmpty,
+        reason: 'ссылка на неизвестный домен при замке в очереди - hold');
+    expect(repo.outgoingChanges.map((m) => m.id).toSet(), {'d1', 'me'});
+
+    // Замок снят: полное окно уезжает, dX никуда не делся.
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion};
+    repo.wakeRemoteStorages();
+    await repo.runSyncForTest();
+    expect(home.savedBatches, hasLength(1));
+    expect(repo.outgoingChanges, isEmpty);
+  });
+
+  test('C18: success supplements the sent state for ids outside localUpdates '
+      '(I5/R6)', () async {
+    // Ревью 5.4 #215, п. 1: local-only модели пачки в раунде ребейза не
+    // входят в localUpdates (уходят на сервер через remoteUpdates), их
+    // storeItems на success-path не перезаписывает. Поздняя правка во
+    // время сетевого await оставалась бы в pend и confirm унёс бы её в
+    // базу ребейза как «подтверждённую» - следующее окно ребейзилось бы
+    // от неотправленного состояния (ложные конфликты, потеря правок).
+    final home = _SchemaRemote()..checkRegistryHead = true;
+    final other = _SchemaRemote();
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion + 1};
+    final repo = _repository({'a': home, 'b': other});
+    await repo.saveModels([Domain(id: 'd1', title: 'D', originatorId: 'me')
+      ..storageKey = 'b']);
+    await repo.runSyncForTest();
+
+    // Окно 1: me-1 уезжает и подтверждается (base := me-1).
+    await repo.saveModel(User(id: 'me', name: 'me-1'));
+    await repo.runSyncForTest();
+    final registryId = home.registries.keys.single;
+
+    // Remote меняет имя me поверх окна 1 - в окне 2 будет коллизия.
+    final remoteHead = home.registries[registryId]!;
+    remoteHead.addNewTransaction(Transaction.next(
+      remoteHead.lastTransaction,
+      'other-session',
+      'remote change of the window-1 field',
+      'change',
+      ['me'],
+      'path',
+    ));
+    home.modelsById['me'] = User(id: 'me', name: 'remote-name')
+      ..registryId = registryId;
+
+    // Окно 2: правка me (конфликт -> ребейз) и local-only правка u2.
+    await repo.saveModel(User(id: 'u2', name: 'u2-sent')..storageKey = 'a');
+    await repo.saveModel(
+      User.fromJson((repo.getModel<User>('me')!).toJson())
+          .copyWith(description: 'x'),
+    );
+
+    // Поздняя правка u2 во время сетевого await (S12): pend/cur = u2-late.
+    home.hookDuringSave = () =>
+        repo.saveModel(User(id: 'u2', name: 'u2-late')..storageKey = 'a');
+    await repo.runSyncForTest();
+    home.hookDuringSave = null;
+
+    // Ребейз me прошёл (вторая запись ушла); u2 ушла local-only - в
+    // localUpdates её нет, дописана отправленным состоянием (I5/R6).
+    expect(home.savedBatches.last['me'], isNotNull,
+        reason: 'коллизия разрешена ребейзом, пачка ушла');
+    final storage = repo.localStorage as MemoryLocalStorage;
+    expect((storage.historyQueue['u2'] as User?)?.name, 'u2-sent',
+        reason: 'база ребейза u2 - отправленное состояние, не поздняя правка');
+    expect(repo.getModel<User>('u2')!.name, 'u2-sent',
+        reason: 'cur - подтверждённое состояние; правка живёт в очереди');
+    expect(repo.outgoingChanges.map((m) => m.id), contains('u2'),
+        reason: 'поздняя правка осталась в очереди');
+    expect(repo.outgoingChanges.map((m) => m.id), isNot(contains('me')));
+
+    // Следующее окно: поздняя правка уезжает от правильной базы.
+    await repo.runSyncForTest();
+    expect((home.modelsById['u2'] as User).name, 'u2-late');
+    expect((storage.historyQueue['u2'] as User?)?.name, 'u2-late',
+        reason: 'после подтверждения u2-late стала базой');
+  });
+
   test('classifySchemaMarker', () {
     expect(classifySchemaMarker(null).kind, StorageSchemaKind.legacy);
     expect(

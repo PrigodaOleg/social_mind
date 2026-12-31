@@ -677,24 +677,51 @@ class Repository {
     return storage != null && isStorageSchemaLocked(storage);
   }
 
-  /// Guard кросс-ссылок частичного окна (шаг 57, п. 3.3(1)): [model]
-  /// ссылается ([User.domainsIds]) на залоченный домен из [heldIds], которого
-  /// нет на сервере (реестра нет - [Domain.registryId] пуст) и которого нет
-  /// в карте хранилищ ([User.domainStorages]). Единственная кросс-кластерная
+  /// Guard кросс-ссылок окна записи (шаг 57, п. 3.3(1); дыры закрыты по
+  /// вердикту 5.4 #215, п. 2): [model] ссылается ([User.domainsIds] и
+  /// легаси-ссылки [Model.children] - правило `children/$chid` то же) на
+  /// домен, которого нет на сервере (реестра нет - [Domain.registryId]
+  /// пуст) и которого нет в карте хранилищ. Единственная кросс-кластерная
   /// ссылка правил RTDB, способная отвергнуть ЧАСТЬ пачки там, где целая
-  /// прошла бы: `domainsIds/$did` требует домен в итоговом дереве models или
-  /// запись в `domainStorages`. В текущих потоках записи карты при
-  /// создании/вступлении в домен такое почти невозможно - guard дешев и
-  /// страхует легаси-угол. true - модель удерживается целиком (hold).
+  /// прошла бы: `domainsIds/$did` требует домен в итоговом дереве models
+  /// или запись в `domainStorages`. true - модель удерживается целиком
+  /// (hold); ложное срабатывание - цена hold, потеря данных невозможна
+  /// (R9).
+  ///
+  /// Дыры ревью 5.4 (#215, п. 2), закрыты:
+  /// (а) карта берётся из ОТПРАВЛЯЕМОГО экземпляра (`model.domainStorages`),
+  ///     не из кэша `me` - правила смотрят итоговое дерево записи;
+  /// (б) домен не найден локально - блокирует, но только при замке в
+  ///     очереди ([heldIds] непуст): в разблокированном полном окне
+  ///     «me приехал, домен ещё доезжает» - штатный переход, hold без
+  ///     повода задержал бы правки профиля на каждом свежем устройстве;
+  /// (в) легаси-ссылки через `children` проверяются наравне с `domainsIds`;
+  /// (г) маршрут домена проверяется независимо от очереди (R8): после
+  ///     перезапуска под замком несинкнутый домен в очереди отсутствует,
+  ///     а `me` уехал бы без него и получил denied-откат.
   bool _blockedByLockedRef(Model model, Set<String> heldIds) {
-    if (heldIds.isEmpty || model is! User) return false;
-    for (final domainId in model.domainsIds) {
-      if (domainId.isEmpty || !heldIds.contains(domainId)) continue;
-      // Запись в карте есть - правила пропустят ссылку (оговорка карты
-      // хранилищ в database.rules.json).
-      if (_domainStorageAddress(domainId) != null) continue;
+    if (model is! User) return false;
+    final refIds = <String>{
+      ...model.domainsIds,
+      ...model.children.keys,
+    }..removeWhere((id) => id.isEmpty);
+    for (final domainId in refIds) {
+      // (а) карта отправляемого экземпляра: запись есть - правила
+      // пропустят ссылку (оговорка карты хранилищ в database.rules.json).
+      final address = model.domainStorages[domainId];
+      if (address != null && address.isNotEmpty) continue;
       final domain = _localStorage.getItems<Domain>([domainId])[domainId];
-      if (domain != null && domain.registryId.isEmpty) return true;
+      // (б) домена нет и локально - ссылку нечем доказать: hold при
+      // замке в очереди, пропуск в разблокированном окне (см. док).
+      if (domain == null) return heldIds.isNotEmpty;
+      if (domain.registryId.isNotEmpty) continue; // домен на сервере
+      // Домена на сервере нет и записи в карте нет: запись без него в
+      // той же пачке ответит permission-denied, если он удержан замком...
+      if (heldIds.contains(domainId)) return true;
+      // ...или (г) его хранилище залочено - независимо от очереди (R8:
+      // после перезапуска под замком несинкнутый домен в очереди
+      // отсутствует, очередь в памяти).
+      if (_isModelSchemaLocked(domain)) return true;
     }
     return false;
   }
@@ -1626,11 +1653,22 @@ class Repository {
     // без Repository и транспортов; в цикле остаётся switch по виду исхода
     // (print + activity) и один вызов отправки. Предикаты: замок схемы,
     // маршрутизируемость «дома» (шаг 40) и guard кросс-ссылок (шаг 57, Q1).
+    // Пачку пишет ПОСЛЕДНИЙ экземпляр каждого id (дедуп Map.fromEntries
+    // при отправке) - guard смотрит только победителя: устаревший дубль
+    // без записи в карте не должен удерживать окно, которое правила
+    // пропустили бы (C9: правка карты хранилищ при живом устаревшем
+    // экземпляре той же модели в очереди).
+    final winningById = Map<String, Model>.fromEntries(
+      outgoingSnapshot.map((item) => MapEntry(item.id, item)),
+    );
     final plan = planSyncWindow(
       outgoingSnapshot,
       isLocked: _isModelSchemaLocked,
       isRoutable: _isRoutable,
-      isBlockedByRef: _blockedByLockedRef,
+      isBlockedByRef: (model, heldIds) =>
+          !identical(winningById[model.id], model)
+              ? false
+              : _blockedByLockedRef(model, heldIds),
     );
     final sendableSnapshot = plan.sendable;
     final lockedPending = plan.lockedPending;
@@ -2624,6 +2662,20 @@ class Repository {
             if (!identical(_cachedMe, sent)) continue;
             _adoptMeIfMine(model);
           }
+        }
+        // I5/R6 (ревью 5.4 #215, п. 1): id пачки вне localUpdates
+        // (local-only в раунде ребейза - они уходят на сервер через
+        // remoteUpdates) - дописываем ОТПРАВЛЕННОЕ состояние: pend таких
+        // моделей мог быть перезаписан поздней правкой во время сетевого
+        // await, и закрытие окна унесло бы её в базу ребейза как
+        // «подтверждённую». Поздняя правка остаётся в очереди и уезжает
+        // следующим окном уже от правильной базы.
+        final supplemented = <String, Model>{
+          for (final entry in localItems.entries)
+            if (!localUpdates.containsKey(entry.key)) entry.key: entry.value,
+        };
+        if (supplemented.isNotEmpty) {
+          _localStorage.storeItems(supplemented);
         }
         // Перестановка базы окна: синхронно следом за storeItems (I5/R6 -
         // см. [_closeHistoryWindow]).
