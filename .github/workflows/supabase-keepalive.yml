@@ -1,0 +1,72 @@
+# Keep-alive hosted-инстанса Supabase, используемого транспортом SupabaseStorage
+# (креды разработчика — в kinnee-instances.env, в repo secrets значения не хранятся
+# в коде — только references ниже).
+#
+# Free-tier проект Supabase уходит в автопаузу после >7 дней неактивности.
+# Еженедельный REST-запрос через PostgREST (SELECT по существующей таблице
+# models — реальный запрос к Postgres) сбрасывает таймер неактивности.
+#
+# Джоба supabase-tests в dart.yml гоняется против ЛОКАЛЬНОГО стека
+# (supabase start, http://127.0.0.1:54321) и от этого инстанса не зависит;
+# этот воркфлоу держит живым hosted-инстанс, на который тестируется
+# транспорт SupabaseStorage (test/supabase_storage_test.dart с dart-define).
+#
+# Требуемые repo secrets (не переменные — значения секретные):
+#   SUPABASE_URL         — https://<project-ref>.supabase.co
+#   SUPABASE_SECRET_KEY  — ключ, принимаемый в apikey/Bearer (обходит RLS;
+#                          publishable-ключ не годится: RLS anon всё запрещает)
+#
+# Cron в этой джобе стартует только после мержа в main (GitHub не запускает
+# schedule из PR); первый ручной прогон — workflow_dispatch после мержа.
+name: Supabase keepalive
+
+on:
+  schedule:
+    # Еженедельно, понедельник 06:00 UTC (окно автопаузы Supabase — 7 дней)
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: supabase-keepalive
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping PostgREST
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SECRET_KEY" ]; then
+            echo "::error::Repo secrets SUPABASE_URL / SUPABASE_SECRET_KEY are not configured. Add both in repo settings (hosted Supabase instance creds); values must never be committed to code."
+            exit 1
+          fi
+
+          ok=0
+          code="000"
+          for attempt in 1 2 3; do
+            # -o /dev/null: тело ответа (данные таблицы) и stderr curl (содержит
+            # URL) не печатаются в лог — в лог идёт только HTTP-код.
+            code=$(curl -sS -o /dev/null -w '%{http_code}' \
+              --max-time 15 \
+              -H "apikey: $SUPABASE_SECRET_KEY" \
+              -H "Authorization: Bearer $SUPABASE_SECRET_KEY" \
+              "$SUPABASE_URL/rest/v1/models?select=id&limit=1" 2>/dev/null || true)
+            if [ "$code" = "200" ]; then
+              ok=1
+              break
+            fi
+            echo "::warning::keepalive attempt $attempt/3 failed (HTTP $code), retrying in 5s"
+            sleep 5
+          done
+
+          if [ "$ok" != "1" ]; then
+            echo "::error::Supabase keepalive failed after 3 attempts (last HTTP $code). The hosted instance may be paused (restore it in the Supabase dashboard) or the SUPABASE_URL / SUPABASE_SECRET_KEY secrets are stale."
+            exit 1
+          fi
+          echo "Supabase keepalive OK: PostgREST answered 200 (database reachable, inactivity timer reset)"
