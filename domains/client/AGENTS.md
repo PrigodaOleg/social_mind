@@ -271,6 +271,19 @@
   файлом > заголовка -> починить заголовок, `raw_audio` + `crash`,
   иначе `failed` + файл вон. `recording` СТАРШЕ потолка на чужом
   устройстве - «Прервано» производным UI, документ не трогать.
+- **Рекордеру - АБСОЛЮТНЫЙ путь от хранилища** (`CaptureAudioStore.recordingPath`,
+  IO - файл в Application Support/thoughts, каталог создаёт хранилище):
+  плагин `record` открывает путь как есть (`RandomAccessFile(path)`,
+  `setOutputFile(config.path)`) - без резолва и без создания каталогов.
+  Логический `thoughts/<id>.wav` живёт только в модели (D5); переданный
+  плагину, он открывается относительно корня процесса → `start failed` на
+  устройстве (Fold 7, сборка test7: диалог права был, грант не помогал).
+  Web/стаб отвечают `null` - там путь игнорируется. **Отказ старта ≠ отказ в
+  праве**: `startVoice` возвращает типизированный исход (`VoiceOutcome`:
+  `started`/`permissionDenied`/`startFailed`/`failed`), bloc показывает
+  каждый своей строкой - `null` на любой отказ маскировал поломку
+  баннером «Нужен доступ к микрофону». Тесты - `capture_test.dart`
+  («рекордер получает абсолютный путь»), `capture_start_outcome_test.dart`.
 - **Жесты**: только зажатие 300 мс (тап - текстовый лист; тап-режим -
   v1.1/RG2). Распознаватель в КНОПКЕ (`LongPressGestureRecognizer(300 ms)`
   в RawGestureDetector + Listener для move/up - pointer routing по
@@ -1121,6 +1134,7 @@ Exposition — вся интеграция).
 - Роутинг/маршруты → добавлять страницу в таблицу `routes` в `lib/app.dart`. Каркас (нижний бар вкладок, реестр `NavTabs`) — `lib/ui/app_shell.dart`; история переходов с веткой «вперёд» (курсор, метки вкладок, `openExternalEntry`, выход) — `lib/ui/navigation.dart`, принцип — `docs/ai/04-navigation.md` («Каркас и история переходов»).
 - **AppNavigatorState переопределяет pushNamed/pushReplacementNamed/pushNamedAndRemoveUntil** — прочие штатные методы NavigatorState (`popAndPushNamed` и прочие `*_until`) не переопределены и в router-режиме (`pages:` без `onGenerateRoute`) кидают null-check в `_routeNamed`; стектрейс `_routeNamed` — признак такого вызова, стек менять через `replaceNavigationStack` (регресс — `test/app_navigator_logout_test.dart`). С шага 32 у `AppNavigatorState` есть и API истории (`historyBack/Forward`, `selectNavTab`, `logout`) — выход через `logout()`, он стирает историю и ветку «вперёд».
 - **Вложенные пути: зарегистрированный маршрут приоритетнее эвристики «последний сегмент = id»** (`_parseRouteName`/`_entryFromUri`, фикс 30.12 — серый экран mesh-страницы PR 3): pushNamed('/settings/mesh') НЕ сворачивается в ('/settings', {id}), иначе страница без параметра id падает NoSuchMethodError'ом; свёртка остаётся для незарегистрированных вложенных путей (диплинки '/tasklist/<id>'). Новый вложенный маршрут — просто регистрируй в таблице routes. Stale-записи истории со «старыми» аргументами заживляются сборкой без аргументов (`_buildPage`, NoSuchMethodError → fallback) — тесты `test/navigation_registered_nested_path_test.dart`.
+- **Таймаут задачи старта не разлогинивает** (`SplashScreen.stackAfterStart`): сплэш ждёт `locateUser` ≤ 30 с; при таймауте/ошибке локальный пользователь (`myId != null`) входит по сохранённому стеку или на «Сводку», логин - только без локального пользователя. Раньше таймаут отдавал логин: на медленной сети `Repository.init()` (сетевая инициализация хранилищ) не укладывался - «сплэш завис 30 с → логин» при целом `userId` в Isar (Fold 7, test7). В widget-тестах сплэша анимация пакета доигрывает только КАДРОМ: длинный `pump` одним кадром стартует задачу старта в его конце (тесты - `test/e2e/splash_restored_stack_test.dart`).
 - Локализация → строки в `lib/ui/l10n/app_en.arb` и `app_ru.arb`.
 - **`DateFormat` вне таймлайна — сам вызывает `initializeDateFormatting(locale)`**
   (`package:intl/date_symbol_data_local.dart`, образец — `week_strip.dart`):

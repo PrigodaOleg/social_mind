@@ -84,11 +84,20 @@ class _AppState extends State<App> {
     // конфигурация битая) не должен замораживать переход splash -> home:
     // приложение способно работать офлайн, а ошибки синхронизации проявятся
     // при действиях пользователя.
+    // Тайминг-инструментарий (шаг 16, Fold 7 test7): фриз задачи старта -
+    // без меток не видно, какой шаг висит; print (logcat standalone APK).
+    final splashWatch = Stopwatch()..start();
+    void splashMark(String stage) {
+      print('Startup: splash $stage at ${splashWatch.elapsedMilliseconds} ms');
+    }
+
+    splashMark('task begin');
     try {
       await repository.init();
     } catch (error) {
       print('Repository init failed: $error');
     }
+    splashMark('repository.init done');
     // Персональные настройки устройства (тема, язык, шаг 43): OperationalBox
     // готов к чтению после init() - до этого приложение работает с
     // умолчаниями (тема и язык «как в системе»).
@@ -97,11 +106,14 @@ class _AppState extends State<App> {
     } catch (error) {
       print('App preferences load failed: $error');
     }
+    splashMark('preferences loaded');
     // Нет локального пользователя - на дефолтный маршрут логина; сохраненный
     // стек (в т.ч. с других устройств) восстановится после входа.
     if (repository.myId == null) {
+      splashMark('no local user -> login (total)');
       return null;
     }
+    splashMark('local user found');
     // FCM: регистрация токена после того, как репозиторий знает пользователя.
     // Пуши не критичны для старта: requestPermission/getToken могут ждать сети
     // или ответа пользователя на диалог, поэтому не блокируем ими переход на
@@ -125,6 +137,7 @@ class _AppState extends State<App> {
     // релея (см. lib/notifications/push_intent_publisher.dart). Самозакрепляется
     // подпиской в репозитории; пуш-фича не критична, ошибки пишутся в логи.
     PushIntentPublisher(repository);
+    splashMark('post-login hooks done');
 
     // Trying to get user and set it as actual local user
     // User account can be stored locally or remotely
@@ -132,8 +145,10 @@ class _AppState extends State<App> {
     final saved = repository.lastNavStack;
     if (saved == null || saved.isEmpty) {
       // Первый вход при пустой истории - «Сводка» (D2 дизайн-дока шага 32).
+      splashMark('task done -> summary (total)');
       return [NavStackEntry(HomePage.routeName, {})];
     }
+    splashMark('task done -> restored stack (total)');
     return saved;
   }
 
@@ -145,6 +160,9 @@ class _AppState extends State<App> {
         constructor: SplashScreen.new,
         args: {
           'nextRoute': LoginPage.routeName,
+          // Таймаут задачи старта не разлогинивает локального пользователя:
+          // открывается сохранённый стек, а без него - «Сводка».
+          'homeRoute': HomePage.routeName,
           'lottieAsset': "assets/Lottie/Animation - 1719759862682.json",
           'backgroundTask': locateUser
         }
@@ -211,6 +229,10 @@ class _AppState extends State<App> {
             ),
             personalDomainTitle:
                 AppLocalizations.of(context).personalDomainTitle,
+            // Кнопка «Ядро» и оверлей живут НАД pages-Navigator'ом -
+            // переходы только через ключ делегата (см. Navigator-гочи
+            // MeshPairingListener).
+            navigatorKey: _routerDelegate.navigatorKey,
           );
           final workshopBloc = _workshopBloc ??= WorkshopBloc(
             repository: _routerDelegate.repository,

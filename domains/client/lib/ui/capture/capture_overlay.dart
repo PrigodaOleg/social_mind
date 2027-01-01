@@ -332,8 +332,16 @@ class _SavedCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
                 TextButton(
-                  onPressed: () =>
-                      Navigator.of(context).pushNamed(WorkshopPage.routeName),
+                  onPressed: () {
+                    // Оверлей - в builder НАД Navigator'ом: переход через
+                    // navigatorKey делегата (Navigator.of от контекста
+                    // оверлея бросает «does not include a Navigator»).
+                    final navContext = bloc.navigatorContext;
+                    if (navContext != null) {
+                      Navigator.of(navContext)
+                          .pushNamed(WorkshopPage.routeName);
+                    }
+                  },
                   child: Text(l.captureOpenWorkshop),
                 ),
               ],
