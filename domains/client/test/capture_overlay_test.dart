@@ -127,23 +127,28 @@ void main() {
     expect(bloc.state.phase, CapturePhase.recording);
     expect(find.byKey(UiKeys.captureOverlay), findsOneWidget);
 
-    // Якорь оверлея - кнопка (палец на «Ядре»).
-    expect(bloc.state.anchor, buttonCenter);
+    // Якорь оверлея - кнопка, КЛАМПНУТЫЙ в безопасную зону: палец у нижнего
+    // края (874) - круг целиком над нижним баром (900 - бар 60 - радиус 60
+    // = 780), метки секторов не обрезаются (Fold 7 test8).
+    expect(bloc.state.anchor.dy, lessThanOrEqualTo(780.0));
+    final anchor = bloc.state.anchor;
 
-    // Движение в левую дугу (Ветка): 96 логических пикселей влево.
-    await gesture.moveBy(const Offset(-96, 0));
+    // Движение в левую дугу (Ветка): 96 влево НА УРОВНЕ клампнутого якоря
+    // (палец с кнопки сначала поднимается к якорю).
+    await gesture.moveBy(anchor - buttonCenter + const Offset(-96, 0));
     await tester.pump();
     await tester.pump();
     expect(bloc.state.zone, CaptureZone.branch);
     expect(bloc.state.markers, isNotEmpty);
     expect(bloc.state.markers.single, startsWith('branch:'));
 
-    // Перезарядка: назад в круг и снова в ту же дугу.
-    await gesture.moveBy(const Offset(60, 0));
+    // Перезарядка: возврат к якорю (в круг перезарядки), затем снова в
+    // левую дугу.
+    await gesture.moveBy(anchor - buttonCenter);
     await tester.pump();
     await tester.pump();
     expect(bloc.state.zone, CaptureZone.none);
-    await gesture.moveBy(const Offset(-40, 0));
+    await gesture.moveBy(const Offset(-96, 0));
     await tester.pump();
     await tester.pump();
     expect(bloc.state.zone, CaptureZone.branch);
@@ -164,6 +169,27 @@ void main() {
     final stored = repo.getModel<RawThought>(inbox.children.keys.single)!;
     expect(stored.status, RawThought.statusRawAudio);
     expect(stored.markers, hasLength(2));
+
+    // Верстка: тексты оверлея обязаны иметь предка-Material. Оверлей живёт
+    // в builder НАД Navigator'ом (без Scaffold/Material): Text без
+    // предка-Material рисуется диагностическим стилем - огромный красный
+    // шрифт с жёлтым двойным подчёркиванием (Fold 7, test8; в «Мастерской»
+    // текст нормальный - там Scaffold). Успех не рисуется error-красным.
+    final savedTextFinder = find.textContaining('Мысль сохранена');
+    expect(savedTextFinder, findsOneWidget);
+    final savedElement = tester.element(savedTextFinder.first);
+    expect(
+      find.ancestor(of: savedTextFinder, matching: find.byType(Material)),
+      findsWidgets,
+      reason: 'тексты оверлея должны быть внутри Material, иначе - '
+          'диагностический красно-жёлтый стиль',
+    );
+    final savedStyle = DefaultTextStyle.of(savedElement).style;
+    expect(
+      savedStyle.color,
+      isNot(Theme.of(savedElement).colorScheme.error),
+      reason: 'успех не должен рисоваться error-красным',
+    );
     // Карточка автозакрывается через 2 с -> idle (6.2).
     await tester.pump(const Duration(seconds: 2));
     await tester.pump();

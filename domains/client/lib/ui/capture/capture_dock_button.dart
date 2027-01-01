@@ -68,7 +68,16 @@ class _CaptureDockButtonState extends State<CaptureDockButton> {
         // Оперативный флаг не критичен.
       }
     }
-    bloc.add(CaptureHoldStarted(position));
+    // Кламп якоря в безопасную зону (Fold 7 test8): палец у нижнего края -
+    // круг не должен наезжать на нижний бар, метки секторов - обрезаться.
+    // Зоны bloc считает от клампнутого якоря - геометрия совпадает.
+    final media = MediaQuery.of(context);
+    final anchor = CaptureBloc.clampAnchor(
+      position,
+      media.size,
+      media.padding.bottom + 60, // бар каркаса (52) + запас
+    );
+    bloc.add(CaptureHoldStarted(anchor));
   }
 
   void _openTextSheet(CaptureBloc bloc) {
