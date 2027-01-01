@@ -16,7 +16,7 @@
 # Джоба supabase-tests в dart.yml гоняется против ЛОКАЛЬНОГО стека
 # (supabase start, http://127.0.0.1:54321) и от hosted-инстансов не зависит;
 # этот воркфлоу держит живыми hosted-инстансы, на которых тестируются
-# транспорты (test/supabase_storage_test.dart и аппwrite-сценарии с dart-define).
+# транспорты (test/supabase_storage_test.dart и Appwrite-сценарии с dart-define).
 #
 # Требуемые repo secrets (значения секретные, в код не коммитятся):
 #   SUPABASE_URL         — https://<project-ref>.supabase.co
@@ -75,6 +75,8 @@ jobs:
               ok=1
               break
             fi
+            # Последняя попытка: обещание ретрая и пауза не нужны
+            [ "$attempt" = "3" ] && break
             echo "::warning::keepalive attempt $attempt/3 failed (HTTP $code), retrying in 5s"
             sleep 5
           done
@@ -123,10 +125,13 @@ jobs:
               break
             fi
             # Пауза не лечится ретраем: фиксируем и выходим с явным сообщением
-            if grep -q '"type":"project_paused"' /tmp/appwrite_ping.json 2>/dev/null; then
+            # (пробел-толерантный шаблон — устойчив к смене формата тела)
+            if grep -qE '"type"[[:space:]]*:[[:space:]]*"project_paused"' /tmp/appwrite_ping.json 2>/dev/null; then
               paused=1
               break
             fi
+            # Последняя попытка: обещание ретрая и пауза не нужны
+            [ "$attempt" = "3" ] && break
             echo "::warning::keepalive attempt $attempt/3 failed (HTTP $code), retrying in 5s"
             sleep 5
           done
