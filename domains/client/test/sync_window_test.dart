@@ -74,6 +74,45 @@ void main() {
     expect(plan.heldByHome.map((m) => m.id), ['a']);
   });
 
+  // Изоляция home-unavailable (шаг 57 follow-up Q4, #206): маршрутируемые
+  // модели уходят частичным окном, модели «дома» остаются в очереди.
+  test('неподключенный «дом» с маршрутируемыми - частичное окно (partialHome)', () {
+    final plan = planFor(['home1', 'routed1', 'routed2'], unroutable: {'home1'});
+    expect(plan.kind, SyncWindowKind.partialHome);
+    expect(plan.sendable.map((m) => m.id), ['routed1', 'routed2']);
+    expect(plan.heldByHome.map((m) => m.id), ['home1']);
+    expect(plan.isPartialWindow, isTrue);
+  });
+
+  test('только «дом» в очереди - прежнее полное удержание (holdHome)', () {
+    final plan = planFor(['home1'], unroutable: {'home1'});
+    expect(plan.kind, SyncWindowKind.holdHome);
+    expect(plan.sendable, isEmpty);
+    expect(plan.isPartialWindow, isFalse);
+  });
+
+  test('«дом» + замок + маршрутируемые - partialHome, залоченные остаются', () {
+    final plan = planFor(
+      ['home1', 'routed1', 'l1'],
+      unroutable: {'home1'},
+      locked: {'l1'},
+    );
+    expect(plan.kind, SyncWindowKind.partialHome);
+    expect(plan.sendable.map((m) => m.id), ['routed1']);
+    expect(plan.heldByHome.map((m) => m.id), ['home1']);
+    expect(plan.heldLockedIds, {'l1'});
+  });
+
+  test('«дом» + все маршрутируемые за guard\'ом - holdHome (отправлять нечего)', () {
+    final plan = planFor(
+      ['home1', 'b1'],
+      unroutable: {'home1'},
+      blocked: {'b1'},
+    );
+    expect(plan.kind, SyncWindowKind.holdHome);
+    expect(plan.sendable, isEmpty);
+  });
+
   test('holdReference без замка в очереди (маршрут домена залочен, R8)', () {
     // Ужесточение ревью 5.4 #215 п. 2(г): guard проверяет маршрут домена
     // независимо от очереди - после перезапуска под замком несинкнутый
