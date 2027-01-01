@@ -9,6 +9,7 @@ import 'package:kinnee/state/capture/capture.dart';
 import 'package:kinnee/state/workshop/workshop.dart';
 import 'package:kinnee/ui/app_shell.dart';
 import 'package:kinnee/ui/keys.dart';
+import 'package:kinnee/ui/navigation.dart';
 import 'package:kinnee/ui/l10n/app_localizations.dart';
 
 import 'fake_local_storage.dart';
@@ -162,5 +163,74 @@ void main() {
 
     // Бейдж с числом 1 у вкладки «Мастерская».
     expect(find.text('1'), findsOneWidget);
+  });
+
+  testWidgets('router-режим: тап по «Ядру» открывает лист через navigatorKey делегата',
+      (tester) async {
+    // Регресс фермы шага 16: кнопка живёт в каркасе НАД pages-Navigator'ом
+    // (MaterialApp.router, как в app.dart) - Navigator.of от её контекста
+    // бросает «does not include a Navigator» и лист не открывался.
+    // Переход - через navigatorKey делегата (как mesh-диалог #223).
+    final repo = _repo();
+    final delegate = AppRouterDelegate(
+      loginRoutePath: '/login',
+      // initialRoute - нейтральный барьер-путь: '/home' попал бы в
+      // _isNonTabPath (initialRoute.path) и бар каркаса не рисовался бы.
+      initialRoute: (
+        path: '/splash',
+        constructor: (Repository r) => const Text('splash-page'),
+        args: {},
+      ),
+      unknownRoute: (
+        path: '/unknown',
+        constructor: (Repository r) => const Text('unknown-page'),
+        args: {},
+      ),
+      routes: {
+        '/home': (Repository r) => const Text('home-page'),
+      },
+    );
+    delegate.repository = repo;
+    final captureBloc = CaptureBloc(
+      repository: repo,
+      controller: ThoughtCaptureController(
+        repository: repo,
+        audioStore: MemoryCaptureAudioStore(),
+      ),
+      personalDomainTitle: 'Личное',
+      navigatorKey: delegate.navigatorKey,
+    );
+    addTearDown(captureBloc.close);
+    tester.platformDispatcher.textScaleFactorTestValue = 0.75;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    await tester.pumpWidget(
+      MaterialApp.router(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        // Как в app.dart: провайдер захвата над деревом (кнопка без bloc
+        // рендерит визуал без жестового слоя и ключа - маскировка бага).
+        builder: (context, child) => BlocProvider<CaptureBloc>.value(
+          value: captureBloc,
+          child: child ?? const SizedBox.shrink(),
+        ),
+        routerDelegate: delegate,
+        routeInformationParser: AppRouteInformationParser(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Стек задаём явно (как nav_shell_test через delegate-методы): пустой
+    // стек - бар не рисуется и кнопки «Ядро» нет. '/home' - корень вкладки
+    // dashboard (метка таба из пути).
+    await delegate.replaceNavigationStack([NavStackEntry('/home', {})]);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(UiKeys.navTab('capture')));
+    await tester.pumpAndSettle();
+
+    // Лист открылся (без navigatorKey здесь - исключение и пусто).
+    expect(find.byKey(UiKeys.captureTextField), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

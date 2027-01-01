@@ -214,6 +214,10 @@ class _AppState extends State<App> {
             ),
             personalDomainTitle:
                 AppLocalizations.of(context).personalDomainTitle,
+            // Кнопка «Ядро» и оверлей живут НАД pages-Navigator'ом -
+            // переходы только через ключ делегата (см. Navigator-гочи
+            // MeshPairingListener).
+            navigatorKey: _routerDelegate.navigatorKey,
           );
           final workshopBloc = _workshopBloc ??= WorkshopBloc(
             repository: _routerDelegate.repository,
