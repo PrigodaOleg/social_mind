@@ -676,6 +676,28 @@ class Repository {
     return storage != null && isStorageSchemaLocked(storage);
   }
 
+  /// Guard кросс-ссылок частичного окна (шаг 57, п. 3.3(1)): [model]
+  /// ссылается ([User.domainsIds]) на залоченный домен из [heldIds], которого
+  /// нет на сервере (реестра нет - [Domain.registryId] пуст) и которого нет
+  /// в карте хранилищ ([User.domainStorages]). Единственная кросс-кластерная
+  /// ссылка правил RTDB, способная отвергнуть ЧАСТЬ пачки там, где целая
+  /// прошла бы: `domainsIds/$did` требует домен в итоговом дереве models или
+  /// запись в `domainStorages`. В текущих потоках записи карты при
+  /// создании/вступлении в домен такое почти невозможно - guard дешев и
+  /// страхует легаси-угол. true - модель удерживается целиком (hold).
+  bool _blockedByLockedRef(Model model, Set<String> heldIds) {
+    if (heldIds.isEmpty || model is! User) return false;
+    for (final domainId in model.domainsIds) {
+      if (domainId.isEmpty || !heldIds.contains(domainId)) continue;
+      // Запись в карте есть - правила пропустят ссылку (оговорка карты
+      // хранилищ в database.rules.json).
+      if (_domainStorageAddress(domainId) != null) continue;
+      final domain = _localStorage.getItems<Domain>([domainId])[domainId];
+      if (domain != null && domain.registryId.isEmpty) return true;
+    }
+    return false;
+  }
+
   /// Читает маркеры готовых хранилищ без свежего состояния (в начале цикла,
   /// под мьютексом синка). Отказ/таймаут чтения - fail-open совместимость
   /// этой сессии ([StorageSchemaKind.unreadable]); отсутствие маркера -
@@ -1533,11 +1555,22 @@ class Repository {
     // Если все прошло успешно, то вызываем событие, по которому произойдет удаление такого объекта.
     // Из очереди убираем только отправленные удаления.
     bool deletesConfirmed = false;
+    final confirmedDeletionIds = <String>[];
     for (final item in deletableSnapshot) {
       if (!outgoingDeletes.contains(item)) continue; // отвергнутые удаления выше
       deletesConfirmed = true;
       _localStorage.deleteItem(item.id);
+      confirmedDeletionIds.add(item.id as String);
       outgoingDeletes.remove(item);
+    }
+    // Подтверждённые удаления снимают строки окна модели (шаг 57, Q3, I8):
+    // у модели нет cur - строки h/h+1 удаляются. В полном окне их всё равно
+    // стёр бы clearHistoryQueueHead; в частичном (долгий замок) без этого
+    // мёртвые строки удалённой модели задерживались бы в head-пакете до
+    // полной очистки. Удержанные удаления (залоченное хранилище) не тронуты -
+    // их в confirmedDeletionIds нет.
+    if (confirmedDeletionIds.isNotEmpty) {
+      _localStorage.confirmHistoryQueueHead(confirmedDeletionIds);
     }
     // Удаления подтверждены сервером (транспорт вернулся без исключения):
     // аккаунт в порядке, блокировка синхронизации снята, офлайн-бэкофф
@@ -1564,16 +1597,34 @@ class Repository {
       return;
     }
     final outgoingSnapshot = outgoingChanges.toList();
-    final sendableSnapshot = <Model>[
-      for (final item in outgoingSnapshot)
-        if (!_isModelSchemaLocked(item)) item,
+    // Один проход: отправляемые и залоченные id (для guard'а кросс-ссылок).
+    final sendableSnapshot = <Model>[];
+    final heldLockedIds = <String>{};
+    for (final item in outgoingSnapshot) {
+      if (_isModelSchemaLocked(item)) {
+        heldLockedIds.add(item.id);
+      } else {
+        sendableSnapshot.add(item);
+      }
+    }
+    final lockedPending = heldLockedIds.isNotEmpty;
+    // Guard кросс-ссылок (шаг 57, Q1): частичная пачка может быть отвергнута
+    // правилами RTDB там, где целая прошла бы - `domainsIds/$did` требует
+    // домен в итоговом дереве models (или запись в domainStorages). `me`,
+    // ссылающийся на залоченный непросинканный домен (registryId пуст,
+    // записи в карте нет), удерживается ЦЕЛИКОМ: его запись без домена в той
+    // же пачке ответила бы permission-denied - разрушительный откат правок
+    // `me` на всё время замка. Ложное срабатывание - цена hold (сегодняшнее
+    // поведение), потеря данных невозможна (R9).
+    final blockedByRef = <Model>[
+      for (final item in sendableSnapshot)
+        if (_blockedByLockedRef(item, heldLockedIds)) item,
     ];
-    final lockedPending = sendableSnapshot.length != outgoingSnapshot.length;
     // Неподключенный «дом» (шаг 40): окно записи удерживается ЦЕЛИКОМ, как
-    // при замке схемы - голова очереди истории однодорожечная, частичная
-    // отправка отправляемых кластеров заморозила бы базу ребейза удержанных
-    // правок. Правка не покидает очередь, пока «дом» не подключится
+    // при замке схемы - правка не покидает очередь, пока «дом» не подключится
     // (переброса на другое хранилище нет); баннер - home-unavailable.
+    // Изоляция частичного окна на home-unavailable (#206) - отдельный шаг
+    // (follow-up дизайна 57, Q4).
     final heldByHome = sendableSnapshot
         .where((item) => !_isRoutable(item))
         .toList();
@@ -1585,18 +1636,25 @@ class Repository {
       print(
         'Sync deferred (home-unavailable): ${heldByHome.length} outgoing models routed to a disconnected storage - holding',
       );
-    } else if (lockedPending) {
-      // Замок схемы (минимальный фикс ревью #199): окно записи удерживается
-      // ЦЕЛИКОМ, пока в очереди есть залоченный кластер. Голова очереди
-      // истории однодорожечная: при частичной отправке очистка головы
-      // замораживала бы базу ребейза и ОТПРАВЛЕННЫХ моделей (storeItems не
-      // переснимает снапшот, пока строка модели есть в head-пакете) -
-      // ложные конфликты ребейза и потерянные tombstones на второй правке
-      // той же модели. Разделение окна по хранилищам - отдельный шаг
-      // (нужен метод перестановки head-строк в LocalStorage и зеркала в
-      // стабах). Тихо: индикатор не крутится, «отложено» не ставится,
-      // ретрай по расписанию не нужен - изменится с обновлением приложения
-      // или маркера. Удаления и не-модели фильтруются по-хранилищно.
+    } else if (lockedPending && blockedByRef.isNotEmpty) {
+      // Hold из-за кросс-ссылки на залоченный непросинканный домен (шаг 57,
+      // R5): тихо - индикатор не крутится, ретрай не нужен - изменится со
+      // снятием замка или записью карты хранилищ.
+      print(
+        'Schema lock: ${blockedByRef.length} outgoing models held (reference a not-yet-synced domain on the locked storage): ${blockedByRef.map((m) => m.id).join(', ')}',
+      );
+      // Тот же принцип follow-up 2 #199: у тихого hold исхода нет - stale
+      // deferred(offline) прежнего цикла гасится до idle (как в S1-ветке).
+      if (_syncActivity.phase == SyncActivityPhase.deferred) {
+        _setSyncActivity(const SyncActivity.idle());
+      }
+    } else if (lockedPending && sendableSnapshot.isEmpty) {
+      // В очереди только залоченные кластеры (sendable = ∅, S1): записи нет
+      // вообще - тихий пропуск, как в ветвь 2 минимального фикса #199
+      // (индикатор не крутится, ретрай по расписанию не нужен - изменится
+      // с обновлением приложения или маркера). Пустой outgoingSnapshot
+      // (wake/удаления-циклы) сюда не попадает: lockedPending false - цикл
+      // уходит в штатный no-op без «Schema lock» в логе.
       print(
         'Schema lock: ${outgoingSnapshot.length} outgoing models held (locked cluster pending)',
       );
@@ -1609,10 +1667,20 @@ class Repository {
         _setSyncActivity(const SyncActivity.idle());
       }
     } else {
+      if (lockedPending) {
+        // Частичное окно (изоляция, шаг 57): отправляемые кластеры уходят,
+        // залоченные остаются в очереди. Окно закрывается только для
+        // отправленной пачки (confirmHistoryQueueHead) - база ребейза
+        // удержанных правок остаётся свежей (инварианты I1-I11 дизайна 57).
+        print(
+          'Schema lock: ${heldLockedIds.length} models held, ${sendableSnapshot.length} sent (partial window)',
+        );
+      }
       try {
         saved = await syncWithRemoteStorage(
           Map.fromEntries(sendableSnapshot.map((item) => MapEntry(item.id, item))),
           runId: runId,
+          partial: lockedPending,
         );
       } on RemoteStorageUnavailable catch (e) {
         // Транспорт не подтвердил запись сервером. Очередь и голова истории
@@ -2346,6 +2414,7 @@ class Repository {
   Future<int> syncWithRemoteStorage(
     Map<String, Model> localItems, {
     int? runId,
+    bool partial = false,
   }) async {
     // Генерационный токен (см. [_syncRunId]): только цикл под мьютексом
     // передаёт свой runId - прямой вызов (тесты, коллаборация) без проверок.
@@ -2353,8 +2422,18 @@ class Repository {
     final String? originatorId = _syncOriginatorId;
 
     // Так как мы начинаем собирать новую транзакцию,
-    // то прекращаем сбор исторических данных для текущей локальной копии
-    final oldItems = _localStorage.getNextItemsFromHistoryQueue();
+    // то прекращаем сбор исторических данных для текущей локальной копии.
+    // Фильтр по пачке (шаг 57, инвариант I7, универсально - Q2): getNext
+    // возвращает ВЕСЬ head-пакет - удержанные базы, входящие с remote,
+    // мёртвые строки. Ребейз и tombstones индексируются по пачке сами
+    // (лишние ключи им безразличны), откат же восстанавливает ТОЛЬКО пачку:
+    // раньше denied-откат полного окна откатывал и входящие с remote модели,
+    // записанные в том же окне через storeItems (их head-строка - дооконный
+    // снимок).
+    final oldItems = {
+      for (final entry in _localStorage.getNextItemsFromHistoryQueue().entries)
+        if (localItems.containsKey(entry.key)) entry.key: entry.value,
+    };
 
     // Проходим по моделям и определяем, к каким доменам/пользователям они относятся.
     Map<Model, Map<String, dynamic>> parentItems = _clusterItemsByParent(
@@ -2426,7 +2505,11 @@ class Repository {
           // Головы равны: удалённый не продвинулся - гонки не было, значит нет прав на запись.
           print('Sync collision denied: heads equal, no write permission (registries: ${localRegistries.keys.toList()})');
           _rollbackLastTransaction(oldItems, localRegistries);
-          _localStorage.clearHistoryQueueHead();
+          // Окно закрывается только для пачки (I7): в частичном - строки
+          // удержанных моделей и индекс головы не трогаются (шаг 57).
+          partial
+              ? _localStorage.confirmHistoryQueueHead(localItems.keys)
+              : _localStorage.clearHistoryQueueHead();
           _accessDeniedCallback(localchanges);
           return 0; // Ошибка доступа
         }
@@ -2444,7 +2527,10 @@ class Repository {
         );
         if (mergeConflict) {
           _rollbackLastTransaction(oldItems, localRegistries);
-          _localStorage.clearHistoryQueueHead();
+          // Окно закрывается только для пачки (I7) - как в denied-ветке выше.
+          partial
+              ? _localStorage.confirmHistoryQueueHead(localItems.keys)
+              : _localStorage.clearHistoryQueueHead();
           _informListenersMergeConflict(localUpdates, remoteUpdates);
           return 0; // Конфликт слияния
         }
@@ -2508,7 +2594,14 @@ class Repository {
             _adoptMeIfMine(model);
           }
         }
-        _localStorage.clearHistoryQueueHead();
+        // Перестановка базы окна (I5): синхронно следом за storeItems, без
+        // await между - правка пользователя не может вклиниться в pend и
+        // уехать в базу как «не изменённая локально» (R6). Частичное окно
+        // закрывается только для пачки (confirm): строки удержанных моделей
+        // и индекс головы не трогаются - их база остаётся свежей (I3/I6).
+        partial
+            ? _localStorage.confirmHistoryQueueHead(localItems.keys)
+            : _localStorage.clearHistoryQueueHead();
         // Релея (D4): реестры этой записи подтверждены облаком - их головы
         // можно объявлять пирам (исходящие объявления идут только по ним).
         _meshSync?.noteConfirmedRegistries(localRegistries.keys.toSet());

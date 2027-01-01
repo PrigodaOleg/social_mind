@@ -120,6 +120,22 @@ void main() {
       expect(storage.clearHistoryQueueHead, returnsNormally);
     });
 
+    test('default confirmHistoryQueueHead is a no-op on any ids', () {
+      final storage = BareLocalStorage();
+      // Стабы без очереди истории совместимы: вызов ничего не делает и
+      // не бросает (R2 дизайна 57: no-op по умолчанию не маскирует
+      // отсутствие зеркала - зеркала проверяются тестами B на стабах).
+      expect(
+        () => storage.confirmHistoryQueueHead(['a', 'b', 'c']),
+        returnsNormally,
+      );
+      expect(
+        () => storage.confirmHistoryQueueHead(const <String>[]),
+        returnsNormally,
+      );
+      expect(storage.getNextItemsFromHistoryQueue(), isEmpty);
+    });
+
     test('deleteItem removes stored item', () async {
       final storage = BareLocalStorage();
       final user = User(id: 'u1', name: 'n');

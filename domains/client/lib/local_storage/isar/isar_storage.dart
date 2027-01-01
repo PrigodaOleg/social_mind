@@ -618,6 +618,10 @@ class IsarStorage extends LocalStorage {
   // пакета head+1 становится базой следующего окна синхронизации (blocker-2
   // ревью): иначе базой оставалась pre-rebase состояние, второй раунд давал
   // детерминированный ложный конфликт -> rollback -> потеря правок.
+  // Полный путь закрытия окна (шаг 57): продвигает окно ВСЕХ моделей разом
+  // (H += 1). Частичная отправка (замок схемы, изоляция по дизайну 57) зовёт
+  // [confirmHistoryQueueHead] - окно закрывается только для отправленной
+  // пачки. Два пути закрытия: полный - здесь, по-модельный - там.
   @override
   void clearHistoryQueueHead() {
     if (!_ready) return;
@@ -638,6 +642,45 @@ class IsarStorage extends LocalStorage {
       }
       isar.historyQueueTailIdxs.put(tailIdx);
       isar.historyQueueHeadIdxs.put(headIdx);
+    });
+  }
+
+  // По-модельное закрытие окна (шаг 57, изоляция частичной отправки):
+  // pend -> base для перечисленных id, строки прочих моделей и индекс
+  // головы не трогаются. Порядок «удалить, потом положить» обязателен:
+  // составной индекс (modelId, historyIdx) уникален, put до удаления
+  // строки (id, h) бросил бы IsarError. Одна транзакция isar.write,
+  // синхронная на native и web (тот же механизм, что clearHistoryQueueHead).
+  // Пара «storeItems состояния окна -> confirm» выполняется в одном
+  // синхронном отрезке без await (инвариант I5): правка пользователя между
+  // ними вклинилась бы в pend и уехала в базу как «не изменённая локально».
+  // countWrites не зовётся (I11): содержимое cur не меняется - экспонированию
+  // нечего пересобирать.
+  @override
+  void confirmHistoryQueueHead(Iterable<String> modelIds) {
+    if (!_ready) return;
+    isar.write((isar) {
+      final h = (isar.historyQueueHeadIdxs.get(0) ?? HistoryQueueHeadIdx()).value;
+      for (final id in modelIds.toSet()) {
+        final pend = isar.modelBoxs.where().modelIdEqualTo(id).historyIdxEqualTo(h + 1).findFirst();
+        final hasCur = isar.modelBoxs.where().modelIdEqualTo(id).historyIdxEqualTo(0).findFirst() != null;
+        isar.modelBoxs.where().modelIdEqualTo(id).historyIdxEqualTo(h).deleteAll();
+        isar.modelBoxs.where().modelIdEqualTo(id).historyIdxEqualTo(h + 1).deleteAll();
+        // Базой становится подтверждённое состояние окна. Без cur (удаление
+        // подтверждено) - строки снимаются целиком (I8), мёртвая строка
+        // удалённой модели не задерживается в head-пакете. Degenerat - id из
+        // пачки без строки окна (прямой вызов в тестах): база просто
+        // снимается, следующая правка storeItem-ом снимет cur в базу.
+        if (hasCur && pend != null) {
+          isar.modelBoxs.put(
+            ModelBox()
+            ..id = isar.modelBoxs.autoIncrement()
+            ..modelId = id
+            ..historyIdx = h
+            ..modelData = pend.modelData
+          );
+        }
+      }
     });
   }
 
