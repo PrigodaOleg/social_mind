@@ -1,20 +1,34 @@
-# Keep-alive hosted-инстанса Supabase, используемого транспортом SupabaseStorage
-# (креды разработчика — в kinnee-instances.env, в repo secrets значения не хранятся
-# в коде — только references ниже).
+# Keep-alive hosted-инстансов, используемых транспортами Kinnee (SupabaseStorage,
+# AppwriteStorage). Все четыре хранилища (RTDB, Appwrite, Supabase, Firestore)
+# тёплые и нужны на дальнюю перспективу (B2B); у RTDB/Firestore автопаузы нет,
+# этот воркфлоу держит живыми Supabase и Appwrite.
 #
-# Free-tier проект Supabase уходит в автопаузу после >7 дней неактивности.
-# Еженедельный REST-запрос через PostgREST (SELECT по существующей таблице
-# models — реальный запрос к Postgres) сбрасывает таймер неактивности.
+# Креды разработчика — в kinnee-instances.env (секция по комментарию файла:
+# url/endpoint/project_id — открытые значения, ключи/пароли в репо и логи
+# не попадают; в коде — только references секретов ниже).
+#
+# Free-tier проекты уходят в автопаузу после периода неактивности
+# (Supabase: >7 дней; Appwrite Cloud: собственная политика). Еженедельный
+# authenticated REST-запрос — минимальная активность, сбрасывающая таймер:
+#   Supabase: GET /rest/v1/models?select=id&limit=1 (реальный SELECT к Postgres)
+#   Appwrite: GET /v1/databases (чтение списка баз проекта)
 #
 # Джоба supabase-tests в dart.yml гоняется против ЛОКАЛЬНОГО стека
-# (supabase start, http://127.0.0.1:54321) и от этого инстанса не зависит;
-# этот воркфлоу держит живым hosted-инстанс, на который тестируется
-# транспорт SupabaseStorage (test/supabase_storage_test.dart с dart-define).
+# (supabase start, http://127.0.0.1:54321) и от hosted-инстансов не зависит;
+# этот воркфлоу держит живыми hosted-инстансы, на которых тестируются
+# транспорты (test/supabase_storage_test.dart и аппwrite-сценарии с dart-define).
 #
-# Требуемые repo secrets (не переменные — значения секретные):
+# Требуемые repo secrets (значения секретные, в код не коммитятся):
 #   SUPABASE_URL         — https://<project-ref>.supabase.co
 #   SUPABASE_SECRET_KEY  — ключ, принимаемый в apikey/Bearer (обходит RLS;
 #                          publishable-ключ не годится: RLS anon всё запрещает)
+#   APPWRITE_ENDPOINT    — REST endpoint Appwrite, например https://fra.cloud.appwrite.io/v1
+#   APPWRITE_PROJECT_ID  — id проекта Appwrite (20 символов, открытое значение)
+#   APPWRITE_API_KEY     — ключ с scope databases.read (заголовок x-appwrite-key)
+#
+# Если инстанс УЖЕ на паузе (Supabase — 5xx/connection refused, Appwrite —
+# 403 project_paused): restore делается ТОЛЬКО владельцем из консоли
+# (Supabase Dashboard / Appwrite Console) — после restore ping снова зелёный.
 #
 # Cron в этой джобе стартует только после мержа в main (GitHub не запускает
 # schedule из PR); первый ручной прогон — workflow_dispatch после мержа.
@@ -33,7 +47,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  ping:
+  ping-supabase:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -66,7 +80,64 @@ jobs:
           done
 
           if [ "$ok" != "1" ]; then
-            echo "::error::Supabase keepalive failed after 3 attempts (last HTTP $code). The hosted instance may be paused (restore it in the Supabase dashboard) or the SUPABASE_URL / SUPABASE_SECRET_KEY secrets are stale."
+            echo "::error::Supabase keepalive failed after 3 attempts (last HTTP $code). If the instance is paused, restore it from the Supabase console (owner action); otherwise check SUPABASE_URL / SUPABASE_SECRET_KEY secrets."
             exit 1
           fi
           echo "Supabase keepalive OK: PostgREST answered 200 (database reachable, inactivity timer reset)"
+
+  ping-appwrite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping Appwrite REST
+        env:
+          APPWRITE_ENDPOINT: ${{ secrets.APPWRITE_ENDPOINT }}
+          APPWRITE_PROJECT_ID: ${{ secrets.APPWRITE_PROJECT_ID }}
+          APPWRITE_API_KEY: ${{ secrets.APPWRITE_API_KEY }}
+        run: |
+          if [ -z "$APPWRITE_ENDPOINT" ] || [ -z "$APPWRITE_PROJECT_ID" ] || [ -z "$APPWRITE_API_KEY" ]; then
+            echo "::error::Repo secrets APPWRITE_ENDPOINT / APPWRITE_PROJECT_ID / APPWRITE_API_KEY are not configured. Add all three in repo settings (hosted Appwrite instance creds); values must never be committed to code."
+            exit 1
+          fi
+
+          # Допускаем endpoint с /v1 и без — нормализуем к REST-корню .../v1
+          rest="${APPWRITE_ENDPOINT%/}"
+          case "$rest" in
+            */v1) ;;
+            *) rest="$rest/v1" ;;
+          esac
+
+          ok=0
+          paused=0
+          code="000"
+          for attempt in 1 2 3; do
+            # Тело ответа — во временный файл (данные проекта в лог не печатаются,
+            # извлекается только не-секретный type ошибки); stderr curl глушится.
+            code=$(curl -sS -o /tmp/appwrite_ping.json -w '%{http_code}' \
+              --max-time 15 \
+              -H "x-appwrite-project: $APPWRITE_PROJECT_ID" \
+              -H "x-appwrite-key: $APPWRITE_API_KEY" \
+              "$rest/databases" 2>/dev/null || true)
+            if [ "$code" = "200" ]; then
+              ok=1
+              break
+            fi
+            # Пауза не лечится ретраем: фиксируем и выходим с явным сообщением
+            if grep -q '"type":"project_paused"' /tmp/appwrite_ping.json 2>/dev/null; then
+              paused=1
+              break
+            fi
+            echo "::warning::keepalive attempt $attempt/3 failed (HTTP $code), retrying in 5s"
+            sleep 5
+          done
+          rm -f /tmp/appwrite_ping.json
+
+          if [ "$paused" = "1" ]; then
+            echo "::error::Appwrite project is PAUSED (project_paused). Restore it from the Appwrite console (owner action only) — this keepalive resumes working right after the restore."
+            exit 1
+          fi
+          if [ "$ok" != "1" ]; then
+            echo "::error::Appwrite keepalive failed after 3 attempts (last HTTP $code). If the instance is paused, restore it from the Appwrite console (owner action); otherwise check APPWRITE_ENDPOINT / APPWRITE_PROJECT_ID / APPWRITE_API_KEY secrets."
+            exit 1
+          fi
+          echo "Appwrite keepalive OK: /v1/databases answered 200 (project reachable, inactivity timer reset)"
