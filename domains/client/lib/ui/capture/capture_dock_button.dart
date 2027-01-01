@@ -73,7 +73,11 @@ class _CaptureDockButtonState extends State<CaptureDockButton> {
 
   void _openTextSheet(CaptureBloc bloc) {
     // Тап не переключает вкладку (тест app_shell_capture): лист поверх.
-    showTextCaptureSheet(context, bloc);
+    // Контекст - navigatorContext bloc'а: кнопка живёт в каркасе НАД
+    // pages-Navigator'ом, у её собственного контекста предка-Navigator нет
+    // (Navigator.of -> «does not include a Navigator», ферма-репро шага 16).
+    final navContext = bloc.navigatorContext ?? context;
+    showTextCaptureSheet(navContext, bloc);
   }
 
   @override

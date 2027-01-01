@@ -4,6 +4,8 @@ import 'dart:ui' show Offset;
 
 import 'package:bloc/bloc.dart';
 import 'package:equatable/equatable.dart';
+import 'package:flutter/material.dart' show GlobalKey, NavigatorState;
+import 'package:flutter/widgets.dart' show BuildContext;
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:kinnee/capture/audio_capture_service.dart';
 import 'package:kinnee/capture/thought_capture.dart';
@@ -156,9 +158,11 @@ class CaptureBloc extends Bloc<CaptureEvent, CaptureState> {
     required Repository repository,
     required ThoughtCaptureController controller,
     required String personalDomainTitle,
+    GlobalKey<NavigatorState>? navigatorKey,
   })  : _repository = repository,
         _controller = controller,
         _personalDomainTitle = personalDomainTitle,
+        _navigatorKey = navigatorKey,
         super(const CaptureState()) {
     on<CaptureHoldStarted>(_onHoldStarted);
     on<CapturePointerMoved>(_onPointerMoved);
@@ -174,8 +178,20 @@ class CaptureBloc extends Bloc<CaptureEvent, CaptureState> {
   final ThoughtCaptureController _controller;
   final String _personalDomainTitle;
 
+  /// Ключ навигатора делегата: кнопка «Ядро» и корневой оверлей живут в
+  /// builder/каркасе НАД pages-Navigator'ом - у их контекста предка-Navigator
+  /// НЕТ (Navigator.of бросает «does not include a Navigator», ферма-репро
+  /// шага 16), навигация только через этот ключ (прецедент - mesh-диалог
+  /// #223). null - в widget-тестах (MaterialApp с home: даёт корневой
+  /// Navigator и fallback на context работает).
+  final GlobalKey<NavigatorState>? _navigatorKey;
+
   /// Репозиторий (оперативный флаг подсказки, «Открыть Мастерскую»).
   Repository get repository => _repository;
+
+  /// Контекст навигатора для переходов из builder-слоя: ключ делегата,
+  /// fallback - контекст вызова (тесты).
+  BuildContext? get navigatorContext => _navigatorKey?.currentContext;
 
   async.Timer? _ticker;
   async.StreamSubscription<CaptureInterruption>? _interruptionSub;
