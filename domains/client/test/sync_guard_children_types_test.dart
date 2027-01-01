@@ -4,8 +4,8 @@
 //
 // Регресс 01.01.2027 (краснота main после мержа #222, patrol smoke и
 // e2e): guard читал getItems<Domain> - на Isar-семантике выборки
-// (значение строится фабрикой по json['type'], слепой каст на чтении
-// типизированного map) ContactList по такому id бросал
+// (значение строится фабрикой по json['type'], слепой каст на вставке
+// в реифицированный Map<String, T>) ContactList по такому id бросал
 // «type 'ContactList' is not a subtype of type 'Domain'» и РОНИЛ ВЕСЬ
 // цикл синка каждые ~5 с: очередь знакомства не подтверждалась никогда
 // (patrol: «sync queue not empty before logout (8/9 changes left)»,

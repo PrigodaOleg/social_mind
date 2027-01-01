@@ -110,27 +110,27 @@ Future<void> tapDashboardTile(
         'physicalSize=${tester.view.physicalSize} '
         'dpr=${tester.view.devicePixelRatio} '
         'navStack=${delegate.navStack.map((e) => e.path).toList()}');
-    await tester.scrollUntilVisible(
-      finder,
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
   }
   // Плитка бывает построена, но НЕ hit-testable: сразу после pageBack
   // ModalRoute ещё держит IgnorePointer (незавершённый FadeForwards-
   // переход на медленном раннере; инцидент 01.01.2027, в hit-цепочке
   // RenderOffstage/IgnorePointer). tester.tap такой тап молча
   // предупреждает и не доставляет — проверяем hit-test сами и ретраим
-  // с прокачкой реального времени (живой биндинг интеграционного теста).
+  // с прокачкой реального времени (живой биндинг интеграционного теста);
+  // пустой finder (плитка ниже фолда, ленивый sliver) — скроллим.
   for (var attempt = 0; attempt < 6; attempt++) {
-    final element = finder.evaluate().single;
-    final renderObject = element.renderObject;
-    if (renderObject is RenderBox &&
-        renderObject.hasSize &&
-        renderObject.localToGlobal(renderObject.size.center(Offset.zero)) !=
-            null) {
-      final center =
-          renderObject.localToGlobal(renderObject.size.center(Offset.zero));
+    if (finder.evaluate().isEmpty) {
+      await tester.scrollUntilVisible(
+        finder,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+    }
+    final renderObject = finder.evaluate().single.renderObject;
+    if (renderObject is RenderBox && renderObject.hasSize) {
+      final center = renderObject.localToGlobal(
+        renderObject.size.center(Offset.zero),
+      );
       final result = tester.hitTestOnBinding(center);
       if (result.path.any((entry) => entry.target == renderObject)) {
         await tester.tap(finder, warnIfMissed: false);
@@ -145,6 +145,8 @@ Future<void> tapDashboardTile(
     await tester.pumpAndSettle();
   }
   // Последняя попытка - пусть падает с честной диагностикой.
+  debugPrint('create-buttons: tile $key UNTAPPABLE after 6 attempts; '
+      'navStack=${delegate.navStack.map((e) => e.path).toList()}');
   await tester.tap(finder);
 }
 
