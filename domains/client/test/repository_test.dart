@@ -420,6 +420,10 @@ class _FakeSdkState {
   /// слушателям уходит, само соединение не вернётся - будит только goOnline.
   void idleTimeout() => _setConnected(false);
 
+  /// Возврат соединения после простоя: событие слушателям (аналог
+  /// .info/connected после reconnect SDK).
+  void reconnect() => _setConnected(true);
+
   void _setConnected(bool value) {
     if (connected == value) return;
     connected = value;
@@ -2500,6 +2504,71 @@ void main() {
       await _waitFor(() => tracking.authLogin == 'me', because: 'identity re-auth');
       // Учетка 'me' существует: signIn, а не создание.
       expect(tracking.createLogin, isNull);
+    });
+  });
+
+  // Зомби-репозиторий (флак auth-e2e негативов, 30.12.2026): выход не убивает
+  // экземпляр - таймер синка и подписка соединения остаются живы, а myId
+  // падает в персистентный getUserId() прежнего пользователя. Отложенный цикл
+  // или reconnect-событие после выхода реавторизовали прежнего пользователя
+  // и писали под его сессией - permission-denied на негативах.
+  group('Zombie repository after logout', () {
+    test('a pending sync cycle after logout does nothing', () async {
+      final sdk = _FakeSdkState();
+      final r = _FakeSdkRepository(
+        localStorage: ConfigurableLocalStorage(),
+        sdk: sdk,
+      );
+      final me = User(id: 'u1', name: 'u1')
+        ..registryId = 'r-u1'
+        ..secrets = {
+          'remote_storages': {
+            'FirebaseRealtimeDatabase': {'hashed_password': 'pw1'},
+          },
+        };
+      await r.asyncSetMe(me);
+      await r.runSyncForTest();
+
+      // Выход: сессия закрыта, транспорт сигнаутен.
+      r.myId = null;
+      await _waitFor(() => sdk.sessionLogin == null, because: 'signed out');
+      sdk.models.clear();
+
+      // Зомби: отложенный цикл таймера, переживший выход, стартует уже в
+      // «следующем тесте». Guard обязан выйти молча - ни авторизации, ни
+      // записей, ни реавторизации прежней личности (myId после выхода
+      // падает в персистентный getUserId() и НЕ равен null).
+      await r.runSyncForTest();
+      expect(sdk.sessionLogin, isNull, reason: 'no re-auth after logout');
+      expect(sdk.models, isEmpty, reason: 'no writes to remote');
+    });
+
+    test('a reconnect event after logout is ignored', () async {
+      final sdk = _FakeSdkState();
+      final r = _FakeSdkRepository(
+        localStorage: ConfigurableLocalStorage(),
+        sdk: sdk,
+      );
+      final me = User(id: 'u1', name: 'u1')
+        ..registryId = 'r-u1'
+        ..secrets = {
+          'remote_storages': {
+            'FirebaseRealtimeDatabase': {'hashed_password': 'pw1'},
+          },
+        };
+      await r.asyncSetMe(me);
+      await r.runSyncForTest();
+      r.myId = null;
+      await _waitFor(() => sdk.sessionLogin == null, because: 'signed out');
+
+      // .info/connected приходит в живую подписку соединения уже после
+      // выхода: _onRemoteConnected обязан выйти по guard'у до реавторизации
+      // и перевставки подписок реестров.
+      sdk.idleTimeout();
+      sdk.reconnect();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(sdk.sessionLogin, isNull, reason: 'no re-auth after logout');
+      expect(sdk.watchCalls, 1, reason: 'registry watches not re-installed');
     });
   });
 
