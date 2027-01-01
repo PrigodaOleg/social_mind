@@ -767,6 +767,18 @@
   подменяют только логин), слушатель у них общий — перед показом
   `clearMaterialBanners()`, иначе баннеры встают в очередь. Ошибка
   слушателя глотается (`Sync blocked listener failed`): UI не роняет цикл.
+- **Грабли типизированных выборок хранилища**: `getItems<T>` на Isar строит
+  значение фабрикой по `json['type']` без проверки типа (каст — на
+  реифицированном `Map<String, T>`), а `MemoryLocalStorage` фильтрует по
+  `is T` — бага на стабе НЕВИДИМА. Чтение по id с заранее неизвестным
+  типом (легаси-ссылки `me.children`: там и ContactList знакомства,
+  `me.linkTo(list)` идёт через базовый `Model.linkTo`) — только
+  `getItems<Model>` + `is`-проверка: `getItems<Domain>` по не-доменному id
+  бросал TypeError и ронял ВЕСЬ цикл синка (регресс main 01.01.2027,
+  PR #228: очередь знакомства не подтверждалась никогда,
+  `syncBlockedCode=null`, patrol «8/9 changes left»; фаза без ContactList
+  оставалась зелёной и маскировала). Зеркало стаба обязано повторять
+  слепой каст Isar (см. `test/sync_guard_children_types_test.dart`).
 - `createUserRemoteStorages` всегда ставит модель пользователя в очередь
   (`saveModel(me)`) и не рвётся на сетевой ошибке регистрации;
   `PushNotificationService.initOnLogin` вызывается из `_finishLoginSetup`
