@@ -145,6 +145,9 @@ class _AppState extends State<App> {
         constructor: SplashScreen.new,
         args: {
           'nextRoute': LoginPage.routeName,
+          // Таймаут задачи старта не разлогинивает локального пользователя:
+          // открывается сохранённый стек, а без него - «Сводка».
+          'homeRoute': HomePage.routeName,
           'lottieAsset': "assets/Lottie/Animation - 1719759862682.json",
           'backgroundTask': locateUser
         }

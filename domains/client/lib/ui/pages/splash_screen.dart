@@ -13,6 +13,7 @@ class SplashScreen extends StatelessWidget {
       super.key,
       required this.nextRoute,
       required this.lottieAsset,
+      this.homeRoute = '/home',
       this.backgroundTask
     }
   );
@@ -22,7 +23,34 @@ class SplashScreen extends StatelessWidget {
   final Repository repository;
   final Future<List<NavStackEntry>?> Function(Repository repository)? backgroundTask;
 
+  /// Маршрут «Сводки»: открывается локальному пользователю, когда задача
+  /// старта не удалась и сохранённого стека нет.
+  final String homeRoute;
+
   get splash => null;
+
+  /// Какой стек открыть после фоновой задачи старта.
+  ///
+  /// Задача отработала - её стек. Задача не уложилась в таймаут или упала -
+  /// локальный пользователь всё равно входит в приложение (local-first:
+  /// удалённые хранилища доедут, когда сеть позволит), логин - только если
+  /// локального пользователя нет. Раньше таймаут отдавал логин: на медленной
+  /// сети `Repository.init()` (в нём - инициализация удалённых хранилищ) не
+  /// укладывался в 30 с, и залогиненный пользователь видел «сплэш завис →
+  /// страница логина» (Fold 7, сборка test7).
+  static List<NavStackEntry>? stackAfterStart({
+    required List<NavStackEntry>? taskResult,
+    required bool startFailed,
+    required bool hasLocalUser,
+    required List<NavStackEntry>? savedStack,
+    required String homeRoute,
+  }) {
+    if (taskResult != null && taskResult.isNotEmpty) return taskResult;
+    if (!hasLocalUser) return null;
+    final List<NavStackEntry>? saved = savedStack;
+    if (saved != null && saved.isNotEmpty) return saved;
+    return [NavStackEntry(homeRoute, {})];
+  }
 
   Future<String> routeFunction(BuildContext context) async {
     // Навигатор ищем до await: после асинхронного разрыва context splash
@@ -35,27 +63,38 @@ class SplashScreen extends StatelessWidget {
     Future<List<NavStackEntry>?> runTask() async =>
         backgroundTask?.call(repository);
     List<NavStackEntry>? lastNavStack;
+    var startFailed = false;
     try {
       // Фоновая задача старта может упасть или зависнуть на сетевых операциях,
       // но приложение обязано покинуть splash: таймаут возвращает управление,
-      // дальше показывается либо восстановленный стек, либо логин.
+      // дальше показывается восстановленный стек (локальный пользователь
+      // есть) либо логин.
       lastNavStack = await runTask().timeout(
         const Duration(seconds: 30),
-        onTimeout: () => null,
+        onTimeout: () {
+          startFailed = true;
+          return null;
+        },
       );
     } catch (error) {
       print('Splash background task failed: $error');
+      startFailed = true;
     }
+    lastNavStack = stackAfterStart(
+      taskResult: lastNavStack,
+      startFailed: startFailed,
+      hasLocalUser: repository.myId != null,
+      savedStack: repository.lastNavStack,
+      homeRoute: homeRoute,
+    );
     if (lastNavStack == null) return nextRoute;
-    if (lastNavStack.isEmpty) return nextRoute;
     // Стек применит маршрутизатор по запросу навигации самого splash: пакет
-    // сплеша через `duration` после возврата отсюда зовёт
+    // сплэша через `duration` после возврата отсюда зовёт
     // pushReplacementNamed('') на собственном context. Заменять стек сразу
     // нельзя - splash покидает дерево, и запрос навигации приходит на
     // размонтированный context.
     navigator.restoreNavigationStackAfterSplash(lastNavStack);
     return '';
-    // return await backgroundTask?.call(repository) ?? nextRoute;
   }
 
   @override

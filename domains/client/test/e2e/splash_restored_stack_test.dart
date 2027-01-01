@@ -254,4 +254,68 @@ void main() {
     expect(delegate.navStack.map((e) => e.path), ['/home', '/tasks']);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+      'a start task that never finishes does not log out a local user',
+      (tester) async {
+    // Fold 7 (сборка test7): на медленной сети Repository.init() не уложился
+    // в 30 с - таймаут отдавал страницу логина залогиненному пользователю
+    // («сплэш завис → логин»). Таймаут открывает сохранённый стек:
+    // приложение local-first, удалённые хранилища доедут позже.
+    final hang = Completer<List<NavStackEntry>?>();
+    Future<List<NavStackEntry>?> task(Repository repository) => hang.future;
+    final repo = _repository()..myId = 'me';
+    // late == true (init не завершён) - сеттер стека no-op, пишем в хранилище.
+    repo.localStorage.storeOpItem(
+      'lastNavStack',
+      [NavStackEntry('/home', {}), NavStackEntry('/tasks', {})],
+    );
+    final delegate = _delegate(repo, task);
+
+    await _capturingPrints(() async {
+      await _pumpApp(tester, delegate);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(SplashScreen), findsOneWidget);
+      // Кадр, закрывающий анимацию сплэша (200 мс): только кадром тикер
+      // доигрывает - отсюда пакет зовёт задачу старта и её таймаут (30 с).
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(SplashScreen), findsOneWidget);
+      // Таймаут задачи старта: задача всё ещё висит, приложение на сплэше.
+      await tester.pump(const Duration(seconds: 30, milliseconds: 200));
+      expect(find.byType(SplashScreen), findsOneWidget);
+      // Отложенная пакетом навигация (1 с) и выход маршрута splash.
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+    });
+
+    expect(find.text('/tasks'), findsOneWidget);
+    expect(find.text('/login'), findsNothing);
+    expect(find.byType(SplashScreen), findsNothing);
+    expect(delegate.navStack.map((e) => e.path), ['/home', '/tasks']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a start task that never finishes sends a userless device to login',
+      (tester) async {
+    final hang = Completer<List<NavStackEntry>?>();
+    Future<List<NavStackEntry>?> task(Repository repository) => hang.future;
+    final delegate = _delegate(_repository(), task);
+
+    await _capturingPrints(() async {
+      await _pumpApp(tester, delegate);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(SplashScreen), findsOneWidget);
+      await tester.pump(const Duration(seconds: 30, milliseconds: 200));
+      expect(find.byType(SplashScreen), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+    });
+
+    expect(find.text('/login'), findsOneWidget);
+    expect(find.byType(SplashScreen), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }
