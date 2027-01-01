@@ -714,21 +714,37 @@ class Repository {
       // пропустят ссылку (оговорка карты хранилищ в database.rules.json).
       final address = model.domainStorages[domainId];
       if (address != null && address.isNotEmpty) continue;
-      final domain = _localStorage.getItems<Domain>([domainId])[domainId];
+      // Нетипизированное чтение: в me.children легаси-ссылки лежат НЕ
+      // только на домены (ContactList знакомства - me.linkTo(list) идет
+      // через базовый Model.linkTo). getItems<Domain> по такому id
+      // бросил бы «type 'ContactList' is not a subtype of type 'Domain'»
+      // и уронил ВЕСЬ цикл синка (patrol smoke 01.01.2027: очередь
+      // знакомства не подтверждалась никогда, syncBlockedCode=null).
+      final child = _localStorage.getItems<Model>([domainId])[domainId];
+      if (child == null) return heldIds.isNotEmpty;
       // (б) домена нет и локально - ссылку нечем доказать: hold при
       // замке в очереди, пропуск в разблокированном окне (см. док).
-      if (domain == null) return heldIds.isNotEmpty;
-      if (domain.registryId.isNotEmpty) continue; // домен на сервере
+      if (child is! Domain) continue; // легаси-ссылка не на домен
+      if (child.registryId.isNotEmpty) continue; // домен на сервере
       // Домена на сервере нет и записи в карте нет: запись без него в
       // той же пачке ответит permission-denied, если он удержан замком...
       if (heldIds.contains(domainId)) return true;
       // ...или (г) его хранилище залочено - независимо от очереди (R8:
       // после перезапуска под замком несинкнутый домен в очереди
       // отсутствует, очередь в памяти).
-      if (_isModelSchemaLocked(domain)) return true;
+      if (_isModelSchemaLocked(child)) return true;
     }
     return false;
   }
+
+  /// Тестам: guard кросс-ссылок окна записи (см. [_blockedByLockedRef]).
+  /// Регресс 01.01.2027 (patrol smoke, краснота main): легаси-ссылка
+  /// me.children на НЕ-домен (ContactList знакомства) раньше читалась
+  /// getItems<Domain> - TypeError «ContactList is not a subtype of
+  /// Domain» ронял весь цикл синка, очередь не подтверждалась никогда.
+  @visibleForTesting
+  bool blockedByLockedRefForTest(Model model, Set<String> heldIds) =>
+      _blockedByLockedRef(model, heldIds);
 
   /// Читает маркеры готовых хранилищ без свежего состояния (в начале цикла,
   /// под мьютексом синка). Отказ/таймаут чтения - fail-open совместимость

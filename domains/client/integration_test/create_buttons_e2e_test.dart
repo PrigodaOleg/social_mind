@@ -91,6 +91,63 @@ Future<void> passSplash(WidgetTester tester) async {
   await tester.pump();
 }
 
+// Тап по плитке «Сводки» (HomeView): плитки живут в ListView, ленивый
+// sliver НЕ СТРОИТ строки ниже первого экрана — find.byKey возвращает
+// 0 виджетов (инцидент 01.01.2027, краснота e2e-android после мержа
+// #222: в сценарии B у дашборда на 2 строки групп больше, чем в A, и
+// плитка «Списки задач» на CI-вьюпорте оказалась за фолдом; локально
+// виджет-тест на том же AVD проходил — высота контента на границе).
+// Диагностика падения печатает вьюпорт и стек навигации, тап -
+// через scrollUntilVisible, как в patrol-конвенции «scrollTo перед тапом».
+Future<void> tapDashboardTile(
+  WidgetTester tester,
+  AppRouterDelegate delegate,
+  Key key,
+) async {
+  final finder = find.byKey(key);
+  if (finder.evaluate().isEmpty) {
+    debugPrint('create-buttons: tile $key not built (below the fold); '
+        'physicalSize=${tester.view.physicalSize} '
+        'dpr=${tester.view.devicePixelRatio} '
+        'navStack=${delegate.navStack.map((e) => e.path).toList()}');
+    await tester.scrollUntilVisible(
+      finder,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+  }
+  // Плитка бывает построена, но НЕ hit-testable: сразу после pageBack
+  // ModalRoute ещё держит IgnorePointer (незавершённый FadeForwards-
+  // переход на медленном раннере; инцидент 01.01.2027, в hit-цепочке
+  // RenderOffstage/IgnorePointer). tester.tap такой тап молча
+  // предупреждает и не доставляет — проверяем hit-test сами и ретраим
+  // с прокачкой реального времени (живой биндинг интеграционного теста).
+  for (var attempt = 0; attempt < 6; attempt++) {
+    final element = finder.evaluate().single;
+    final renderObject = element.renderObject;
+    if (renderObject is RenderBox &&
+        renderObject.hasSize &&
+        renderObject.localToGlobal(renderObject.size.center(Offset.zero)) !=
+            null) {
+      final center =
+          renderObject.localToGlobal(renderObject.size.center(Offset.zero));
+      final result = tester.hitTestOnBinding(center);
+      if (result.path.any((entry) => entry.target == renderObject)) {
+        await tester.tap(finder, warnIfMissed: false);
+        return;
+      }
+    }
+    debugPrint('create-buttons: tile $key not hit-testable yet '
+        '(attempt $attempt; navStack='
+        '${delegate.navStack.map((e) => e.path).toList()})');
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+  }
+  // Последняя попытка - пусть падает с честной диагностикой.
+  await tester.tap(finder);
+}
+
 // Шаг 25: FAB-создание домена диалоговое, и тайл появляется на emit bloc'а
 // ДО завершения Isar-записи (`DomainListBloc._onCreation` эммитит раньше
 // `await me.linkTo`; путь персистентности не менялся - это local-first).
@@ -201,7 +258,7 @@ void main() {
     // Summary: the task-lists row (keyed anchor since step 32-PR2, the
     // icon anchors of the old Доска are gone) opens the /tasklists
     // overview page.
-    await tester.tap(find.byKey(HomePage.taskListsKey));
+    await tapDashboardTile(tester, delegate, HomePage.taskListsKey);
     await tester.pumpAndSettle();
 
     // Fresh user: the overview is empty, only the add control is present.
@@ -269,7 +326,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(HomePage.headerKey), findsOneWidget);
 
-    await tester.tap(find.byKey(HomePage.allGroupsKey));
+    await tapDashboardTile(tester, delegate, HomePage.allGroupsKey);
     await tester.pumpAndSettle();
 
     await tester.tap(find.byIcon(Icons.add));
@@ -347,7 +404,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(HomePage.headerKey), findsOneWidget);
 
-    await tester.tap(find.byKey(HomePage.taskListsKey));
+    await tapDashboardTile(tester, delegate, HomePage.taskListsKey);
     await tester.pumpAndSettle();
 
     expect(
