@@ -1356,6 +1356,10 @@ class Repository {
   Future<void> runSyncForTest() => _delayedSync();
 
   Future<void> _delayedSync() async {
+    // Зомби-репозиторий: отложенный цикл, переживший выход, не запускается
+    // (myId после выхода падает в персистентный getUserId() прежнего
+    // пользователя - проверка myId == null здесь не работает).
+    if (_loggedOut) return;
     await _syncMutex();
     final int myRun = _syncRunId;
     // Наблюдаемость фоновой работы (docs/ai/11-ui-background-work.md):
@@ -3367,7 +3371,9 @@ class Repository {
   /// гасит хлопья соединения; событие, пришедшее во время обработки,
   /// коалесцируется в ещё один проход).
   Future<void> _onRemoteConnected(bool connected) async {
-    if (!connected || myId == null) return;
+    // Зомби-репозиторий: reconnect-событие после выхода не реавторизует
+    // прежнего пользователя (см. комментарий у [_loggedOut]).
+    if (!connected || _loggedOut || myId == null) return;
     if (_reconnectInProgress) {
       _reconnectRequested = true;
       return;
@@ -4599,6 +4605,16 @@ class Repository {
   // читаются сразу после set me (см. логин) - без кеша возможна гонка.
   String? _cachedMyId;
 
+  // Сессия закрыта выходом (myId = null). Guard «зомби-репозитория» (флак
+  // auth-e2e негативов, 30.12.2026): выход не убивает экземпляр репозитория -
+  // таймер синка и подписка соединения остаются живы, а геттер myId падает в
+  // персистентный getUserId() прежнего пользователя (см. _resetRemoteSessions).
+  // Без флага отложенный цикл или reconnect-событие после выхода реавторизуют
+  // прежнего пользователя и пишут под его (уже чужой для нового логина)
+  // сессией - правила отвергают батч permission-denied'ом. Снимается при
+  // следующем входе.
+  bool _loggedOut = false;
+
   // Gel local uder Id
   String? get myId {
     return _cachedMyId ?? _localStorage.getUserId();
@@ -4607,6 +4623,8 @@ class Repository {
   set myId(String? id) {
     // setUserId is async? so just start saving and leave
     _cachedMyId = id;
+    // Сессия закрыта выходом или открыта входом: guard зомби-репозитория.
+    _loggedOut = id == null;
     // Новая сессия (вход/выход/смена пользователя): состояния замка схемы
     // прежнего пользователя не переносятся - маркеры читаются заново.
     _storageSchemaStates.clear();

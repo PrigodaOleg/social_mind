@@ -494,9 +494,16 @@ void main() {
 
       await createUserFlow(repository, user);
       await logout(repository);
-      final result = await repository.tryLogin(user.id, 'wrong-secret');
+      final attempt = await repository.attemptLogin(
+        user.id,
+        'wrong-secret',
+        homeStorageKey: Repository.defaultHomeStorageType,
+      );
 
-      expect(result, isFalse);
+      // Классифицированный исход (как его локализует UI экрана входа),
+      // а не голый bool: «неверный ID или секрет».
+      expect(attempt.outcome, LoginOutcome.invalidCredentials);
+      expect(attempt.user, isNull);
       expect(auth.currentUser, isNull);
     });
 
@@ -508,9 +515,14 @@ void main() {
       await createUserFlow(repository, user);
       await logout(repository);
 
-      final result = await repository.tryLogin(user.id, '');
+      final attempt = await repository.attemptLogin(
+        user.id,
+        '',
+        homeStorageKey: Repository.defaultHomeStorageType,
+      );
 
-      expect(result, isFalse);
+      expect(attempt.outcome, LoginOutcome.invalidCredentials);
+      expect(attempt.user, isNull);
       expect(auth.currentUser, isNull);
     });
 
@@ -518,12 +530,16 @@ void main() {
       final repository = TestRepository(localStorage: MemoryLocalStorage());
       await repository.init();
 
-      final result = await repository.tryLogin(
+      final attempt = await repository.attemptLogin(
         'no-such-user-${DateTime.now().millisecondsSinceEpoch}',
         'whatever',
+        homeStorageKey: Repository.defaultHomeStorageType,
       );
 
-      expect(result, isFalse);
+      // Защита от перечисления: несуществующий аккаунт неотличим от
+      // неверного секрета (invalid-credential).
+      expect(attempt.outcome, LoginOutcome.invalidCredentials);
+      expect(attempt.user, isNull);
       expect(auth.currentUser, isNull);
     });
 
@@ -535,11 +551,13 @@ void main() {
       await createUserFlow(repository, user);
       await logout(repository);
 
-      final result = await repository.tryLogin(
+      final attempt = await repository.attemptLogin(
         'other-user-${DateTime.now().millisecondsSinceEpoch}',
         user.secret!,
+        homeStorageKey: Repository.defaultHomeStorageType,
       );
-      expect(result, isFalse);
+      expect(attempt.outcome, LoginOutcome.invalidCredentials);
+      expect(attempt.user, isNull);
       expect(auth.currentUser, isNull);
     });
   });
