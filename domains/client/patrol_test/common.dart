@@ -144,7 +144,16 @@ Future<void> logout(PatrolIntegrationTester $) async {
   // следующую сессию (очередь глобальна), ломая её синк чужими моделями.
   final pending = Repository.instance.pendingChangesCount;
   if (pending != 0) {
-    fail('patrol: sync queue not empty before logout ($pending changes left)');
+    // Диагностика: состав очереди (id/тип) и код блокировки синка — иначе
+    // «8 changes left» не отвечает, КАКИЕ правки не уехали (инцидент 01.01,
+    // main красный после мержа #222).
+    final repo = Repository.instance;
+    final items = [
+      for (final m in repo.outgoingChanges) '${m.runtimeType} ${m.id}',
+      for (final d in repo.outgoingDeletes) 'DELETE ${d.runtimeType} ${d.id}',
+    ];
+    fail('patrol: sync queue not empty before logout ($pending changes left; '
+        'syncBlockedCode=${repo.syncBlockedCode}; queue=$items)');
   }
   // Сводка -> Профиль (тап по шапке) -> «Выйти» -> подтверждение
   // (шаг 32-PR2: выход переехал с доски в профиль, с диалогом).
