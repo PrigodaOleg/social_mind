@@ -43,80 +43,110 @@ class CaptureOverlay extends StatelessWidget {
         final l = AppLocalizations.of(context);
         // Карточка результата и тост живут поверх каркаса всегда; скрим -
         // только в активных фазах.
-        final showScrim =
-            state.phase == CapturePhase.recording ||
-                state.phase == CapturePhase.finalizing;
+        final showScrim = state.phase == CapturePhase.recording ||
+            state.phase == CapturePhase.finalizing;
         if (!showScrim &&
             state.phase != CapturePhase.saved &&
             state.phase != CapturePhase.failed) {
           return const SizedBox.shrink();
         }
-        return Semantics(
-          key: UiKeys.captureOverlay,
-          liveRegion: true,
-          label: state.phase == CapturePhase.recording
-              ? l.captureRecordingStarted
-              : null,
-          child: Stack(
-            children: [
-              if (showScrim) ...[
-                // Системный back = финализировать (D11); скрим поглощает
-                // указатели (второй палец игнорируется, 6.3).
-                Positioned.fill(
-                  child: PopScope(
-                    canPop: false,
-                    onPopInvokedWithResult: (didPop, _) {
-                      if (didPop) return;
-                      bloc.add(const CapturePointerReleased());
-                    },
-                    child: AbsorbPointer(
-                      child: ColoredBox(
-                        color: Colors.black.withValues(alpha: 0.72),
-                        child: const SizedBox.expand(),
-                      ),
-                    ),
-                  ),
-                ),
-                // Таймер сверху.
-                Positioned(
-                  top: MediaQuery.of(context).padding.top + 24,
-                  left: 0,
-                  right: 0,
-                  child: Center(
-                    child: Text(
-                      formatDuration(state.elapsedMs),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 22,
-                        fontWeight: FontWeight.w600,
-                        fontFeatures: [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                ),
-                // Дуги-маркеры вокруг пальца + волна.
-                Positioned(
-                  left: state.anchor.dx,
-                  top: state.anchor.dy,
-                  child: _CaptureArcs(state: state, bloc: bloc),
-                ),
-                // Лента поставленных маркеров снизу (6.1).
-                if (state.markers.isNotEmpty)
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: MediaQuery.of(context).padding.bottom + 96,
-                    child: _MarkerStrip(markers: state.markers),
-                  ),
-              ],
-              if (state.phase == CapturePhase.saved)
-                _SavedCard(state: state, bloc: bloc),
-              if (state.phase == CapturePhase.failed)
-                _FailureToast(failure: state.failure, bloc: bloc),
-            ],
+        // Material-обёртка ОБЯЗАТЕЛЬНА: оверлей живёт в builder НАД
+        // Navigator'ом, без предка-Material все Text рисуются
+        // диагностическим стилем - огромный красный шрифт с жёлтым двойным
+        // подчёркиванием (Fold 7 test8; в «Мастерской» текст нормальный -
+        // там Scaffold). Тип transparency ничего не красит, но даёт
+        // текстам тематический DefaultTextStyle (карточка успеха -
+        // нейтральные цвета темы, красный остаётся только у ошибок).
+        return Material(
+          type: MaterialType.transparency,
+          child: Semantics(
+            key: UiKeys.captureOverlay,
+            liveRegion: true,
+            label: state.phase == CapturePhase.recording
+                ? l.captureRecordingStarted
+                : null,
+            child: _overlayStack(context, state, l, showScrim),
           ),
         );
       },
+    );
+  }
+
+  Stack _overlayStack(
+    BuildContext context,
+    CaptureState state,
+    AppLocalizations l,
+    bool showScrim,
+  ) {
+    return Stack(
+      children: [
+        if (showScrim) ...[
+          // Системный back = финализировать (D11); скрим поглощает
+          // указатели (второй палец игнорируется, 6.3).
+          Positioned.fill(
+            child: PopScope(
+              canPop: false,
+              onPopInvokedWithResult: (didPop, _) {
+                if (didPop) return;
+                bloc.add(const CapturePointerReleased());
+              },
+              child: AbsorbPointer(
+                child: ColoredBox(
+                  color: Colors.black.withValues(alpha: 0.72),
+                  child: const SizedBox.expand(),
+                ),
+              ),
+            ),
+          ),
+          // Таймер сверху: СВОЯ фоновая пилюля - без неё цифры наезжают на
+          // шапку таймлайна под скримом (Fold 7 test8). Под status bar
+          // (SafeArea top), не в углу системного mic-индикатора.
+          Positioned(
+            top: MediaQuery.of(context).padding.top + 8,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.6),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  formatDuration(state.elapsedMs),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          // Дуги-маркеры вокруг КЛАМПНУТОГО якоря + волна: палец у нижнего
+          // края - круг целиком над нижним баром (clampAnchor в кнопке),
+          // метки секторов не обрезаются.
+          Positioned(
+            left: state.anchor.dx,
+            top: state.anchor.dy,
+            child: _CaptureArcs(state: state, bloc: bloc),
+          ),
+          // Лента поставленных маркеров снизу (6.1).
+          if (state.markers.isNotEmpty)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: MediaQuery.of(context).padding.bottom + 96,
+              child: _MarkerStrip(markers: state.markers),
+            ),
+        ],
+        if (state.phase == CapturePhase.saved)
+          _SavedCard(state: state, bloc: bloc),
+        if (state.phase == CapturePhase.failed)
+          _FailureToast(failure: state.failure, bloc: bloc),
+      ],
     );
   }
 }

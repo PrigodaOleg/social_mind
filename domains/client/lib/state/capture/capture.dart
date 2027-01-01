@@ -1,6 +1,6 @@
 import 'dart:async' as async;
 import 'dart:math' as math;
-import 'dart:ui' show Offset;
+import 'dart:ui' show Offset, Size;
 
 import 'package:bloc/bloc.dart';
 import 'package:equatable/equatable.dart';
@@ -203,6 +203,27 @@ class CaptureBloc extends Bloc<CaptureEvent, CaptureState> {
   /// Радиусы зон (6.1, логические пиксели).
   static const double zoneRadius = 48;
   static const double rechargeRadius = 24;
+
+  /// Радиус дуг вокруг якоря (зона + отступ колец).
+  static const double arcRadius = zoneRadius + 12;
+
+  /// Кламп якоря в безопасную зону (Fold 7 test8): пальцем у нижнего края
+  /// круг наезжал на нижний бар (метки «Ветка»/«Вопрос» обрезались краем).
+  /// Зоны считаются от КЛАМПНУТОГО якоря - геометрия отрисовки и математики
+  /// секторов совпадает. [bottomPadding] - низ экрана, занятый баром
+  /// (высота бара + SafeArea + запас).
+  static Offset clampAnchor(Offset raw, Size size, double bottomPadding) {
+    const double margin = 44; // подписи секторов за радиусом дуг (половина ширины)
+    // Вырожденный экран (диапазон min > max) - центр без клампа: clamp
+    // бросает Invalid argument.
+    final minDx = arcRadius + margin;
+    final maxDx = size.width - arcRadius - margin;
+    final dx = maxDx < minDx ? size.width / 2 : raw.dx.clamp(minDx, maxDx);
+    const double minDy = 96;
+    final maxDy = size.height - bottomPadding - arcRadius;
+    final dy = maxDy < minDy ? minDy : raw.dy.clamp(minDy, maxDy);
+    return Offset(dx, dy);
+  }
 
   /// Половина потолка - одноразовый сигнал (D13).
   static const int halfLimitMs = kMaxRecordingMs ~/ 2;

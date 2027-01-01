@@ -1,11 +1,15 @@
 import 'dart:async';
 import 'dart:typed_data';
+import 'dart:ui' show Offset;
+
+import 'dart:ui' show Offset, Size;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kinnee/capture/audio_capture_service.dart';
 import 'package:kinnee/capture/capture_audio_store_stub.dart';
 import 'package:kinnee/capture/capture_metrics.dart';
 import 'package:kinnee/capture/thought_capture.dart';
+import 'package:kinnee/state/capture/capture.dart';
 import 'package:kinnee/repository/models/models.dart';
 import 'package:kinnee/repository/repository.dart';
 
@@ -385,6 +389,36 @@ void main() {
     metrics.record('text', 12);
     expect(metrics.samples.single.kind, 'text');
     expect(metrics.samples.single.ms, 12);
+  });
+
+  test('clampAnchor держит круг в безопасной зоне (Fold 7 test8)', () {
+    // Палец на кнопке внизу экрана: круг не должен наезжать на нижний бар.
+    final clamped = CaptureBloc.clampAnchor(
+      const Offset(277, 874),
+      const Size(800, 900),
+      60, // бар 52 + запас
+    );
+    expect(clamped.dy, lessThanOrEqualTo(900 - 60 - 60));
+    expect(clamped.dy, greaterThanOrEqualTo(96));
+    // Метки секторов не обрезаются краями.
+    expect(clamped.dx, inInclusiveRange(104, 800 - 104));
+    // Якорь в центре экрана не двигается.
+    expect(
+      CaptureBloc.clampAnchor(
+        const Offset(400, 400),
+        const Size(800, 900),
+        60,
+      ),
+      const Offset(400, 400),
+    );
+    // Крошечный экран: верхний кламп не уходит в минус.
+    final tiny = CaptureBloc.clampAnchor(
+      const Offset(5, 5),
+      const Size(200, 200),
+      60,
+    );
+    expect(tiny.dy, greaterThanOrEqualTo(96));
+    expect(tiny.dx, greaterThanOrEqualTo(0));
   });
 
   test('второе зажатие при активной записи игнорируется', () async {
