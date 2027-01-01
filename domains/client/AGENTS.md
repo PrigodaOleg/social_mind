@@ -271,6 +271,19 @@
   файлом > заголовка -> починить заголовок, `raw_audio` + `crash`,
   иначе `failed` + файл вон. `recording` СТАРШЕ потолка на чужом
   устройстве - «Прервано» производным UI, документ не трогать.
+- **Рекордеру - АБСОЛЮТНЫЙ путь от хранилища** (`CaptureAudioStore.recordingPath`,
+  IO - файл в Application Support/thoughts, каталог создаёт хранилище):
+  плагин `record` открывает путь как есть (`RandomAccessFile(path)`,
+  `setOutputFile(config.path)`) - без резолва и без создания каталогов.
+  Логический `thoughts/<id>.wav` живёт только в модели (D5); переданный
+  плагину, он открывается относительно корня процесса → `start failed` на
+  устройстве (Fold 7, сборка test7: диалог права был, грант не помогал).
+  Web/стаб отвечают `null` - там путь игнорируется. **Отказ старта ≠ отказ в
+  праве**: `startVoice` возвращает типизированный исход (`VoiceOutcome`:
+  `started`/`permissionDenied`/`startFailed`/`failed`), bloc показывает
+  каждый своей строкой - `null` на любой отказ маскировал поломку
+  баннером «Нужен доступ к микрофону». Тесты - `capture_test.dart`
+  («рекордер получает абсолютный путь»), `capture_start_outcome_test.dart`.
 - **Жесты**: только зажатие 300 мс (тап - текстовый лист; тап-режим -
   v1.1/RG2). Распознаватель в КНОПКЕ (`LongPressGestureRecognizer(300 ms)`
   в RawGestureDetector + Listener для move/up - pointer routing по

@@ -29,6 +29,9 @@ class FakeAudioService implements AudioCaptureService {
   int cancelCalls = 0;
   Object? startError;
 
+  /// Путь, переданный рекордеру на старте (регрессия: абсолютный).
+  String? startedPath;
+
   final _amplitude = StreamController<double>.broadcast();
   final _interruptions = StreamController<CaptureInterruption>.broadcast();
 
@@ -36,8 +39,9 @@ class FakeAudioService implements AudioCaptureService {
   Future<bool> hasPermission() async => granted;
 
   @override
-  Future<void> start(String logicalPath) async {
+  Future<void> start(String path) async {
     startCalls++;
+    startedPath = path;
     if (startError != null) throw startError!;
   }
 
@@ -86,6 +90,20 @@ Uint8List secondOfAudio({int seconds = 1}) => buildWavBytes(
       dataBytes: 32000 * seconds,
     );
 
+/// Старт захвата для тестов: id мысли, null - запись не началась.
+Future<String?> startVoiceOf(ThoughtCaptureController controller) async {
+  final result = await controller.startVoice(title: 'Личное');
+  return result.outcome == VoiceOutcome.started ? result.thoughtId : null;
+}
+
+/// Хранилище, отвечающее абсолютным путём (как IO-реализация): рекордер
+/// обязан получить именно его.
+class _AbsolutePathStore extends MemoryCaptureAudioStore {
+  @override
+  Future<String?> recordingPath(String logicalPath) async =>
+      '/app/support/$logicalPath';
+}
+
 void main() {
   test('оптимистичная строка recording на старте; commit = момент метрики',
       () async {
@@ -101,7 +119,7 @@ void main() {
       stopwatchFactory: () => watch,
     );
 
-    final id = await controller.startVoice(title: 'Личное');
+    final id = await startVoiceOf(controller);
     expect(id, isNotNull);
     final personal = repo.personalDomain();
     expect(personal, isNotNull);
@@ -140,7 +158,7 @@ void main() {
       audioStore: MemoryCaptureAudioStore(),
       stopwatchFactory: () => watch,
     );
-    final id = await controller.startVoice(title: 'Личное');
+    final id = await startVoiceOf(controller);
     watch.advance(1500);
     controller.addMarker('branch');
     watch.advance(1000);
@@ -165,7 +183,7 @@ void main() {
       audioStore: MemoryCaptureAudioStore(),
       stopwatchFactory: () => FakeStopwatch(),
     );
-    final id = await controller.startVoice(title: 'Личное');
+    final id = await startVoiceOf(controller);
     final outcome = await controller.stopVoice();
     expect(outcome.outcome, VoiceOutcome.discarded);
     // Строки нет.
@@ -190,7 +208,7 @@ void main() {
       audioStore: MemoryCaptureAudioStore(),
       stopwatchFactory: () => FakeStopwatch(),
     );
-    await controller.startVoice(title: 'Личное');
+    await startVoiceOf(controller);
     controller.addMarker('question');
     final outcome = await controller.stopVoice();
     expect(outcome.outcome, VoiceOutcome.saved);
@@ -205,7 +223,7 @@ void main() {
       audioStore: MemoryCaptureAudioStore(),
       stopwatchFactory: () => FakeStopwatch(),
     );
-    final id = await controller.startVoice(title: 'Личное');
+    final id = await startVoiceOf(controller);
     final outcome = await controller.interrupt(RawThought.endReasonCall);
     expect(outcome.outcome, VoiceOutcome.saved);
     final finished = repo.getModel<RawThought>(id!)!;
@@ -222,7 +240,7 @@ void main() {
       audioStore: MemoryCaptureAudioStore(),
       stopwatchFactory: () => FakeStopwatch(),
     );
-    final id = await controller.startVoice(title: 'Личное');
+    final id = await startVoiceOf(controller);
     final outcome = await controller.interrupt(RawThought.endReasonBackground);
     expect(outcome.outcome, VoiceOutcome.failed);
     final finished = repo.getModel<RawThought>(id!)!;
@@ -239,7 +257,7 @@ void main() {
       audioStore: MemoryCaptureAudioStore(),
       stopwatchFactory: () => FakeStopwatch(),
     );
-    final id = await controller.startVoice(title: 'Личное');
+    final id = await startVoiceOf(controller);
     await controller.interrupt(RawThought.endReasonBackground);
     expect(
       repo.getModel<RawThought>(id!)!.endReason,
@@ -256,8 +274,10 @@ void main() {
       audioStore: MemoryCaptureAudioStore(),
       stopwatchFactory: () => FakeStopwatch(),
     );
-    final id = await controller.startVoice(title: 'Личное');
-    expect(id, isNull);
+    final result = await controller.startVoice(title: 'Личное');
+    // Отказ старта - не право: исход startFailed (иначе UI покажет
+    // «Нужен доступ к микрофону» при выданном гранте - Fold 7, test7).
+    expect(result.outcome, VoiceOutcome.startFailed);
     // Личный домен создан (commit прошёл), но строки мысли нет.
     final inbox = repo.thoughtInboxOf(repo.personalDomain());
     expect(inbox!.children, isEmpty);
@@ -272,8 +292,8 @@ void main() {
       audioStore: MemoryCaptureAudioStore(),
       stopwatchFactory: () => FakeStopwatch(),
     );
-    final id = await controller.startVoice(title: 'Личное');
-    expect(id, isNull);
+    final result = await controller.startVoice(title: 'Личное');
+    expect(result.outcome, VoiceOutcome.permissionDenied);
     expect(service.startCalls, 0);
     // Домена ещё нет - захват не начался.
     expect(repo.personalDomain(), isNull);
@@ -378,8 +398,45 @@ void main() {
     );
     final first = await controller.startVoice(title: 'Личное');
     final second = await controller.startVoice(title: 'Личное');
-    expect(first, isNotNull);
-    expect(second, isNull);
+    expect(first.outcome, VoiceOutcome.started);
+    expect(second.outcome, VoiceOutcome.discarded);
     expect(service.startCalls, 1);
+  });
+
+  test('рекордер получает абсолютный путь хранилища, не логический',
+      () async {
+    // Регрессия Fold 7 (сборка test7): плагин открывает путь как есть
+    // (RandomAccessFile(path), без резолва и каталогов). Логический
+    // `thoughts/<id>.wav` относителен корня процесса - на устройстве это
+    // отказ старта, а в модели остаётся логический путь (D5).
+    final repo = _repo();
+    final service = FakeAudioService(bytes: secondOfAudio());
+    final controller = ThoughtCaptureController(
+      repository: repo,
+      audioService: service,
+      audioStore: _AbsolutePathStore(),
+      stopwatchFactory: () => FakeStopwatch(),
+    );
+    final id = await startVoiceOf(controller);
+    expect(id, isNotNull);
+    expect(service.startedPath, '/app/support/thoughts/$id.wav');
+    expect(service.startedPath, isNot(startsWith('thoughts/')));
+    final thought = repo.getModel<RawThought>(id!)!;
+    expect(thought.audioPath, 'thoughts/$id.wav');
+  });
+
+  test('хранилище без пути (web/стаб): плагину уходит логический путь',
+      () async {
+    final repo = _repo();
+    final service = FakeAudioService(bytes: secondOfAudio());
+    final controller = ThoughtCaptureController(
+      repository: repo,
+      audioService: service,
+      audioStore: MemoryCaptureAudioStore(),
+      stopwatchFactory: () => FakeStopwatch(),
+    );
+    final id = await startVoiceOf(controller);
+    expect(id, isNotNull);
+    expect(service.startedPath, 'thoughts/$id.wav');
   });
 }

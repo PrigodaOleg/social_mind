@@ -31,10 +31,15 @@ abstract class AudioCaptureService {
   /// Есть ли право на микрофон (первый вызов спрашивает пользователя).
   Future<bool> hasPermission();
 
-  /// Начать запись WAV в [logicalPath] (`thoughts/<id>.wav`; IO-реализация
-  /// резолвит абсолютный путь, web - игнорирует). Бросает при отказе
-  /// старта (5.2.4).
-  Future<void> start(String logicalPath);
+  /// Начать запись WAV по пути [path] (16 кГц / mono / 16 бит, D6).
+  ///
+  /// [path] - путь ДЛЯ ПЛЕГИНА: на IO контроллер передаёт абсолютный путь
+  /// файла от [CaptureAudioStore.recordingPath] (плагин открывает его как
+  /// есть - без резолва и без создания каталогов; логический путь
+  /// `thoughts/<id>.wav` здесь запрещён: на устройстве это отказ старта),
+  /// на web плагин путь игнорирует (пишет в blob). Бросает при отказе
+  /// старта (5.2.4) - это НЕ отказ в праве, контроллер различает их.
+  Future<void> start(String path);
 
   /// Остановить запись и вернуть байты. null в [AudioStopResult.bytes] -
   /// исходника нет (лечит recoverInterrupted).
@@ -76,7 +81,7 @@ class RecordAudioCaptureService implements AudioCaptureService {
   Future<bool> hasPermission() => _recorder.hasPermission();
 
   @override
-  Future<void> start(String logicalPath) async {
+  Future<void> start(String path) async {
     // follow: гарнитура отключилась - запись едет на дефолтный микрофон
     // с минимальной паузой в том же файле (дизайн 5.3); interruption:
     // платформа ставит запись на паузу - финализируем сами по событию
@@ -88,9 +93,10 @@ class RecordAudioCaptureService implements AudioCaptureService {
       audioRouteChange: AudioRouteChangeMode.follow,
       audioInterruption: AudioInterruptionMode.pause,
     );
-    // Web: path обязателен в API, плагин его игнорирует (blob URL вернёт
-    // stop()); IO - абсолютный путь файла.
-    await _recorder.start(config, path: logicalPath);
+    // Путь - от хранилища: IO - абсолютный путь файла (плагин открывает
+    // как есть, без резолва и каталогов), web - логический (плагин его
+    // игнорирует, stop() вернёт blob URL).
+    await _recorder.start(config, path: path);
     _platformStoppedPath = null;
     _listenInterruptions();
     _listenAmplitude();

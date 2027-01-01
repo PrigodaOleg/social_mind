@@ -12,8 +12,12 @@ import 'capture_metrics.dart';
 import 'thought_recovery.dart';
 import 'wav_header.dart';
 
-/// Итог финализации голосового захвата (5.2).
+/// Итог голосового захвата (5.2): старт записи и финализация.
 enum VoiceOutcome {
+  /// Запись идёт (итог [ThoughtCaptureController.startVoice]): id мысли -
+  /// в `thoughtId`.
+  started,
+
   /// Сохранено: `raw_audio` с исходником и метаданными.
   saved,
 
@@ -120,20 +124,30 @@ class ThoughtCaptureController {
   Stream<double>? get amplitudeStream => _audio?.amplitudeDbFs;
 
   /// Захват голоса (5.2.1): строка `recording` оптимистично (локальный
-  /// commit = момент метрики) и старт рекордера. Возвращает id мысли
-  /// (null - отказ в праве; [title] - локализованное «Личное» для нового
-  /// домена, нужен только при первом захвате; [holdWatch] - секундомер,
-  /// заведённый в момент зажатия кнопки - точная метрика «hold→commit»).
-  Future<String?> startVoice({
+  /// commit = момент метрики) и старт рекордера. Исход различает причины
+  /// отказа - UI показывает честную:
+  ///   - `started` - запись идёт, id мысли в `thoughtId`;
+  ///   - `permissionDenied` - строки нет, лист «Нужен микрофон»;
+  ///   - `startFailed` - рекордер не стартовал, строка удалена, лист
+  ///     «Не удалось начать запись» (Fold 7, test7: отказ старта прятался
+  ///     за «Нужен доступ к микрофону» - грант не помогал бы);
+  ///   - `failed` - локальный commit не прошёл, строка удалена;
+  ///   - `discarded` - второй захват во время живого (игнор).
+  /// [title] - локализованное «Личное» для нового домена, нужен только при
+  /// первом захвате; [holdWatch] - секундомер, заведённый в момент зажатия
+  /// кнопки - точная метрика «hold→commit».
+  Future<VoiceResult> startVoice({
     required String title,
     Stopwatch? holdWatch,
   }) async {
-    if (_take != null) return null;
+    if (_take != null) {
+      return const VoiceResult(outcome: VoiceOutcome.discarded);
+    }
     final stopwatch = holdWatch ?? _stopwatchFactory!()..start();
     final granted = await _service.hasPermission();
     if (!granted) {
       // Отказ в праве: строка не создаётся (5.2.1) - лист «Нужен микрофон».
-      return null;
+      return const VoiceResult(outcome: VoiceOutcome.permissionDenied);
     }
     final id = const Uuid().v4();
     final logicalPath = 'thoughts/$id.wav';
@@ -163,18 +177,24 @@ class ThoughtCaptureController {
       _take = null;
       await _dropThought(thought, inboxId: null);
       print('ThoughtCapture: commit failed: $error');
-      return null;
+      return const VoiceResult(outcome: VoiceOutcome.failed);
     }
     try {
       // Старт записи - сразу за commit (сеть - фоном, local-first).
-      await _service.start(logicalPath);
+      // Путь для плагина - АБСОЛЮТНЫЙ, от хранилища (IO): плагин открывает
+      // его как есть, без резолва и каталогов. Логический путь
+      // `thoughts/<id>.wav` относителен корню процесса - на устройстве это
+      // отказ старта. Web/стаб отвечают null - плагин путь игнорирует.
+      final recorderPath =
+          await _audioStore.recordingPath(logicalPath) ?? logicalPath;
+      await _service.start(recorderPath);
     } catch (error) {
       // Отказ старта (5.2.4): строка + путь исходника - вон, причина - UI.
       _take = null;
       _stopAmplitude();
       await _dropThought(thought, inboxId: take.inboxId);
       print('ThoughtCapture: start failed: $error');
-      return null;
+      return const VoiceResult(outcome: VoiceOutcome.startFailed);
     }
     // Волна от реальной амплитуды (D12): подписка живёт до финализации.
     _amplitudeSub?.cancel();
@@ -182,7 +202,7 @@ class ThoughtCaptureController {
       amplitudeDbFs.value = dbFs;
     });
     metrics.record('hold', commitMs);
-    return id;
+    return VoiceResult(outcome: VoiceOutcome.started, thoughtId: id);
   }
 
   /// Маркер по входу пальца в дугу (D2): `kind:atMs` с таймкодом от старта

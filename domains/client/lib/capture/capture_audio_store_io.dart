@@ -34,6 +34,12 @@ class IoCaptureAudioStore extends CaptureAudioStore {
     return file.path;
   }
 
+  /// Абсолютный путь для плагина записи; каталог (`_resolve`) создаётся
+  /// до старта - плагин каталоги не создаёт и путь не резолвит.
+  @override
+  Future<String?> recordingPath(String logicalPath) async =>
+      _fileFor(await _resolve(), logicalPath).path;
+
   @override
   Future<Uint8List?> read(String logicalPath) async {
     try {

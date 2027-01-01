@@ -222,14 +222,34 @@ class CaptureBloc extends Bloc<CaptureEvent, CaptureState> {
       markers: const <String>[],
       failure: CaptureFailure.none,
     ));
-    final id = await _controller.startVoice(title: _personalDomainTitle);
-    if (id == null) {
-      // Отказ в праве: строка не создана - лист «Нужен микрофон» (5.2.1).
-      emit(state.copyWith(
-        phase: CapturePhase.failed,
-        failure: CaptureFailure.micDenied,
-      ));
-      return;
+    final result = await _controller.startVoice(title: _personalDomainTitle);
+    // Причина отказа - честная в UI: отказ старта рекордера не право
+    // (Fold 7, test7: относительный путь файлу давал «start failed», а
+    // лист говорил «Нужен доступ к микрофону» - грант не помогал бы).
+    switch (result.outcome) {
+      case VoiceOutcome.started:
+        break;
+      case VoiceOutcome.permissionDenied:
+        // Отказ в праве: строка не создана - лист «Нужен микрофон» (5.2.1).
+        emit(state.copyWith(
+          phase: CapturePhase.failed,
+          failure: CaptureFailure.micDenied,
+        ));
+        return;
+      case VoiceOutcome.startFailed:
+        emit(state.copyWith(
+          phase: CapturePhase.failed,
+          failure: CaptureFailure.micStart,
+        ));
+        return;
+      case VoiceOutcome.failed:
+      case VoiceOutcome.discarded:
+      case VoiceOutcome.saved:
+        emit(state.copyWith(
+          phase: CapturePhase.failed,
+          failure: CaptureFailure.recording,
+        ));
+        return;
     }
     // Сервис создан при старте - теперь есть поток прерываний.
     _listenController();
@@ -348,6 +368,9 @@ class CaptureBloc extends Bloc<CaptureEvent, CaptureState> {
 
   void _finish(VoiceResult result, Emitter<CaptureState> emit) {
     switch (result.outcome) {
+      case VoiceOutcome.started:
+        // Итог старта, не финализации: сюда не приходит.
+        break;
       case VoiceOutcome.saved:
         // Карточка «Мысль сохранена · 1:32 · N маркеров» (2 с, 6.2).
         emit(state.copyWith(
