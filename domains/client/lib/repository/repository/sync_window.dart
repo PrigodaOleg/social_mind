@@ -5,12 +5,24 @@
 /// storage_schema.dart (отдельная библиотека, тестируется напрямую).
 ///
 /// Таблица решений (приоритет сверху вниз):
-///   1. heldByHome непуст            -> holdHome    (шаг 40, #206)
+///   1. heldByHome непуст:
+///      1а. маршрутируемых (не «дом», не guard) нет -> holdHome (шаг 40)
+///      1б. иначе                                  -> partialHome (изоляция,
+///         шаг 57 follow-up Q4: маршрутируемые уходят, «дом» остаётся)
 ///   2. blockedByRef непуст          -> holdReference (шаг 57, guard)
 ///   3. lockedPending, sendable пуст -> holdLocked  (S1, тихий пропуск)
 ///   4. lockedPending                -> partial     (изоляция частичной
 ///     отправки, шаг 57: отправляемые уходят, залоченные остаются)
 ///   5. иначе                        -> full        (полное окно)
+///
+/// Изоляция home-unavailable (#206): раньше holdHome удерживал ВСЁ окно
+/// записи, включая модели других маршрутов (легаси с пустым storageKey,
+/// маршрутом «первое подключённое») - правки, не связанные с «домом»,
+/// застревали вместе с ним. Теперь они уходят частичным окном, модели
+/// «дома» остаются в очереди; баннер home-unavailable живёт по-прежнему
+/// (код выставляется по состоянию сессии, не планом). При одном
+/// неподключенном «доме» и пустом прочем трафике поведение прежнее -
+/// holdHome.
 ///
 /// Байт-в-байт: при guard'е, который срабатывает только под замком
 /// (blockedByRef непуст => heldLockedIds непуст; sendable пуст =>
@@ -32,6 +44,10 @@ enum SyncWindowKind {
 
   /// Удержание целиком: неподключенный «дом» (шаг 40, #206).
   holdHome,
+
+  /// Частичное окно с неподключенным «домом» (шаг 57 follow-up Q4, PR-2):
+  /// маршрутизируемые модели уходят, модели «дома» остаются в очереди.
+  partialHome,
 
   /// Удержание целиком: guard кросс-ссылок на непросинканный домен
   /// залоченного хранилища (шаг 57, п. 3.3(1)).
@@ -73,6 +89,12 @@ class SyncWindowPlan {
 
   /// В очереди есть залоченные модели (замок схемы).
   bool get lockedPending => heldLockedIds.isNotEmpty;
+
+  /// Частичное окно (изоляция шага 57: замок или home-unavailable):
+  /// окно истории закрывается только для отправленной пачки
+  /// ([confirmHistoryQueueHead]) - база ребейза удержанных остаётся свежей.
+  bool get isPartialWindow =>
+      kind == SyncWindowKind.partial || kind == SyncWindowKind.partialHome;
 }
 
 /// Чистый планировщик окна записи: одна функция вместо цепочки
@@ -86,29 +108,45 @@ SyncWindowPlan planSyncWindow(
       isBlockedByRef,
 }) {
   // Один проход: отправляемые и залоченные id (для guard'а кросс-ссылок).
-  final sendable = <Model>[];
+  final unlocked = <Model>[];
   final heldLockedIds = <String>{};
   for (final item in outgoing) {
     if (isLocked(item)) {
       heldLockedIds.add(item.id);
     } else {
-      sendable.add(item);
+      unlocked.add(item);
     }
   }
-  // Неподключенный «дом» (шаг 40): окно записи удерживается ЦЕЛИКОМ, как
-  // при замке схемы - правка не покидает очередь, пока «дом» не подключится
-  // (переброса на другое хранилище нет); баннер - home-unavailable.
-  // Изоляция частичного окна на home-unavailable (#206) - отдельный шаг
-  // (follow-up дизайна 57, Q4).
-  final heldByHome = sendable.where((item) => !isRoutable(item)).toList();
+  // Неподключенный «дом» (шаг 40): раньше окно записи удерживалось ЦЕЛИКОМ.
+  // Изоляция (шаг 57 follow-up Q4): маршрутируемые модели уходят частичным
+  // окном (partialHome), модели «дома» остаются в очереди - правки чужих
+  // маршрутов (легаси «первое подключённое», другие хранилища) больше не
+  // застревают вместе с «домом». Полное удержание - только когда маршрутируемых
+  // отправляемых нет вовсе.
+  final heldByHome = <Model>[];
+  final routedSendable = <Model>[];
+  for (final item in unlocked) {
+    (isRoutable(item) ? routedSendable : heldByHome).add(item);
+  }
+  // Guard кросс-ссылок - только среди реально отправляемых: модели «дома»
+  // удержаны независимо.
   final blockedByRef = <Model>[
-    for (final item in sendable)
+    for (final item in routedSendable)
       if (isBlockedByRef(item, heldLockedIds)) item,
+  ];
+  final sendable = <Model>[
+    for (final item in routedSendable)
+      if (!blockedByRef.any((b) => identical(b, item))) item,
   ];
   final lockedPending = heldLockedIds.isNotEmpty;
   final SyncWindowKind kind;
-  if (heldByHome.isNotEmpty) {
+  if (heldByHome.isNotEmpty && sendable.isEmpty) {
+    // Ничего маршрутизируемого нет: полное удержание с баннером
+    // home-unavailable (шаг 40) - прежнее поведение.
     kind = SyncWindowKind.holdHome;
+  } else if (heldByHome.isNotEmpty) {
+    // Изоляция home-unavailable: маршрутируемые уходят, «дом» остаётся.
+    kind = SyncWindowKind.partialHome;
   } else if (blockedByRef.isNotEmpty) {
     // Guard кросс-ссылок (шаг 57, R5/R9): тихо - индикатор не крутится,
     // ретрай не нужен - изменится со снятием замка, записью карты
@@ -127,7 +165,10 @@ SyncWindowPlan planSyncWindow(
   return SyncWindowPlan(
     kind: kind,
     outgoing: outgoing,
-    sendable: sendable,
+    // hold целиком решает цикл (holdReference/holdHome/holdLocked) - sendable
+    // не урезается guard'ом (прежняя семантика, тест «holdReference»);
+    // частичные окна отправляют только отфильтрованный список.
+    sendable: kind == SyncWindowKind.holdReference ? routedSendable : sendable,
     heldLockedIds: heldLockedIds,
     heldByHome: heldByHome,
     blockedByRef: blockedByRef,

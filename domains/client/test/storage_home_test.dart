@@ -108,16 +108,25 @@ class HomeTrackingStorage extends RemoteStorage {
 // Репозиторий с фабрикой только RTDB-типа, возвращающей НАШ инстанс
 // (tryLogin пересобирает сессию через фабрики - так тесты держат инстанс).
 class HomeTestRepository extends Repository {
-  HomeTestRepository({super.localStorage, super.remoteStorages})
-    : testStorage = remoteStorages?['FirebaseRealtimeDatabase']
+  HomeTestRepository({
+    super.localStorage,
+    super.remoteStorages,
+    this.appwriteStorage,
+  }) : testStorage = remoteStorages?['FirebaseRealtimeDatabase']
           as HomeTrackingStorage? ??
           HomeTrackingStorage();
 
   final HomeTrackingStorage testStorage;
 
+  /// Отдельный инстанс для типа Appwrite: подключается записью в настройки
+  /// пользователя (изол home-unavailable, шаг 57 Q4) - фабрика возвращает
+  /// НАШ инстанс, как RTDB.
+  final HomeTrackingStorage? appwriteStorage;
+
   @override
   late final knownRemoteStorages = <String, Function()>{
     'FirebaseRealtimeDatabase': () => testStorage,
+    if (appwriteStorage != null) 'Appwrite': () => appwriteStorage!,
   };
 }
 
@@ -195,6 +204,62 @@ void main() {
       expect(repo.testStorage.stored['me'], isNotNull);
       expect(repo.syncBlockedCode, isNull);
     });
+  // Изоляция home-unavailable (шаг 57 follow-up Q4, #206): раньше holdHome
+  // удерживал ВСЁ окно записи - правки чужих маршрутов застревали вместе
+  // с «домом». Теперь маршрутируемые уходят частичным окном (partialHome),
+  // кластер «дома» ждёт подключения.
+  group('home-unavailable isolation', () {
+    test('models routed to a connected storage sync while home holds', () async {
+      final other = HomeTrackingStorage();
+      final repo = HomeTestRepository(
+        localStorage: FakeLocalStorage(),
+        remoteStorages: {'Appwrite': other},
+        appwriteStorage: other,
+      );
+      final user = _homeUser('me'); // «дом» RTDB - НЕ подключен
+      // Appwrite в настройках и секретах: транспорт готов и авторизован,
+      // маршрутируемые в него модели уезжают даже при недоступном «доме».
+      user.settings = {
+        'remote_storages': {
+          'FirebaseRealtimeDatabase': {'instance': 'closers-cd24f', 'enabled': false},
+          'Appwrite': {'instance': 'kinnee', 'enabled': true},
+        },
+      };
+      user.secrets = {
+        'remote_storages': {
+          'Appwrite': {'hashed_password': 'pw1'},
+        },
+      };
+      final domain = Domain(
+        title: 'elsewhere',
+        originatorId: 'me',
+        id: 'dom-x',
+      );
+      // Маршрут домена - подключённое хранилище (карта пользователя, шаг 11).
+      user.domainStorages[domain.id] = 'Appwrite';
+      repo.me = user;
+      await repo.initRemoteStorages();
+      await repo.authRemoteStorages();
+      await repo.saveModels([user, domain]);
+
+      await repo.runSyncForTest();
+      // Изоляция: домен ушёл в подключённое хранилище, User «дома» держится.
+      expect(other.saveItemsCalls, greaterThanOrEqualTo(1),
+          reason: 'routed model must not be held by the disconnected home');
+      expect(other.stored[domain.id], isNotNull);
+      expect(repo.testStorage.saveItemsCalls, 0,
+          reason: 'home cluster stays queued');
+      expect(repo.pendingChangesCount, greaterThanOrEqualTo(1));
+      expect(repo.syncBlockedCode, 'home-unavailable');
+
+      // «Дом» подключается: удержанный User уезжает, код снимается.
+      await repo.selectLoginHomeStorage('me', rtdb);
+      await repo.runSyncForTest();
+      expect(repo.testStorage.stored['me'], isNotNull);
+      expect(repo.syncBlockedCode, isNull);
+    });
+  });
+
     test('empty session with explicit home still reports home-unavailable', () async {
       final repo = HomeTestRepository(localStorage: FakeLocalStorage());
       repo.me = _homeUser('me');

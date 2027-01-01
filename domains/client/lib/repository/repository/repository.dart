@@ -1698,12 +1698,11 @@ class Repository {
               : _blockedByLockedRef(model, heldIds),
     );
     final sendableSnapshot = plan.sendable;
-    final lockedPending = plan.lockedPending;
     int saved = 0;
     switch (plan.kind) {
       case SyncWindowKind.holdHome:
-        // Запись при неподключенном «доме» пропускается с print (шаг 40):
-        // очередь и история на месте, ретрай не нужен - изменится с
+        // Ничего маршрутизируемого нет (шаг 40): запись пропускается с print
+        // - очередь и история на месте, ретрай не нужен - изменится с
         // подключением «дома» (событие соединения будит цикл).
         print(
           'Sync deferred (home-unavailable): ${plan.heldByHome.length} outgoing models routed to a disconnected storage - holding',
@@ -1738,8 +1737,12 @@ class Repository {
         if (_syncActivity.phase == SyncActivityPhase.deferred) {
           _setSyncActivity(const SyncActivity.idle());
         }
+      // Отправляющие исходы - ОБЩЕЕ тело по группировке меток case. Dart 3:
+      // непустое тело case завершает switch (fall-through только у пустых
+      // case) - отдельный `case partialHome:` с print не доходил до отправки.
       case SyncWindowKind.full:
       case SyncWindowKind.partial:
+      case SyncWindowKind.partialHome:
         if (plan.kind == SyncWindowKind.partial) {
           // Частичное окно (изоляция, шаг 57): отправляемые кластеры уходят,
           // залоченные остаются в очереди. Окно закрывается только для
@@ -1748,12 +1751,22 @@ class Repository {
           print(
             'Schema lock: ${plan.heldLockedIds.length} models held, ${plan.sendable.length} sent (partial window)',
           );
+        } else if (plan.kind == SyncWindowKind.partialHome) {
+          // Изоляция home-unavailable (шаг 57 follow-up Q4): маршрутируемые
+          // модели уходят частичным окном, модели «дома» остаются в очереди.
+          // Баннер home-unavailable живёт по-прежнему (код выставляется по
+          // состоянию сессии, см. [_setSyncBlocked]); окно закрывается только
+          // для отправленной пачки ([confirmHistoryQueueHead], инварианты
+          // I1-I11 дизайна 57).
+          print(
+            'Sync deferred (home-unavailable): ${plan.heldByHome.length} models held, ${plan.sendable.length} sent (partial window)',
+          );
         }
         try {
           saved = await syncWithRemoteStorage(
             Map.fromEntries(sendableSnapshot.map((item) => MapEntry(item.id, item))),
             runId: runId,
-            partial: lockedPending,
+            partial: plan.isPartialWindow,
           );
         } on RemoteStorageUnavailable catch (e) {
           // Транспорт не подтвердил запись сервера. Очередь и голова истории
