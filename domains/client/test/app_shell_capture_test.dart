@@ -174,9 +174,11 @@ void main() {
     final repo = _repo();
     final delegate = AppRouterDelegate(
       loginRoutePath: '/login',
+      // initialRoute - нейтральный барьер-путь: '/home' попал бы в
+      // _isNonTabPath (initialRoute.path) и бар каркаса не рисовался бы.
       initialRoute: (
-        path: '/home',
-        constructor: (Repository r) => const Text('home-page'),
+        path: '/splash',
+        constructor: (Repository r) => const Text('splash-page'),
         args: {},
       ),
       unknownRoute: (
@@ -206,6 +208,12 @@ void main() {
       MaterialApp.router(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
+        // Как в app.dart: провайдер захвата над деревом (кнопка без bloc
+        // рендерит визуал без жестового слоя и ключа - маскировка бага).
+        builder: (context, child) => BlocProvider<CaptureBloc>.value(
+          value: captureBloc,
+          child: child ?? const SizedBox.shrink(),
+        ),
         routerDelegate: delegate,
         routeInformationParser: AppRouteInformationParser(),
       ),
