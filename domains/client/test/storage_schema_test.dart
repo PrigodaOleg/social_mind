@@ -12,13 +12,15 @@ import 'testing/memory_local_storage.dart';
 // Замок схемы хранилища (шаг 10, дизайн - 10-schema-lock-design.md 3.3,
 // доработка по ревью #199): маркер schema/version читается до записи и
 // подписок; «слишком новое» хранилище ставится на паузу целиком (чтение,
-// запись, подписки). Окно записи при залоченном кластере удерживается
-// ЦЕЛИКОМ: голова очереди истории однодорожечная, частичная отправка
-// замораживала бы базу ребейза и ОТПРАВЛЕННЫХ моделей (ложные конфликты,
-// потерянные tombstones). Удаления и не-модели фильтруются по-хранилищно.
-// Маркер вернулся вниз - окно уезжает само, правки не теряются. Без
-// маркера - легаси: пишем как сегодня, маркер поднимается лениво (раз за
-// сессию).
+// запись, подписки). Шаг 57 (изоляция частичной отправки): окно записи при
+// залоченном кластере больше не удерживается целиком - отправляемые
+// кластеры уходят частичным окном (partial: confirmHistoryQueueHead
+// закрывает окно только для отправленной пачки), залоченные остаются в
+// очереди; guard кросс-ссылок (blockedByRef) и home-unavailable (#206)
+// удерживают окно целиком как fallback. Удаления и не-модели фильтруются
+// по-хранилищно. Маркер вернулся вниз - удержанные уезжают сами, правки не
+// теряются. Без маркера - легаси: пишем как сегодня, маркер поднимается
+// лениво (раз за сессию).
 
 /// Транспорт с картой raw-документов и протоколом записей (зеркало очереди
 /// истории - [MemoryLocalStorage]).
@@ -34,9 +36,11 @@ class _SchemaRemote extends RemoteStorage {
   /// Страж «запись сюда не доходит»: hold обязан молчать (ревью #199).
   RemoteStorageWriteCollision? throwOnSave;
 
-  /// Страж «сети нет»: предыдущий цикл заканчивается deferred(offline) -
-  /// материал для stale-activity под hold (ревью #199, follow-up 2).
+  /// Страж «сети нет»: RemoteStorageUnavailable — контракт транспорта
+  /// (очередь и база на месте, deferred); под hold — материал для
+  /// stale-activity (ревью #199, follow-up 2; C6 шага 57).
   RemoteStorageUnavailable? throwUnavailable;
+
   int markerReads = 0;
   int markerWrites = 0;
   int getItemsCalls = 0;
@@ -44,6 +48,21 @@ class _SchemaRemote extends RemoteStorage {
   final List<Map<String, dynamic>> savedBatches = [];
   final List<Map<String, Map<String, Set<String>>>> savedDeletions = [];
   final List<Map<String, dynamic>> deletedBatches = [];
+
+  /// «Серверная» сторона (шаг 57, C2/C4/C5): реестры и модели, видимые
+  /// чтением. saveItems кладёт сюда; тесты досеивают чужие транзакции.
+  final registries = <String, Registry>{};
+  final modelsById = <String, Model>{};
+
+  /// Условная запись по голове реестра (как прод-транспорты): входящая
+  /// цепочка обязана продолжать хранящуюся (append-only); равная или
+  /// отстающая голова - коллизия записи. Выключено по умолчанию - старые
+  /// тесты не меняют поведения.
+  bool checkRegistryHead = false;
+
+  /// Хук «модель уезжает на транспорт»: тест успевает дописать правку между
+  /// снапшотом пачки и success-path (S12, C7).
+  Future<void> Function()? hookDuringSave;
 
   @override
   bool get isReady => ready;
@@ -93,7 +112,45 @@ class _SchemaRemote extends RemoteStorage {
   @override
   Future<Map<String, Model>> getItems(List ids) async {
     getItemsCalls++;
-    return {};
+    return {
+      for (final id in ids)
+        if (modelsById[id] != null) id as String: modelsById[id]!,
+    };
+  }
+
+  @override
+  Future<Map<String, Registry>> readRegistries({
+    List<String>? ids,
+    List<(String id, int? count)>? idsCounts,
+    int count = 1,
+  }) async {
+    // Счётчик чтений #210 (его тесты (а)-(д) считают и пакетные чтения):
+    // после удаления дубля эта реализация - единственная.
+    readRegistryCalls++;
+    final wanted = <String, int?>{
+      for (final id in ids ?? const <String>[]) id: null,
+    };
+    if (idsCounts != null) {
+      for (final entry in idsCounts) {
+        wanted[entry.$1] = entry.$2;
+      }
+    }
+    final result = <String, Registry>{};
+    for (final entry in wanted.entries) {
+      final stored = registries[entry.key];
+      if (stored == null) continue;
+      final limit = entry.value ?? count;
+      final sorted = stored.transactions.entries.toList()
+        ..sort((a, b) => b.key.compareTo(a.key));
+      result[entry.key] = Registry(
+        id: stored.id,
+        parentId: stored.parentId,
+        transactions: {
+          for (final t in sorted.take(limit)) t.key: t.value.copyWith(),
+        },
+      );
+    }
+    return result;
   }
 
   @override
@@ -127,25 +184,6 @@ class _SchemaRemote extends RemoteStorage {
   }
 
   @override
-  Future<Map<String, Registry>> readRegistries({
-    List<String>? ids,
-    List<(String id, int? count)>? idsCounts,
-    int count = 1,
-  }) async {
-    // Пакетное чтение голов (путь коллизии записи): тот же консервированный
-    // ответ на каждый запрошенный id - головы равны локальным.
-    readRegistryCalls++;
-    final result = readRegistryResult;
-    if (result == null) return {};
-    final requested = [
-      ...?ids,
-      for (final (id, _) in idsCounts ?? const <(String, int?)>[]) id,
-    ];
-    if (requested.isEmpty) return {};
-    return {for (final id in requested) id: result};
-  }
-
-  @override
   Future<int> saveItems(
     Map<String, dynamic> items, {
     Map<String, Map<String, Set<String>>> deletions = const {},
@@ -154,6 +192,27 @@ class _SchemaRemote extends RemoteStorage {
     if (denied != null) throw denied;
     final unavailable = throwUnavailable;
     if (unavailable != null) throw unavailable;
+    final hook = hookDuringSave;
+    if (hook != null) await hook();
+    if (checkRegistryHead) {
+      for (final entry in items.entries) {
+        final incoming = entry.value;
+        if (incoming is! Registry) continue;
+        final stored = registries[entry.key];
+        final lastStored = stored?.lastTransactionIndex ?? -1;
+        final lastIncoming = incoming.lastTransactionIndex ?? -1;
+        // Голова входящей цепочки должна быть СТРОГО впереди хранящейся:
+        // перезапись чужой/своей головы - коллизия (условный UPDATE).
+        if (stored != null && lastIncoming <= lastStored) {
+          throw RemoteStorageWriteCollision('denied', 409);
+        }
+      }
+    }
+    for (final entry in items.entries) {
+      final value = entry.value;
+      if (value is Registry) registries[entry.key] = value;
+      if (value is Model) modelsById[entry.key] = value;
+    }
     savedBatches.add(items);
     savedDeletions.add(deletions);
     return items.length;
@@ -215,7 +274,7 @@ void main() {
     expect(repo.syncBlockedCode, isNull);
   });
 
-  test('too-new marker: the whole outgoing window is held', () async {
+  test('too-new marker: unlocked clusters go out, locked are held (C1)', () async {
     final home = _SchemaRemote(); // домашнее хранилище 'me', маркера нет
     final other = _SchemaRemote(); // доменное хранилище, маркер новее
     other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion + 1};
@@ -235,14 +294,18 @@ void main() {
     // Баннер замка.
     expect(repo.syncBlockedCode, kSyncBlockedSchemaTooNew);
 
-    // Окно удерживается ЦЕЛИКОМ (минимальный фикс ревью #199): правка в
-    // исправное 'a' тоже ждёт - частичная отправка замораживала бы базу
-    // ребейза отправленных моделей.
+    // Изоляция (шаг 57): правка в исправное 'a' уезжает ЧАСТИЧНЫМ окном,
+    // залоченный кластер остаётся в очереди (база его правки свежа -
+    // confirmHistoryQueueHead закрывает окно только для отправленных).
     await repo.saveModel(User(id: 'me', name: 'me-1'));
     await repo.runSyncForTest();
-    expect(home.savedBatches, isEmpty);
-    expect(repo.outgoingChanges.map((m) => m.id), ['d1', 'me']);
-    expect(repo.syncBlockedCode, kSyncBlockedSchemaTooNew);
+    expect(home.savedBatches, hasLength(1));
+    expect(home.savedBatches.last.keys, contains('me'),
+        reason: 'частичное окно: me уезжает, реестр - с ней же');
+    expect(home.savedBatches.last.keys, isNot(contains('d1')));
+    expect(repo.outgoingChanges.map((m) => m.id), ['d1']);
+    expect(repo.syncBlockedCode, kSyncBlockedSchemaTooNew,
+        reason: 'частичный успех баннер замка не снимает (_schemaLockedSeen непуст)');
 
     // Цикл не делает вид, что идёт работа: индикатор не крутится.
     expect(repo.syncActivity.phase, SyncActivityPhase.idle);
@@ -339,10 +402,11 @@ void main() {
     expect(other.markerWrites, 0);
   });
 
-  test('rollback while a locked cluster is queued does not touch its edits',
+  test('denied on the unlocked storage rolls back only the sent model (C2)',
       () async {
-    // (в) ревью #199: с hold'ом окна залоченный сосед не попадает в пачку -
-    // отказ прав исправного хранилища не откатывает и не теряет его правки.
+    // (в) ревью #199, изоляция шага 57: залоченный сосед не попадает в пачку,
+    // отказ прав исправного хранилища откатывает и теряет только отправленную
+    // модель - правки залоченного кластера не тронуты.
     final home = _SchemaRemote();
     final other = _SchemaRemote()
       ..doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion + 1};
@@ -352,19 +416,33 @@ void main() {
     );
     await repo.runSyncForTest();
 
-    // Отказ прав на исправном 'a' (правки 'me'): ветка hold - в пачку не
-    // попадает ничего, отката нет.
+    // Отказ прав на исправном 'a' (правки 'me'): частичное окно - отката
+    // залоченного соседа нет и быть не может (его в пачке не было).
     home.throwOnSave = RemoteStorageWriteCollision('denied', 403);
     await repo.saveModel(User(id: 'me', name: 'me-1'));
     await repo.runSyncForTest();
 
     expect(home.savedBatches, isEmpty,
-        reason: 'окно удержано - до транспорта запись не дошла');
-    expect(repo.outgoingChanges.map((m) => m.id), ['d1', 'me']);
-    expect(repo.syncActivity.phase, SyncActivityPhase.idle,
-        reason: 'hold - тихий исход, не error(rollback)');
-    // Правка залоченного кластера жива.
+        reason: 'запись отвергнута - сервер ничего не принял');
+    expect(repo.outgoingChanges.map((m) => m.id), ['d1'],
+        reason: 'me покинула очередь (откачена), d1 осталась');
+    expect(repo.syncActivity.phase, SyncActivityPhase.error,
+        reason: 'отказ прав - error(rollback), не тихий hold');
+    // Правка залоченного кластера жива - и её база ребейза не тронута.
     expect((repo.getModel<Domain>('d1'))?.title, 'D');
+    final storage = repo.localStorage as MemoryLocalStorage;
+    expect(storage.historyQueue['d1']?.title, 'D',
+        reason: 'база ребейза удержанной правки не тронута');
+
+    // Снятие замка: d1 уезжает (правки не потеряны откатом соседа).
+    home.throwOnSave = null;
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion};
+    repo.wakeRemoteStorages();
+    await repo.runSyncForTest();
+    expect(other.savedBatches, isNotEmpty);
+    expect(other.savedBatches.last.keys, contains('d1'));
+    expect(repo.outgoingChanges, isEmpty);
+    expect(repo.syncBlockedCode, isNull);
   });
 
   test('marker returns down: held clusters go out, banner is cleared',
@@ -521,6 +599,435 @@ void main() {
     expect(repo.outgoingChanges, isEmpty);
     expect(repo.syncBlockedCode, isNull);
     expect(remote.markerWrites, 0);
+  });
+
+  test('C3: partial window - re-edit of a sent task arrives with tombstone',
+      () async {
+    // Суть фикса (S11): отправленная в частичном окне модель редактируется
+    // ещё раз при живом замке - tombstone (X → Y) считается от СВЕЖЕЙ базы
+    // (подтверждённое состояние окна 1) и доезжает.
+    final home = _SchemaRemote();
+    final other = _SchemaRemote();
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion + 1};
+    final me = User(id: 'me', name: 'me')..storageKey = 'a';
+    final list = TaskList(id: 'l1', title: 'L');
+    me.link(to: list);
+    list.link(from: me);
+    final repo = _repository({'a': home, 'b': other});
+    (repo.localStorage as MemoryLocalStorage).seed([me, list]);
+    await repo.saveModels([Domain(id: 'd1', title: 'D', originatorId: 'me')
+      ..storageKey = 'b']);
+    await repo.runSyncForTest(); // d1 - hold (sendable пуст)
+
+    // Окно 1 (частичное): задача с исполнителем X уезжает.
+    final taskX = Task(
+      id: 't1',
+      title: 'T',
+      originatorId: 'me',
+      executorId: 'X',
+      participantIds: ['X'],
+    )..link(from: list);
+    await repo.saveModel(taskX);
+    await repo.runSyncForTest();
+    expect(home.savedBatches, hasLength(1));
+    expect(repo.outgoingChanges.map((m) => m.id), ['d1']);
+
+    // Окно 2 (частичное): смена исполнителя X → Y. База ребейза - состояние
+    // окна 1 (X), tombstone X доезжает.
+    final taskY = Task(
+      id: 't1',
+      title: 'T',
+      originatorId: 'me',
+      executorId: 'Y',
+      participantIds: ['Y'],
+    )..link(from: list);
+    await repo.saveModel(taskY);
+    await repo.runSyncForTest();
+
+    expect(home.savedBatches, hasLength(2));
+    expect(home.savedDeletions.last['t1']?['participantIds'], {'X'},
+        reason: 'tombstone прежнего исполнителя считается от свежей базы');
+    final sent = home.savedBatches.last['t1'] as Task;
+    expect(sent.executorId, 'Y');
+    expect(sent.participantIds, ['Y']);
+    expect(repo.outgoingChanges.map((m) => m.id), ['d1'],
+        reason: 'залоченный кластер по-прежнему в очереди');
+  });
+
+  test('C4: partial window - remote change of a window-1 field rebases cleanly',
+      () async {
+    // Ревью #199 (а): поле, изменённое нами в окне 1 и не тронутое в окне 2,
+    // поменял remote - ребейз от СВЕЖЕЙ базы (confirm окна 1) проходит без
+    // конфликта: берём имя remote, правку окна 2 оставляем локально.
+    final home = _SchemaRemote()..checkRegistryHead = true;
+    final other = _SchemaRemote();
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion + 1};
+    final repo = _repository({'a': home, 'b': other});
+    await repo.saveModels([Domain(id: 'd1', title: 'D', originatorId: 'me')
+      ..storageKey = 'b']);
+    await repo.runSyncForTest();
+
+    // Окно 1 (частичное): me-1 уезжает и подтверждается (base := me-1).
+    await repo.saveModel(User(id: 'me', name: 'me-1'));
+    await repo.runSyncForTest();
+    final registryId = home.registries.keys.single;
+
+    // Remote меняет имя (поле окна 1) поверх окна 1.
+    final remoteHead = home.registries[registryId]!;
+    final remoteTx = Transaction.next(
+      remoteHead.lastTransaction,
+      'other-session',
+      'remote change of the window-1 field',
+      'change',
+      ['me'],
+      'path',
+    );
+    remoteHead.addNewTransaction(remoteTx);
+    home.modelsById['me'] = User(id: 'me', name: 'remote-name')
+      ..registryId = registryId;
+
+    // Окно 2 (частичное): правка ДРУГОГО поля - описания.
+    await repo.saveModel(
+      User.fromJson((repo.getModel<User>('me')!).toJson())
+          .copyWith(description: 'x'),
+    );
+    await repo.runSyncForTest();
+
+    // Ребейз без конфликта: вторая запись ушла (не откатилась).
+    expect(home.savedBatches, hasLength(2));
+    final sent = home.savedBatches.last['me'] as User;
+    expect(sent.description, 'x', reason: 'локальная правка окна 2 сохранена');
+    expect(sent.name, 'remote-name', reason: 'поле окна 1 взято у remote');
+    expect(repo.outgoingChanges.map((m) => m.id), ['d1']);
+    expect(repo.syncActivity.phase, isNot(SyncActivityPhase.error));
+    // Локально слитое состояние, база следующего окна - оно же.
+    final local = repo.getModel<User>('me')!;
+    expect(local.name, 'remote-name');
+    expect(local.description, 'x');
+    final storage = repo.localStorage as MemoryLocalStorage;
+    expect((storage.historyQueue['me'] as User?)?.name, 'remote-name');
+    expect((storage.historyQueue['me'] as User?)?.description, 'x');
+  });
+
+  test('C5: partial window - insoluble merge conflict rolls back the sent model',
+      () async {
+    final home = _SchemaRemote()..checkRegistryHead = true;
+    final other = _SchemaRemote();
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion + 1};
+    final repo = _repository({'a': home, 'b': other});
+    await repo.saveModels([Domain(id: 'd1', title: 'D', originatorId: 'me')
+      ..storageKey = 'b']);
+    await repo.runSyncForTest();
+
+    await repo.saveModel(User(id: 'me', name: 'me-1'));
+    await repo.runSyncForTest();
+    final registryId = home.registries.keys.single;
+
+    // Remote меняет ТО ЖЕ поле (имя) поверх окна 1 - в окне 2 мы тоже меняем
+    // имя: неразрешимый конфликт.
+    final remoteHead = home.registries[registryId]!;
+    remoteHead.addNewTransaction(Transaction.next(
+      remoteHead.lastTransaction,
+      'other-session',
+      'remote change of the same field',
+      'change',
+      ['me'],
+      'path',
+    ));
+    home.modelsById['me'] = User(id: 'me', name: 'remote-name');
+
+    var conflictLocal = <String, Model>{};
+    var conflictRemote = <String, Model>{};
+    final listenerId = repo.addSyncListener((_, __) {}, (local, remote) {
+      conflictLocal = local;
+      conflictRemote = remote;
+    });
+    // Слушателю конфликта нужен подписчик на модель (incomingSyncIds).
+    repo.getModel<User>('me', listenerId);
+
+    await repo.saveModel(User(id: 'me', name: 'me-2'));
+    await repo.runSyncForTest();
+
+    // Откат только отправленной: имя восстановлено, очередь - d1, слушатель
+    // конфликта получил конфликт.
+    expect(conflictLocal.keys, ['me']);
+    expect(conflictRemote.keys, ['me']);
+    expect(repo.getModel<User>('me')!.name, 'me-1',
+        reason: 'правка окна 2 откатилась к базе окна 1');
+    expect(repo.outgoingChanges.map((m) => m.id), ['d1']);
+    expect(repo.syncActivity.phase, SyncActivityPhase.error);
+    final storage = repo.localStorage as MemoryLocalStorage;
+    expect((storage.historyQueue['me'] as User?)?.name, 'me-1',
+        reason: 'confirm после отката делает восстановленное базой');
+    // d1 и её база не тронуты откатом.
+    expect(storage.historyQueue['d1']?.title, 'D');
+    repo.removeSyncListener(listenerId);
+  });
+
+  test('C6: transport unavailable in a partial window defers without changes',
+      () async {
+    final home = _SchemaRemote();
+    final other = _SchemaRemote();
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion + 1};
+    final repo = _repository({'a': home, 'b': other});
+    await repo.saveModels([Domain(id: 'd1', title: 'D', originatorId: 'me')
+      ..storageKey = 'b']);
+    await repo.runSyncForTest();
+
+    home.throwUnavailable = const RemoteStorageUnavailable('unavailable');
+    await repo.saveModel(User(id: 'me', name: 'me-1'));
+    await repo.runSyncForTest();
+
+    // Очередь и база на месте, deferred, баннер замка не потерян.
+    expect(repo.outgoingChanges.map((m) => m.id).toSet(), {'d1', 'me'});
+    final storage = repo.localStorage as MemoryLocalStorage;
+    expect((storage.historyQueue['me'] as User?)?.name, 'me',
+        reason: 'база окна - состояние ДО правки');
+    expect(repo.syncActivity.phase, SyncActivityPhase.deferred);
+    home.throwUnavailable = null;
+    await repo.runSyncForTest();
+    expect(home.savedBatches, hasLength(1));
+    expect(repo.outgoingChanges.map((m) => m.id), ['d1']);
+  });
+
+  test('C7: late edit during the cycle stays queued and goes out next window',
+      () async {
+    // S12: правка отправленной модели между снапшотом пачки и success-path -
+    // существующая гонка: слитое состояние перезаписывает строки, поздняя
+    // правка остаётся в очереди объектом и уезжает следующим окном от
+    // правильной базы.
+    final home = _SchemaRemote();
+    final other = _SchemaRemote();
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion + 1};
+    final repo = _repository({'a': home, 'b': other});
+    await repo.saveModels([Domain(id: 'd1', title: 'D', originatorId: 'me')
+      ..storageKey = 'b']);
+    await repo.runSyncForTest();
+
+    // Пачка уходит, но ещё едет на транспорте - тест успевает дописать
+    // правку той же модели.
+    home.hookDuringSave = () =>
+        repo.saveModel(User(id: 'me', name: 'me-late'));
+    await repo.saveModel(User(id: 'me', name: 'me-1'));
+    await repo.runSyncForTest();
+    home.hookDuringSave = null;
+
+    // Окно 1 подтверждено, поздняя правка осталась в очереди.
+    expect(home.savedBatches, hasLength(1));
+    expect((home.savedBatches.last['me'] as User).name, 'me-1');
+    expect(repo.outgoingChanges.map((m) => m.id), ['d1', 'me']);
+    final storage = repo.localStorage as MemoryLocalStorage;
+    expect((storage.historyQueue['me'] as User?)?.name, 'me-1',
+        reason: 'база - слитое/отправленное состояние окна 1, не поздняя правка');
+
+    // Окно 2: поздняя правка уезжает от правильной базы.
+    await repo.runSyncForTest();
+    expect(home.savedBatches, hasLength(2));
+    expect((home.savedBatches.last['me'] as User).name, 'me-late');
+    expect(repo.outgoingChanges.map((m) => m.id), ['d1']);
+  });
+
+  test('C8: deletion of an unlocked model drops its window rows, held stay',
+      () async {
+    // S9/I8: подтверждённое удаление снимает строки окна модели; удержанные
+    // модели (залоченный кластер) и их удаления не тронуты.
+    final home = _SchemaRemote();
+    final other = _SchemaRemote();
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion + 1};
+    final repo = _repository({'a': home, 'b': other});
+    await repo.saveModels([
+      Domain(id: 'd1', title: 'D', originatorId: 'me')..storageKey = 'b',
+      Domain(id: 'd2', title: 'D2', originatorId: 'me')..storageKey = 'a',
+    ]);
+    await repo.runSyncForTest();
+    // d2 уехала частичным окном, d1 удержана.
+    expect(home.savedBatches, hasLength(1));
+    expect(repo.outgoingChanges.map((m) => m.id), ['d1']);
+    final storage = repo.localStorage as MemoryLocalStorage;
+    expect(storage.historyQueue.containsKey('d2'), isTrue);
+
+    // Удаление незалоченной d2: строки окна снимаются подтверждением.
+    repo.deleteModel(Domain(id: 'd2', title: 'D2', originatorId: 'me')
+      ..storageKey = 'a');
+    await repo.runSyncForTest();
+
+    expect(home.deletedBatches, hasLength(1));
+    expect(home.deletedBatches.last.keys, contains('d2'));
+    expect(storage.historyQueue.containsKey('d2'), isFalse,
+        reason: 'I8: строки окна удалённой модели сняты');
+    expect(storage.historyQueue['d1']?.title, 'D',
+        reason: 'база удержанной правки не тронута');
+    expect(repo.outgoingDeletes, isEmpty);
+    expect(repo.outgoingChanges.map((m) => m.id), ['d1']);
+  });
+
+  test('C9: me referencing a locked unsynced domain is held without map entry',
+      () async {
+    // Guard кросс-ссылок (шаг 57, R5/Q1): запись me с domainsIds на
+    // непросинканный залоченный домен без записи в карте хранилищ была бы
+    // отвергнута правилами (domainsIds/$did требует домен в дереве) - hold
+    // целиком; с записью в карте - me уезжает частичным окном.
+    final home = _SchemaRemote();
+    final other = _SchemaRemote();
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion + 1};
+    final repo = Repository(
+      localStorage: MemoryLocalStorage()
+        ..seed([
+          User(id: 'me', name: 'me')
+            ..storageKey = 'a'
+            ..domainsIds.add('d1'),
+        ]),
+      remoteStorages: {'a': home, 'b': other},
+    )..myId = 'me';
+    repo.knownRemoteStorages.clear();
+    repo.schemaMarkerTimeout = const Duration(milliseconds: 200);
+    await repo.saveModels([Domain(id: 'd1', title: 'D', originatorId: 'me')
+      ..storageKey = 'b']);
+    await repo.runSyncForTest();
+
+    // Без записи в карте: hold целиком - в 'a' не пишется ничего.
+    await repo.saveModel(
+      User.fromJson((repo.getModel<User>('me')!).toJson()).copyWith(name: 'me-1'),
+    );
+    await repo.runSyncForTest();
+    expect(home.savedBatches, isEmpty,
+        reason: 'guard: запись me без домена в той же пачке была бы denied');
+    expect(repo.outgoingChanges.map((m) => m.id).toSet(), {'d1', 'me'});
+    expect(repo.syncActivity.phase, SyncActivityPhase.idle,
+        reason: 'hold - тихий исход');
+
+    // С записью в карте: правила пропускают ссылку - me уезжает частичным
+    // окном, d1 остаётся.
+    final currentMe = repo.getModel<User>('me')!;
+    final withMap = User.fromJson(currentMe.toJson()).copyWith(
+      name: 'me-2',
+      domainStorages: {...currentMe.domainStorages, 'd1': 'b'},
+    );
+    await repo.saveModel(withMap);
+    await repo.runSyncForTest();
+    expect(home.savedBatches, hasLength(1));
+    expect(home.savedBatches.last.keys, contains('me'));
+    expect((home.savedBatches.last['me'] as User).domainStorages['d1'], 'b');
+    expect(repo.outgoingChanges.map((m) => m.id), ['d1']);
+  });
+
+  test('C11: partial window with several edits and models closes once', () async {
+    // S2/R10: несколько правок одной модели и несколько моделей в пачке -
+    // confirm закрывает окно один раз для всех отправленных id; реестр в
+    // пачке содержит изменения только отправленных.
+    final home = _SchemaRemote();
+    final other = _SchemaRemote();
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion + 1};
+    final repo = _repository({'a': home, 'b': other});
+    await repo.saveModels([Domain(id: 'd1', title: 'D', originatorId: 'me')
+      ..storageKey = 'b']);
+    await repo.runSyncForTest();
+
+    await repo.saveModel(User(id: 'me', name: 'me-1'));
+    await repo.saveModel(User(id: 'me', name: 'me-2'));
+    await repo.saveModel(User(id: 'p1', name: 'p1'));
+    await repo.runSyncForTest();
+
+    // Одна запись на хранилище (пачка), обе модели, реестры - только родители
+    // отправленной пачки.
+    expect(home.savedBatches, hasLength(1));
+    final batch = home.savedBatches.last;
+    expect(batch.keys, containsAll(['me', 'p1']));
+    expect((batch['me'] as User).name, 'me-2',
+        reason: 'последнее состояние модели в пачке');
+    final registriesInBatch =
+        batch.values.whereType<Registry>().toList();
+    expect(registriesInBatch, hasLength(2));
+    expect(registriesInBatch.map((r) => r.parentId).toSet(), {'me', 'p1'},
+        reason: 'R10: реестры только родителей отправленной пачки');
+    // Очередь: только залоченный кластер; база обеих отправленных - свежая.
+    expect(repo.outgoingChanges.map((m) => m.id), ['d1']);
+    final storage = repo.localStorage as MemoryLocalStorage;
+    expect((storage.historyQueue['me'] as User?)?.name, 'me-2');
+    expect((storage.historyQueue['p1'] as User?)?.name, 'p1');
+    expect(storage.historyQueue['d1']?.title, 'D');
+  });
+
+  test('C13: full-window denied rollback restores only the batch (Q2/R4)',
+      () async {
+    // Универсальный фильтр oldItems (шаг 57): откат восстанавливает ТОЛЬКО
+    // пачку. Два положительных эффекта без регресс-теста (ревью #215):
+    // (а) входящая с remote модель того же окна не откатывается к дооконному
+    // снимку; (б) удалённая модель не воскресает по мёртвой строке базы
+    // (storeItems при cur == null идёт по ветке новой модели).
+    final home = _SchemaRemote();
+    final repo = _repository({'a': home});
+    final storage = repo.localStorage as MemoryLocalStorage;
+
+    // Входящая с remote X: head-строка X1 (дооконный снимок), cur X2 -
+    // X в очереди не состоит.
+    await storage.storeItem(User(id: 'x', name: 'x1'));
+    await storage.storeItem(User(id: 'x', name: 'x2'));
+    // Мёртвая строка: d записана (head-строка + cur), затем удалена.
+    await storage.storeItem(User(id: 'd', name: 'd0'));
+    await storage.deleteItem('d');
+
+    // Отказ прав на полном окне (me): denied -> откат.
+    home.throwOnSave = RemoteStorageWriteCollision('denied', 403);
+    await repo.saveModel(User(id: 'me', name: 'me-1'));
+    await repo.runSyncForTest();
+
+    // Пачка откатана, остальные не тронуты.
+    expect(repo.outgoingChanges, isEmpty,
+        reason: 'me покинула очередь (откачена)');
+    expect((storage.modelsMap['me'] as User).name, 'me',
+        reason: 'правка me восстановлена к базе');
+    expect((storage.modelsMap['x'] as User).name, 'x2',
+        reason: '(а) входящая с remote не откатилась к дооконному X1');
+    expect(storage.modelsMap.containsKey('d'), isFalse,
+        reason: '(б) удалённая модель не воскресла по мёртвой строке');
+    // Голова после clear согласована: базой X стало её pend-состояние.
+    expect((storage.historyQueue['x'] as User).name, 'x2');
+    expect(repo.syncActivity.phase, SyncActivityPhase.error);
+  });
+
+  test('C9b: guard hold clears stale deferred(offline) to idle', () async {
+    // Расширение семантики follow-up 2 #199 на guard-ветку (9108c5a):
+    // у тихого hold исхода нет - stale deferred(offline) прежнего цикла
+    // гасится до idle, как в S1.
+    final home = _SchemaRemote();
+    final other = _SchemaRemote();
+    // Замок с самого старта: 'b' залочено до первого цикла.
+    other.doc[kSchemaMarkerPath] = {'version': kStorageProtocolVersion + 1};
+    final repo = Repository(
+      localStorage: MemoryLocalStorage()
+        ..seed([
+          User(id: 'me', name: 'me')
+            ..storageKey = 'a'
+            ..domainsIds.add('d1'),
+        ]),
+      remoteStorages: {'a': home, 'b': other},
+    )..myId = 'me';
+    repo.knownRemoteStorages.clear();
+    repo.schemaMarkerTimeout = const Duration(milliseconds: 200);
+
+    // Цикл 1: транспорт не подтвердил запись me - deferred(offline).
+    home.throwUnavailable = const RemoteStorageUnavailable('offline');
+    await repo.saveModel(
+      User.fromJson((repo.getModel<User>('me')!).toJson()).copyWith(name: 'me-1'),
+    );
+    await repo.runSyncForTest();
+    expect(repo.syncActivity.phase, SyncActivityPhase.deferred);
+    expect(repo.outgoingChanges.map((m) => m.id), ['me']);
+
+    // Цикл 2: d1 встаёт в очередь залоченного хранилища, me ссылается на
+    // него без записи в карте - guard hold; stale deferred гасится.
+    await repo.saveModels([Domain(id: 'd1', title: 'D', originatorId: 'me')
+      ..storageKey = 'b']);
+    home.throwUnavailable = null;
+    await repo.runSyncForTest();
+
+    expect(home.savedBatches, isEmpty,
+        reason: 'guard: запись me без домена в пачке была бы denied');
+    expect(repo.outgoingChanges.map((m) => m.id).toSet(), {'me', 'd1'});
+    expect(repo.syncActivity.phase, SyncActivityPhase.idle,
+        reason: 'stale deferred(offline) под guard hold гасится');
+    expect(repo.syncBlockedCode, kSyncBlockedSchemaTooNew);
   });
 
   test('classifySchemaMarker', () {

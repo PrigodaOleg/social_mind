@@ -7,7 +7,6 @@ import 'package:kinnee/capture/thought_recovery.dart';
 import 'ui/ui.dart';
 import 'ui/capture/capture_overlay.dart';
 import 'ui/navigation.dart';
-import 'ui/pages/mesh_page.dart';
 import 'ui/theme/app_preferences.dart';
 import 'repository/repository.dart';
 import 'notifications/push_notification_service.dart';
@@ -40,7 +39,7 @@ class _AppState extends State<App> {
     // Deeplink-ссылки: холодный старт (initial link) и теплый старт (поток).
     // На платформах без поддержки app_links обработчик молча отключается.
     try {
-      _deepLinks = DeepLinkHandler()..start(mapInvitationLinkToRouterUri, _onLink);
+      _deepLinks = DeepLinkHandler()..start(mapDeepLinkToRouterUri, _onLink);
     } catch (_) {
       _deepLinks = null;
     }
@@ -166,9 +165,13 @@ class _AppState extends State<App> {
         NotificationsPage.routeName: NotificationsPage.new,
         LifeTimelinePage.routeName: LifeTimelinePage.new,
         SettingsPage.routeName: SettingsPage.new,
-        SettingsPage.routeName: SettingsPage.new,
         WorkshopPage.routeName: WorkshopPage.new,
-        MeshPage.routeName: MeshPage.new
+        // Диплинк-маршрут сопряжения mesh (шаг 51 PR 4, дизайн 2.7): своя
+        // страница, НЕ экран приглашений. kinnee://meshPair маппится в
+        // '/meshPair' (deep_links.dart); зарегистрированный маршрут -
+        // свёртка «последний сегмент = id» к нему не применяется.
+        MeshPage.routeName: MeshPage.new,
+        kMeshPairRouteName: MeshPage.new,
       });
   }
 
@@ -224,8 +227,14 @@ class _AppState extends State<App> {
               ),
               SyncActivityIndicator(repository: _routerDelegate.repository),
               // Диалог подтверждения входящего запроса сопряжения mesh (D6):
-              // виден на любом экране.
-              MeshPairingListener(repository: _routerDelegate.repository),
+              // виден на любом экране. navigatorKey делегата обязателен:
+              // builder живёт НАД Router'ом, у этого context предка-Navigator
+              // нет (баг фермы 31.12.2026: showDialog бросал, запрос сопряжения
+              // терялся, обе стороны висели до таймаута одобрения).
+              MeshPairingListener(
+                repository: _routerDelegate.repository,
+                navigatorKey: _routerDelegate.navigatorKey,
+              ),
               // Корневой оверлей захвата: скрим/дуги/результат; в idle -
               // SizedBox.shrink.
               CaptureOverlay(bloc: captureBloc),

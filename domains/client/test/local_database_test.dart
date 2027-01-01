@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:kinnee/local_storage/isar/isar_storage.dart';
 import 'package:kinnee/repository/models/models.dart';
@@ -6,6 +8,8 @@ import 'package:kinnee/repository/navigation/navigation_stack.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isar_plus/isar_plus.dart';
+
+import 'testing/memory_local_storage.dart';
 
 void main() async {
 
@@ -456,5 +460,362 @@ void main() async {
       storage.clearHistoryQueueHead();
     });
 
+    test('getHistoryHeadItem: адресная база одной модели (шаг 51 PR 4)', () async {
+      storage = await resetStorage();
+
+      // Новая модель: база - само создание (строка в head-пакете).
+      final m1 = User(name: 'h1');
+      await storage.storeItem(m1);
+      expect(storage.getHistoryHeadItem(m1.id), m1);
+      expect(storage.getHistoryHeadItem('no-such-model'), isNull);
+
+      // Правка той же модели: базой остаётся до-изменение состояние -
+      // та же строка, что читает getNextItemsFromHistoryQueue.
+      final m2 = User.fromJson(m1.toJson())..registryId = 'reg-h1-v2';
+      await storage.storeItem(m2);
+      expect(storage.getHistoryHeadItem(m1.id), m1);
+      final viaGetNext = storage.getNextItemsFromHistoryQueue();
+      expect(storage.getHistoryHeadItem(m1.id), viaGetNext[m1.id]);
+
+      // Вторая модель в том же окне читается адресно, без обхода пакета.
+      final other = Task(title: 't1', originatorId: 'u1');
+      await storage.storeItem(other);
+      expect(storage.getHistoryHeadItem(other.id), other);
+      expect(storage.getHistoryHeadItem(m1.id), m1);
+
+      // Неразрушающе: повторное чтение до clear возвращает ту же базу.
+      expect(storage.getHistoryHeadItem(m1.id), m1);
+      storage.clearHistoryQueueHead();
+    });
+
+    test('memory mirror: getHistoryHeadItem == getNext по id', () async {
+      // Зеркало MemoryLocalStorage обязано иметь ту же семантику, что и
+      // IsarStorage (рассинхрон маскирует баги - см. AGENTS, знакомства).
+      final memory = MemoryLocalStorage();
+      final m1 = User(name: 'hm1');
+      await memory.storeItem(m1);
+      expect(memory.getHistoryHeadItem(m1.id), m1);
+      expect(memory.getHistoryHeadItem('no-such-model'), isNull);
+      final m2 = User.fromJson(m1.toJson())..registryId = 'reg-hm1-v2';
+      await memory.storeItem(m2);
+      expect(memory.getHistoryHeadItem(m1.id), m1);
+      expect(memory.getHistoryHeadItem(m1.id),
+          memory.getNextItemsFromHistoryQueue()[m1.id]);
+      memory.clearHistoryQueueHead();
+      expect(memory.getHistoryHeadItem(m1.id), m2);
+    });
+
   });
-}
+
+  // Группа «partial window» (шаг 57, изоляция частичной отправки):
+  // по-модельное закрытие окна истории confirmHistoryQueueHead. Строки
+  // очереди читаются напрямую из Isar: (modelId, historyIdx), составной
+  // уникальный индекс; h - текущий head-индекс. Инварианты I1-I11 дизайна
+  // 57; те же сценарии на стабе - test/memory_local_storage_test.dart (B).
+  group('partial window: confirmHistoryQueueHead', () {
+    int headOf(IsarStorage s) =>
+        s.isar.historyQueueHeadIdxs.get(0)?.value ?? 1;
+
+    List<ModelBox> rowsOf(IsarStorage s, String id) {
+      final rows = s.isar.modelBoxs.where().modelIdEqualTo(id).findAll();
+      rows.sort((x, y) => (x.historyIdx ?? 0).compareTo(y.historyIdx ?? 0));
+      return rows;
+    }
+
+    String? dataAt(List<ModelBox> rows, int idx) {
+      for (final r in rows) {
+        if (r.historyIdx == idx) return r.modelData;
+      }
+      return null;
+    }
+
+    test('A1: confirm moves pend to base for listed ids only (I1, I6)',
+        () async {
+      storage = await resetStorage();
+      final a0 = User(name: 'a0');
+      final l0 = User(name: 'l0');
+      await storage.storeItems({a0.id: a0, l0.id: l0});
+      final a1 = User.fromJson(a0.toJson())..registryId = 'reg-a1';
+      final l1 = User.fromJson(l0.toJson())..registryId = 'reg-l1';
+      await storage.storeItems({a1.id: a1, l1.id: l1});
+      final h = headOf(storage);
+      final lBaseBefore = dataAt(rowsOf(storage, l0.id), h);
+      final lCurBefore = dataAt(rowsOf(storage, l0.id), 0);
+
+      storage.confirmHistoryQueueHead([a0.id]);
+
+      // a: pend стал базой, строка окна свернута, cur не тронут.
+      final aRows = rowsOf(storage, a0.id);
+      expect(dataAt(aRows, h), jsonEncode(a1),
+          reason: 'база ребейза - отправленное состояние');
+      expect(dataAt(aRows, h + 1), isNull);
+      expect(dataAt(aRows, 0), jsonEncode(a1));
+      // I6: строки l байт-в-байт те же (удержанная правка не тронута).
+      final lRows = rowsOf(storage, l0.id);
+      expect(dataAt(lRows, h), lBaseBefore);
+      expect(dataAt(lRows, 0), lCurBefore);
+      // I1: индекс головы не меняется.
+      expect(headOf(storage), h);
+    });
+
+    test('A2: new model - base becomes the merged state (I3)', () async {
+      storage = await resetStorage();
+      final n0 = User(name: 'n0');
+      await storage.storeItem(n0); // создание: строка в пакете head
+      final h = headOf(storage);
+      expect(dataAt(rowsOf(storage, n0.id), h), isNotNull);
+      final n1 = User.fromJson(n0.toJson())..registryId = 'reg-n1';
+      await storage.storeItems({n1.id: n1}); // success-path: слитое состояние
+      storage.confirmHistoryQueueHead([n0.id]);
+
+      final rows = rowsOf(storage, n0.id);
+      expect(dataAt(rows, h), jsonEncode(n1));
+      expect(dataAt(rows, h + 1), isNull);
+      expect(dataAt(rows, 0), jsonEncode(n1));
+      final next = storage.getNextItemsFromHistoryQueue();
+      expect((next[n0.id] as User).registryId, 'reg-n1',
+          reason: 'getNext отдаёт подтверждённое состояние как базу');
+    });
+
+    test('A3: confirmed deletion removes window rows (I8)', () async {
+      storage = await resetStorage();
+      final d0 = User(name: 'd0');
+      await storage.storeItem(d0);
+      final h = headOf(storage);
+      expect(dataAt(rowsOf(storage, d0.id), h), isNotNull);
+      await storage.deleteItem(d0.id); // cur удалена: удаление подтверждено
+      storage.confirmHistoryQueueHead([d0.id]);
+      expect(rowsOf(storage, d0.id), isEmpty,
+          reason: 'мёртвые строки удалённой модели сняты');
+      expect(storage.getNextItemsFromHistoryQueue().containsKey(d0.id), isFalse);
+    });
+
+    test('A4: after confirm a re-edit does not re-snapshot the base (I3, I4)',
+        () async {
+      storage = await resetStorage();
+      final a0 = User(name: 'a0');
+      await storage.storeItem(a0);
+      final a1 = User.fromJson(a0.toJson())..registryId = 'reg-a1';
+      await storage.storeItems({a1.id: a1}); // success-path
+      storage.confirmHistoryQueueHead([a0.id]);
+      final h = headOf(storage);
+
+      // Повторная правка отправленной (S11): база не переснимается.
+      final a2 = User.fromJson(a1.toJson())..registryId = 'reg-a2';
+      await storage.storeItem(a2);
+      final rows = rowsOf(storage, a0.id);
+      expect(dataAt(rows, h), jsonEncode(a1),
+          reason: 'база - подтверждённое состояние окна 1');
+      expect(dataAt(rows, h + 1), jsonEncode(a2));
+      // I4: чтение неразрушающее, повторные чтения равны.
+      expect((storage.getNextItemsFromHistoryQueue()[a0.id] as User).registryId,
+          'reg-a1');
+      expect((storage.getNextItemsFromHistoryQueue()[a0.id] as User).registryId,
+          'reg-a1');
+    });
+
+    test('A5: partial confirm, edits, full clear, reset on empty (I1, I2, I9)',
+        () async {
+      storage = await resetStorage();
+      final a0 = User(name: 'a0');
+      final l0 = User(name: 'l0');
+      await storage.storeItems({a0.id: a0, l0.id: l0});
+      final a1 = User.fromJson(a0.toJson())..registryId = 'reg-a1';
+      final l1 = User.fromJson(l0.toJson())..registryId = 'reg-l1';
+      await storage.storeItems({a1.id: a1, l1.id: l1});
+
+      final h1 = headOf(storage);
+      storage.confirmHistoryQueueHead([a0.id]); // частичное окно
+      expect(headOf(storage), h1, reason: 'I1: индекс головы не тронут');
+      expect(dataAt(rowsOf(storage, a0.id), h1), jsonEncode(a1));
+      expect(dataAt(rowsOf(storage, l0.id), h1), jsonEncode(l0),
+          reason: 'l: база прежняя, pend жива');
+      expect(dataAt(rowsOf(storage, l0.id), h1 + 1), jsonEncode(l1));
+
+      // I2: pend существует только вместе с базой.
+      final lRows = rowsOf(storage, l0.id);
+      expect(dataAt(lRows, h1), isNotNull);
+      expect(dataAt(lRows, h1 + 1), isNotNull);
+
+      // Новое окно по a (S11): повторная правка не переснимает базу.
+      final a2 = User.fromJson(a1.toJson())..registryId = 'reg-a2';
+      await storage.storeItem(a2);
+      expect(dataAt(rowsOf(storage, a0.id), h1), jsonEncode(a1));
+
+      // Полное окно: все базы продвигаются на pend, H += 1.
+      storage.clearHistoryQueueHead();
+      final h2 = headOf(storage);
+      expect(h2, h1 + 1);
+      expect(dataAt(rowsOf(storage, a0.id), h2), jsonEncode(a2));
+      expect(dataAt(rowsOf(storage, l0.id), h2), jsonEncode(l1));
+
+      // Очередь пуста: полный clear сбрасывает счётчики, cur выживает.
+      storage.clearHistoryQueueHead();
+      expect(headOf(storage), 1, reason: 'сброс счётчиков при пустой очереди');
+      expect(dataAt(rowsOf(storage, a0.id), 0), jsonEncode(a2));
+      expect(rowsOf(storage, a0.id), hasLength(1), reason: 'I9');
+      expect(rowsOf(storage, l0.id), hasLength(1), reason: 'I9');
+
+      // После сброса правка снимает cur в базу заново.
+      final a3 = User.fromJson(a2.toJson())..registryId = 'reg-a3';
+      await storage.storeItem(a3);
+      expect(dataAt(rowsOf(storage, a0.id), headOf(storage)), jsonEncode(a2));
+    });
+
+    test('A6: confirm with unknown id or empty list is a no-op', () async {
+      storage = await resetStorage();
+      final a0 = User(name: 'a0');
+      await storage.storeItem(a0);
+      final before = rowsOf(storage, a0.id)
+          .map((r) => '${r.historyIdx}:${r.modelData}')
+          .toList();
+      final h = headOf(storage);
+
+      storage
+        ..confirmHistoryQueueHead(['unknown'])
+        ..confirmHistoryQueueHead(const <String>[]);
+
+      expect(headOf(storage), h);
+      expect(
+        rowsOf(storage, a0.id)
+            .map((r) => '${r.historyIdx}:${r.modelData}')
+            .toList(),
+        before,
+      );
+    });
+
+    test('A7: model-based - random ops keep the queue consistent', () async {
+      storage = await resetStorage();
+      // Известное ограничение сида (ревью #215): clear с шансом ~1/6 быстро
+      // закрывает окна - длинные серии частичных окон (прод-форма долгого
+      // замка) здесь редки; целевые сценарии - A5/B5 (частичное окно ->
+      // правки -> полное окно) и C11 (несколько отправленных за окно).
+      final ids = List<String>.generate(5, (i) => 'm$i');
+      // Эталонная книга: ожидаемые состояния строк base (H), pend (H+1) и
+      // cur (0) каждой модели; null - строки нет.
+      final base = <String, Map<String, dynamic>?>{
+        for (final id in ids) id: null,
+      };
+      final pend = <String, Map<String, dynamic>?>{
+        for (final id in ids) id: null,
+      };
+      final cur = <String, Map<String, dynamic>?>{
+        for (final id in ids) id: null,
+      };
+      final rng = Random(20261230);
+      var version = 0;
+
+      User makeVersion(String id) {
+        version++;
+        return User(id: id, name: 'v$version')..registryId = 'reg-$id-$version';
+      }
+
+      void assertInvariants(String reason) {
+        final h = headOf(storage);
+        for (final id in ids) {
+          final rows = rowsOf(storage, id);
+          // I9: не более трёх строк, индексы только 0, H, H+1.
+          expect(rows.length, lessThanOrEqualTo(3), reason: 'I9 ($id) $reason');
+          for (final r in rows) {
+            expect([0, h, h + 1], contains(r.historyIdx),
+                reason: 'I9 ($id) $reason');
+          }
+          final hasBase = rows.any((r) => r.historyIdx == h);
+          final hasPend = rows.any((r) => r.historyIdx == h + 1);
+          if (hasPend) {
+            expect(hasBase, isTrue, reason: 'I2 ($id) $reason');
+          }
+          // I3: база - состояние на начало текущего окна (книга).
+          final expectedBase = base[id] == null
+              ? isNull
+              : jsonEncode(base[id]);
+          expect(dataAt(rows, h), expectedBase, reason: 'I3 ($id) $reason');
+          final expectedPend = pend[id] == null
+              ? isNull
+              : jsonEncode(pend[id]);
+          expect(dataAt(rows, h + 1), expectedPend, reason: 'pend ($id) $reason');
+          final expectedCur =
+              cur[id] == null ? isNull : jsonEncode(cur[id]);
+          expect(dataAt(rows, 0), expectedCur, reason: 'cur ($id) $reason');
+        }
+      }
+
+      void applyEdit(String id, User m) {
+        final json = m.toJson();
+        if (cur[id] != null) {
+          // Правка существующей: переснимок базы только если строки окна нет.
+          if (base[id] == null) base[id] = cur[id];
+          pend[id] = json;
+        } else {
+          // Восстановление удалённой: строка в пакет H перезаписывает базу.
+          base[id] = json;
+        }
+        cur[id] = json;
+      }
+
+      for (var step = 0; step < 300; step++) {
+        final reason = 'step $step';
+        final id = ids[rng.nextInt(ids.length)];
+        switch (rng.nextInt(6)) {
+          case 0: // storeItem правки
+            final m = makeVersion(id);
+            applyEdit(id, m);
+            await storage.storeItem(m);
+            break;
+          case 1: // storeItems пачкой (1-3 модели)
+            final batch = <String, User>{};
+            final picked = ids.toList()..shuffle(rng);
+            for (final bId in picked.take(1 + rng.nextInt(3))) {
+              final m = makeVersion(bId);
+              applyEdit(bId, m);
+              batch[bId] = m;
+            }
+            await storage.storeItems(batch);
+            break;
+          case 2: // deleteItem
+            await storage.deleteItem(id);
+            cur[id] = null;
+            break;
+          case 3: // confirm случайного подмножества
+            final subset = ids.where((_) => rng.nextBool()).toList();
+            storage.confirmHistoryQueueHead(subset);
+            for (final cId in subset) {
+              if (cur[cId] != null && pend[cId] != null) {
+                base[cId] = pend[cId];
+              } else {
+                base[cId] = null;
+              }
+              pend[cId] = null;
+            }
+            break;
+          case 4: // полное окно
+            storage.clearHistoryQueueHead();
+            for (final cId in ids) {
+              if (pend[cId] != null) {
+                base[cId] = pend[cId];
+              } else {
+                base[cId] = null;
+              }
+              pend[cId] = null;
+            }
+            break;
+          case 5: // getNext: неразрушающее; сброс при пустой очереди
+            final anyBase = base.values.any((b) => b != null);
+            final next = storage.getNextItemsFromHistoryQueue();
+            for (final cId in ids) {
+              if (base[cId] != null) {
+                expect((next[cId] as User).toJson(), base[cId],
+                    reason: 'getNext ($cId) $reason');
+              } else {
+                expect(next.containsKey(cId), isFalse,
+                    reason: 'getNext ($cId) $reason');
+              }
+            }
+            if (!anyBase) expect(headOf(storage), 1, reason: 'сброс $reason');
+            break;
+        }
+        assertInvariants(reason);
+      }
+    });
+  });
+}

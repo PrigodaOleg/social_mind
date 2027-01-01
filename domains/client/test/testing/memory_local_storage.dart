@@ -127,6 +127,13 @@ class MemoryLocalStorage extends LocalStorage {
   }
 
   @override
+  dynamic getHistoryHeadItem(String id) {
+    // Зеркало IsarStorage.getHistoryHeadItem: адресная строка head-пакета -
+    // база 3-way приёма mesh-пакета (шаг 51, правила 3-4).
+    return historyQueue[id];
+  }
+
+  @override
   void clearHistoryQueueHead() {
     // Зеркало IsarStorage (blocker-2 ревью): слитое/отправленное состояние
     // становится базой следующего окна, а не пустой базой - иначе второй
@@ -134,6 +141,27 @@ class MemoryLocalStorage extends LocalStorage {
     for (final id in modelsMap.keys) {
       final model = modelsMap[id];
       if (model != null) historyQueue[id] = model;
+    }
+  }
+
+  @override
+  void confirmHistoryQueueHead(Iterable<String> modelIds) {
+    // Зеркало IsarStorage (шаг 57, изоляция частичной отправки): pend -> base
+    // для перечисленных id - базой становится текущая копия (success-path/
+    // откат только что записали в неё то же, что лежит в pend); без копии
+    // (удаление подтверждено) строка снимается. Базы прочих моделей (в том
+    // числе удержанных правок) не трогаются - иначе тесты на этом стабе
+    // воспроизводили бы баг #199 (замороженная база удержанных).
+    // Внимание: в базу кладётся ССЫЛКА на cur (Isar хранит JSON-копию) -
+    // тесты на стабе обязаны править НОВЫМИ экземплярами (C-тесты шага 57
+    // так и делают), иначе база изменилась бы вместе с cur.
+    for (final id in modelIds.toSet()) {
+      final cur = modelsMap[id];
+      if (cur != null) {
+        historyQueue[id] = cur;
+      } else {
+        historyQueue.remove(id);
+      }
     }
   }
 

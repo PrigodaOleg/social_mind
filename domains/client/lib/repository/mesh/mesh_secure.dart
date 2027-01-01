@@ -167,6 +167,7 @@ class MeshRawChannel {
   final _BufferedStream<MeshFrame> _frames = _BufferedStream<MeshFrame>();
   bool _closed = false;
   bool _closing = false;
+  bool _connectionDead = false;
   StreamSubscription<List<int>>? _sub;
   Future<MeshCpuWorker>? _cpuWorker;
   // Строгая очередность разбора: сегменты и кадры одного соединения
@@ -174,12 +175,16 @@ class MeshRawChannel {
   Future<void> _readPump = Future<void>.value();
 
   MeshRawChannel(this.connection) {
+    // Смерть соединения - в любом виде (graceful done, ошибка сокета):
+    // guard ответчика после криптоработы обязан её видеть.
+    unawaited(connection.done.then((_) => _connectionDead = true));
     _sub = connection.bytes.listen(
       (bytes) {
         if (_closed) return;
         _readPump = _readPump.then((_) => _consume(bytes));
       },
       onDone: () {
+        _connectionDead = true;
         // Закрытие линка не должно обгонять разбор уже принятых байт:
         // декодирование в воркере асинхронно, и последний кадр (например,
         // error при отказе в сопряжении) обязан доехать до подписчиков
@@ -205,6 +210,12 @@ class MeshRawChannel {
       if (identical(current, _readPump)) return;
     }
   }
+
+  /// Канал больше не пригоден: [close] был или соединение умерло. Ответчик
+  /// проверяет после долгой криптоработы - пир мог уйти по своему таймауту,
+  /// пока мы считали (ферма 31.12.2026: hs2 в мёртвый сокет, сессия на
+  /// закрытом канале умирает молча).
+  bool get isClosed => _closed || _closing || _connectionDead;
 
   /// CPU-воркер канала (изолята). Лениво, с локальным fallback.
   Future<MeshCpuWorker> _cpu() {
@@ -399,6 +410,16 @@ class MeshHandshake {
       peerX: hs1.xKey,
       peerSig: hs1.sig,
     );
+
+    // Пир мог уйти, пока мы считали (debug/low-end: чистый Dart-крипто
+    // ответчика ~5.5 с на MT6771 - ферма 31.12.2026: инициатор
+    // таймаутится и закрывает сокет, hs2 уходит в мёртвый канал, сессия
+    // строится на закрытом соединении и молча умирает 'channel done' +
+    // 'link closed' В ЭТОМ ПОРЯДКЕ). Не строим сессию на мёртвом канале:
+    // _handleIncoming честно напишет 'mesh incoming failed'.
+    if (channel.isClosed) {
+      throw const MeshLinkClosedException();
+    }
 
     await channel.sendRaw(MeshFrameCodec.encode(MeshFrame(
         kFrameHandshakeReply, kMeshProtocolVersion, {

@@ -1,14 +1,41 @@
 ﻿// Обработка входящих deeplink-ссылок (app_links): холодный старт (initial
 // link) и теплый старт (uriLinkStream). Ссылки приглашений приводятся к
-// канонической форме маршрута /invitations?d=... до передачи делегату,
-// остальные ссылки проходят как есть (существующее поведение Router).
+// канонической форме маршрута /invitations?d=..., ссылки сопряжения mesh -
+// к /meshPair, остальные проходят как есть (существующее поведение Router).
 import 'dart:async';
 
 import 'package:app_links/app_links.dart';
 import 'package:flutter/services.dart' show MissingPluginException;
 
+import 'package:kinnee/repository/mesh/mesh.dart' show MeshPairingOffer;
 import 'package:kinnee/repository/repository/invitations.dart';
 import 'pages/invitation.dart';
+
+/// Маршрут диплинка сопряжения mesh (шаг 51 PR 4, дизайн 2.7): своя
+/// страница, НЕ экран приглашений. Зарегистрирован в таблице routes
+/// (app.dart) - свёртка «последний сегмент = id» к нему не применяется.
+const String kMeshPairRouteName = '/meshPair';
+
+/// Преобразовать входящую ссылку сопряжения mesh в каноническую форму
+/// маршрута: `kinnee://meshPair` -> `/meshPair`; параметр `d` (payload
+/// оффера) передаётся странице как аргумент (заполняет поле ручного ввода).
+///
+/// Все прочие ссылки возвращаются как null (пройдут в следующий маппер).
+Uri? mapMeshPairLinkToRouterUri(Uri uri) {
+  if (uri.scheme.toLowerCase() != acquaintanceAppScheme) return null;
+  if (uri.host.toLowerCase() != MeshPairingOffer.type.toLowerCase()) {
+    return null;
+  }
+  final d = uri.queryParameters['d'];
+  return Uri(
+    path: kMeshPairRouteName,
+    queryParameters: (d == null || d.isEmpty) ? null : {'d': d},
+  );
+}
+
+/// Единая точка маппинга входящих ссылок: сначала mesh, затем приглашения.
+Uri? mapDeepLinkToRouterUri(Uri uri) =>
+    mapMeshPairLinkToRouterUri(uri) ?? mapInvitationLinkToRouterUri(uri);
 
 /// Преобразовать входящую ссылку приглашения в каноническую форму маршрута.
 ///
