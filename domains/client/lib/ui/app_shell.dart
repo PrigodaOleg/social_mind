@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/state/state.dart';
 
 import 'adaptive.dart';
+import 'capture/capture_dock_button.dart';
 import 'keys.dart';
 import 'l10n/app_localizations.dart';
 import 'theme/app_theme.dart';
@@ -41,18 +44,23 @@ class NavTab {
 }
 
 /// Реестр вкладок. Зарезервированы: `search` (RFC #127), `state` (RFC #137),
-/// `graph` (RFC #138, #144), `context` (разбор контекста); `capture`
-/// («Записать мысль») - кнопка-действие шага 16, до него скрыта (D1).
+/// `graph` (RFC #138, #144), `context` (разбор контекста).
+///
+/// Шаг 16: `capture` («Ядро») — кнопка-действие в центре бара (видима с
+/// шага 16, D10; вкладкой не выбирается — selectTab её игнорирует, маршрут
+/// /capture — контракт для внешних точек входа); `workshop` («Мастерская»)
+/// — вкладка справа от центра с бейджем неразобранных.
 class NavTabs {
   NavTabs._();
 
-  /// Кнопка-действие в центре бара; до шага 16 скрыта.
+  /// Кнопка-действие в центре бара; шаг 16 включил (D10).
   static const capture =
-      NavTab('capture', '/capture', Icons.edit_note, visible: false);
+      NavTab('capture', '/capture', Icons.mic_none, visible: true);
 
   static const all = <NavTab>[
     NavTab('timeline', '/life-timeline', Icons.schedule),
-    capture, // центр - место кнопки-действия (D1)
+    capture, // центр - место кнопки-действия (D10)
+    NavTab('workshop', '/workshop', Icons.construction_outlined),
     NavTab('dashboard', '/home', Icons.dashboard_outlined),
     NavTab('search', '/search', Icons.search, visible: false),
     NavTab('state', '/state', Icons.favorite_outline, visible: false),
@@ -90,11 +98,17 @@ class NavTabs {
         return l.navTabTimeline;
       case 'dashboard':
         return l.navTabDashboard;
+      case 'workshop':
+        return l.navTabWorkshop;
       default:
-        // Скрытые слоты в баре не рисуются; подписи появят их шаги.
+        // Скрытые слоты и кнопка-действие `capture` в баре не подписываются
+        // как вкладки.
         return tab.id;
     }
   }
+
+  /// Вкладка ли это (кнопка-действие `capture` вкладкой не выбирается).
+  static bool isSelectable(NavTab tab) => tab.id != capture.id;
 }
 
 /// Нижний бар каркаса: вкладки слева и справа, центр - слот кнопки-действия
@@ -115,7 +129,9 @@ class NavTabBar extends StatelessWidget {
     final palette = TimelinePalette.of(Theme.of(context).brightness);
     final l = AppLocalizations.of(context);
 
-    var tabs = NavTabs.visible;
+    var tabs = NavTabs.visible
+        .where(NavTabs.isSelectable)
+        .toList(); // кнопка-действие capture - слот в центре, не вкладка
     var overflow = const <NavTab>[];
     if (tabs.length > NavTabs.maxAssigned) {
       overflow = tabs.sublist(NavTabs.maxAssigned - 1);
@@ -158,9 +174,9 @@ class NavTabBar extends StatelessWidget {
                     label: l.navTabMore,
                   ),
                 ),
-              // Центр: слот кнопки-действия «Записать мысль» - до шага 16
-              // пуст (D1), место зарезервировано за центром бара.
-              const SizedBox(width: 64),
+              // Центр: кнопка-действие «Ядро» (шаг 16, D10): тап - текстовый
+              // лист, зажатие 300 мс - голосовой оверлей.
+              const CaptureDockButton(),
               for (final tab in right)
                 Expanded(
                   child: _NavTabButton(
@@ -170,6 +186,7 @@ class NavTabBar extends StatelessWidget {
                     selected: tab.id == selectedTabId,
                     palette: palette,
                     onTap: () => onTabSelected(tab.id),
+                    badge: tab.id == 'workshop' ? const WorkshopBadge() : null,
                   ),
                 ),
             ],
@@ -181,6 +198,8 @@ class NavTabBar extends StatelessWidget {
 }
 
 /// Кнопка вкладки: иконка + подпись, выбранная - акцентом (стиль _DockTab).
+/// [badge] - опциональный бейдж поверх иконки (шаг 16: неразобранные
+/// «Мастерской»).
 class _NavTabButton extends StatelessWidget {
   const _NavTabButton({
     super.key,
@@ -189,6 +208,7 @@ class _NavTabButton extends StatelessWidget {
     required this.selected,
     required this.palette,
     required this.onTap,
+    this.badge,
   });
 
   final NavTab tab;
@@ -196,6 +216,7 @@ class _NavTabButton extends StatelessWidget {
   final bool selected;
   final TimelinePalette palette;
   final VoidCallback onTap;
+  final Widget? badge;
 
   @override
   Widget build(BuildContext context) {
@@ -209,7 +230,13 @@ class _NavTabButton extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(tab.icon, size: 22, color: color),
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Icon(tab.icon, size: 22, color: color),
+                if (badge != null) Positioned(top: -4, right: -10, child: badge!),
+              ],
+            ),
             const SizedBox(height: 3),
             // FittedBox: подпись не ломает раскладку на крупном шрифте -
             // ужимается вместо RenderFlex overflow.
@@ -493,21 +520,30 @@ class NavTabRail extends StatelessWidget {
     final palette = TimelinePalette.of(Theme.of(context).brightness);
     final l = AppLocalizations.of(context);
     final tabs = NavTabs.visible;
-    var selectedIndex = -1;
-    for (var i = 0; i < tabs.length; i++) {
-      if (tabs[i].id == selectedTabId) selectedIndex = i;
+    // Кнопка-действие capture - не назначение рельса, она в leading.
+    final destinations = tabs.where(NavTabs.isSelectable).toList();
+    // Индекс выделения - по списку назначений (без capture).
+    var selectedDestination = -1;
+    for (var i = 0; i < destinations.length; i++) {
+      if (destinations[i].id == selectedTabId) selectedDestination = i;
     }
     return NavigationRail(
       backgroundColor: palette.card,
-      selectedIndex: selectedIndex >= 0 ? selectedIndex : null,
-      onDestinationSelected: (i) => onTabSelected(tabs[i].id),
+      selectedIndex:
+          selectedDestination >= 0 ? selectedDestination : null,
+      onDestinationSelected: (i) => onTabSelected(destinations[i].id),
+      // «Ядро» над назначениями: кнопка-действие шага 16 (D10).
+      leading: const Padding(
+        padding: EdgeInsets.symmetric(vertical: 8),
+        child: CaptureDockButton(),
+      ),
       // Подписи под иконками всегда: вкладки - пункты навигации, не тултипы.
       labelType: NavigationRailLabelType.all,
       // Вкладки сверху: рельс - каталог назначений, не плавающая панель.
       groupAlignment: 0,
       indicatorColor: palette.chipBg,
       destinations: [
-        for (final tab in tabs)
+        for (final tab in destinations)
           NavigationRailDestination(
             icon: Icon(tab.icon, size: 22, color: palette.textSecondary),
             selectedIcon: Icon(
@@ -522,6 +558,49 @@ class NavTabRail extends StatelessWidget {
             ),
           ),
       ],
+    );
+  }
+}
+
+/// Бейдж неразобранных «Мастерской» (шаг 16, D10): число
+/// recording/raw_audio/transcribed/classified мыслей. Читает WorkshopBloc
+/// над деревом; каркас без bloc (тесты) - бейджа нет.
+class WorkshopBadge extends StatelessWidget {
+  const WorkshopBadge({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    WorkshopBloc? bloc;
+    try {
+      bloc = context.read<WorkshopBloc>();
+    } on Object {
+      return const SizedBox.shrink();
+    }
+    return BlocBuilder<WorkshopBloc, WorkshopState>(
+      bloc: bloc,
+      buildWhen: (previous, current) =>
+          previous.inboxCount != current.inboxCount,
+      builder: (context, state) {
+        final count = state.inboxCount;
+        if (count == 0) return const SizedBox.shrink();
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+          decoration: BoxDecoration(
+            color: TimelinePalette.accent,
+            borderRadius: BorderRadius.circular(9),
+          ),
+          constraints: const BoxConstraints(minWidth: 16),
+          child: Text(
+            count > 99 ? '99+' : '$count',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 9,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        );
+      },
     );
   }
 }

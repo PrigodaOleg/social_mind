@@ -727,6 +727,155 @@ class AppLocalizationsRu extends AppLocalizations {
   String get settingsAboutBuild => 'Сборка';
 
   @override
+  String get captureCoreLabel => 'Записать мысль';
+
+  @override
+  String get captureHoldHint => 'Зажмите, чтобы наговорить';
+
+  @override
+  String get textCaptureTitle => 'Записать мысль';
+
+  @override
+  String get textCaptureHint => 'Мысль…';
+
+  @override
+  String get textCaptureSave => 'Сохранить';
+
+  @override
+  String get captureMarkerBranch => 'Ветка';
+
+  @override
+  String get captureMarkerImportant => 'Важно';
+
+  @override
+  String get captureMarkerQuestion => 'Вопрос';
+
+  @override
+  String get captureRecordingStarted => 'Запись началась';
+
+  @override
+  String captureSavedAnnouncement(String time) {
+    return 'Мысль сохранена, $time';
+  }
+
+  @override
+  String get captureSavedTitle => 'Мысль сохранена';
+
+  @override
+  String captureMarkersCount(int count) {
+    return '$count маркеров';
+  }
+
+  @override
+  String get captureOpenWorkshop => 'Открыть Мастерскую';
+
+  @override
+  String get captureErrorMicDenied => 'Нужен доступ к микрофону';
+
+  @override
+  String get captureErrorMicStart => 'Не удалось начать запись';
+
+  @override
+  String get captureErrorRecording => 'Запись не удалась';
+
+  @override
+  String get navTabWorkshop => 'Мастерская';
+
+  @override
+  String get workshopTitle => 'Мастерская';
+
+  @override
+  String get workshopEmpty =>
+      'Мыслей пока нет — зажмите кнопку в центре нижней панели';
+
+  @override
+  String get workshopInboxSection => 'Неразобранные';
+
+  @override
+  String get workshopArchiveSection => 'Архив';
+
+  @override
+  String workshopInboxCard(int count) {
+    return 'Неразобранные мысли · $count';
+  }
+
+  @override
+  String workshopAudioBudget(int count, String size) {
+    return 'Аудио: $count файлов · $size';
+  }
+
+  @override
+  String get workshopPlaying => 'Играет';
+
+  @override
+  String get workshopPlayA11y => 'Воспроизвести';
+
+  @override
+  String get workshopSourceUnavailable =>
+      'Исходник недоступен: на web аудио хранится до перезагрузки вкладки';
+
+  @override
+  String get workshopArchiveAction => 'В архив';
+
+  @override
+  String get workshopUnarchiveAction => 'Вернуть';
+
+  @override
+  String get workshopDeleteAction => 'Удалить';
+
+  @override
+  String get thoughtStatusRecording => 'Записывается';
+
+  @override
+  String get thoughtStatusWaiting => 'Ждёт расшифровки';
+
+  @override
+  String get thoughtStatusTranscribed => 'Расшифровано';
+
+  @override
+  String get thoughtStatusClassified => 'Готово к решению';
+
+  @override
+  String get thoughtStatusScheduled => 'Запланировано';
+
+  @override
+  String get thoughtStatusArchived => 'В архиве';
+
+  @override
+  String get thoughtStatusFailed => 'Не записалось';
+
+  @override
+  String get thoughtEndReasonCall => 'Прервано звонком';
+
+  @override
+  String get thoughtEndReasonBackground => 'Прервано сворачиванием';
+
+  @override
+  String get thoughtEndReasonCrash => 'Прервано сбоем';
+
+  @override
+  String get thoughtEndReasonLimit => 'Достигнут лимит записи';
+
+  @override
+  String get thoughtEndReasonError => 'Ошибка записи';
+
+  @override
+  String get thoughtEndReasonLost => 'Исходник потерян';
+
+  @override
+  String get personalDomainTitle => 'Личное';
+
+  @override
+  String workshopSizeKb(int n) {
+    return '$n КБ';
+  }
+
+  @override
+  String workshopSizeMb(String n) {
+    return '$n МБ';
+  }
+
+  @override
   String get settingsSectionMesh => 'Локальная сеть';
 
   @override

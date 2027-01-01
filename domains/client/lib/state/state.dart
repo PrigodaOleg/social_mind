@@ -11,3 +11,5 @@ export 'summary/summary.dart';
 export 'notifications/event_interpreter.dart';
 export 'notifications/notifications.dart';
 export 'timeline/timeline.dart';
+export 'capture/capture.dart';
+export 'workshop/workshop.dart';

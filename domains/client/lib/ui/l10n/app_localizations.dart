@@ -1397,6 +1397,276 @@ abstract class AppLocalizations {
   /// **'Сборка'**
   String get settingsAboutBuild;
 
+  /// No description provided for @captureCoreLabel.
+  ///
+  /// In ru, this message translates to:
+  /// **'Записать мысль'**
+  String get captureCoreLabel;
+
+  /// No description provided for @captureHoldHint.
+  ///
+  /// In ru, this message translates to:
+  /// **'Зажмите, чтобы наговорить'**
+  String get captureHoldHint;
+
+  /// No description provided for @textCaptureTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Записать мысль'**
+  String get textCaptureTitle;
+
+  /// No description provided for @textCaptureHint.
+  ///
+  /// In ru, this message translates to:
+  /// **'Мысль…'**
+  String get textCaptureHint;
+
+  /// No description provided for @textCaptureSave.
+  ///
+  /// In ru, this message translates to:
+  /// **'Сохранить'**
+  String get textCaptureSave;
+
+  /// No description provided for @captureMarkerBranch.
+  ///
+  /// In ru, this message translates to:
+  /// **'Ветка'**
+  String get captureMarkerBranch;
+
+  /// No description provided for @captureMarkerImportant.
+  ///
+  /// In ru, this message translates to:
+  /// **'Важно'**
+  String get captureMarkerImportant;
+
+  /// No description provided for @captureMarkerQuestion.
+  ///
+  /// In ru, this message translates to:
+  /// **'Вопрос'**
+  String get captureMarkerQuestion;
+
+  /// No description provided for @captureRecordingStarted.
+  ///
+  /// In ru, this message translates to:
+  /// **'Запись началась'**
+  String get captureRecordingStarted;
+
+  /// No description provided for @captureSavedAnnouncement.
+  ///
+  /// In ru, this message translates to:
+  /// **'Мысль сохранена, {time}'**
+  String captureSavedAnnouncement(String time);
+
+  /// No description provided for @captureSavedTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Мысль сохранена'**
+  String get captureSavedTitle;
+
+  /// No description provided for @captureMarkersCount.
+  ///
+  /// In ru, this message translates to:
+  /// **'{count} маркеров'**
+  String captureMarkersCount(int count);
+
+  /// No description provided for @captureOpenWorkshop.
+  ///
+  /// In ru, this message translates to:
+  /// **'Открыть Мастерскую'**
+  String get captureOpenWorkshop;
+
+  /// No description provided for @captureErrorMicDenied.
+  ///
+  /// In ru, this message translates to:
+  /// **'Нужен доступ к микрофону'**
+  String get captureErrorMicDenied;
+
+  /// No description provided for @captureErrorMicStart.
+  ///
+  /// In ru, this message translates to:
+  /// **'Не удалось начать запись'**
+  String get captureErrorMicStart;
+
+  /// No description provided for @captureErrorRecording.
+  ///
+  /// In ru, this message translates to:
+  /// **'Запись не удалась'**
+  String get captureErrorRecording;
+
+  /// No description provided for @navTabWorkshop.
+  ///
+  /// In ru, this message translates to:
+  /// **'Мастерская'**
+  String get navTabWorkshop;
+
+  /// No description provided for @workshopTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Мастерская'**
+  String get workshopTitle;
+
+  /// No description provided for @workshopEmpty.
+  ///
+  /// In ru, this message translates to:
+  /// **'Мыслей пока нет — зажмите кнопку в центре нижней панели'**
+  String get workshopEmpty;
+
+  /// No description provided for @workshopInboxSection.
+  ///
+  /// In ru, this message translates to:
+  /// **'Неразобранные'**
+  String get workshopInboxSection;
+
+  /// No description provided for @workshopArchiveSection.
+  ///
+  /// In ru, this message translates to:
+  /// **'Архив'**
+  String get workshopArchiveSection;
+
+  /// No description provided for @workshopInboxCard.
+  ///
+  /// In ru, this message translates to:
+  /// **'Неразобранные мысли · {count}'**
+  String workshopInboxCard(int count);
+
+  /// No description provided for @workshopAudioBudget.
+  ///
+  /// In ru, this message translates to:
+  /// **'Аудио: {count} файлов · {size}'**
+  String workshopAudioBudget(int count, String size);
+
+  /// No description provided for @workshopPlaying.
+  ///
+  /// In ru, this message translates to:
+  /// **'Играет'**
+  String get workshopPlaying;
+
+  /// No description provided for @workshopPlayA11y.
+  ///
+  /// In ru, this message translates to:
+  /// **'Воспроизвести'**
+  String get workshopPlayA11y;
+
+  /// No description provided for @workshopSourceUnavailable.
+  ///
+  /// In ru, this message translates to:
+  /// **'Исходник недоступен: на web аудио хранится до перезагрузки вкладки'**
+  String get workshopSourceUnavailable;
+
+  /// No description provided for @workshopArchiveAction.
+  ///
+  /// In ru, this message translates to:
+  /// **'В архив'**
+  String get workshopArchiveAction;
+
+  /// No description provided for @workshopUnarchiveAction.
+  ///
+  /// In ru, this message translates to:
+  /// **'Вернуть'**
+  String get workshopUnarchiveAction;
+
+  /// No description provided for @workshopDeleteAction.
+  ///
+  /// In ru, this message translates to:
+  /// **'Удалить'**
+  String get workshopDeleteAction;
+
+  /// No description provided for @thoughtStatusRecording.
+  ///
+  /// In ru, this message translates to:
+  /// **'Записывается'**
+  String get thoughtStatusRecording;
+
+  /// No description provided for @thoughtStatusWaiting.
+  ///
+  /// In ru, this message translates to:
+  /// **'Ждёт расшифровки'**
+  String get thoughtStatusWaiting;
+
+  /// No description provided for @thoughtStatusTranscribed.
+  ///
+  /// In ru, this message translates to:
+  /// **'Расшифровано'**
+  String get thoughtStatusTranscribed;
+
+  /// No description provided for @thoughtStatusClassified.
+  ///
+  /// In ru, this message translates to:
+  /// **'Готово к решению'**
+  String get thoughtStatusClassified;
+
+  /// No description provided for @thoughtStatusScheduled.
+  ///
+  /// In ru, this message translates to:
+  /// **'Запланировано'**
+  String get thoughtStatusScheduled;
+
+  /// No description provided for @thoughtStatusArchived.
+  ///
+  /// In ru, this message translates to:
+  /// **'В архиве'**
+  String get thoughtStatusArchived;
+
+  /// No description provided for @thoughtStatusFailed.
+  ///
+  /// In ru, this message translates to:
+  /// **'Не записалось'**
+  String get thoughtStatusFailed;
+
+  /// No description provided for @thoughtEndReasonCall.
+  ///
+  /// In ru, this message translates to:
+  /// **'Прервано звонком'**
+  String get thoughtEndReasonCall;
+
+  /// No description provided for @thoughtEndReasonBackground.
+  ///
+  /// In ru, this message translates to:
+  /// **'Прервано сворачиванием'**
+  String get thoughtEndReasonBackground;
+
+  /// No description provided for @thoughtEndReasonCrash.
+  ///
+  /// In ru, this message translates to:
+  /// **'Прервано сбоем'**
+  String get thoughtEndReasonCrash;
+
+  /// No description provided for @thoughtEndReasonLimit.
+  ///
+  /// In ru, this message translates to:
+  /// **'Достигнут лимит записи'**
+  String get thoughtEndReasonLimit;
+
+  /// No description provided for @thoughtEndReasonError.
+  ///
+  /// In ru, this message translates to:
+  /// **'Ошибка записи'**
+  String get thoughtEndReasonError;
+
+  /// No description provided for @thoughtEndReasonLost.
+  ///
+  /// In ru, this message translates to:
+  /// **'Исходник потерян'**
+  String get thoughtEndReasonLost;
+
+  /// No description provided for @personalDomainTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Личное'**
+  String get personalDomainTitle;
+
+  /// No description provided for @workshopSizeKb.
+  ///
+  /// In ru, this message translates to:
+  /// **'{n} КБ'**
+  String workshopSizeKb(int n);
+
+  /// No description provided for @workshopSizeMb.
+  ///
+  /// In ru, this message translates to:
+  /// **'{n} МБ'**
+  String workshopSizeMb(String n);
+
   /// No description provided for @settingsSectionMesh.
   ///
   /// In ru, this message translates to:

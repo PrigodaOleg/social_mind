@@ -25,6 +25,8 @@ abstract class LocalStorage {
     'SleepState': (json) => SleepState.fromJson(json),
     'HungerState': (json) => HungerState.fromJson(json),
     'LifePhaseState': (json) => LifePhaseState.fromJson(json),
+    'ThoughtInbox': (json) => ThoughtInbox.fromJson(json),
+    'RawThought': (json) => RawThought.fromJson(json),
   };
 
   Future<void> init() async {}

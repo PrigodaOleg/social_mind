@@ -363,4 +363,179 @@ void main() {
       expect(task.parents[list.id], 'TaskList');
     });
   });
+
+  group('RawThought', () {
+    test('JSON round-trip сохраняет поля захвата', () {
+      final thought = RawThought(
+        id: 't1',
+        source: RawThought.sourceVoice,
+        status: RawThought.statusRawAudio,
+        createdAt: DateTime.utc(2026, 12, 30, 14, 20, 13),
+        audioPath: 'thoughts/t1.wav',
+        durationMs: 92400,
+        audioBytes: 2956844,
+        audioSampleRate: 16000,
+        audioChannels: 1,
+        markers: ['branch:12500', 'important:48210'],
+      );
+      thought.parents['inbox1'] = 'ThoughtInbox';
+      final restored = RawThought.fromJson(thought.toJson());
+      expect(restored.id, 't1');
+      expect(restored.type, 'RawThought');
+      expect(restored.source, RawThought.sourceVoice);
+      expect(restored.status, RawThought.statusRawAudio);
+      expect(restored.createdAt, thought.createdAt);
+      expect(restored.audioPath, 'thoughts/t1.wav');
+      expect(restored.durationMs, 92400);
+      expect(restored.audioBytes, 2956844);
+      expect(restored.audioSampleRate, 16000);
+      expect(restored.audioChannels, 1);
+      expect(restored.markers, ['branch:12500', 'important:48210']);
+      expect(restored.endReason, '');
+      expect(restored.parents['inbox1'], 'ThoughtInbox');
+    });
+
+    test('текстовая мысль: round-trip и предпросмотр', () {
+      final thought = RawThought(
+        source: RawThought.sourceText,
+        status: RawThought.statusTranscribed,
+        createdAt: DateTime.utc(2026, 12, 30),
+        text: 'Купить хлеба',
+      );
+      final restored = RawThought.fromJson(thought.toJson());
+      expect(restored.text, 'Купить хлеба');
+      expect(restored.hasTranscript, isFalse);
+      expect(restored.previewText, 'Купить хлеба');
+      expect(restored.audioPath, '');
+      expect(restored.markers, isEmpty);
+    });
+
+    test('JSON round-trip text-поля в обе стороны', () {
+      final voice = RawThought(
+        source: RawThought.sourceVoice,
+        status: RawThought.statusTranscribed,
+        transcript: 'Позвонить маме',
+      );
+      final restoredVoice = RawThought.fromJson(voice.toJson());
+      expect(restoredVoice.transcript, 'Позвонить маме');
+      expect(restoredVoice.hasTranscript, isTrue);
+      expect(restoredVoice.previewText, 'Позвонить маме');
+    });
+
+    test('отсутствующие поля читаются умолчаниями', () {
+      final restored = RawThought.fromJson({
+        'id': 't2',
+        'type': 'RawThought',
+      });
+      expect(restored.source, '');
+      expect(restored.status, '');
+      expect(restored.createdAt, isNull);
+      expect(restored.text, '');
+      expect(restored.transcript, '');
+      expect(restored.audioPath, '');
+      expect(restored.durationMs, 0);
+      expect(restored.audioBytes, 0);
+      // Умолчания конфигурации аудио, не нули.
+      expect(restored.audioSampleRate, 16000);
+      expect(restored.audioChannels, 1);
+      expect(restored.markers, isEmpty);
+      expect(restored.endReason, '');
+    });
+
+    test('незнакомые поля игнорируются, незнакомый статус читается строкой',
+        () {
+      // Старый клиент читает документ нового клиента: новый статус/вид
+      // маркера - строки в документе, разбор не падает (D16).
+      final restored = RawThought.fromJson({
+        'id': 't3',
+        'type': 'RawThought',
+        'status': 'brand-new-status',
+        'metaJson': '{"tone":"idea"}',
+        'markers': ['branch:10', 'brandNew:20', 'malformed', 'important:xx'],
+      });
+      expect(restored.status, 'brand-new-status');
+      expect(restored.markers, hasLength(4));
+      // parsedMarkers фильтрует malformed и неизвестные виды.
+      expect(
+        restored.parsedMarkers.map((m) => m.encode()),
+        ['branch:10'],
+      );
+    });
+
+    test('copyWith меняет только своё, связи переносятся', () {
+      final thought = RawThought(status: RawThought.statusRecording)
+        ..parents['inbox1'] = 'ThoughtInbox';
+      final stopped = thought.copyWith(
+        status: RawThought.statusRawAudio,
+        durationMs: 1500,
+        endReason: RawThought.endReasonCall,
+      );
+      expect(stopped.status, RawThought.statusRawAudio);
+      expect(stopped.durationMs, 1500);
+      expect(stopped.endReason, RawThought.endReasonCall);
+      expect(stopped.source, '');
+      expect(stopped.parents['inbox1'], 'ThoughtInbox');
+      // Оригинал не мутирован (править копией - контракт 3.5).
+      expect(thought.status, RawThought.statusRecording);
+    });
+
+    test('ThoughtMarker.tryParse: валидный, неизвестный вид, malformed', () {
+      final valid = ThoughtMarker.tryParse('branch:12500');
+      expect(valid, isNotNull);
+      expect(valid!.kind, 'branch');
+      expect(valid.atMs, 12500);
+      expect(valid.encode(), 'branch:12500');
+
+      // Неизвестный вид - не маркер (строка остаётся в документе).
+      expect(ThoughtMarker.tryParse('brandNew:20'), isNull);
+      // Malformed.
+      expect(ThoughtMarker.tryParse('important'), isNull);
+      expect(ThoughtMarker.tryParse(':20'), isNull);
+      expect(ThoughtMarker.tryParse('important:xx'), isNull);
+      expect(ThoughtMarker.tryParse('important:-1'), isNull);
+      // Все виды шага 16 разбираются.
+      for (final kind in ThoughtMarker.kinds) {
+        expect(ThoughtMarker.tryParse('$kind:0'), isNotNull);
+      }
+    });
+  });
+
+  group('ThoughtInbox', () {
+    test('idFor детерминирован по домену и различает домены', () {
+      expect(ThoughtInbox.idFor('d1'), ThoughtInbox.idFor('d1'));
+      expect(ThoughtInbox.idFor('d1'), isNot(ThoughtInbox.idFor('d2')));
+    });
+
+    test('JSON round-trip: папка без своих полей, связи сохраняются', () {
+      final inbox = ThoughtInbox(id: ThoughtInbox.idFor('d1'));
+      inbox.parents['d1'] = 'Domain';
+      inbox.children['t1'] = 'RawThought';
+      final restored = ThoughtInbox.fromJson(inbox.toJson());
+      expect(restored.type, 'ThoughtInbox');
+      expect(restored.id, ThoughtInbox.idFor('d1'));
+      expect(restored.parents['d1'], 'Domain');
+      expect(restored.children['t1'], 'RawThought');
+    });
+
+    test('copyWith переносит связи', () {
+      final inbox = ThoughtInbox(id: 'inbox1')..parents['d1'] = 'Domain';
+      final copy = inbox.copyWith();
+      expect(copy.parents['d1'], 'Domain');
+      expect(copy.id, 'inbox1');
+    });
+
+    test('связи манифеста: домен -> контейнер -> мысль', () {
+      final domain = Domain(originatorId: 'u1');
+      final inbox = ThoughtInbox(id: ThoughtInbox.idFor(domain.id));
+      final thought = RawThought();
+      domain.link(to: inbox);
+      inbox.link(from: domain);
+      inbox.link(to: thought);
+      thought.link(from: inbox);
+      expect(inbox.parents[domain.id], 'Domain');
+      expect(thought.parents[inbox.id], 'ThoughtInbox');
+      expect(domain.children[inbox.id], 'ThoughtInbox');
+      expect(inbox.children[thought.id], 'RawThought');
+    });
+  });
 }

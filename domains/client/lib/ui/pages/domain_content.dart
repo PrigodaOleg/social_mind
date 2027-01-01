@@ -177,8 +177,11 @@ class DomainContentView extends StatelessWidget {
                   bloc.add(DomainRenamed(name));
                 },
                 itemBuilder: (_) => [
-                  PopupMenuItem(
-                      value: 'invite', child: Text(l.domainInviteAction)),
+                  // Личный домен не приглашает (шаг 16, D19): действие
+                  // не показывается; сервис дублирует запретом StateError.
+                  if (!domain.isPersonal)
+                    PopupMenuItem(
+                        value: 'invite', child: Text(l.domainInviteAction)),
                   PopupMenuItem(
                       value: 'rename', child: Text(l.renameDomain)),
                 ],
@@ -276,7 +279,9 @@ class DomainContentView extends StatelessWidget {
                         child.key,
                     onTap: () =>
                         n.pushNamed('${TaskListPage.routeName}/${child.key}'),
-                  ),
+                  )
+                else if (child.value == 'ThoughtInbox')
+                  _InboxCard(repository: repository, inboxId: child.key),
               const SizedBox(height: 8),
               _ContentTile(
                 key: UiKeys.domainAddTaskListTile,
@@ -398,6 +403,36 @@ String _invitationErrorText(InvitationUiError error, AppLocalizations l) {
       return l.invitationsErrorOffline;
     case InvitationUiError.generic:
       return l.invitationsErrorGeneric;
+  }
+}
+
+/// Карточка «Неразобранные мысли · N» (шаг 16): ThoughtInbox в children
+/// домена, тап ведёт в «Мастерскую». Старый клиент тип пропускает
+/// (фабрика -> null) - карточка не рисуется вовсе.
+class _InboxCard extends StatelessWidget {
+  const _InboxCard({required this.repository, required this.inboxId});
+
+  final Repository repository;
+  final String inboxId;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final inbox = repository.getModel<ThoughtInbox>(inboxId);
+    // Контейнер мыслей личного домена; старый клиент тип пропускает
+    // (фабрика -> null) - карточка не рисуется вовсе.
+    if (inbox == null || inbox.children.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: _ContentTile(
+        key: UiKeys.thoughtInboxCard,
+        icon: Icons.notes,
+        title: l.workshopInboxCard(inbox.children.length),
+        onTap: () => Navigator.of(context).pushNamed(WorkshopPage.routeName),
+      ),
+    );
   }
 }
 

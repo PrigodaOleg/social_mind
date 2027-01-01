@@ -14,6 +14,7 @@
 #include <firebase_auth/firebase_auth_plugin_c_api.h>
 #include <firebase_database/firebase_database_plugin_c_api.h>
 #include <isar_plus_flutter_libs/isar_plus_flutter_libs_plugin.h>
+#include <record_windows/record_windows_plugin_c_api.h>
 #include <url_launcher_windows/url_launcher_windows.h>
 #include <share_plus/share_plus_windows_plugin_c_api.h>
 #include <window_to_front/window_to_front_plugin.h>
@@ -35,6 +36,8 @@ void RegisterPlugins(flutter::PluginRegistry* registry) {
       registry->GetRegistrarForPlugin("FirebaseDatabasePluginCApi"));
   IsarPlusFlutterLibsPluginRegisterWithRegistrar(
       registry->GetRegistrarForPlugin("IsarPlusFlutterLibsPlugin"));
+  RecordWindowsPluginCApiRegisterWithRegistrar(
+      registry->GetRegistrarForPlugin("RecordWindowsPluginCApi"));
   UrlLauncherWindowsRegisterWithRegistrar(
       registry->GetRegistrarForPlugin("UrlLauncherWindows"));
   SharePlusWindowsPluginCApiRegisterWithRegistrar(

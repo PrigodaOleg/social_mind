@@ -305,6 +305,96 @@
     "settingsAboutApp": "Приложение",
     "settingsAboutVersion": "Версия",
     "settingsAboutBuild": "Сборка",
+    "captureCoreLabel": "Записать мысль",
+    "captureHoldHint": "Зажмите, чтобы наговорить",
+    "textCaptureTitle": "Записать мысль",
+    "textCaptureHint": "Мысль…",
+    "textCaptureSave": "Сохранить",
+    "captureMarkerBranch": "Ветка",
+    "captureMarkerImportant": "Важно",
+    "captureMarkerQuestion": "Вопрос",
+    "captureRecordingStarted": "Запись началась",
+    "captureSavedAnnouncement": "Мысль сохранена, {time}",
+    "captureSavedTitle": "Мысль сохранена",
+    "captureMarkersCount": "{count} маркеров",
+    "captureOpenWorkshop": "Открыть Мастерскую",
+    "captureErrorMicDenied": "Нужен доступ к микрофону",
+    "captureErrorMicStart": "Не удалось начать запись",
+    "captureErrorRecording": "Запись не удалась",
+    "navTabWorkshop": "Мастерская",
+    "workshopTitle": "Мастерская",
+    "workshopEmpty": "Мыслей пока нет — зажмите кнопку в центре нижней панели",
+    "workshopInboxSection": "Неразобранные",
+    "workshopArchiveSection": "Архив",
+    "workshopInboxCard": "Неразобранные мысли · {count}",
+    "workshopAudioBudget": "Аудио: {count} файлов · {size}",
+    "workshopPlaying": "Играет",
+    "workshopPlayA11y": "Воспроизвести",
+    "workshopSourceUnavailable": "Исходник недоступен: на web аудио хранится до перезагрузки вкладки",
+    "workshopArchiveAction": "В архив",
+    "workshopUnarchiveAction": "Вернуть",
+    "workshopDeleteAction": "Удалить",
+    "thoughtStatusRecording": "Записывается",
+    "thoughtStatusWaiting": "Ждёт расшифровки",
+    "thoughtStatusTranscribed": "Расшифровано",
+    "thoughtStatusClassified": "Готово к решению",
+    "thoughtStatusScheduled": "Запланировано",
+    "thoughtStatusArchived": "В архиве",
+    "thoughtStatusFailed": "Не записалось",
+    "thoughtEndReasonCall": "Прервано звонком",
+    "thoughtEndReasonBackground": "Прервано сворачиванием",
+    "thoughtEndReasonCrash": "Прервано сбоем",
+    "thoughtEndReasonLimit": "Достигнут лимит записи",
+    "thoughtEndReasonError": "Ошибка записи",
+    "thoughtEndReasonLost": "Исходник потерян",
+    "personalDomainTitle": "Личное",
+    "@captureSavedAnnouncement": {
+        "placeholders": {
+            "time": {
+                "type": "String"
+            }
+        }
+    },
+    "@captureMarkersCount": {
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "@workshopInboxCard": {
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "@workshopAudioBudget": {
+        "placeholders": {
+            "count": {
+                "type": "int"
+            },
+            "size": {
+                "type": "String"
+            }
+        }
+    },
+    "workshopSizeKb": "{n} КБ",
+    "workshopSizeMb": "{n} МБ",
+    "@workshopSizeKb": {
+        "placeholders": {
+            "n": {
+                "type": "int"
+            }
+        }
+    },
+    "@workshopSizeMb": {
+        "placeholders": {
+            "n": {
+                "type": "String"
+            }
+        }
+    },
     "settingsSectionMesh": "Локальная сеть",
     "settingsMeshOpen": "Устройства и сопряжение",
     "meshPageTitle": "Обмен по локальной сети",

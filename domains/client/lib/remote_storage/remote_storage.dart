@@ -88,6 +88,8 @@ abstract class RemoteStorage {  // todo: abstract?
       LifePhaseState.fromJson,
       ContextStateNode.jsonListPaths,
     ),
+    'ThoughtInbox': ModelFactory(ThoughtInbox.fromJson),
+    'RawThought': ModelFactory(RawThought.fromJson, RawThought.jsonListPaths),
   };
 
   Future<bool> init(String instance, {String? anonKey}) async {return false;}
