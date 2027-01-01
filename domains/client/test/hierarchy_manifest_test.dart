@@ -120,12 +120,18 @@ void main() {
     final violations = <String>[];
     for (final card in linkCards.entries) {
       final childTypes = card.value.values
-          .whereType<Set<String>?>()
           .whereType<Set<String>>()
           .expand((s) => s);
       for (final childType in childTypes) {
+        final manifestParents = kAllowedParentTypes[childType];
+        if (manifestParents == null) {
+          violations.add(
+              'link-карта ${card.key} держит $childType, но типа $childType '
+              'нет в kAllowedParentTypes');
+          continue;
+        }
         final owners = card.value.keys
-            .where((o) => o != '*' && kAllowedParentTypes[childType]!.contains(o));
+            .where((o) => o != '*' && manifestParents.contains(o));
         if (owners.isEmpty) {
           violations.add(
               'link-карта ${card.key} держит $childType, но ни один её '
