@@ -306,6 +306,9 @@ jobs:
   # E2E-тесты авторизации на android-эмуляторе (Firebase Local Emulator Suite).
   # Запускается при PR и push в main (paths: domains/client/**).
   e2e-android:
+    concurrency:
+      group: e2e-android-prod
+      cancel-in-progress: false
     # см. комментарий к job build: тяжёлые джобы — только прекоммит (PR) и вручную
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
@@ -453,6 +456,9 @@ jobs:
   # POST_NOTIFICATIONS выдается внутри прогона (MainActivityTest через
   # UiAutomation до старта Dart-теста — гонка 16.12).
   patrol-test:
+    concurrency:
+      group: patrol-test-prod
+      cancel-in-progress: false
     # см. комментарий к job build: тяжёлые джобы — только прекоммит (PR) и вручную.
     # Два patrol-прогона (smoke + видимость #195, каждый со своим эмулятором)
     # — потолок джобы поднят с 60.
