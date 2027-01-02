@@ -196,6 +196,41 @@
     "invitationsConfirmDomainJoinTitle": "Вход в общую группу?",
     "invitationsConfirmDomainJoinBody": "Это не новое знакомство: так передают приглашение войти в общую группу.",
     "domainInviteAction": "Пригласить в группу",
+    "domainConnectStorageAction": "Подключить к хранилищу…",
+    "storageConnectSheetTitle": "Подключить домен к хранилищу",
+    "storageConnectPayloadLabel": "Данные QR-кода хранилища",
+    "storageConnectContinue": "Дальше",
+    "storageConnectConfirmTitle": "Подключиться к хранилищу?",
+    "storageConnectOfferedBy": "Хранилище предлагает {name}",
+    "@storageConnectOfferedBy": {
+        "placeholders": {
+            "name": {
+                "type": "Object"
+            }
+        }
+    },
+    "storageConnectStorageAddress": "Хранилище: {address}",
+    "@storageConnectStorageAddress": {
+        "placeholders": {
+            "address": {
+                "type": "Object"
+            }
+        }
+    },
+    "storageConnectWhatMoves": "Правки домена «{domain}» переедут в это хранилище вместе с его задачами. Личные данные и другие домены останутся в вашем домашнем хранилище. Участники домена смогут работать в нём, подключившись к этому хранилищу по той же ссылке.",
+    "@storageConnectWhatMoves": {
+        "placeholders": {
+            "domain": {
+                "type": "Object"
+            }
+        }
+    },
+    "storageConnectConnect": "Подключиться",
+    "storageConnectSecretTitle": "Введите ваш секрет",
+    "storageConnectSecretLabel": "Секрет",
+    "storageConnectSecretHint": "Секрет не сохраняется на устройстве — он нужен, чтобы создать вашу учётную запись в предлагаемом хранилище.",
+    "storageConnectSuccess": "Домен переезжает в новое хранилище",
+    "storageConnectFailed": "Не удалось подключить хранилище",
     "domainInvitationsTitle": "Приглашения",
     "domainInviteProposal": "{inviter} приглашает {invitee}",
     "domainInviteApprove": "Согласен",

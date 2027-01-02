@@ -135,7 +135,14 @@ class SupabaseStorage extends RemoteStorage {
   }, isBroadcast: true);
 
   @override
-  Future<bool> init(String instance, {String? anonKey}) async {
+  // params/appName из QR storageJoin (шаг 11) SupabaseTransport в v1 не
+  // использует: подключение второго инстанса - шаг включения Supabase.
+  Future<bool> init(
+    String instance, {
+    String? anonKey,
+    Map<String, String>? params,
+    String? appName,
+  }) async {
     // Сброс пометки на КАЖДОМ пути (контракт RemoteStorage.initUnconfigured,
     // зеркально AppwriteStorage.init): повторный init того же инстанса не
     // должен уносить протухшую пометку «нет конфигурации».

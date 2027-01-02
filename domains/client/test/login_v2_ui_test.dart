@@ -13,7 +13,12 @@ import 'testing/memory_local_storage.dart';
 // пользователя в UI-тестах должен проходить (слияние - после входа).
 class _WorkingRemoteStorage extends RemoteStorage {
   @override
-  Future<bool> init(String instance, {String? anonKey}) async => true;
+  Future<bool> init(
+    String instance, {
+    String? anonKey,
+    Map<String, String>? params,
+    String? appName,
+  }) async => true;
 
   @override
   Future<bool> auth(String login, String password) async => true;

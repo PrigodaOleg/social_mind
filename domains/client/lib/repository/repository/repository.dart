@@ -15,6 +15,7 @@ import '../models/models.dart';
 import '../mesh/mesh.dart';
 import 'exposition.dart';
 import 'mesh_sync.dart';
+import 'storage_offer.dart';
 import 'storage_schema.dart';
 import 'sync_window.dart';
 import 'system_connectivity.dart';
@@ -2258,13 +2259,24 @@ class Repository {
           .toSet()
           .toList();
       if (changedModelIds.isNotEmpty) {
+        // Хранилище реестра - докачка моделей, ещё не известных локально
+        // (шаг 11: задачи переехавшего домена ищутся там, где лежит его
+        // реестр, а не в «доме»).
+        final registryStorage = _storageForRegistry(registryId);
         final read = meshDeviceId != null
             ? await _fetchModelsFromMesh(
                 changedModelIds,
                 meshTailModels,
                 meshDeviceId,
               )
-            : await _fetchModelsForRegistry(changedModelIds);
+            : await _fetchModelsForRegistry(
+                changedModelIds,
+                storageById: registryStorage == null
+                    ? null
+                    : {
+                        for (final id in changedModelIds) id: registryStorage,
+                      },
+              );
         final remoteModels = read.items.cast<String, Model>();
         // Ребейзим с локальными копиями, если они изменены локально
         await _localStorage.storeItems(read.items);
@@ -2320,9 +2332,15 @@ class Repository {
 
   // Дочитываем изменившиеся модели по ID с маршрутизацией по хранилищам
   // (входящий конвейер реестров и база ребейза [_getRemoteChanges]).
+  // [storageById] - хранилище реестра, чьи изменения принесли эти id:
+  // модели, еще не известные локально, читаются оттуда, а не из «дома»
+  // (докачка доменов второго инстанса, шаг 11).
   // Готовность и отказ - по-хранилищно (см. [_getFromAllRemoteStorages]).
-  Future<RemoteRead> _fetchModelsForRegistry(List<String> ids) {
-    return _getFromAllRemoteStorages(ids);
+  Future<RemoteRead> _fetchModelsForRegistry(
+    List<String> ids, {
+    Map<String, RemoteStorage>? storageById,
+  }) {
+    return _getFromAllRemoteStorages(ids, storageById: storageById);
   }
 
   // Дочитываем модели у ПИРА (релея, раздел 2.3): сперва модели, приехавшие
@@ -2856,17 +2874,30 @@ class Repository {
 
   // Собираем ID всех моделей из транзакций [registries] и считываем их изменения.
   // Реестр знает только ID; чтение моделей - транспортная операция
-  // ([_fetchModelsForRegistry]).
+  // ([_fetchModelsForRegistry]); моделям без локального адреса хранилище
+  // подсказывает реестр, который их принёс (докачка, шаг 11). Читаются ВСЕ
+  // id - реестр с потерявшим готовность транспортом не выбрасывает свои
+  // модели из чтения (они идут по фолбэку, как раньше): неполная база
+  // ребейза отменяет цикл (guard read.failed ниже), а не молчит.
   Future<Map<String, Model>> _getRemoteChanges(
     Map<String, Registry> registries,
   ) async {
-    Set<String> allModels = {};
-    for (final registry in registries.values) {
-      registry.transactions.values.forEach(
-        (transaction) => allModels.addAll(transaction.changes),
-      );
+    final allModels = <String>{};
+    final storageById = <String, RemoteStorage>{};
+    for (final entry in registries.entries) {
+      final storage = _storageForRegistry(entry.key);
+      for (final transaction in entry.value.transactions.values) {
+        allModels.addAll(transaction.changes);
+        if (storage == null) continue;
+        for (final id in transaction.changes) {
+          storageById[id] = storage;
+        }
+      }
     }
-    final read = await _fetchModelsForRegistry(allModels.toList());
+    final read = await _fetchModelsForRegistry(
+      allModels.toList(),
+      storageById: storageById,
+    );
     if (read.failed.isNotEmpty) {
       // База ребейза неполна: писать поверх неё нельзя (затерли бы чужие
       // изменения моделей, чьи хранилища не ответили). Отказ трактуется как
@@ -3143,9 +3174,26 @@ class Repository {
   Future<void> initRemoteStorages() async {
     for (var storage
         in me.settings.getDeep('remote_storages', defaultValue: {}).entries) {
-      final storageFactory = knownRemoteStorages[storage.key];
+      final connectKey = storage.key as String;
+      // Ключ подключения: тип («домашний» слот) или «тип@инстанс» (второй
+      // инстанс по QR, шаг 11 ред. 2) - фабрика ищется по типу до
+      // разделителя.
+      final typeKey =
+          connectKey.contains('@') ? connectKey.split('@').first : connectKey;
+      final storageFactory = knownRemoteStorages[typeKey];
       if (storageFactory == null) {
-        print('Unknown remote storage ${storage.key} is skipped');
+        print('Unknown remote storage $connectKey is skipped');
+        continue;
+      }
+      // Второй инстанс без сохранённых параметров подключения не
+      // инициализируется: без params транспорт молча ушёл бы в дефолтное
+      // приложение (не на тот сервер). Повторное подключение - по QR.
+      final savedParams =
+          me.settings.getDeep('remote_storages.$connectKey.params');
+      if (connectKey.contains('@') && savedParams is! Map) {
+        print(
+          'Remote storage $connectKey has no saved connection params - skipped, connect again by QR',
+        );
         continue;
       }
       // Отключенное пользователем хранилище (enabled == false) не
@@ -3170,14 +3218,27 @@ class Repository {
     // Обход по копии: неконфигурированное хранилище выбрасывается из сессии
     // в ходе итерации (мутация map во время обхода запрещена).
     for (var storage in _remoteStorages.entries.toList()) {
-      var instanceFieldName = 'remote_storages.${storage.key}.instance';
+      final connectKey = storage.key;
+      var instanceFieldName = 'remote_storages.$connectKey.instance';
       String? instance = me.settings.getDeep(instanceFieldName);
       if (instance != null) {
         final anonKey = me.settings.getDeep(
-          'remote_storages.${storage.key}.anon_key',
+          'remote_storages.$connectKey.anon_key',
         );
+        final params = me.settings.getDeep('remote_storages.$connectKey.params');
         try {
-          if (!await storage.value.init(instance, anonKey: anonKey)) {
+          if (!await storage.value.init(
+            instance,
+            anonKey: anonKey,
+            // Второй инстанс («тип@инстанс») восстанавливается с параметрами
+            // из QR (сохранены при подключении) и именованным приложением.
+            params: params is Map
+                ? Map<String, String>.from(params.map(
+                    (key, value) => MapEntry(key.toString(), value?.toString() ?? ''),
+                  ))
+                : null,
+            appName: connectKey.contains('@') ? connectKey : null,
+          )) {
             // Неконфигурированное хранилище (нет dart-define/ключа) не
             // остается в сессии - как после tryLogin: недоступно в этой
             // сборке (см. RemoteStorage.initUnconfigured), авторизация и
@@ -3234,6 +3295,252 @@ class Repository {
     wakeRemoteStorages();
   }
 
+
+  // # Подключение хранилища по QR (storageJoin, шаг 11 ред. 2, PR 3).
+  //
+  // Пайплайн [connectStorage]: подтверждение -> init -> аккаунт -> настройка
+  // и пароль в per-user боксы -> подписка на соединение -> авторизация ->
+  // подписки реестров. Fail-closed (K7): без явного подтверждения ни одного
+  // вызова транспорта нет и ничего не персистится.
+  //
+  // Перемещение СВОЕГО домена в подключенное хранилище - [moveDomainToStorage]:
+  // запись карты User.domainStorages (маршрутизация #184) + перезапуск
+  // подписок и сверка; реестра домена на новом хранилище нет - сверка
+  // сбрасывает локальную цепочку и ставит кластер в очередь, ближайший цикл
+  // строит genesis там ([_reconcileRegistries]). Данные на старом хранилище
+  // не вычищаются (дизайн 2.4: уезжают правки с реестром домена; прежняя
+  // копия дормантна, R2) и ниоткуда не докачиваются: кластер уже локален
+  // (local-first), перенос - это запись кластера на новое хранилище.
+
+  /// Ключ подключения второго инстанса: «тип@инстанс» (K2 дизайна).
+  static String connectKeyOf(String storageType, String instance) =>
+      '$storageType@$instance';
+
+  /// Подключить второй инстанс («тип@инстанс») по офферу из QR storageJoin.
+  /// [onConfirm] обязателен: instance/params из QR могут указывать на
+  /// враждебный сервер, куда уедет производный от секрета пароль. По
+  /// умолчанию (null/false) подключение отклоняется.
+  ///
+  /// Отказы ДО подтверждения - бесплатны (ни одного сетевого вызова);
+  /// после подтверждения [secret] пуст - отказ (пароль из пустого секрета
+  /// не выводится, K6; UI просит ввести секрет). Известный ключ с другими
+  /// instance/params и тот же endpoint в другом слоте - отказ (переподключение
+  /// не перетирает существующие креды).
+  Future<bool> connectStorage(
+    StorageOffer offer, {
+    required String secret,
+    Future<bool> Function(StorageOffer offer)? onConfirm,
+  }) async {
+    if (myId == null) {
+      print('Storage connect: no session - rejected');
+      return false;
+    }
+    final connectKey = offer.connectKey;
+    final storageFactory = knownRemoteStorages[offer.storageType];
+    if (storageFactory == null ||
+        !isSafeRemotePathId(offer.storageType) ||
+        !isSafeRemotePathId(offer.instance)) {
+      print('Storage connect: unknown storage type in offer - rejected');
+      return false;
+    }
+    // Известный ключ подключения с другими instance/params - отказ (K6):
+    // подмена параметров по тому же адресу - способ увести запись на чужой
+    // сервер, повторное сканирование того же оффера - no-op.
+    final existing = me.settings.getDeep('remote_storages.$connectKey');
+    if (existing is Map) {
+      final same = existing['instance'] == offer.instance &&
+          _sameConnectParams(existing['params'], offer.params);
+      if (!same) {
+        print(
+          'Storage connect: $connectKey is already known with different params - rejected',
+        );
+        return false;
+      }
+    }
+    // Тот же endpoint в другом слоте этого типа («дом» или второй инстанс):
+    // аккаунт Auth один на проект, двух производных паролей он не терпит.
+    final remoteStorages = me.settings.getDeep('remote_storages', defaultValue: {});
+    if (remoteStorages is Map) {
+      for (final entry in remoteStorages.entries) {
+        final key = entry.key.toString();
+        if (key == connectKey) continue;
+        final sameType =
+            key == offer.storageType || key.startsWith('${offer.storageType}@');
+        if (sameType &&
+            entry.value is Map &&
+            (entry.value as Map)['instance'] == offer.instance) {
+          print(
+            'Storage connect: instance ${offer.instance} is already connected as $key - rejected',
+          );
+          return false;
+        }
+      }
+    }
+    // Явное подтверждение пользователя (fail-closed по умолчанию).
+    final confirmed = onConfirm != null && await onConfirm(offer);
+    if (!confirmed) {
+      print('Storage connect: declined by user - nothing changed');
+      return false;
+    }
+    if (secret.isEmpty) {
+      print('Storage connect: empty secret - cannot derive password');
+      return false;
+    }
+    final storage = storageFactory() as RemoteStorage;
+    if (!await storage.init(
+      offer.instance,
+      params: offer.params,
+      appName: connectKey,
+    )) {
+      storage.dispose();
+      print('Storage connect: init failed for $connectKey - rejected');
+      return false;
+    }
+    // Пароль и креды - ДО создания учетки (self-heal офлайн-подключения,
+    // как в createUserRemoteStorages: вернется сеть - authRemoteStorages
+    // создаст учетку сохраненным паролем через _authenticateStorage).
+    final password = deriveStoragePassword(
+      secret,
+      '$connectKey${offer.instance}${offer.params['databaseURL'] ?? ''}',
+    );
+    await _persistConnectedStorage(connectKey, offer, password);
+    // Аккаунт. Учетка уже есть с ДРУГИМ паролем - креды откатываются:
+    // этим ключом подключение все равно не заработает. Сетевая ошибка -
+    // креды остаются (self-heal выше), слот остается подключенным.
+    var accountOwned = true;
+    try {
+      await storage.createUserAndAuth(me.id, password);
+    } on UserAlreadyExistException {
+      try {
+        await storage.auth(me.id, password);
+        print(
+          'Storage connect: account ${me.id} already exists in $connectKey - signed in',
+        );
+      } catch (authError) {
+        accountOwned = false;
+        print(
+          'Storage connect: account ${me.id} exists in $connectKey with another password ($authError) - rollback',
+        );
+      }
+    } catch (e) {
+      print(
+        'Storage connect: account creation for $connectKey deferred ($e) - persisted password waits for the network',
+      );
+    }
+    if (!accountOwned) {
+      await _forgetConnectedStorage(connectKey);
+      storage.dispose();
+      return false;
+    }
+    if (!await storage.auth(me.id, password)) {
+      print(
+        'Storage connect: sign-in to $connectKey deferred - the connection event will retry',
+      );
+    }
+    addConnectedStorage(connectKey, storage);
+    // Подписка на соединение в момент подключения (раньше подписка
+    // ставилась только ближайшим циклом синка - ред. 2, п. 8.5).
+    _watchConnections();
+    await updateRegistryWatches();
+    wakeRemoteStorages();
+    return true;
+  }
+
+  /// Повторное сканирование уже подключенного оффера - без диалога (2.5):
+  /// хранилище подключено с теми же instance/params.
+  bool isStorageConnected(StorageOffer offer) {
+    final existing = me.settings.getDeep('remote_storages.${offer.connectKey}');
+    return existing is Map &&
+        existing['instance'] == offer.instance &&
+        _sameConnectParams(existing['params'], offer.params) &&
+        _storageByKey(offer.connectKey) != null;
+  }
+
+  /// Совпадают ли сохраненные и предложенные параметры подключения.
+  bool _sameConnectParams(dynamic stored, Map<String, String> offered) {
+    if (stored is! Map) return offered.isEmpty;
+    if (stored.length != offered.length) return false;
+    for (final entry in offered.entries) {
+      if (stored[entry.key]?.toString() != entry.value) return false;
+    }
+    return true;
+  }
+
+  /// Настройки и пароль подключенного хранилища - в модель И в per-user
+  /// боксы (settings/secrets модели не синхронизируются: без боксов
+  /// подключение терялось после перезапуска, п. 8.4).
+  Future<void> _persistConnectedStorage(
+    String connectKey,
+    StorageOffer offer,
+    String password,
+  ) async {
+    final entry = {
+      'instance': offer.instance,
+      if (offer.params.isNotEmpty) 'params': Map<String, String>.of(offer.params),
+    };
+    me.settings.setDeep('remote_storages.$connectKey', entry);
+    me.secrets.setDeep('remote_storages.$connectKey.hashed_password', password);
+    final localSettings = _localStorage.getUserSettings(me.id) ?? me.settings;
+    localSettings.setDeep('remote_storages.$connectKey', Map<String, dynamic>.of(entry));
+    await _localStorage.setUserSettings(me.id, localSettings);
+    final localSecrets = _localStorage.getUserSecrets(me.id) ?? me.secrets;
+    localSecrets.setDeep('remote_storages.$connectKey.hashed_password', password);
+    await _localStorage.setUserSecrets(me.id, localSecrets);
+  }
+
+  /// Откат кред неудавшегося подключения (учетка на сервере с другим
+  /// паролем): настройки и пароль из модели и per-user боксов.
+  Future<void> _forgetConnectedStorage(String connectKey) async {
+    final storages = me.settings.getDeep('remote_storages');
+    if (storages is Map) storages.remove(connectKey);
+    final secrets = me.secrets.getDeep('remote_storages');
+    if (secrets is Map) secrets.remove(connectKey);
+    final localSettings = _localStorage.getUserSettings(me.id);
+    if (localSettings != null) {
+      final storages = localSettings.getDeep('remote_storages');
+      if (storages is Map) storages.remove(connectKey);
+      await _localStorage.setUserSettings(me.id, localSettings);
+    }
+    final localSecrets = _localStorage.getUserSecrets(me.id);
+    if (localSecrets != null) {
+      final secrets = localSecrets.getDeep('remote_storages');
+      if (secrets is Map) secrets.remove(connectKey);
+      await _localStorage.setUserSecrets(me.id, localSecrets);
+    }
+  }
+
+  /// Переподключить СВОЙ домен к хранилищу [address] (ключ подключения из
+  /// [StorageOffer.connectKey] или тип «дома»). Запись карты пишет
+  /// владелец (участник домена чужую карту не переписывает); хранилище
+  /// обязано быть подключено ([connectStorage]). Реестр домена и подписки
+  /// перезапускаются, ближайший цикл синка строит genesis на новом
+  /// хранилище - кластер переезжает ([_reconcileRegistries]).
+  Future<bool> moveDomainToStorage(Domain domain, String address) async {
+    final me = this.me;
+    if (domain.originatorId != me.id) {
+      print(
+        'Domain move refused: ${domain.id} is not owned by ${me.id} (originator ${domain.originatorId})',
+      );
+      return false;
+    }
+    if (!me.domainsIds.contains(domain.id)) {
+      print('Domain move refused: ${domain.id} is not in my domains');
+      return false;
+    }
+    if (_storageByKey(address) == null) {
+      print('Domain move refused: $address is not connected');
+      return false;
+    }
+    // Карта мутируется у me, как в createMutualDomain/acceptDomainInvitation:
+    // адрес уезжает с записью пользователя через домашнее хранилище.
+    me.domainStorages[domain.id] = address;
+    await saveModel(me);
+    // Подписки реестров маршрутизируются по карте - пересобрать сразу
+    // (реестр домена теперь читается с нового хранилища).
+    await updateRegistryWatches();
+    wakeRemoteStorages();
+    return true;
+  }
 
   /// Авторизация в хранилище с самовосстановлением офлайн-первого логина.
   Future<void> _authenticateStorage(
@@ -3635,6 +3942,14 @@ class Repository {
     }
   }
 
+  /// Пароль учетки хранилища: ЕДИНАЯ функция вывода с логином (dklen 32,
+  /// шаг 11 ред. 2 K6). Соль включает идентификатор endpoint: у «дома» -
+  /// '$storageKey$instance', у второго инстанса - ключ подключения, инстанс
+  /// и databaseURL из QR (подделанный QR с домашним instance, но чужими
+  /// params, не выводит пароль домашнего хранилища - пароли не совпадут).
+  static String deriveStoragePassword(String secret, String salt) =>
+      scrypt(utf8.encode(secret), utf8.encode(salt), dklen: 32).toString();
+
   Future<bool> createUserRemoteStorages(String? secret) async {
     if (myId == null) {
       throw Exception(
@@ -3652,11 +3967,7 @@ class Repository {
           throw Exception(
             'User secret for remote storage ${storage.key} is not specified',
           );
-        String password = scrypt(
-          utf8.encode(secret),
-          utf8.encode('${storage.key}$instance'),
-          dklen: 32,
-        ).toString();
+        String password = deriveStoragePassword(secret, '${storage.key}$instance');
         // Персистим выведенный пароль ДО создания учетки: если сеть недоступна
         // и createUserAndAuth упадет (офлайн-первый логин), пароль не потеряется -
         // на следующем старте authRemoteStorages аутентифицируется, а при
@@ -4291,11 +4602,7 @@ class Repository {
           success = false;
           continue;
         }
-        String password = scrypt(
-          utf8.encode(secret),
-          utf8.encode('${storage.key}$instance'),
-          dklen: 32,
-        ).toString();
+        String password = deriveStoragePassword(secret, '${storage.key}$instance');
         // var passwordFieldName = 'remote_storages.${storage.key}.hashed_password';
         // Аутентифицируем хранилище даже после неудачного init (пароль нужен
         // одинаковый), но результат auth не должен затирать уже накопленную
@@ -4722,7 +5029,10 @@ class Repository {
   // Объект считается отвеченным (см. [RemoteRead]), только когда его
   // хранилище вернуло батч - помечать его синхронизированным вправе лишь
   // тогда.
-  Future<RemoteRead> _getFromAllRemoteStorages(List ids) async {
+  Future<RemoteRead> _getFromAllRemoteStorages(
+    List ids, {
+    Map<String, RemoteStorage>? storageById,
+  }) async {
     Map<String, dynamic> items = {};
     final answered = <String>{};
     final failed = <String>{};
@@ -4732,10 +5042,15 @@ class Repository {
       final localItem = _localStorage.getItem(id: id as String);
       // Модель с известным storageKey читаем из его хранилища; без адреса -
       // фолбэк чтения (легаси - первое готовое, как раньше; явный «дом» -
-      // только он, без переброса: шаг 40).
+      // только он, без переброса: шаг 40). Модель, еще не известная
+      // локально, читается из хранилища реестра, чьи изменения её принесли
+      // ([storageById] - «докачка» для доменов второго инстанса, шаг 11:
+      // без этого новые задачи переехавшего домена искались бы в «доме»,
+      // не находились и помечались синхронизированными навсегда).
       final storage =
           (localItem != null ? _storageForModel(localItem) : null) ??
-          _readFallbackStorage;
+              storageById?[id] ??
+              _readFallbackStorage;
       // Неготовый транспорт (нет сети или аккаунта) не читаем: доступ к
       // моделям и реестрам закрыт для анонимов (например, после выхода), и
       // каждый такой цикл превращался в отказ сервера. Залоченное (и ещё не
@@ -4757,8 +5072,22 @@ class Repository {
         failed.addAll(entry.value);
       }
     }
+    // Ссылка владельца на доменах второго инстанса восстанавливается на
+    // границе чтения - все потребители приехавших моделей (входящий цикл,
+    // дочитывания, слушатели) получают локальную форму.
+    _reattachOwnerLinks(items);
     return (items: items, answered: answered, failed: failed);
   }
+
+  /// Тестам: входящее чтение с восстановлением ссылки владельца
+  /// ([_reattachOwnerLinks]) - единственная обёртка над приватным
+  /// чтением.
+  @visibleForTesting
+  Future<RemoteRead> getFromAllRemoteStoragesForTest(
+    List<String> ids, {
+    Map<String, RemoteStorage>? storageById,
+  }) =>
+      _getFromAllRemoteStorages(ids, storageById: storageById);
 
   // Tombstones для транспорта: удалённые ключи map-полей (unlink/removeTask)
   // и исчезнувшие элементы list-полей (participantsIds, participantIds) в
@@ -4844,15 +5173,14 @@ class Repository {
     final updatesByStorage = <RemoteStorage, Map<String, dynamic>>{};
     for (var parentEntry in parentItems.entries) {
       final parent = parentEntry.key;
-      var storage = _storageForModel(parent);
-      // Обратная совместимость: модели без storageKey (старые данные и тесты)
-      // пишутся в резолвер «дома» (легаси - первое подключенное хранилище).
-      // Явный «дом» не подключен - null: кластер ждёт своё хранилище,
-      // переброса на другое нет (шаг 40).
-      storage ??= homeStorage();
+      // Строгая карта (шаг 11 ред. 2): явный адрес из карты при
+      // неподключенном хранилище - без переброса в «дом» (домой уехала бы
+      // правка в устаревшую копию). null - кластер ждёт своё хранилище
+      // (шаг 40 / шаг 11).
+      var storage = _storageForCluster(parent);
       if (storage == null) {
         print(
-          'No remote storage configured for ${parent.runtimeType} ${parent.id}',
+          'No connected remote storage for ${parent.runtimeType} ${parent.id} - the cluster holds',
         ); // todo: показывать ошибку пользователю
         continue;
       }
@@ -4860,7 +5188,21 @@ class Repository {
         storage,
         () => <String, dynamic>{},
       );
-      bucket.addAll(parentEntry.value);
+      // Домен, маршрутизированный картой в ЧУЖОЕ (не «домашнее») хранилище,
+      // едет БЕЗ ссылки на владельца (детач, шаг 11, K4): User-модели
+      // владельца на чужом сервере нет, и правило parents/$pid требовало бы
+      // её в КАЖДОЙ пачке кластера. Запись карты на «домашний» слот
+      // (createMutualDomain и пр.) ссылку сохраняет: правило domainsIds
+      // требует бэклинк parents в той же пачке. Локальный экземпляр не
+      // мутируется (может стоять в очереди).
+      final detached = parent is Domain &&
+          _domainStorageAddress(parent.id) != null &&
+          storage != homeStorage();
+      for (final entry in parentEntry.value.entries) {
+        bucket[entry.key] = detached && entry.value is Domain
+            ? _detachedDomainCopy(entry.value as Domain)
+            : entry.value;
+      }
       // Реестр едет строго с моделями своего родителя: правило
       // registries/$rid/transactions/$tidx/changes/$chid требует модели
       // $chid в той же записи.
@@ -4925,12 +5267,11 @@ class Repository {
     return count;
   }
 
-  /// Хранилище удаления кластера модели: маршрутизация модели с резолвером
-  /// «дома» ([homeStorage]). null - явный «дом» не подключен: удаление
-  /// остаётся в очереди, локально модель не трогается (она ещё жива на
-  /// сервере «дома»), легаси едет в первое подключённое, как раньше.
-  RemoteStorage? _storageForDeletion(Model model) =>
-      _storageForModel(model) ?? homeStorage();
+  /// Хранилище удаления кластера модели: маршрутизация модели со строгой
+  /// картой ([_storageForCluster]). null - подключать нечего: удаление
+  /// остаётся в очереди, локально модель не трогается (она ещё жива
+  /// на сервере, куда указывает карта/«дом»).
+  RemoteStorage? _storageForDeletion(Model model) => _storageForCluster(model);
 
   // Получаем удаленное хранилище по ключу (storageKey родителя модели или
   // реестра). Если ключ пуст или хранилище не подключено, возвращаем null.
@@ -4999,11 +5340,12 @@ class Repository {
     return _readyStorages.firstOrNull;
   }
 
-  /// Маршрутизируемость модели: у её кластера есть хранилище (свой адрес или
-  /// «дом»). Неподключенный «дом» - не маршрутизируема: правки и удаления
-  /// кластера удерживаются в очереди (шаг 40).
-  bool _isRoutable(Model model) =>
-      (_storageForModel(model) ?? homeStorage()) != null;
+  /// Маршрутизируемость модели: у её кластера есть хранилище (свой адрес
+  /// или «дом»; явный адрес карты при неподключенном хранилище - тоже
+  /// «не маршрутизируема», [_storageForCluster]). Неподключенный «дом» -
+  /// не маршрутизируема: правки и удаления кластера удерживаются в очереди
+  /// (шаг 40), как и домен, чье хранилище из карты не подключено (шаг 11).
+  bool _isRoutable(Model model) => _storageForCluster(model) != null;
 
   /// Адрес хранилища домена из карты пользователя (шаг 11 ред. 2):
   /// me.domainStorages[domainId]. null - записи нет или она пуста (карта не
@@ -5036,6 +5378,53 @@ class Repository {
     final parent = _getParent(model);
     if (parent == null) return null;
     return _storageForModel(parent);
+  }
+
+  /// Хранилище кластера контейнера со строгой картой (шаг 11 ред. 2):
+  /// явный адрес из [me.domainStorages] при неподключенном хранилище НЕ
+  /// перебрасывается в «дом» - кластер домена лежит там, куда указывает
+  /// карта; домой уехала бы правка в устаревшую копию (второй сервер -
+  /// вторая правда). Фолбэк «дома» - только для легаси-адресов (карта не
+  /// узнаёт про домен), как раньше.
+  RemoteStorage? _storageForCluster(Model container) {
+    final storage = _storageForModel(container);
+    if (storage != null) return storage;
+    if (container is Domain && _domainStorageAddress(container.id) != null) {
+      return null;
+    }
+    return homeStorage();
+  }
+
+  /// Копия домена без ссылки на владельца (parents[myId]) - транспортная
+  /// форма домена, маршрутизированного картой во второй инстанс (шаг 11,
+  /// K4 дизайна: User-модель владельца на чужом сервере не реплицируется,
+  /// обратной ссылки там не на что проверять). Ссылка живёт только
+  /// локально; при чтении её восстанавливает [_reattachOwnerLinks].
+  Domain _detachedDomainCopy(Domain domain) {
+    final copy = domain.copyWith();
+    final myId = this.myId;
+    if (myId != null && myId.isNotEmpty) copy.parents.remove(myId);
+    return copy;
+  }
+
+  /// Восстановить ссылку владельца (parents[myId]) у доменов, приехавших
+  /// с удаленного хранилища: транспорт отдаёт домены второго инстанса без
+  /// неё ([_detachedDomainCopy]). Локальная копия - источник истины: линк
+  /// возвращается только доменам, у которых он БЫЛ (чужие домены, где я
+  /// участник, а не владелец, остаются без него - иначе их следующая
+  /// пачка потребовала бы мою User-модель на чужом сервере).
+  Map<String, dynamic> _reattachOwnerLinks(Map<String, dynamic> items) {
+    final myId = this.myId;
+    if (myId == null || myId.isEmpty) return items;
+    for (final entry in items.entries) {
+      final model = entry.value;
+      if (model is! Domain || model.parents.containsKey(myId)) continue;
+      final local = _localStorage.getItem(id: entry.key);
+      if (local is Domain && local.parents.containsKey(myId)) {
+        model.parents[myId] = 'User';
+      }
+    }
+    return items;
   }
 
   // Извлекаем домен для модели.

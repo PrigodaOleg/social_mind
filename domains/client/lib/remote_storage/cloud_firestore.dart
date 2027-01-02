@@ -140,7 +140,14 @@ class CloudFirestoreStorage extends RemoteStorage {
   }, isBroadcast: true);
 
   @override
-  Future<bool> init(String instance, {String? anonKey}) async {
+  // params/appName из QR storageJoin (шаг 11) FirestoreTransport в v1 не
+  // использует: он не предлагается в пикере «дома» (D9).
+  Future<bool> init(
+    String instance, {
+    String? anonKey,
+    Map<String, String>? params,
+    String? appName,
+  }) async {
     // Валидация instance: идентификатор Firebase-проекта (allowlist).
     // Защита от подключения к враждебному инстансу по данным из QR.
     if (instance.isEmpty ||

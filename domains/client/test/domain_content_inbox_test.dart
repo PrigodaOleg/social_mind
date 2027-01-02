@@ -123,6 +123,7 @@ void main() {
 
     await tester.tap(find.byIcon(Icons.more_vert));
     await tester.pumpAndSettle();
-    expect(find.byType(PopupMenuItem<String>), findsNWidgets(2));
+    // «Пригласить» + «Подключить к хранилищу…» (автор) + «Переименовать».
+    expect(find.byType(PopupMenuItem<String>), findsNWidgets(3));
   });
 }

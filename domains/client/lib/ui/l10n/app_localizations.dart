@@ -995,6 +995,90 @@ abstract class AppLocalizations {
   /// **'Пригласить в группу'**
   String get domainInviteAction;
 
+  /// No description provided for @domainConnectStorageAction.
+  ///
+  /// In ru, this message translates to:
+  /// **'Подключить к хранилищу…'**
+  String get domainConnectStorageAction;
+
+  /// No description provided for @storageConnectSheetTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Подключить домен к хранилищу'**
+  String get storageConnectSheetTitle;
+
+  /// No description provided for @storageConnectPayloadLabel.
+  ///
+  /// In ru, this message translates to:
+  /// **'Данные QR-кода хранилища'**
+  String get storageConnectPayloadLabel;
+
+  /// No description provided for @storageConnectContinue.
+  ///
+  /// In ru, this message translates to:
+  /// **'Дальше'**
+  String get storageConnectContinue;
+
+  /// No description provided for @storageConnectConfirmTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Подключиться к хранилищу?'**
+  String get storageConnectConfirmTitle;
+
+  /// No description provided for @storageConnectOfferedBy.
+  ///
+  /// In ru, this message translates to:
+  /// **'Хранилище предлагает {name}'**
+  String storageConnectOfferedBy(Object name);
+
+  /// No description provided for @storageConnectStorageAddress.
+  ///
+  /// In ru, this message translates to:
+  /// **'Хранилище: {address}'**
+  String storageConnectStorageAddress(Object address);
+
+  /// No description provided for @storageConnectWhatMoves.
+  ///
+  /// In ru, this message translates to:
+  /// **'Правки домена «{domain}» переедут в это хранилище вместе с его задачами. Личные данные и другие домены останутся в вашем домашнем хранилище. Участники домена смогут работать в нём, подключившись к этому хранилищу по той же ссылке.'**
+  String storageConnectWhatMoves(Object domain);
+
+  /// No description provided for @storageConnectConnect.
+  ///
+  /// In ru, this message translates to:
+  /// **'Подключиться'**
+  String get storageConnectConnect;
+
+  /// No description provided for @storageConnectSecretTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Введите ваш секрет'**
+  String get storageConnectSecretTitle;
+
+  /// No description provided for @storageConnectSecretLabel.
+  ///
+  /// In ru, this message translates to:
+  /// **'Секрет'**
+  String get storageConnectSecretLabel;
+
+  /// No description provided for @storageConnectSecretHint.
+  ///
+  /// In ru, this message translates to:
+  /// **'Секрет не сохраняется на устройстве — он нужен, чтобы создать вашу учётную запись в предлагаемом хранилище.'**
+  String get storageConnectSecretHint;
+
+  /// No description provided for @storageConnectSuccess.
+  ///
+  /// In ru, this message translates to:
+  /// **'Домен переезжает в новое хранилище'**
+  String get storageConnectSuccess;
+
+  /// No description provided for @storageConnectFailed.
+  ///
+  /// In ru, this message translates to:
+  /// **'Не удалось подключить хранилище'**
+  String get storageConnectFailed;
+
   /// No description provided for @domainInvitationsTitle.
   ///
   /// In ru, this message translates to:
