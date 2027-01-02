@@ -703,4 +703,73 @@ class IsarStorage extends LocalStorage {
     });
     if (registry != null) await storeItem(registry);
   }
+
+  // Read-примитив холодного контура (RFC #211, дизайн 4.2): поток строк
+  // historyIdx == 0 как хранится (modelData) - байт-стабильность для дедупа
+  // корзин (D6): пакер не пересериализует, кладёт строку как есть.
+  @override
+  void forEachCurrentModel(void Function(String id, String modelData) visit) {
+    if (!_ready) return;
+    final rows = isar.modelBoxs.where().historyIdxEqualTo(0).findAll();
+    for (final row in rows) {
+      if (row.modelId != null && row.modelData != null) {
+        visit(row.modelId!, row.modelData!);
+      }
+    }
+  }
+
+  // Строки реестров после курсоров: реестра нет в packedTo - только голова
+  // (первый цикл не переупаковывает всё; дизайн 4.2/D8). Один запрос, группи-
+  // ровка в памяти: строки реестров - единицы МБ, честный поток-примитив
+  // пришёл бы в PR-2 вместе с чанкированием пакера.
+  @override
+  ColdRegistryTail readRegistryTail(Map<String, int> packedTo) {
+    if (!_ready) return ColdRegistryTail();
+    final heads = <String, int>{};
+    final parentIds = <String, String>{};
+    final tail = <String, List<Transaction>>{};
+    final pendingRows = <String, List<(int, Transaction)>>{};
+    final rows = isar.registryBoxs.where().findAll();
+    for (final row in rows) {
+      final rid = row.registryId;
+      if (rid == null) continue;
+      final idx = row.transactionIndex ?? 0;
+      parentIds[rid] ??= row.parentId ?? '';
+      final head = heads[rid] ?? -1;
+      if (idx > head) heads[rid] = idx;
+      // Реестра нет в курсорах - только голова (по дизайну).
+      final cursor = packedTo[rid];
+      if (cursor == null) continue;
+      if (idx <= cursor) continue;
+      final data = row.ttransaction;
+      if (data == null) continue;
+      final tx = Transaction.fromJson(
+          Map<String, dynamic>.from(jsonDecode(data) as Map));
+      (pendingRows[rid] ??= <(int, Transaction)>[]).add((idx, tx));
+    }
+    // По возрастанию индекса (порядок хвоста реестра).
+    for (final entry in pendingRows.entries) {
+      entry.value.sort((a, b) => a.$1.compareTo(b.$1));
+      tail[entry.key] = [for (final (_, tx) in entry.value) tx];
+    }
+    return ColdRegistryTail(heads: heads, tail: tail, parentIds: parentIds);
+  }
+
+  // Pending-сигнал (D8/Ф15): id моделей со строками окна истории (H или
+  // H+1). Строки берем из modelBoxs, не из queue - Ф15: несинхронизированные
+  // правки перезапущенного устройства живут в очереди истории.
+  @override
+  Set<String> historyWindowIds() {
+    if (!_ready) return const {};
+    final h = (isar.historyQueueHeadIdxs.get(0) ?? HistoryQueueHeadIdx()).value;
+    final ids = <String>{};
+    for (final idx in [h, h + 1]) {
+      final rows = isar.modelBoxs.where().historyIdxEqualTo(idx).findAll();
+      for (final row in rows) {
+        final id = row.modelId;
+        if (id != null && id.isNotEmpty) ids.add(id);
+      }
+    }
+    return ids;
+  }
 }

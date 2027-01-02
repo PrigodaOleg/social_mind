@@ -6,6 +6,30 @@ import 'dart:typed_data';
 
 import 'package:kinnee/repository/models/models.dart';
 
+/// Хвост реестров для холодного контура (RFC #211, дизайн 4.2): головы
+/// всех реестров хранилища и строки после курсоров [packedTo]. Реестра нет
+/// в `packedTo` - только голова (первый цикл не переупаковывает всё).
+class ColdRegistryTail {
+  /// Головы реестров: registryId -> max transactionIndex.
+  final Map<String, int> heads;
+
+  /// Строки после курсора: registryId -> транзакции по возрастанию индекса.
+  final Map<String, List<Transaction>> tail;
+
+  /// parentId каждого встреченного реестра (для kAllowedParentTypes-логики
+  /// tombstones, D8).
+  final Map<String, String> parentIds;
+
+  ColdRegistryTail({Map<String, int>? heads,
+      Map<String, List<Transaction>>? tail,
+      Map<String, String>? parentIds})
+      : heads = heads ?? <String, int>{},
+        tail = tail ?? <String, List<Transaction>>{},
+        parentIds = parentIds ?? <String, String>{};
+
+  /// Голова реестра или 0 (реестра нет).
+  int headOf(String registryId) => heads[registryId] ?? 0;
+}
 
 abstract class LocalStorage {
   LocalStorage();
@@ -27,6 +51,8 @@ abstract class LocalStorage {
     'LifePhaseState': (json) => LifePhaseState.fromJson(json),
     'ThoughtInbox': (json) => ThoughtInbox.fromJson(json),
     'RawThought': (json) => RawThought.fromJson(json),
+    'CloudAccountMeta': (json) => CloudAccountMeta.fromJson(json),
+    'ColdStorageEntry': (json) => ColdStorageEntry.fromJson(json),
   };
 
   Future<void> init() async {}
@@ -129,4 +155,23 @@ abstract class LocalStorage {
   /// null - удалить (реестра на сервере нет). Сверка реестров сбрасывает
   /// локальную «подтверждённую» без ответа сервера голову на голову удаленного.
   Future<void> replaceRegistry({required String parentId, Registry? registry}) async {}
+
+  // # Read-примитивы холодного контура (RFC #211, дизайн 4.2):
+  // неразрушающие потоки для пакера снапшота/дельт; схему Isar не меняют.
+  // Зеркало обязано быть в test/testing/memory_local_storage.dart.
+
+  /// Поток актуальных документов (historyIdx == 0): (modelId, modelData-строка
+  /// как хранится). Неразрушающий; вызывающий не держит транзакцию хранилища
+  /// открытой между чанками.
+  void forEachCurrentModel(void Function(String id, String modelData) visit) {}
+
+  /// Строки реестров после курсоров [packedTo]: для каждого реестра -
+  /// голова (max index) и строки с index > packedTo[registryId]; реестра
+  /// нет в packedTo - только голова.
+  ColdRegistryTail readRegistryTail(Map<String, int> packedTo) =>
+      ColdRegistryTail();
+
+  /// id моделей со строками в окне истории (H или H+1) - pending-сигнал
+  /// (D8; Ф15: после рестарта - единственный источник pending).
+  Set<String> historyWindowIds() => const {};
 }

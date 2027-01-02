@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kinnee/remote_storage/remote_storage.dart' as rs;
-import 'package:kinnee/repository/models/models.dart';
 
 import 'testing/model_samples.dart';
 

@@ -1147,6 +1147,17 @@ Exposition — вся интеграция).
   `test/mesh_landing_test.dart`, интеграция — `test/mesh_repository_relay_test.dart`,
   UI — `test/mesh_page_test.dart`.
 
+### Холодная копия (RFC #211, этап 1 PRIVATE_OWN: только backup, без offload)
+
+Дизайн — `~/.opencode/plan/kinnee-roadmap/reports/211-cold-storage-design.md` (ред. 2, решения Q1–Q8 от 31.12.2026). Слои (D2): `lib/repository/cold/` (контур + формат + крипто) и семейство `ColdBlobProvider` — тонкие адаптеры над облаками (WebDavBlobProvider/S3BlobProvider/FileBlobProvider — PR-3/4/5). **Холодный контур — НЕ `RemoteStorage`** (не документный синк-транспорт) и не MeshStorage: общий код — в repository, транспорт — пути-байты, ни моделей, ни репозитория; ColdBlobProvider — блоб-провайдер ХОЛОДНОГО контура (шифрованный CAS-архив), не рабочее и не локальное блоб-хранилище (`CaptureAudioStore`). Все четыре транспорта тёплые; холодный контур от их выбора не зависит (снапшот несёт карту «домен → хранилище», `domainStorages`); Supabase/Appwrite как блоб-хранилище НЕ используем (был бы пятый `RemoteStorage` с сырыми методами).
+
+- **Инварианты I1–I9 (D-разделы 5):** локальные данные контур не трогает никогда (I1); курсоры двигаются только после read-your-write публикации (I2); любой блок до расшифровки сверяется с хэшем имени (I3); ни один путь не пишет в облако plaintext, кроме имён манифестов и размеров (I9). Секреты (MK, креды облаков) — `SecretStore` per-user (secure storage — PR-3), в Isar только метаданные (`CloudAccountMeta`).
+- **Формат блока `KCB1`** (`cold_format.dart`, D5): magic, версия `kColdFormatVersion = 1` (новее — fail-closed, как замок схемы), AAD = заголовок [0..56), zlib до шифрования (`package:archive`), имя = hex SHA-256 файла → `cas/ab/<hash>.blob`. Детерминированный nonce = HMAC-SHA256(nonceKey, kind‖plaintextHash)[0..12] (D6): неизменные корзины при компакции не перезаливаются; манифест — случайный nonce.
+- **Ключи** (`cold_keys.dart`, D6/D11): MK — случайные 256 бит, один на пользователя; обёртки в манифесте — фраза (Argon2id m=64 МиБ t=3 p=1 / PBKDF2 web) и recovery key (Crockford 13×4) — ОБЕ отдельны от секрета входа (решение Q3, опции нет). Подключи — HKDF-SHA256, salt `kinnee.cold.v1`, info `data`/`nonce`.
+- **Типы `CloudAccountMeta`/`ColdStorageEntry`** — op-items `OperationalBox` (`cold.account.*`/`cold.entry.*`), по чек-листу шага 22, но **синком не ездят** (D1: чтение `models/$mid` открыто любому аккаунту — метаданные копии в RTDB не едут; новое устройство узнаёт о копии из самого облака). В `kAllowedParentTypes` не входят, parents не несут.
+- **Read-примитивы** `LocalStorage` (дизайн 4.2): `forEachCurrentModel` (строки historyIdx==0 как хранятся — байт-стабильность дедупа), `readRegistryTail(packedTo)` (головы + хвосты реестров), `historyWindowIds()` (pending-сигнал, Ф15). Зеркало обязано в `test/testing/memory_local_storage.dart`.
+- **Манифест v1** (`cold_manifest.dart`, D9): истина — неизменяемые `manifests/<seq>-<hash>.enc` (CAS), `manifest.enc` — кэш-указатель (D4). Слияние коммутативно: дедуп deltas по `key`, pending по `by`, snapshot max seq. `relay: []` — этап 2, не наполнять (R17).
+
 ## 4. Правила правки кода
 
 - Модели данных → `lib/repository/models/` (новый файл — `part of 'models.dart'`, см. `user.dart`, `task.dart`).
