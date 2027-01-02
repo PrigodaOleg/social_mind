@@ -14,7 +14,7 @@ import 'testing/memory_local_storage.dart';
 void main() {
   // Квадратный тестовый шрифт (глиф = 1em): подписи профиля на ширине
   // телефона дают RenderFlex overflow, хотя на устройстве помещаются.
-  // Рабочая пара - ширина 800 + textScaleFactor 0.75 (см. AGENTS.md).
+  // Рабочая пара - ширина 800 + textScaleFactor 0.75 (см. `docs/ai/18-test-gotchas.md`).
   const screenW = 800.0;
   const screenH = 812.0;
   const textScale = 0.75;

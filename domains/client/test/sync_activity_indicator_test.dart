@@ -19,7 +19,7 @@ void main() {
       );
 
   // Кириллические подписи в flutter_test набраны квадратным тестовым
-  // шрифтом: ширина 800 + textScaleFactor 0.75 (AGENTS.md, раздел 3).
+  // шрифтом: ширина 800 + textScaleFactor 0.75 (`docs/ai/18-test-gotchas.md`).
   Future<void> pumpIndicator(
     WidgetTester tester, {
     required Repository repository,
