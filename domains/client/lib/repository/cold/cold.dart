@@ -4,8 +4,11 @@
 // общий код - в слое repository, транспорт - тонкий адаптер (видение 24.12).
 library;
 
+export 'cold_backup.dart';
 export 'cold_blob_provider.dart';
 export 'cold_format.dart';
 export 'cold_keys.dart';
 export 'cold_manifest.dart';
+export 'cold_packer.dart';
+export 'cold_restore.dart';
 export 'secret_store.dart';

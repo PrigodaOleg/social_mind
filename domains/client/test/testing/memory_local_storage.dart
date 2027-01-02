@@ -214,4 +214,17 @@ class MemoryLocalStorage extends LocalStorage {
     // - id моделей head-пакета.
     return historyQueue.keys.toSet();
   }
+
+  // # Зеркала op-items (OperationalBox, D1/4.1): холодный контур пишет
+  // метаданные копии (ColdStorageEntry) и курсоры через getOpItem/storeOpItem.
+
+  final opItems = <String, dynamic>{};
+
+  @override
+  dynamic getOpItem(String id) => opItems[id];
+
+  @override
+  Future<void> storeOpItem(String id, dynamic item) async {
+    opItems[id] = item;
+  }
 }

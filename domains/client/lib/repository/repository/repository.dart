@@ -19,6 +19,7 @@ export '../alpha_log.dart';
 
 import 'exposition.dart';
 import 'mesh_sync.dart';
+import 'cold_sync.dart';
 import 'storage_schema.dart';
 import 'sync_window.dart';
 import 'system_connectivity.dart';
@@ -307,6 +308,9 @@ class Repository {
   /// тестов смены версии.
   final String _appVersion;
 
+  /// Версия приложения - для манифеста холодной копии (identity.app, D9).
+  String get appVersion => _appVersion;
+
   bool late = true;
 
   // # Mesh (p2p, шаг 51) — канал доставки конвертов между своими
@@ -320,6 +324,19 @@ class Repository {
   final MeshStorage? _mesh;
   MeshStorage? _defaultMesh;
   MeshSync? _meshSync;
+
+  // Холодный контур (RFC #211, D2): вне `_remoteStorages`, цикл синка не
+  // трогает. Настройка `cold.enabled` по умолчанию ВЫКЛ - до первой
+  // настройки полный no-op (ни таймера, ни потоков); провайдеры - PR-3.
+  ColdSync? _coldSync;
+  ColdSync? get cold => _coldSync;
+
+  /// Пересобирает холодный контур по настройке текущего пользователя
+  /// (ленивое создание адаптера - как [applyMeshSettings]).
+  Future<void> applyColdSettings() async {
+    _coldSync ??= ColdSync(this);
+    await _coldSync!.applySettings();
+  }
 
   /// Текущий mesh (null - mesh выключен или сборка без dart:io).
   MeshStorage? get mesh => _mesh ?? _defaultMesh;
@@ -534,6 +551,9 @@ class Repository {
     requestRegistryReconcile();
     // Догон по LAN (D10): discovery маяком и hello к известным пирам.
     unawaited(_meshSync?.wake());
+    // Холодный контур (D16): сеть вернулась / приложение на переднем
+    // плане - попробовать цикл (настройка по умолчанию ВЫКЛ - no-op).
+    unawaited(_coldSync?.wake());
     postponeSync(5);
   }
 
@@ -1070,6 +1090,8 @@ class Repository {
       // Mesh (D10): при включённой настройке стартует сразу на старте
       // приложения (автологин); выключенный - полный no-op.
       unawaited(applyMeshSettings());
+      // Холодный контур (D2): настройка по умолчанию ВЫКЛ - no-op.
+      unawaited(applyColdSettings());
     }
     // Таймер фоновой синхронизации стартует только после того, как попытка
     // инициализации удаленных хранилищ завершена (успешно или нет).
@@ -4695,12 +4717,17 @@ class Repository {
       // Mesh останавливается вместе с signOut хранилищ (D10): сессия не
       // переживает выход, ключи и сопряжения остаются в per-user сторах.
       unawaited(_stopMesh());
+      // Холодный контур (D10/D11): текущий цикл добивается, новый не
+      // стартует до следующего входа.
+      unawaited(_coldSync?.stop());
     } else {
       _localStorage.setUserId(id);
       // Логин: mesh стартует, если у пользователя включена настройка (D10).
       // До этого момента (вход/смена пользователя) сессия прежнего
       // пользователя уже остановлена выше или при предыдущем null.
       unawaited(applyMeshSettings());
+      // Холодный контур (D2): по умолчанию ВЫКЛ - no-op.
+      unawaited(applyColdSettings());
     }
   }
 

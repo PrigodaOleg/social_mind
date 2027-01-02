@@ -226,9 +226,14 @@ class IsarStorage extends LocalStorage {
   Future<void> setOperational(String key, String value) async {
     if (!_ready) return;
     isar.write((isar) {
+      // Upsert по name: OperationalBox без ключа-дубликата растёт
+      // неограниченно, а findFirst() читает СТАРЕЙШУЮ строку (холодный
+      // контур пишет cold.state каждый подтверждённый цикл - RFC #211
+      // PR-2; ревью PR #240, замечание 1).
+      final existing = isar.operationalBoxs.where().nameEqualTo(key).findFirst();
       isar.operationalBoxs.put(
         OperationalBox()
-        ..id = isar.operationalBoxs.autoIncrement()
+        ..id = existing?.id ?? isar.operationalBoxs.autoIncrement()
         ..name = key
         ..data = value
       );
@@ -329,9 +334,13 @@ class IsarStorage extends LocalStorage {
     isar.write((isar) {
       if (item is Model || item is NavStackEntry || item is List<NavStackEntry>) {
         String? serializedItem = jsonEncode(item);
+        // Upsert по name (см. setOperational): op-item с тем же id -
+        // обновление, а не новая строка (findFirst читает старейшую).
+        final existing =
+            isar.operationalBoxs.where().nameEqualTo(id).findFirst();
         isar.operationalBoxs.put(
           OperationalBox()
-          ..id = isar.operationalBoxs.autoIncrement()
+          ..id = existing?.id ?? isar.operationalBoxs.autoIncrement()
           ..name = id
           ..data = serializedItem
         );
