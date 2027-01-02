@@ -509,6 +509,18 @@ abstract class AppLocalizations {
   /// **'Данные пользователя Kinnee:\nимя пользователя: {name}\nсоздан: {date}'**
   String saveCredentialsShareText(String name, DateTime date);
 
+  /// No description provided for @saveCredentialsAlphaWarning.
+  ///
+  /// In ru, this message translates to:
+  /// **'Альфа: ID и секрет нельзя сбросить или восстановить позже — без них вход в этот аккаунт больше невозможен.'**
+  String get saveCredentialsAlphaWarning;
+
+  /// No description provided for @saveCredentialsConfirmSaved.
+  ///
+  /// In ru, this message translates to:
+  /// **'ID и секрет сохранены в надёжном месте'**
+  String get saveCredentialsConfirmSaved;
+
   /// No description provided for @unknownPageText.
   ///
   /// In ru, this message translates to:
@@ -1672,6 +1684,36 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'Локальная сеть'**
   String get settingsSectionMesh;
+
+  /// No description provided for @settingsSectionDiagnostics.
+  ///
+  /// In ru, this message translates to:
+  /// **'Диагностика'**
+  String get settingsSectionDiagnostics;
+
+  /// No description provided for @settingsExportDiagnostics.
+  ///
+  /// In ru, this message translates to:
+  /// **'Выгрузить диагностику'**
+  String get settingsExportDiagnostics;
+
+  /// No description provided for @settingsExportDiagnosticsHint.
+  ///
+  /// In ru, this message translates to:
+  /// **'ZIP без личных данных: версии схем, статусы транспортов, коды синка.'**
+  String get settingsExportDiagnosticsHint;
+
+  /// No description provided for @settingsExportDiagnosticsSaved.
+  ///
+  /// In ru, this message translates to:
+  /// **'Сохранено: {path}'**
+  String settingsExportDiagnosticsSaved(String path);
+
+  /// No description provided for @settingsExportDiagnosticsFailed.
+  ///
+  /// In ru, this message translates to:
+  /// **'Не удалось выгрузить диагностику'**
+  String get settingsExportDiagnosticsFailed;
 
   /// No description provided for @settingsMeshOpen.
   ///

@@ -94,6 +94,8 @@
             }
         }
     },
+    "saveCredentialsAlphaWarning": "Alpha: the ID and secret cannot be reset or recovered later — without them this account cannot be opened again.",
+    "saveCredentialsConfirmSaved": "I saved the ID and secret in a safe place",
     "unknownPageText": "The requested page does not exist",
     "unknownPageTitle": "Unknown page",
     "contactListPageName": "Contacts",
@@ -361,6 +363,18 @@
         }
     },
     "settingsSectionMesh": "Local network",
+    "settingsSectionDiagnostics": "Diagnostics",
+    "settingsExportDiagnostics": "Export diagnostics",
+    "settingsExportDiagnosticsHint": "ZIP file without personal data: schema versions, transport statuses, sync codes.",
+    "settingsExportDiagnosticsSaved": "Saved: {path}",
+    "@settingsExportDiagnosticsSaved": {
+        "placeholders": {
+            "path": {
+                "type": "String"
+            }
+        }
+    },
+    "settingsExportDiagnosticsFailed": "Could not export diagnostics",
     "settingsMeshOpen": "Devices and pairing",
     "meshPageTitle": "Local network sharing",
     "meshEnabledLabel": "Share over local network",

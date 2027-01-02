@@ -241,6 +241,14 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String get saveCredentialsAlphaWarning =>
+      'Альфа: ID и секрет нельзя сбросить или восстановить позже — без них вход в этот аккаунт больше невозможен.';
+
+  @override
+  String get saveCredentialsConfirmSaved =>
+      'ID и секрет сохранены в надёжном месте';
+
+  @override
   String get unknownPageText => 'Запрошенная страница не существует';
 
   @override
@@ -877,6 +885,25 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get settingsSectionMesh => 'Локальная сеть';
+
+  @override
+  String get settingsSectionDiagnostics => 'Диагностика';
+
+  @override
+  String get settingsExportDiagnostics => 'Выгрузить диагностику';
+
+  @override
+  String get settingsExportDiagnosticsHint =>
+      'ZIP без личных данных: версии схем, статусы транспортов, коды синка.';
+
+  @override
+  String settingsExportDiagnosticsSaved(String path) {
+    return 'Сохранено: $path';
+  }
+
+  @override
+  String get settingsExportDiagnosticsFailed =>
+      'Не удалось выгрузить диагностику';
 
   @override
   String get settingsMeshOpen => 'Устройства и сопряжение';

@@ -238,6 +238,14 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get saveCredentialsAlphaWarning =>
+      'Alpha: the ID and secret cannot be reset or recovered later — without them this account cannot be opened again.';
+
+  @override
+  String get saveCredentialsConfirmSaved =>
+      'I saved the ID and secret in a safe place';
+
+  @override
   String get unknownPageText => 'The requested page does not exist';
 
   @override
@@ -874,6 +882,24 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsSectionMesh => 'Local network';
+
+  @override
+  String get settingsSectionDiagnostics => 'Diagnostics';
+
+  @override
+  String get settingsExportDiagnostics => 'Export diagnostics';
+
+  @override
+  String get settingsExportDiagnosticsHint =>
+      'ZIP file without personal data: schema versions, transport statuses, sync codes.';
+
+  @override
+  String settingsExportDiagnosticsSaved(String path) {
+    return 'Saved: $path';
+  }
+
+  @override
+  String get settingsExportDiagnosticsFailed => 'Could not export diagnostics';
 
   @override
   String get settingsMeshOpen => 'Devices and pairing';

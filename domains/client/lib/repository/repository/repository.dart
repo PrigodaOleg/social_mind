@@ -3134,6 +3134,18 @@ class Repository {
   // и другие локальные настройки). Общий контракт Repository остается прежним.
   LocalStorage get localStorage => _localStorage;
 
+  // PR-C «Выгрузить диагностику»: статусы подключённых транспортов БЕЗ
+  // секретов, адресов и ключей — только тип подключения и факты
+  // готовности/соединения. См. repository/diagnostics.dart.
+  List<({String type, bool ready, bool connected})> get transportDiagnostics => [
+        for (final e in _remoteStorages.entries)
+          (
+            type: e.key,
+            ready: e.value.isReady,
+            connected: e.value.isConnected,
+          ),
+      ];
+
   // Регистрация уже подключенного хранилища (например, при принятии приглашения
   // в домен, когда хранилище подключается на лету).
   void addConnectedStorage(String storageKey, RemoteStorage storage) {

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kinnee/notifications/push_notification_service.dart';
 import 'package:kinnee/repository/repository.dart';
 import 'package:kinnee/remote_storage/remote_storage.dart';
+import 'package:kinnee/ui/keys.dart';
 import 'package:kinnee/ui/l10n/app_localizations.dart';
 import 'package:kinnee/ui/pages/home.dart';
 import 'package:kinnee/ui/pages/login.dart';
@@ -47,6 +48,8 @@ void main() {
 
     await tester.tap(find.text('Попробовать'));
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(UiKeys.saveCredentialsConfirmCheckbox));
+    await tester.pump();
     await tester.tap(find.byIcon(Icons.arrow_forward));
     await tester.pumpAndSettle();
 
