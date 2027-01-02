@@ -1,7 +1,8 @@
 // Тесты файлового провайдера холодного контура PR-4 (RFC #211, D13/Q2):
 // round-trip экспорт -> импорт на фикстурах, контракт ColdBlobProvider
 // поверх контейнера .kcb, битые файлы (обрезанный, подменённый байт,
-// чужая версия) -> ошибки-коды, приватность RG1.
+// чужая версия) -> ошибки-коды. Содержание моделей в ошибках/логах не
+// печатается (RG1) - проверяется составом сообщений кодов ниже.
 library;
 
 import 'dart:convert';
@@ -10,7 +11,6 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hashlib/hashlib.dart';
 import 'package:kinnee/repository/cold/cold.dart';
-import 'package:kinnee/repository/cold/providers/file_provider.dart';
 import 'package:kinnee/repository/models/models.dart';
 
 import 'testing/memory_local_storage.dart';
@@ -181,6 +181,32 @@ void main() {
         throwsA(havingCode('container-truncated')),
       );
     });
+
+    test('неизвестные флаги/резерв в шапке -> bad-header (fail-closed)',
+        () async {
+      final provider = FileBlobProvider.empty();
+      await provider.put('x', [1, 2, 3]);
+      for (final offset in [5, 6, 7]) {
+        final bytes = provider.toContainerBytes();
+        bytes[offset] = 0x01;
+        expect(
+          () => FileBlobProvider.parseContainer(bytes),
+          throwsA(havingCode('bad-header')),
+          reason: 'байт $offset шапки',
+        );
+      }
+    });
+
+    test('версия 0 в шапке -> container-too-new', () async {
+      final provider = FileBlobProvider.empty();
+      await provider.put('x', [1]);
+      final bytes = provider.toContainerBytes();
+      bytes[4] = 0;
+      expect(
+        () => FileBlobProvider.parseContainer(bytes),
+        throwsA(havingCode('container-too-new')),
+      );
+    });
   });
 
   group('Export / import (операции контура, PR-2)', () {
@@ -263,6 +289,40 @@ void main() {
         ),
         throwsA(isA<ColdRestoreException>()
             .having((e) => e.code, 'code', 'auth-fail')),
+      );
+    });
+
+    test('повреждённая запись MK (не base64) -> key-required', () async {
+      final exportSecrets = MemorySecretStore();
+      await putMasterKey(exportSecrets);
+      final bytes = await exportFixture(exportSecrets);
+
+      final importSecrets = MemorySecretStore();
+      await importSecrets.write(coldMkKey(userId), '%%%not-base64%%%');
+      expect(
+        () => importColdCopyFromFile(
+          storage: MemoryLocalStorage(),
+          secretStore: importSecrets,
+          userId: userId,
+          bytes: bytes,
+        ),
+        throwsA(havingRestoreCode('key-required')),
+      );
+    });
+
+    test('в контейнере нет манифестов -> no-copy (не auth-fail)', () async {
+      final secrets = MemorySecretStore();
+      await putMasterKey(secrets);
+      final emptyContainer =
+          FileBlobProvider.empty().toContainerBytes();
+      expect(
+        () => importColdCopyFromFile(
+          storage: MemoryLocalStorage(),
+          secretStore: secrets,
+          userId: userId,
+          bytes: emptyContainer,
+        ),
+        throwsA(havingRestoreCode('no-copy')),
       );
     });
 

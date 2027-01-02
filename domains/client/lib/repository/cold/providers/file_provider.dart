@@ -12,8 +12,10 @@
 //
 // Ошибки - ColdFormatException с машинными кодами (маппинг на ARB - PR-6):
 // `bad-header`, `container-too-new`, `container-truncated`, `hash-mismatch`.
-// Импорт дополнительно: `key-required`, `auth-fail`, `no-copy` (ColdRestore-
-// Exception; `blob-missing` и коды restore - из cold_restore.dart).
+// Импорт дополнительно (ColdRestoreException; `blob-missing` и коды restore -
+// из cold_restore.dart): `key-required` (нет/бит MK в secure storage),
+// `no-copy` (в контейнере нет манифестов), `auth-fail` (ключ не открыл
+// ни один манифест), `identity-mismatch` (копия другой личности).
 //
 // Privacy (RG1): содержание моделей не печатается никогда - только счётчики.
 library;
@@ -86,9 +88,15 @@ class FileBlobProvider implements ColdBlobProvider {
       }
     }
     final version = bytes[4];
-    if (version > kColdContainerVersion) {
+    if (version < 1 || version > kColdContainerVersion) {
       throw ColdFormatException('container-too-new',
-          'container version $version > $kColdContainerVersion');
+          'container version $version, supported 1..$kColdContainerVersion');
+    }
+    // Флаги/резерв пишутся нулями; неизвестный флаг при известной версии -
+    // fail-closed (D5): собрать такой контейнер могла бы только будущая
+    // сборка, которой мы не доверяем.
+    if (bytes[5] != 0 || bytes[6] != 0 || bytes[7] != 0) {
+      throw ColdFormatException('bad-header', 'unknown flags/reserved');
     }
     final bodyLength = _readU32(bytes, 44);
     if (bytes.length != kColdContainerHeaderLength + bodyLength) {
@@ -96,7 +104,7 @@ class FileBlobProvider implements ColdBlobProvider {
     }
     final body = Uint8List.sublistView(bytes, kColdContainerHeaderLength);
     final actualHash = bytes.sublist(12, 44);
-    if (!byteListsEqual(sha256.convert(body).bytes, actualHash)) {
+    if (!_byteListsEqual(sha256.convert(body).bytes, actualHash)) {
       throw ColdFormatException('hash-mismatch');
     }
     return FileBlobProvider._(_parseBody(body, _readU32(bytes, 8)));
@@ -167,7 +175,7 @@ class FileBlobProvider implements ColdBlobProvider {
     // Пути CAS-блоков неизменяемы (D4): перезапись другим содержимым -
     // ошибка вызывающего кода.
     final existing = _files[path];
-    if (existing != null && !byteListsEqual(existing, bytes)) {
+    if (existing != null && !_byteListsEqual(existing, bytes)) {
       throw StateError('immutable path overwritten: ${_shortPath(path)}');
     }
     _files[path] = Uint8List.fromList(bytes);
@@ -200,7 +208,7 @@ class FileBlobProvider implements ColdBlobProvider {
       path.length <= 24 ? path : '${path.substring(0, 21)}…';
 }
 
-bool byteListsEqual(List<int> a, List<int> b) {
+bool _byteListsEqual(List<int> a, List<int> b) {
   if (a.length != b.length) return false;
   for (var i = 0; i < a.length; i++) {
     if (a[i] != b[i]) return false;
@@ -209,7 +217,8 @@ bool byteListsEqual(List<int> a, List<int> b) {
 }
 
 /// Итог экспорта в файл: результат цикла контура + байты .kcb (null, если
-/// цикл не опубликовал: `key-required`, `idle`, `paused`, конфликт).
+/// цикл не опубликовал: `key-required` (нет MK), `idle`, `paused`,
+/// `pointer-conflict` (чужое устройство публикует), `error`).
 class ColdFileExportResult {
   ColdFileExportResult({required this.result, this.bytes});
 
@@ -267,8 +276,10 @@ Future<ColdFileExportResult> exportColdCopyToFile({
 /// иначе листинг manifests/) -> restore контура (PR-2, Fresh/Merge).
 /// Ошибки - [ColdFormatException] (`bad-header`, `container-too-new`,
 /// `container-truncated`, `hash-mismatch`) и [ColdRestoreException]
-/// (`key-required`, `auth-fail`, `no-copy`, коды restore).
-/// Сбой до записи локальное хранилище не трогает (I5).
+/// (`key-required` - нет/бит MK, `no-copy` - в контейнере нет манифестов,
+/// `auth-fail` - ключ не открыл ни один манифест, `identity-mismatch` -
+/// копия другой личности, коды restore). Сбой до записи локальное
+/// хранилище не трогает (I5).
 Future<ColdRestoreResult> importColdCopyFromFile({
   required LocalStorage storage,
   required SecretStore secretStore,
@@ -283,13 +294,21 @@ Future<ColdRestoreResult> importColdCopyFromFile({
   if (mkRaw == null || mkRaw.isEmpty) {
     throw ColdRestoreException('key-required');
   }
-  final mk = Uint8List.fromList(base64Decode(mkRaw));
+  final Uint8List mk;
+  try {
+    mk = Uint8List.fromList(base64Decode(mkRaw));
+  } on FormatException {
+    // Повреждённая запись MK: контур не обязан понимать секрет в чужом
+    // формате - дальше вести нечего (UI: «нужна фраза», PR-6).
+    throw ColdRestoreException('key-required', 'master key is not base64');
+  }
   final subkeys = await deriveSubkeys(mk);
 
-  final manifest = await _discoverManifest(provider, dataKey: subkeys.dataKey);
-  if (manifest == null) {
-    throw ColdRestoreException('auth-fail');
+  final found = await _discoverManifest(provider, dataKey: subkeys.dataKey);
+  if (found.manifest == null) {
+    throw ColdRestoreException(found.hasCopy ? 'auth-fail' : 'no-copy');
   }
+  final manifest = found.manifest!;
   if (manifest.identity.userId != userId) {
     // Копия другой личности в контейнер не импортируется: restore строит
     // Fresh/Merge вокруг личности манифеста (D12), а MK мы взяли для [userId].
@@ -306,15 +325,19 @@ Future<ColdRestoreResult> importColdCopyFromFile({
   );
 }
 
-/// Обнаружение манифеста в контейнере (D4). Ключ не открыл ни указатель, ни
-/// один манифест при их наличии - null (вызывающий код отличит `auth-fail`
-/// от `no-copy` по наличию путей).
-Future<ColdManifest?> _discoverManifest(
+/// Обнаружение манифеста в контейнере (D4): указатель валиден - он; иначе
+/// листинг manifests/ и максимальный открывшийся seq. [hasCopy] - есть ли в
+/// контейнере хоть один кандидат на манифест: false - «копии нет» (`no-copy`),
+/// true при null-манифесте - «ключ не открыл ни один» (`auth-fail`).
+Future<({bool hasCopy, ColdManifest? manifest})> _discoverManifest(
   FileBlobProvider provider, {
   required Uint8List dataKey,
 }) async {
   final paths = await provider.list('manifests/');
   final hasPointer = (await provider.get(ColdCloudLayout.pointerPath)) != null;
-  if (paths.isEmpty && !hasPointer) return null;
-  return discoverColdManifest(provider, dataKey: dataKey);
+  if (paths.isEmpty && !hasPointer) return (hasCopy: false, manifest: null);
+  return (
+    hasCopy: true,
+    manifest: await discoverColdManifest(provider, dataKey: dataKey),
+  );
 }
