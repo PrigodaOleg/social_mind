@@ -40,6 +40,9 @@ class FakeSttEngine implements SttEngine {
   Future<bool> available() async => engineAvailable;
 
   @override
+  Future<String?> modelTag() async => 'test-model';
+
+  @override
   Future<SttResult> transcribe(SttRequest request, SttCancel cancel) {
     transcribeCalls++;
     requestedLanguages.add(request.language);

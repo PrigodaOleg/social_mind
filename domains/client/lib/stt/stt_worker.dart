@@ -22,12 +22,15 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'stt_engine.dart';
+import 'stt_language.dart';
 import 'whisper_ffi.dart';
 
 /// Параметры whisper v1 (дизайн 3.4 + корректировка спайка 8.4, п.1):
 const int kMaxThreads = 8; // n_threads = min(8, cores) — было min(4, cores)
 const double kNoSpeechThold = 0.6;
 const int kLangDetectSamples = 16000 * 30; // первые 30 с
+
+const SttLanguageResolver resolver = SttLanguageResolver();
 
 /// Время жизни воркера после опустошения очереди (контекст ~+200–560 МБ).
 const Duration kWorkerIdleLifetime = Duration(seconds: 30);
@@ -90,13 +93,14 @@ class SttWorker {
   Future<WhisperOutput?> transcribe({
     required Float32List pcm,
     required String language,
+    required String uiLanguage,
     required int threads,
     required SttCancel cancel,
   }) {
     _bumpIdle();
     final pending = _Pending(cancel);
     _pending[pending.id] = pending;
-    _toWorker.send(['transcribe', pending.id, pcm, language, threads]);
+    _toWorker.send(['transcribe', pending.id, pcm, language, threads, uiLanguage]);
     return pending.completer.future;
   }
 
@@ -115,10 +119,16 @@ class SttWorker {
     if (_disposed) return;
     _disposed = true;
     _idleTimer.cancel();
+    // Сначала флаг шима: если whisper_full ещё едет в соседнем изоляте,
+    // прерываем (native-ответ может не успеть — pendings завершаем сами).
     try {
-      // Контекст освобождает воркер сам (whisper_free — D9), затем умирает.
+      _toWorker.send(['abort']);
       _toWorker.send(['free']);
     } catch (_) {}
+    for (final pending in _pending.values) {
+      pending.completer.complete(null);
+    }
+    _pending.clear();
     try {
       await _dead.future.timeout(const Duration(seconds: 2), onTimeout: () {});
     } catch (_) {}
@@ -127,15 +137,18 @@ class SttWorker {
   }
 
   void _onReply(dynamic message) {
+    if (_disposed) return;
     if (message is! List || message.isEmpty) return;
     final op = message[0] as String;
     switch (op) {
       case 'ready':
+        _bumpIdle();
         _ready = true;
         _readyOnce.complete();
       case 'initFailed':
         _readyOnce.completeError(StateError('${message.length > 1 ? message[1] : 'init failed'}'));
       case 'done':
+        _bumpIdle();
         final pending = _pending.remove(message[1] as int);
         if (pending == null) return;
         final map = (message[2] as Map).cast<String, Object?>();
@@ -155,11 +168,13 @@ class SttWorker {
           engineMs: (map['ms'] as num?)?.toInt() ?? 0,
         ));
       case 'failed':
+        _bumpIdle();
         final pending = _pending.remove(message[1] as int);
         if (pending == null) return;
         pending.completer
             .completeError(StateError('${message.length > 2 ? message[2] : 'failed'}'));
       case 'aborted':
+        _bumpIdle();
         final pending = _pending.remove(message[1] as int);
         if (pending == null) return;
         pending.completer.complete(null);
@@ -213,12 +228,16 @@ Future<void> _workerMain(List<SendPort> ports) async {
         final pcm = cmd[2] as Float32List;
         final language = cmd[3] as String;
         final threads = ((cmd[4] as num?)?.toInt() ?? kMaxThreads).clamp(1, kMaxThreads);
+        final uiLanguage = cmd.length > 5 ? cmd[5] as String : 'ru';
         if (ctx == null) {
           mainPort.send(['failed', id, 'not initialized']);
           break;
         }
         // Язык (2.8): 'auto' — ограниченный детект по первым 30 с, только
-        // p_ru/p_en; иначе принудительный язык (полный автодетект не используется).
+        // p_ru/p_en, С ПОРОГАМИ (argmax >= 0.2, |diff| >= 0.10) и запасом в
+        // язык интерфейса; одиночное множество — принудительный язык.
+        // 'auto' в whisper_full не подаётся НИКОГДА (полный автодетект
+        // по всем языкам запрещён дизайном).
         int langId;
         String actualLang;
         if (language == 'auto') {
@@ -228,14 +247,13 @@ Future<void> _workerMain(List<SendPort> ports) async {
                   ? Float32List.fromList(pcm.sublist(0, kLangDetectSamples))
                   : pcm,
               threads);
-          final ruId = native.langId('ru');
-          final enId = native.langId('en');
-          if (detect != null && ruId >= 0 && enId >= 0) {
-            langId = detect.pRu >= detect.pEn ? ruId : enId;
-            actualLang = detect.pRu >= detect.pEn ? 'ru' : 'en';
-          } else {
-            langId = -1;
-            actualLang = 'auto';
+          actualLang = detect == null
+              ? (uiLanguage == 'en' ? 'en' : 'ru')
+              : resolver.chooseFromDetect(SttLanguageSetting.auto,
+                  pRu: detect.pRu, pEn: detect.pEn, uiLanguage: uiLanguage);
+          langId = native.langId(actualLang);
+          if (langId < 0) {
+            langId = native.langId('ru'); // недостижимо для ru/en, guard
           }
         } else {
           langId = native.langId(language);

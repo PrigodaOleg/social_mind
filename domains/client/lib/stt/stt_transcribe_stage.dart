@@ -62,12 +62,19 @@ class TranscribeStage extends ThoughtStage {
   /// Время последнего сбоя по мысли (для бэкофа) — в памяти.
   final Map<String, DateTime> _lastFailure = {};
 
-  /// Текущая задача (для abort конвейера).
-  final Map<String, SttCancel> _cancels = {};
+  /// Модель активной задачи (мета/бэкоф-записи).
+  String _currentModel = '';
+
+  /// Текущие задачи (для abort конвейера): cancel + движок — флаг шима
+  /// доходит до натива (D9), не только до Dart-стороны.
+  final Map<String, _ActiveTask> _cancels = {};
 
   @override
   void abort(String thoughtId) {
-    _cancels.remove(thoughtId)?.cancel();
+    final active = _cancels.remove(thoughtId);
+    if (active == null) return;
+    active.cancel.cancel();
+    active.engine.cancelCurrent();
   }
 
   @override
@@ -104,18 +111,26 @@ class TranscribeStage extends ThoughtStage {
     // счётчик живёт в документе — переживает краш, D4).
     final meta = SttMeta.fromJson(meta0?.toJson() ?? {});
     final attempt = meta.attempt + 1;
+    // Имя модели для меты (атрибуция RTF/RSS фермы) — от движка.
+    String modelTag;
+    try {
+      modelTag = await engine.modelTag() ?? meta.model;
+    } catch (_) {
+      return false;
+    }
+    _currentModel = modelTag;
     await context.save(thought.copyWith(
       status: RawThought.statusTranscribing,
       metaJson: SttMeta.write(thought.metaJson, SttMeta(
         v: kSttMetaVersion,
         engine: engine.id,
-        model: meta.model,
+        model: modelTag,
         attempt: attempt,
       )),
     ));
 
     final cancel = SttCancel();
-    _cancels[thought.id] = cancel;
+    _cancels[thought.id] = _ActiveTask(cancel, engine);
     try {
       // 3.5.5: чтение → PCM → пред-чек энергии (до Init, D11/спайк 8.4).
       final Uint8List bytes;
@@ -200,7 +215,7 @@ class TranscribeStage extends ThoughtStage {
         metaJson: SttMeta.write(fresh.metaJson, SttMeta(
           v: kSttMetaVersion,
           engine: engine.id,
-          model: meta.model,
+          model: modelTag,
           lang: chosenLang,
           ms: finalResult.engineMs,
           durMs: pcm.durationMs,
@@ -246,7 +261,7 @@ class TranscribeStage extends ThoughtStage {
         metaJson: SttMeta.write(fresh.metaJson, SttMeta(
           v: kSttMetaVersion,
           engine: engine.id,
-          model: docMeta?.model ?? meta?.model ?? '',
+          model: docMeta?.model ?? _currentModel,
           ms: 0,
           durMs: durMs,
           attempt: docMeta?.attempt ?? attempt,
@@ -272,7 +287,7 @@ class TranscribeStage extends ThoughtStage {
       metaJson: SttMeta.write(fresh.metaJson, SttMeta(
         v: kSttMetaVersion,
         engine: engineId,
-        model: docMeta?.model ?? '',
+        model: docMeta?.model ?? _currentModel,
         ms: 0,
         attempt: docMeta?.attempt ?? attempt,
         error: error,
@@ -280,4 +295,13 @@ class TranscribeStage extends ThoughtStage {
     ));
     return false;
   }
+}
+
+/// Активная задача: токен отмены + движок (abort зовёт cancelCurrent —
+/// флаг C-шима, воркер сам освобождает контекст, D9).
+class _ActiveTask {
+  const _ActiveTask(this.cancel, this.engine);
+
+  final SttCancel cancel;
+  final SttEngine engine;
 }

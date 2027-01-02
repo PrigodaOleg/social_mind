@@ -89,6 +89,10 @@ abstract class SttEngine {
   /// Модель на диске / права / локаль on-device.
   Future<bool> available();
 
+  /// Имя модели для `metaJson.stt.model` ('small-q5_1'/'base-q5_1'/'ru-RU');
+  /// null — не фиксируется (заглушки).
+  Future<String?> modelTag() async => null;
+
   Future<SttResult> transcribe(SttRequest request, SttCancel cancel);
 
   /// Прервать текущую задачу (если идёт) — флаг шима, не isolate.kill.
@@ -108,6 +112,9 @@ class UnavailableSttEngine implements SttEngine {
 
   @override
   Future<bool> available() async => false;
+
+  @override
+  Future<String?> modelTag() async => null;
 
   @override
   Future<SttResult> transcribe(SttRequest request, SttCancel cancel) async =>

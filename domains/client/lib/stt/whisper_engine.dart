@@ -37,6 +37,10 @@ class WhisperSttEngine implements SttEngine {
   @override
   String get id => 'whisper.cpp';
 
+  /// Имя модели для metaJson.stt.model (атрибуция RTF/RSS фермы, 8.4).
+  @override
+  Future<String?> modelTag() async => model;
+
   @override
   bool get onDeviceOnly => true;
 
@@ -62,6 +66,7 @@ class WhisperSttEngine implements SttEngine {
       final output = await _worker!.transcribe(
         pcm: request.pcm16k,
         language: request.language,
+        uiLanguage: request.uiLanguage,
         threads: sttThreads(),
         cancel: cancel,
       );

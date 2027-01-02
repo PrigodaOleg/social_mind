@@ -154,11 +154,14 @@ void main() {
         everyElement(endsWith('ggml-small-q5_1.bin')));
   });
 
-  test('обрыв сервера -> error, .part остаётся (повтор с нуля - v1.1)',
+  test('обрыв/короткий ответ -> не записан; .part-наследник не считается моделью',
       () async {
     final dir = _makeDir();
-    // Сырой сокет: обещали 1000 байт, отдали 100 и порвали соединение -
-    // честный обрыв потока (не «короткий, но валидный» ответ).
+    // Сырой сокет: обещали content-length 1000, отдали 100 байт и закрыли
+    // соединение. Исходы по платформам честно различаются: Windows может
+    // читать FIN как конец потока -> хеш не сошёлся -> corrupt (.part
+    // удалён); POSIX -> исключение чтения -> error (.part остаётся).
+    // Общий инвариант: модель НЕ записана.
     final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(server.close);
     server.listen((sock) {
@@ -170,13 +173,20 @@ void main() {
         Uri.parse('http://127.0.0.1:${server.port}/f.bin'),
         sha256: 'a' * 64);
     await store.download('small-q5_1');
-    expect(store.state.error, isNotEmpty);
+    expect(
+      store.state.error.isNotEmpty || store.state.corrupt,
+      isTrue,
+      reason: 'state: ${store.state.error} corrupt=${store.state.corrupt}',
+    );
     expect(await store.has('small-q5_1'), isFalse);
-    final part = Directory('${dir.path}/stt-models')
-        .listSync()
-        .whereType<File>()
-        .where((f) => f.path.endsWith('.part'));
-    expect(part, isNotEmpty);
+    // Семантика .part-наследника (обрыв прошкого прогона): файл есть,
+    // модели нет; повтор с нуля - v1.1.
+    final modelsDir = Directory('${dir.path}/stt-models');
+    await modelsDir.create(recursive: true);
+    final leftover = File('${modelsDir.path}/ggml-small-q5_1.bin.part');
+    await leftover.writeAsBytes(bytesOf(10));
+    expect(await store.has('small-q5_1'), isFalse);
+    expect(await store.pathFor('small-q5_1'), isNull);
   });
 
   test('SHA-256 каталога запинены значениями спайка 8.4', () {

@@ -99,6 +99,24 @@ void main() {
     });
   });
 
+    test('сторож импортов: lib/stt/** не импортирует local_storage/remote_storage',
+        () {
+      final dir = Directory('lib/stt');
+      final offenders = <String>[];
+      for (final file in dir
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.dart'))) {
+        for (final line in file.readAsLinesSync()) {
+          if (line.contains('local_storage') ||
+              line.contains('remote_storage')) {
+            offenders.add('${file.path}: $line');
+          }
+        }
+      }
+      expect(offenders, isEmpty);
+    });
+
   test('стадия - from raw_audio, язык из настройки, не из хранилища', () {
     const settings = SttSettings(language: SttLanguageSetting.ru);
     expect(

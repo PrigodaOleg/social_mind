@@ -1,19 +1,21 @@
 /// Селектор движков (шаг 17, дизайн 2.2): первый доступный по платформенному
-/// порядку. PR 1 — только whisper на Android; iOS получит [apple, whisper]
-/// в PR 3; web/desktop — пусто (UnavailableSttEngine, D13).
+/// порядку. Фабрика платформы — условный импорт: dart:io — whisper на
+/// Android; web — пусто (D13; iOS получит [apple, whisper] в PR 3).
 /// «Уточнить» (PR 2/3) = принудительно whisper с языком из листа.
+///
+/// dart:ffi-граф (whisper_engine/worker/ffi) не импортируется в web-ветке
+/// вообще — web-сборка его не компилирует (фикс CI: dart:ffi is not
+/// available on this platform).
 library;
-
-import 'package:flutter/foundation.dart';
 
 import 'stt_engine.dart';
 import 'stt_model_store.dart';
-import 'whisper_engine.dart';
+import 'stt_model_factory_stub.dart'
+    if (dart.library.io) 'stt_model_factory_io.dart';
 
 class SttEngineSelector {
-  SttEngineSelector({
-    required List<SttEngine> registry,
-  }) : _registry = registry;
+  const SttEngineSelector({required List<SttEngine> registry})
+      : _registry = registry;
 
   final List<SttEngine> _registry;
 
@@ -30,13 +32,6 @@ class SttEngineSelector {
   }
 
   /// PR 1: Android — [whisper]; прочие платформы — пусто (iOS — PR 3).
-  static SttEngineSelector forPlatform({required SttModelStore modelStore}) {
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      return SttEngineSelector(
-          registry: [WhisperSttEngine(modelStore: modelStore)]);
-    }
-    return const SttEngineSelector._empty();
-  }
-
-  const SttEngineSelector._empty() : _registry = const [];
+  static SttEngineSelector forPlatform({required SttModelStore modelStore}) =>
+      createPlatformSelector(modelStore);
 }
