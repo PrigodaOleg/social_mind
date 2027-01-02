@@ -41,6 +41,10 @@ class RawThought extends Model {
   /// Запись не удалась (отказ права, исключение, потеря исходника).
   static const statusFailed = 'failed';
 
+  /// Заявка на расшифровку подана, движок работает (шаг 17): новая
+  /// статус-строка, аддитивно - старый клиент показывает сырую строку (R7).
+  static const statusTranscribing = 'transcribing';
+
   /// Захвачена голосом.
   static const sourceVoice = 'voice';
 
@@ -72,6 +76,7 @@ class RawThought extends Model {
     this.audioChannels = 1,
     List<String>? markers,
     this.endReason = '',
+    this.metaJson = '',
   }) : markers = markers ?? <String>[];
 
   RawThought.fromJson(super.json)
@@ -93,6 +98,7 @@ class RawThought extends Model {
             marker?.toString() ?? '',
         ],
         endReason = (json['endReason'] ?? '') as String,
+        metaJson = (json['metaJson'] ?? '') as String,
         super.fromJson();
 
   @override
@@ -147,6 +153,13 @@ class RawThought extends Model {
   /// штатная остановка пользователем.
   final String endReason;
 
+  /// Мета конвейера по стадиям (шаг 17, дизайн 4.1): JSON-строка, ключи
+  /// по стадиям (`stt` - 17, `cls` - 18), каждая стадия пишет read-modify-
+  /// write. Умолчание '' - поле аддитивное: незнакомое поле старым клиентом
+  /// игнорируется (models_test). Новых методов хранилища не требует -
+  /// `ModelBox.modelData` хранит сериализованный JSON.
+  final String metaJson;
+
   /// Маркеры, разобранные в [ThoughtMarker]: malformed-строки и строки
   /// неизвестного вида отфильтровываются (геттер - не поле документа).
   List<ThoughtMarker> get parsedMarkers => [
@@ -176,6 +189,7 @@ class RawThought extends Model {
     int? audioChannels,
     List<String>? markers,
     String? endReason,
+    String? metaJson,
   }) {
     // Связи переносятся копией из Model.copyWithLinks: маршрутизация синка
     // (Repository._getParent -> кластер домена через контейнер) идет по
@@ -196,6 +210,7 @@ class RawThought extends Model {
       audioChannels: audioChannels ?? this.audioChannels,
       markers: markers ?? List<String>.from(this.markers),
       endReason: endReason ?? this.endReason,
+      metaJson: metaJson ?? this.metaJson,
     ));
   }
 
@@ -214,6 +229,7 @@ class RawThought extends Model {
       'audioChannels': audioChannels,
       'markers': markers,
       'endReason': endReason,
+      'metaJson': metaJson,
     });
 
   @override
@@ -230,6 +246,7 @@ class RawThought extends Model {
         audioChannels,
         markers,
         endReason,
+        metaJson,
       ];
 }
 

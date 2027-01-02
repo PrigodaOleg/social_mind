@@ -1,9 +1,17 @@
 ﻿import 'dart:async';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:kinnee/capture/capture_audio_store_factory.dart';
 import 'package:kinnee/capture/thought_capture.dart';
 import 'package:kinnee/capture/thought_recovery.dart';
+import 'package:kinnee/stt/stt_gate.dart';
+import 'package:kinnee/stt/stt_model_store.dart';
+import 'package:kinnee/stt/stt_selector.dart';
+import 'package:kinnee/stt/stt_language.dart';
+import 'package:kinnee/stt/stt_transcribe_stage.dart';
+import 'package:kinnee/capture/thought_pipeline.dart';
 import 'ui/ui.dart';
 import 'ui/capture/capture_overlay.dart';
 import 'ui/navigation.dart';
@@ -33,6 +41,12 @@ class _AppState extends State<App> {
   CaptureBloc? _captureBloc;
   WorkshopBloc? _workshopBloc;
 
+  // Шаг 17: конвейер расшифровки, лоадер моделей и гейт переднего плана.
+  ThoughtPipeline? _sttPipeline;
+  SttModelStore? _sttModelStore;
+  final ForegroundTracker _sttForeground = ForegroundTracker();
+  final ValueNotifier<bool> _sttModelMissing = ValueNotifier<bool>(false);
+
   @override
   void initState() {
     super.initState();
@@ -57,18 +71,97 @@ class _AppState extends State<App> {
     // готовности репозитория обращение бросает LateInitializationError -
     // глотаем, сигнал придёт и при следующем resume.
     _lifecycle = AppLifecycleListener(onResume: () {
+      _sttForeground.foreground = true;
       try {
         Repository.instance.wakeRemoteStorages();
       } catch (_) {}
+      // Шаг 17 (3.1): onResume - kick (свернувшиеся мысли разгребаются).
+      unawaited(_sttPipeline?.kick());
     }, onPause: () {
       // Свернули/заблокировали экран при записи (5.3): финализировать,
       // не терять. bloc игнорирует в idle-фазе - без записи no-op.
+      _sttForeground.foreground = false;
       _captureBloc?.add(const CaptureLifecyclePaused());
     });
   }
 
   void _onLink(Uri uri) {
     _routerDelegate.setNewRoutePath(uri);
+  }
+
+  /// Конвейер расшифровки (шаг 17, 8.1): стадии, saver = Repository.saveModel,
+  /// reader = getModelNow (3.5.8), кандидаты - голосовые raw_audio инбокса
+  /// личного домена (3.1), гейты - передний план / не идёт запись (3.2).
+  void _ensureSttPipeline(Repository repo) {
+    if (_sttPipeline != null) return;
+    final modelStore = _sttModelStore ??= SttModelStore(
+      isWifi: _checkWifi,
+    );
+    final stage = TranscribeStage(
+      selector: SttEngineSelector.forPlatform(modelStore: modelStore),
+      audioStore: createPlatformAudioStore(),
+      settingsProvider: () {
+        try {
+          return SttSettings(
+            language: sttLanguageFromOperational(
+              repo.localStorage.getOperational(kSttLanguageSettingKey),
+            ),
+          );
+        } catch (_) {
+          return const SttSettings();
+        }
+      },
+      modelMissingSignal: _sttModelMissing,
+      uiLanguage:
+          WidgetsBinding
+                  .instance.platformDispatcher.locale.languageCode ==
+              'en'
+          ? 'en'
+          : 'ru',
+    );
+    _sttPipeline = ThoughtPipeline(
+      stages: [stage],
+      saver: (copy) => repo.saveModel(copy),
+      reader: (id) => repo.getModelNow<RawThought>(id),
+      candidates: () async {
+        try {
+          final domain = repo.personalDomain();
+          final inbox = repo.thoughtInboxOf(domain);
+          if (inbox == null) return const <RawThought>[];
+          final thoughts = repo
+              .getModels<RawThought>(inbox.children.keys.toList())
+              .values
+              .toList();
+          return thoughts
+              .where((t) =>
+                  t.status == RawThought.statusRawAudio &&
+                  t.source == RawThought.sourceVoice)
+              .toList();
+        } catch (error) {
+          print('SttPipeline: candidates failed: $error');
+          return const <RawThought>[];
+        }
+      },
+      newTasksAllowed: SttGates.all(
+        isForeground: () => _sttForeground.isForeground,
+        isRecording: () => _captureBloc?.controller.isRecording ?? false,
+      ),
+    );
+    // kick после финализации (2.2): контроллер создаётся в builder'е -
+    // конвейер подставляется при следующей сборке и в locateUser ниже.
+    _captureController?.pipeline = _sttPipeline;
+  }
+
+  /// Гейт Wi-Fi для загрузки small (Q2): connectivity_plus; сбой - true
+  /// (не блокировать загрузку ложным «не Wi-Fi»).
+  Future<bool> _checkWifi() async {
+    try {
+      final results = await Connectivity().checkConnectivity();
+      return results.contains(ConnectivityResult.wifi) ||
+          results.contains(ConnectivityResult.ethernet);
+    } catch (_) {
+      return true;
+    }
   }
 
   @override
@@ -133,6 +226,10 @@ class _AppState extends State<App> {
     // Захват мысли (шаг 16): восстановление прерванных записей (краш
     // события не даёт - строка лечится на старте устройства записи).
     unawaited(ThoughtRecovery.run(repository));
+    // Шаг 17 (3.1): конвейер расшифровки - kick сразу после ThoughtRecovery
+    // (лечит зависшие transcribing и подхватывает raw_audio).
+    _ensureSttPipeline(repository);
+    unawaited(_sttPipeline?.kick());
     // Публикатор push-интертов: мои модели уехали в облако -> интент для
     // релея (см. lib/notifications/push_intent_publisher.dart). Самозакрепляется
     // подпиской в репозитории; пуш-фича не критична, ошибки пишутся в логи.
@@ -238,6 +335,12 @@ class _AppState extends State<App> {
             repository: _routerDelegate.repository,
             captureController: captureBloc.controller,
           );
+          // Шаг 17: контроллеру захвата нужен конвейер для kick после
+          // финализации - подставляем на первой сборке (bloc создаётся
+          // лениво, locateUser мог отработать раньше).
+          if (_sttPipeline != null) {
+            captureBloc.controller.pipeline ??= _sttPipeline;
+          }
           return Stack(
             children: [
               MultiBlocProvider(

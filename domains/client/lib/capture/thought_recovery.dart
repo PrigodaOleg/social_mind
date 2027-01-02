@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
@@ -50,9 +51,65 @@ class ThoughtRecovery {
     if (thoughts.isEmpty) return;
     final store = createPlatformAudioStore();
     for (final thought in thoughts) {
-      if (thought.status != RawThought.statusRecording) continue;
-      await recoverRecording(repo, store, thought);
+      if (thought.status == RawThought.statusRecording) {
+        await recoverRecording(repo, store, thought);
+        continue;
+      }
+      // Шаг 17 (D15): зависшая заявка transcribing лечится здесь же -
+      // только на устройстве с исходником.
+      await recoverTranscribing(repo, store, thought);
     }
+  }
+
+  /// Строка `transcribing` на ЭТОМ устройстве (дизайн 6): попытка №2
+  /// лечится в failed/crash (нативный крэш - сторож по attempt в документе),
+  /// первая - raw_audio (повтор). Без исходника документ не трогаем.
+  static Future<void> recoverTranscribing(
+    Repository repo,
+    CaptureAudioStore store,
+    RawThought thought,
+  ) async {
+    if (thought.status != RawThought.statusTranscribing) return;
+    bool hasSource;
+    try {
+      hasSource = await store.has(thought.audioPath);
+    } catch (_) {
+      hasSource = false;
+    }
+    if (!hasSource) return; // чужое устройство - не трогаем (D6)
+    final attempt = _sttAttemptOf(thought);
+    await repo.saveModel(thought.copyWith(
+      status: attempt >= 2
+          ? RawThought.statusFailed
+          : RawThought.statusRawAudio,
+      metaJson: attempt >= 2 ? _markCrash(thought.metaJson) : thought.metaJson,
+    ));
+  }
+
+  static int _sttAttemptOf(RawThought thought) {
+    try {
+      final map = jsonDecode(thought.metaJson);
+      if (map is Map && map['stt'] is Map) {
+        return ((map['stt'] as Map)['attempt'] as num?)?.toInt() ?? 0;
+      }
+    } catch (_) {}
+    return 0;
+  }
+
+  /// Пометить failed/crash в metaJson.stt (RMW - чужие ключи сохраняются).
+  static String _markCrash(String metaJson) {
+    try {
+      final root = jsonDecode(metaJson);
+      if (root is Map) {
+        final stt = (root['stt'] is Map)
+            ? Map<String, Object?>.from(root['stt'] as Map)
+            : <String, Object?>{};
+        stt['error'] = 'crash';
+        root['stt'] = stt;
+        return jsonEncode(root);
+      }
+    } catch (_) {}
+    return metaJson;
   }
 
   /// Строка `recording` на ЭТОМ устройстве (устройство записи лечит строку

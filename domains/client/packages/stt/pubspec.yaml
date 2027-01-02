@@ -1,0 +1,22 @@
+name: stt
+description: >-
+  On-device STT: whisper.cpp (MIT) via a thin dart:ffi binding.
+  CPU-only Android build (arm64-v8a / armeabi-v7a / x86_64); iOS xcframework
+  is a stub completed in PR 3 (Apple engine step).
+version: 0.1.0
+homepage: https://kinnee.app
+publish_to: none
+
+environment:
+  sdk: '>=3.13.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  ffi: ^2.1.0
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        ffiPlugin: true

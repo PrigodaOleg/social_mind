@@ -80,6 +80,14 @@ dependencies:
   hashlib: ^2.3.4
   archive: ^4.7.1
 
+  # stt (шаг 17): FFI-пакет stt (whisper.cpp MIT, см. packages/stt);
+  # ffi — байндинг C-шима в lib/stt/whisper_ffi.dart (только dart:io платформы).
+  stt:
+    path: packages/stt
+  ffi: ^2.1.0
+  # SHA-256 скачанной ggml-модели (пин в коде, дизайн 3.6.4).
+  crypto: ^3.0.3
+
   # capture (шаг 16): запись голоса (WAV PCM 16кГц/mono), амплитуда волны,
   # события прерываний, wakelock на время записи, минимальный плеер.
   # record 7.2.0: WAV из коробки на Android/iOS/macOS/web (новый рекордер).

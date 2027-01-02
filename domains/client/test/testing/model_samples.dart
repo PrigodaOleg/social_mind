@@ -57,7 +57,7 @@ final samples = <String, Model>{
     ..parents['d1'] = 'Domain',
   'RawThought': RawThought(
     source: RawThought.sourceVoice,
-    status: RawThought.statusRawAudio,
+    status: RawThought.statusTranscribing,
     createdAt: DateTime.utc(2026, 12, 30, 14, 20, 13),
     text: '',
     transcript: '',
@@ -68,6 +68,8 @@ final samples = <String, Model>{
     audioChannels: 1,
     markers: ['branch:12500', 'important:48210'],
     endReason: '',
+    metaJson:
+        '{"stt":{"v":1,"engine":"whisper.cpp","model":"small-q5_1","attempt":1}}',
   )..parents['inbox1'] = 'ThoughtInbox',
   // RFC #211 PR-1: метаданные копии - op-items, синком не ездят (D1).
   // В иерархии не участвуют (в kAllowedParentTypes не входят), parents

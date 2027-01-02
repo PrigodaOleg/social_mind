@@ -9,6 +9,7 @@ import 'package:uuid/uuid.dart';
 import 'audio_capture_service.dart';
 import 'capture_audio_store_factory.dart';
 import 'capture_metrics.dart';
+import 'thought_pipeline.dart';
 import 'thought_recovery.dart';
 import 'wav_header.dart';
 
@@ -87,6 +88,10 @@ class ThoughtCaptureController {
         metrics = metrics ?? CaptureMetrics(),
         _stopwatchFactory = stopwatchFactory ?? Stopwatch.new;
 
+  /// Конвейер шага 17 (инъекция из app.dart): kick сразу после финальной
+  /// saveModel (дизайн 2.2 - не по таймеру и не после закрытия оверлея).
+  ThoughtPipeline? pipeline;
+
   final Repository _repo;
   AudioCaptureService? _audio;
   CaptureAudioStore? _store;
@@ -99,6 +104,9 @@ class ThoughtCaptureController {
   /// не состояние bloc - обновления приходят из потока сервиса чаще
   /// событий UI (обновлять стейт bloc на каждый тик амплитуды нельзя).
   final ValueNotifier<double> amplitudeDbFs = ValueNotifier<double>(0);
+
+  /// Идёт ли запись (гейт конвейера STT: во время записи новых задач нет).
+  bool get isRecording => _take != null;
 
   /// События платформы «запись кончилась сама» (звонок/ошибка, D8):
   /// bloc подписывается на первое зажатие и финализирует.
@@ -113,7 +121,6 @@ class ThoughtCaptureController {
   StreamSubscription<double>? _amplitudeSub;
 
   /// Есть ли активный голосовой захват.
-  bool get isRecording => _take != null;
 
   AudioCaptureService get _service => _audio ??= RecordAudioCaptureService();
 
@@ -281,12 +288,21 @@ class ThoughtCaptureController {
       alphaLog('capture.audio_save.failed', id: thought.audioPath, error: error);
     }
     metrics.record('release', take.stopwatch.elapsedMilliseconds);
+    _kickPipeline(thought);
     return VoiceResult(
       outcome: VoiceOutcome.saved,
       thoughtId: thought.id,
       durationMs: durationMs,
       markersCount: take.markers.length,
     );
+  }
+
+  /// kick конвейера расшифровки (2.2/3.1): сразу за финальной saveModel
+  /// (raw_audio). Приоритет - свежая мысль в голову FIFO.
+  void _kickPipeline(RawThought thought) {
+    try {
+      unawaited(pipeline?.kick(priority: thought));
+    } catch (_) {}
   }
 
   /// Прерывание (D8): звонок/фон/ошибка/лимит - финализировать, не терять.
@@ -341,6 +357,7 @@ class ThoughtCaptureController {
       alphaLog('capture.audio_save_interrupt.failed', id: thought.audioPath, error: error);
     }
     metrics.record('interrupt', take.stopwatch.elapsedMilliseconds);
+    _kickPipeline(thought);
     return VoiceResult(
       outcome: VoiceOutcome.saved,
       thoughtId: thought.id,
