@@ -14,9 +14,10 @@ import 'dart:typed_data';
 
 import 'package:hashlib/hashlib.dart';
 
+import '../cold_blob_provider.dart';
 import 'cold_provider_exception.dart';
 
-class WebDavProvider {
+class WebDavProvider implements ColdBlobProvider {
   /// Базовый URL корня копии (например, DAV-папка приложения).
   final Uri baseUri;
   final String username;
@@ -52,6 +53,7 @@ class WebDavProvider {
 
   // --- Прimitives (ColdBlobProvider-контракт) ---
 
+  @override
   Future<Uint8List?> get(String path) async {
     final res = await _send('GET', path);
     if (res.statusCode == 200) {
@@ -66,6 +68,7 @@ class WebDavProvider {
     throw _errorOf('GET', res, await _drainBody(res));
   }
 
+  @override
   Future<void> put(String path, List<int> bytes) async {
     await _ensureParents(path);
     final res = await _send('PUT', path,
@@ -77,6 +80,7 @@ class WebDavProvider {
     _rememberEtag(path, res.headers.value(HttpHeaders.etagHeader));
   }
 
+  @override
   Future<bool> replacePointer(String path, List<int> bytes,
       {String? ifMatchHex}) async {
     // CAS по контракту порта: ifMatchHex - hex SHA-256 байт указателя,
@@ -102,9 +106,10 @@ class WebDavProvider {
     }
     await _ensureParents(path);
     final etag = _knownEtags[path];
+    // RFC 4918: If: (<"etag">) - etag с сервера уже в кавычках.
     final extraHeaders = <String, String>{
       'Content-Type': 'application/octet-stream',
-      if (etag != null) 'If': '(${Uri.encodeComponent(etag)})',
+      if (etag != null) 'If': '($etag)',
     };
     final res = await _send('PUT', path, body: bytes, extraHeaders: extraHeaders);
     final body = await _drainBody(res);
@@ -116,6 +121,7 @@ class WebDavProvider {
     return true;
   }
 
+  @override
   Future<List<String>> list(String prefix) async {
     // PROPFIND Depth 1 по папке префикса; href'ы детей, без самой папки.
     final dirPath = prefix.endsWith('/') ? prefix : '$prefix/';
@@ -145,6 +151,7 @@ class WebDavProvider {
     return paths;
   }
 
+  @override
   Future<void> delete(String path) async {
     final res = await _send('DELETE', path);
     final body = await _drainBody(res);
@@ -183,28 +190,53 @@ class WebDavProvider {
     }
   }
 
+  /// Контракт: любой отказ сети/DNS/соединения (SocketException и прочие) -
+  /// ColdProviderException(transient); таймаут - тоже transient. Замечание
+  /// ревью: Future.timeout не отменяет in-flight I/O - сокет доживёт до
+  /// естественного завершения; close() провайдера (force) гасит их, серия
+  /// таймаутов без close не копится критично (контур ретраит с бэкоффом).
   Future<HttpClientResponse> _send(String method, String path,
       {List<int>? body, Map<String, String>? extraHeaders}) async {
-    final uri = _uri(path);
-    final request = await _client.openUrl(method, uri);
-    request.headers.set(
-        HttpHeaders.authorizationHeader,
-        'Basic ${base64Encode(utf8.encode('$username:$password'))}');
-    extraHeaders?.forEach(request.headers.set);
-    if (body != null) {
-      request.headers.contentLength = body.length;
-      request.add(body);
-    }
-    return await request.close().timeout(timeout, onTimeout: () {
+    try {
+      final uri = _uri(path);
+      final request = await _client.openUrl(method, uri);
+      request.headers.set(
+          HttpHeaders.authorizationHeader,
+          'Basic ${base64Encode(utf8.encode('$username:$password'))}');
+      extraHeaders?.forEach(request.headers.set);
+      if (body != null) {
+        request.headers.contentLength = body.length;
+        request.add(body);
+      }
+      return await request.close().timeout(timeout, onTimeout: () {
+        throw ColdProviderException(
+            ColdProviderErrorKind.transient, null, 'timeout: $method $path');
+      });
+    } on ColdProviderException {
+      rethrow;
+    } on Object catch (e) {
       throw ColdProviderException(
-          ColdProviderErrorKind.transient, null, 'timeout: $method $path');
-    });
+          ColdProviderErrorKind.transient, null, '$method $path failed: $e');
+    }
   }
 
+  /// Дренирование тела - тоже под таймаутом: сервер, отославший заголовки
+  /// и зависший на теле, не подвешивает вызов (контракт «ответ или
+  /// исключение»).
   Future<Uint8List> _drainBody(HttpClientResponse res) async {
     final builder = BytesBuilder(copy: false);
-    await for (final chunk in res) {
-      builder.add(chunk);
+    try {
+      await for (final chunk
+          in res.timeout(timeout, onTimeout: (sink) {
+        sink.addError(TimeoutException('body timeout'));
+      })) {
+        builder.add(chunk);
+      }
+    } on ColdProviderException {
+      rethrow;
+    } on Object catch (e) {
+      throw ColdProviderException(
+          ColdProviderErrorKind.transient, null, 'read body failed: $e');
     }
     return builder.takeBytes();
   }

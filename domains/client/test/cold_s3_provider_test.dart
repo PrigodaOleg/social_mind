@@ -3,7 +3,6 @@
 // проверяются сервером по форме (Authorization/x-amz-content-sha256),
 // маппинг ошибок (403-квота -> quota, 403 -> auth, 507 -> quota, 5xx),
 // условный PUT (If-Match 412 -> false), таймаут.
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';

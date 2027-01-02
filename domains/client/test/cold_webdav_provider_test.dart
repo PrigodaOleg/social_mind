@@ -2,7 +2,6 @@
 // HttpServer, эмуляция WebDAV-глаголов): PUT/GET/DELETE, MKCOL, Basic-auth,
 // ETag-указатель (конфликт -> false), маппинг ошибок (401/507/5xx) и
 // таймауты.
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -13,7 +12,7 @@ import 'package:kinnee/repository/cold/providers/cold_provider_exception.dart';
 import 'package:kinnee/repository/cold/providers/webdav_provider.dart';
 
 /// Минимальный WebDAV-сервер для тестов: карта путь (относительно
-/// /dav/cold) -> байты, ETag = "<len>-x", настраиваемые отказы.
+/// /dav/cold) -> байты, ETag = `<len>-x`, настраиваемые отказы.
 class _FakeDavServer {
   final Map<String, List<int>> files = {};
 

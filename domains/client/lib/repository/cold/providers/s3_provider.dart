@@ -13,10 +13,11 @@ import 'dart:typed_data';
 
 import 'package:hashlib/hashlib.dart';
 
+import '../cold_blob_provider.dart';
 import 'cold_provider_exception.dart';
 import 's3_signer.dart';
 
-class S3Provider {
+class S3Provider implements ColdBlobProvider {
   /// Path-style endpoint с бакетом: `https://s3.host/bucket` (или префикс
   /// внутри бакета - раскладка D4 начинается с него).
   final Uri endpoint;
@@ -52,6 +53,9 @@ class S3Provider {
             : query,
       );
 
+  /// Контракт: любой отказ сети/DNS/соединения - ColdProviderException
+  /// (transient); таймаут - тоже. Замечание ревью: Future.timeout не
+  /// отменяет in-flight I/O - close() провайдера (force) гасит такие сокеты.
   Future<HttpClientResponse> _send(String method, Uri uri,
       {List<int>? body, Map<String, String>? extraHeaders}) async {
     final payload = body ?? const [];
@@ -64,25 +68,43 @@ class S3Provider {
       timestamp: DateTime.now().toUtc(),
       payload: payload,
     );
-    final request = await _client.openUrl(method, uri);
-    request.headers.set(HttpHeaders.hostHeader,
-        uri.host + (uri.hasPort ? ':${uri.port}' : ''));
-    signed.forEach(request.headers.set);
-    extraHeaders?.forEach(request.headers.set);
-    if (payload.isNotEmpty) {
-      request.headers.contentLength = payload.length;
-      request.add(payload);
-    }
-    return await request.close().timeout(timeout, onTimeout: () {
+    try {
+      final request = await _client.openUrl(method, uri);
+      request.headers.set(HttpHeaders.hostHeader,
+          uri.host + (uri.hasPort ? ':${uri.port}' : ''));
+      signed.forEach(request.headers.set);
+      extraHeaders?.forEach(request.headers.set);
+      if (payload.isNotEmpty) {
+        request.headers.contentLength = payload.length;
+        request.add(payload);
+      }
+      return await request.close().timeout(timeout, onTimeout: () {
+        throw ColdProviderException(
+            ColdProviderErrorKind.transient, null, 'timeout: $method $uri');
+      });
+    } on ColdProviderException {
+      rethrow;
+    } on Object catch (e) {
       throw ColdProviderException(
-          ColdProviderErrorKind.transient, null, 'timeout: $method $uri');
-    });
+          ColdProviderErrorKind.transient, null, '$method $uri failed: $e');
+    }
   }
 
+  /// Дренирование тела под таймаутом: сервер, зависший на теле после
+  /// заголовков, не подвешивает вызов.
   Future<Uint8List> _drainBody(HttpClientResponse res) async {
     final builder = BytesBuilder(copy: false);
-    await for (final chunk in res) {
-      builder.add(chunk);
+    try {
+      await for (final chunk in res.timeout(timeout, onTimeout: (sink) {
+        sink.addError(TimeoutException('body timeout'));
+      })) {
+        builder.add(chunk);
+      }
+    } on ColdProviderException {
+      rethrow;
+    } on Object catch (e) {
+      throw ColdProviderException(
+          ColdProviderErrorKind.transient, null, 'read body failed: $e');
     }
     return builder.takeBytes();
   }
@@ -105,6 +127,7 @@ class S3Provider {
 
   // --- Прimitives (ColdBlobProvider-контракт) ---
 
+  @override
   Future<Uint8List?> get(String path) async {
     final uri = _uri(_key(path));
     final res = await _send('GET', uri);
@@ -118,6 +141,7 @@ class S3Provider {
     throw _errorOf('GET', res, body);
   }
 
+  @override
   Future<void> put(String path, List<int> bytes) async {
     final res = await _send('PUT', _uri(_key(path)), body: bytes);
     final body = await _drainBody(res);
@@ -125,6 +149,7 @@ class S3Provider {
     _rememberEtag(path, res.headers.value(HttpHeaders.etagHeader));
   }
 
+  @override
   Future<bool> replacePointer(String path, List<int> bytes,
       {String? ifMatchHex}) async {
     final etag = _knownEtags[path];
@@ -152,7 +177,11 @@ class S3Provider {
     return true;
   }
 
+  @override
   Future<List<String>> list(String prefix) async {
+    // Замечание ревью: канонизация query (RFC3986) может разойтись с
+    // кодированием Dart на проводе для спецсимволов префикса — проверка
+    // листинга на реальном S3/MinIO/R2 на ферме до прод-включения.
     final uri = _uri('', {'list-type': '2', 'prefix': prefix});
     final res = await _send('GET', uri);
     final body = await _drainBody(res);
@@ -167,6 +196,7 @@ class S3Provider {
     return keys;
   }
 
+  @override
   Future<void> delete(String path) async {
     final res = await _send('DELETE', _uri(_key(path)));
     final body = await _drainBody(res);
