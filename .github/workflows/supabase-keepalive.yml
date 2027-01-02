@@ -8,7 +8,7 @@
 # не попадают; в коде — только references секретов ниже).
 #
 # Free-tier проекты уходят в автопаузу после периода неактивности
-# (Supabase: >7 дней; Appwrite Cloud: собственная политика). Еженедельный
+# (Supabase: >7 дней; Appwrite Cloud: собственная политика). Ежедневный
 # authenticated REST-запрос — минимальная активность, сбрасывающая таймер:
 #   Supabase: GET /rest/v1/models?select=id&limit=1 (реальный SELECT к Postgres)
 #   Appwrite: GET /v1/databases (чтение списка баз проекта)
@@ -37,7 +37,7 @@ name: Supabase keepalive
 on:
   schedule:
     # Еженедельно, понедельник 06:00 UTC (окно автопаузы Supabase — 7 дней)
-    - cron: '0 6 * * 1'
+    - cron: '0 6 * * *'
   workflow_dispatch:
 
 permissions: {}
