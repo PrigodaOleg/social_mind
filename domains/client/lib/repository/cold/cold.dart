@@ -12,3 +12,7 @@ export 'cold_manifest.dart';
 export 'cold_packer.dart';
 export 'cold_restore.dart';
 export 'secret_store.dart';
+export 'providers/cold_provider_exception.dart';
+export 'providers/s3_provider.dart';
+export 'providers/s3_signer.dart';
+export 'providers/webdav_provider.dart';
