@@ -150,17 +150,20 @@ Future<ColdPackedSnapshot> packColdSnapshot(
   }
 
   // # Реестры: объект с ключом `metadata` в тех же корзинах-хэшах
-  // `registryId` (читатель различает по ключу: у модели - `type`).
-  final registryBuckets = <int, List<String>>{};
+  // `registryId` (читатель различает по ключу: у модели - `type`). Строки
+  // сортируются по registryId - байт-стабильность дедупа корзин (D6)
+  // не зависит от порядка итерации хвоста.
+  final registryBuckets = <int, List<MapEntry<String, String>>>{};
   for (final registry in resolved.registries) {
     registryBuckets
         .putIfAbsent(
             sha256.convert(utf8.encode(registry.metadata.id)).bytes[0], () => [])
-        .add(registryLine(registry));
+        .add(MapEntry(registry.metadata.id, registryLine(registry)));
   }
   for (final lines in registryBuckets.values) {
+    final sorted = [...lines]..sort((a, b) => a.key.compareTo(b.key));
     blobs.addAll(await _packNdjson(
-      lines: lines,
+      lines: [for (final e in sorted) e.value],
       kind: kColdKindSnapshotBucket,
       dataKey: dataKey,
       nonceKey: nonceKey,
@@ -174,9 +177,20 @@ Future<ColdPackedSnapshot> packColdSnapshot(
   );
 }
 
+/// Результат упаковки pending-пака: блок + перечень pending-идов
+/// (метаданные ColdStorageEntry.modelIds - сводка restore, PR-6).
+class ColdPackedPending {
+  ColdPackedPending({required this.blob, required this.modelIds});
+
+  final ColdPackedBlob blob;
+
+  /// id моделей в pending-паке.
+  final List<String> modelIds;
+}
+
 /// Упаковать pending-пак (D8/Q5): актуальные документы перечисленных
 /// pending-идов одним блоком kind 3 (пустой pending - null).
-Future<ColdPackedBlob?> packColdPending(
+Future<ColdPackedPending?> packColdPending(
   LocalStorage storage, {
   required Set<String> modelIds,
   required Uint8List dataKey,
@@ -192,7 +206,7 @@ Future<ColdPackedBlob?> packColdPending(
     dataKey: dataKey,
     nonceKey: nonceKey,
   );
-  return blobs.first;
+  return ColdPackedPending(blob: blobs.first, modelIds: ids);
 }
 
 /// NDJSON-строки -> корзины ≤ [kColdBucketTargetBytes] -> запечатанные блоки.

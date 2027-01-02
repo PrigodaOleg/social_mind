@@ -153,13 +153,13 @@ class ColdBackup {
       nonceKey: subkeys.nonceKey,
     );
     final pendingIds = storage.historyWindowIds();
-    final pendingBlob = await packColdPending(
+    final pendingPack = await packColdPending(
       storage,
       modelIds: pendingIds,
       dataKey: subkeys.dataKey,
       nonceKey: subkeys.nonceKey,
     );
-    if (snapshot.blobs.isEmpty && pendingBlob == null) {
+    if (snapshot.blobs.isEmpty && pendingPack == null) {
       return ColdBackupResult(status: 'idle');
     }
 
@@ -171,7 +171,7 @@ class ColdBackup {
     final newBlobs = <String, ColdPackedBlob>{};
     final allBlobs = <ColdPackedBlob>[
       ...snapshot.blobs,
-      ?pendingBlob,
+      ?pendingPack?.blob,
     ];
     for (final blob in allBlobs) {
       final path = ColdCloudLayout.casPath(blob.hash);
@@ -194,7 +194,7 @@ class ColdBackup {
       // Мой снапшот - полный срез истины на этот цикл: seq выше чужого -
       // слияние выберет его (ColdManifest.merge берёт snapshot с max seq).
       // Pending - свой (по deviceId); чужие записи сохраняет слияние (D9).
-      final draft = _withSeq(_myManifest(snapshot, pendingBlob), seq);
+      final draft = _withSeq(_myManifest(snapshot, pendingPack), seq);
       final mine =
           remote == null ? draft : ColdManifest.merge(remote, draft);
       final sealed = await sealColdManifest(
@@ -223,7 +223,7 @@ class ColdBackup {
             uploadedBlobs: uploaded,
             skippedBlobs: skipped,
             snapshotModels: snapshot.modelIds.length,
-            pendingModels: pendingBlob?.modelCount ?? 0,
+            pendingModels: pendingPack?.blob.modelCount ?? 0,
           );
         }
         continue;
@@ -250,21 +250,21 @@ class ColdBackup {
         }
         continue;
       }
-      await _confirmPublished(mine, snapshot, pendingBlob, allBlobs);
+      await _confirmPublished(mine, snapshot, pendingPack, allBlobs);
       return ColdBackupResult(
         status: 'published',
         seq: mine.seq,
         uploadedBlobs: uploaded,
         skippedBlobs: skipped,
         snapshotModels: snapshot.modelIds.length,
-        pendingModels: pendingBlob?.modelCount ?? 0,
+        pendingModels: pendingPack?.blob.modelCount ?? 0,
       );
     }
   }
 
   ColdManifest _myManifest(
     ColdPackedSnapshot snapshot,
-    ColdPackedBlob? pendingBlob,
+    ColdPackedPending? pendingPack,
   ) {
     // Мой снапшот - полный срез истины на этот цикл. Pending - только свой
     // (по deviceId); чужие сохраняет ColdManifest.merge при публикации.
@@ -286,11 +286,11 @@ class ColdBackup {
         registries: snapshot.registryHeads,
       ),
       pending: [
-        if (pendingBlob != null)
+        if (pendingPack != null)
           ColdPendingRef(
             by: deviceId,
-            blobs: [pendingBlob.hash],
-            models: pendingBlob.modelCount,
+            blobs: [pendingPack.blob.hash],
+            models: pendingPack.blob.modelCount,
             at: now(),
           ),
       ],
@@ -370,7 +370,7 @@ class ColdBackup {
   Future<void> _confirmPublished(
     ColdManifest manifest,
     ColdPackedSnapshot snapshot,
-    ColdPackedBlob? pendingBlob,
+    ColdPackedPending? pendingPack,
     List<ColdPackedBlob> blobs,
   ) async {
     final state = readState();
@@ -392,7 +392,9 @@ class ColdBackup {
         blobHash: blob.hash,
         sizeBytes: blob.bytes.length,
         modelCount: blob.modelCount,
-        modelIds: snapshot.modelIds,
+        modelIds: pendingPack != null && pendingPack.blob.kind == kColdKindPending
+            ? pendingPack.modelIds
+            : snapshot.modelIds,
         packedAt: now(),
         seq: manifest.seq,
       );
@@ -400,7 +402,7 @@ class ColdBackup {
     }
     print('Cold backup published: seq ${manifest.seq}, '
         'models ${snapshot.modelIds.length}, '
-        'pending ${pendingBlob?.modelCount ?? 0}, '
+        'pending ${pendingPack?.blob.modelCount ?? 0}, '
         'account ${_short(accountId)}');
   }
 
