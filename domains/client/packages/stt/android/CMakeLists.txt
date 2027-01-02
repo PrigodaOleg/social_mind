@@ -14,9 +14,10 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(whisper_cpp)
 
-add_library(kinnee_stt SHARED src/kinnee_stt_shim.c)
+add_library(kinnee_stt SHARED ../src/kinnee_stt_shim.c)
 
 target_include_directories(kinnee_stt PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/../src
   ${whisper_cpp_SOURCE_DIR}/include
   ${whisper_cpp_SOURCE_DIR}/ggml/include)
 

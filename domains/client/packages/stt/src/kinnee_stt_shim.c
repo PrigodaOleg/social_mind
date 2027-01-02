@@ -1,12 +1,19 @@
 #include "kinnee_stt_shim.h"
 
+#include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
 #include "whisper.h"
 
 /* whisper.cpp v1.7.6 (пин в CMakeLists.txt), MIT license.
- * Copyright (c) 2023-2024 Georgi Gerganov and contributors. */
+ * Copyright (c) 2023-2024 The ggml authors (github.com/ggml-org/whisper.cpp).
+ *
+ * API v1.7.6: abort-колбэк живёт в whisper_full_params (не отдельной
+ * функцией); вероятности сегмента - среднее по токенам
+ * (whisper_full_get_token_p); таблица языков - whisper_lang_max_id()+1.
+ */
 
 struct kinnee_stt_ctx {
   struct whisper_context* whisper;
@@ -26,14 +33,12 @@ kinnee_stt_ctx* kinnee_stt_init(const char* model_path) {
   struct whisper_context* w =
       whisper_init_from_file_with_params(model_path, params);
   if (w == NULL) return NULL;
-  kinnee_stt_ctx* ctx =
-      (kinnee_stt_ctx*)malloc(sizeof(kinnee_stt_ctx));
+  kinnee_stt_ctx* ctx = (kinnee_stt_ctx*)malloc(sizeof(kinnee_stt_ctx));
   if (ctx == NULL) {
     whisper_free(w);
     return NULL;
   }
   ctx->whisper = w;
-  whisper_set_abort_callback(w, shim_abort_callback, NULL);
   return ctx;
 }
 
@@ -58,15 +63,20 @@ static int64_t now_ms(void) {
 int kinnee_stt_lang_detect(kinnee_stt_ctx* ctx, const float* pcm, int n,
                            int threads, float* p_ru, float* p_en) {
   if (ctx == NULL || ctx->whisper == NULL || pcm == NULL || n <= 0) return -1;
-  float probs[WHISPER_MAX_LANGS] = {0};
+  const int max_id = whisper_lang_max_id();
+  float* probs = (float*)malloc((max_id + 1) * sizeof(float));
+  if (probs == NULL) return -1;
   const int id = whisper_lang_auto_detect(ctx->whisper, 0, threads, probs);
-  if (id < 0) return -1;
   const int ru = whisper_lang_id("ru");
   const int en = whisper_lang_id("en");
-  if (ru < 0 || en < 0) return -1;
-  if (p_ru != NULL) *p_ru = probs[ru];
-  if (p_en != NULL) *p_en = probs[en];
-  return 0;
+  int rc = -1;
+  if (id >= 0 && ru >= 0 && ru <= max_id && en >= 0 && en <= max_id) {
+    if (p_ru != NULL) *p_ru = probs[ru];
+    if (p_en != NULL) *p_en = probs[en];
+    rc = 0;
+  }
+  free(probs);
+  return rc;
 }
 
 int kinnee_stt_full(kinnee_stt_ctx* ctx, const float* pcm, int n, int lang_id,
@@ -82,6 +92,9 @@ int kinnee_stt_full(kinnee_stt_ctx* ctx, const float* pcm, int n, int lang_id,
   params.no_speech_thold = no_speech_thold;
   params.greedy.best_of = 1;
   params.language = lang_id >= 0 ? whisper_lang_str(lang_id) : "auto";
+  /* Отмена (D9): процесс-глобальный флаг шима через колбэк whisper_full. */
+  params.abort_callback = shim_abort_callback;
+  params.abort_callback_user_data = NULL;
   const int64_t t0 = now_ms();
   const int rc = whisper_full(ctx->whisper, params, pcm, n);
   const int64_t t1 = now_ms();
@@ -110,9 +123,17 @@ int64_t kinnee_stt_seg_t1(kinnee_stt_ctx* ctx, int i) {
   return (int64_t)whisper_full_get_segment_t1(ctx->whisper, i) * 10;
 }
 
+/* Уверенность сегмента: среднее p по токенам (v1.7.6 не отдаёт
+ * avg_logprob сегмента публично; exp(avg_logprob) ≈ среднее exp(logprob)). */
 float kinnee_stt_seg_p(kinnee_stt_ctx* ctx, int i) {
   if (ctx == NULL || ctx->whisper == NULL) return 0.0f;
-  return expf(whisper_full_get_segment_avg_logprob(ctx->whisper, i));
+  const int n_tokens = whisper_full_n_tokens(ctx->whisper, i);
+  if (n_tokens <= 0) return 0.0f;
+  double sum = 0.0;
+  for (int t = 0; t < n_tokens; t++) {
+    sum += exp((double)whisper_full_get_token_p(ctx->whisper, i, t));
+  }
+  return (float)(sum / n_tokens);
 }
 
 int kinnee_stt_lang_id(const char* code) {

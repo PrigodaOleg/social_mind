@@ -1,21 +1,9 @@
 group = "app.kinnee.stt"
 version = "0.1.0"
 
-buildscript {
-    repositories {
-        google()
-        mavenCentral()
-    }
+plugins {
+    id("com.android.library")
 }
-
-rootProject.allprojects {
-    repositories {
-        google()
-        mavenCentral()
-    }
-}
-
-apply(plugin = "com.android.library")
 
 android {
     namespace = "app.kinnee.stt"
