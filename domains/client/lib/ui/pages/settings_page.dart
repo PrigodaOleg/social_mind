@@ -8,10 +8,12 @@
 // хранилища (per-device, не синхронизируются — app_preferences.dart).
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../theme/app_preferences.dart';
 import '../ui.dart';
 import '../../repository/repository.dart';
+import '../../repository/repository/diagnostics.dart';
 
 /// Версия приложения и метка сборки: прокидываются --dart-define при
 /// сборке (Makefile разворачивает build.env в dart-defines; ферма
@@ -60,6 +62,8 @@ class SettingsPage extends StatelessWidget {
           _StoragesSection(repository: repository),
           const SizedBox(height: 16),
           _MeshSection(repository: repository),
+          const SizedBox(height: 16),
+          _DiagnosticsSection(repository: repository),
           const SizedBox(height: 16),
           _AboutSection(titleStyle: sectionTitleStyle),
         ],
@@ -273,6 +277,74 @@ class _MeshSection extends StatelessWidget {
               title: Text(l.settingsMeshOpen),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.of(context).pushNamed(MeshPage.routeName),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Секция «Диагностика» (PR-C RFC #010): выгрузка ZIP без личных данных
+/// в Application Support + share-шторка. Сбор данных — diagnostics.dart.
+class _DiagnosticsSection extends StatelessWidget {
+  const _DiagnosticsSection({required this.repository});
+
+  final Repository repository;
+
+  static const exportButtonKey = Key('settingsExportDiagnostics');
+
+  Future<void> _export(BuildContext context) async {
+    final l = AppLocalizations.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final file = await writeDiagnosticsZip(repository);
+      messenger.showSnackBar(
+        SnackBar(content: Text(l.settingsExportDiagnosticsSaved(file.path))),
+      );
+      await Share.shareXFiles([XFile(file.path)]);
+    } catch (_) {
+      // Диагностика не должна ронять настройки: код исхода — только в snackbar.
+      messenger.showSnackBar(
+        SnackBar(content: Text(l.settingsExportDiagnosticsFailed)),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final palette = TimelinePalette.of(Theme.of(context).brightness);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          l.settingsSectionDiagnostics,
+          style: TextStyle(
+            color: palette.textSecondary,
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            letterSpacing: 0.2,
+          ),
+        ),
+        const SizedBox(height: 8),
+        _SectionCard(
+          child: Material(
+            type: MaterialType.transparency,
+            child: Column(
+              children: [
+                ListTile(
+                  key: exportButtonKey,
+                  leading: const Icon(Icons.bug_report_outlined),
+                  title: Text(l.settingsExportDiagnostics),
+                  subtitle: Text(
+                    l.settingsExportDiagnosticsHint,
+                    style: TextStyle(
+                        color: palette.textSecondary, fontSize: 12),
+                  ),
+                  onTap: () => _export(context),
+                ),
+              ],
             ),
           ),
         ),

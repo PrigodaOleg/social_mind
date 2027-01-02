@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kinnee/remote_storage/remote_storage.dart';
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/ui/keys.dart';
 import 'package:kinnee/ui/l10n/app_localizations.dart';
 import 'package:kinnee/ui/pages/home.dart';
 import 'package:kinnee/ui/pages/login.dart';
@@ -97,6 +98,8 @@ void main() {
     // Заголовок шторки и кнопка «Сохранить ID пользователя?» - два виджета
     // с одним текстом в ru-локали (см. login_sheet_keyboard_test.dart).
     expect(inSheet(find.text('Сохранить ID пользователя?')), findsWidgets);
+    await tester.tap(inSheet(find.byKey(UiKeys.saveCredentialsConfirmCheckbox)));
+    await tester.pump();
     await tester.tap(inSheet(find.byIcon(Icons.arrow_forward)));
     await tester.pumpAndSettle();
     expect(find.text('home stub'), findsOneWidget);
@@ -157,6 +160,8 @@ void main() {
     // получает «дом» и креды подключения из подготовки логина.
     await tester.tap(find.text('Попробовать'));
     await tester.pumpAndSettle();
+    await tester.tap(inSheet(find.byKey(UiKeys.saveCredentialsConfirmCheckbox)));
+    await tester.pump();
     await tester.tap(inSheet(find.byIcon(Icons.arrow_forward)));
     await tester.pumpAndSettle();
     final blank = repository.me;

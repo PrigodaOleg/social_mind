@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/ui/keys.dart';
 import 'package:kinnee/ui/l10n/app_localizations.dart';
 import 'package:kinnee/ui/navigation.dart';
 import 'package:kinnee/ui/pages/home.dart';
@@ -67,6 +68,8 @@ void main() {
     // Подтверждаем сохранение (pop(true)) -> продолжение onPressed:
     // repository.me = ..., initRemoteStorages, createUserRemoteStorages,
     // pushReplacementNamed('/home').
+    await tester.tap(find.byKey(UiKeys.saveCredentialsConfirmCheckbox));
+    await tester.pump();
     await tester.tap(find.byIcon(Icons.arrow_forward));
     await tester.pumpAndSettle();
 

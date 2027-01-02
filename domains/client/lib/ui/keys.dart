@@ -37,6 +37,11 @@ class UiKeys {
     'kinnee_save_credentials_continue_button',
   );
 
+  /// Блокирующий чекбокс подтверждения сохранения кредов (PR-C, RFC #010).
+  static const saveCredentialsConfirmCheckbox = Key(
+    'kinnee_save_credentials_confirm_checkbox',
+  );
+
   /// Поле ID на экране входа существующего пользователя.
   static const loginExistingIdField = Key('kinnee_login_existing_id_field');
 

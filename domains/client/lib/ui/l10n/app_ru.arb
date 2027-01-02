@@ -94,6 +94,8 @@
             }
         }
     },
+    "saveCredentialsAlphaWarning": "Альфа: ID и секрет нельзя сбросить или восстановить позже — без них вход в этот аккаунт больше невозможен.",
+    "saveCredentialsConfirmSaved": "ID и секрет сохранены в надёжном месте",
     "unknownPageText": "Запрошенная страница не существует",
     "unknownPageTitle": "Неизвестная страница",
     "contactListPageName": "Контакты",
@@ -396,6 +398,18 @@
         }
     },
     "settingsSectionMesh": "Локальная сеть",
+    "settingsSectionDiagnostics": "Диагностика",
+    "settingsExportDiagnostics": "Выгрузить диагностику",
+    "settingsExportDiagnosticsHint": "ZIP без личных данных: версии схем, статусы транспортов, коды синка.",
+    "settingsExportDiagnosticsSaved": "Сохранено: {path}",
+    "@settingsExportDiagnosticsSaved": {
+        "placeholders": {
+            "path": {
+                "type": "String"
+            }
+        }
+    },
+    "settingsExportDiagnosticsFailed": "Не удалось выгрузить диагностику",
     "settingsMeshOpen": "Устройства и сопряжение",
     "meshPageTitle": "Обмен по локальной сети",
     "meshEnabledLabel": "Обмен по локальной сети",

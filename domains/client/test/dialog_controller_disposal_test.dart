@@ -5,6 +5,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kinnee/repository/repository.dart';
+import 'package:kinnee/ui/keys.dart';
 import 'package:kinnee/ui/l10n/app_localizations.dart';
 import 'package:kinnee/ui/navigation.dart';
 import 'package:kinnee/ui/pages/domain_content.dart';
@@ -89,6 +90,8 @@ Future<void> loginAndOpenTaskList(WidgetTester tester) async {
   expect(find.text('Try it out'), findsOneWidget);
   await tester.tap(find.text('Try it out'));
   await tester.pumpAndSettle();
+  await tester.tap(find.byKey(UiKeys.saveCredentialsConfirmCheckbox));
+  await tester.pump();
   await tester.tap(find.byIcon(Icons.arrow_forward));
   await tester.pumpAndSettle();
   expect(find.byKey(HomePage.headerKey), findsOneWidget);
