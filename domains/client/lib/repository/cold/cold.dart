@@ -11,4 +11,5 @@ export 'cold_keys.dart';
 export 'cold_manifest.dart';
 export 'cold_packer.dart';
 export 'cold_restore.dart';
+export 'providers/file_provider.dart';
 export 'secret_store.dart';
