@@ -184,8 +184,9 @@ class PushNotificationService {
     final homeKey =
         repository.myId == null ? '' : repository.me.storageKey;
     if (homeKey.isNotEmpty && homeKey != Repository.defaultHomeStorageType) {
-      print(
-        'Push notifications are disabled for non-RTDB home storage: $homeKey',
+      alphaLog(
+        'push.disabled_non_rtdb_home',
+        status: homeKey,
       );
       return;
     }
@@ -198,7 +199,7 @@ class PushNotificationService {
       repository.addOnRemoteReadyListener(() {
         unawaited(_initProviders(repository).catchError(
           (Object error) {
-            print('Push notifications init after reconnect failed: $error');
+            alphaLog('push.init_reconnect.failed', error: error);
           },
         ));
       });
@@ -226,12 +227,12 @@ class PushNotificationService {
       await _doInitProvider(provider, repository).timeout(
         const Duration(seconds: 20),
         onTimeout: () {
-          print('Push provider ${provider.id} init timed out');
+          alphaLog('push.provider_init.timeout', id: provider.id);
         },
       );
       _initializedProviders.add(provider.id);
     } catch (e) {
-      print('Push provider ${provider.id} init failed: $e');
+      alphaLog('push.provider_init.failed', id: provider.id, error: e);
     }
   }
 
@@ -319,11 +320,11 @@ class PushNotificationService {
             'provider': providerId,
           }) || saved;
         } catch (e) {
-          print('Failed to save push token to ${storageEntry.key}: $e');
+          alphaLog('push.token_save.failed', status: storageEntry.key, error: e);
         }
       }
     } catch (e) {
-      print('Failed to save push token: $e');
+      alphaLog('push.token_save.failed', error: e);
     }
     return saved;
   }

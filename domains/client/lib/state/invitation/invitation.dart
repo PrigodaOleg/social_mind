@@ -138,7 +138,7 @@ class InvitationBloc extends Bloc<InvitationEvent, InvitationState> {
         () => storage.connection.listen(
           (_) => _onTransportSignal(),
           onError: (Object error) =>
-              print('Connection stream of ${storage.runtimeType} failed: $error'),
+              alphaLog('invitation.connection_stream.failed', status: storage.runtimeType.toString(), error: error),
         ),
       );
     }
@@ -211,7 +211,7 @@ class InvitationBloc extends Bloc<InvitationEvent, InvitationState> {
       await _refreshLists(emit);
     } catch (e) {
       // Техническая причина - в лог, в UI - человекочитаемый ARB-текст.
-      print('InvitationBloc: send acquaintance failed: $e');
+      alphaLog('invitation.send_acquaintance.failed', error: e);
       emit(state.copyWith(error: () => InvitationUiError.sendFailed));
     }
   }
@@ -248,7 +248,7 @@ class InvitationBloc extends Bloc<InvitationEvent, InvitationState> {
       // Мини-обновление: статус карточки меняется без перезахода (P1-16).
       await _refreshLists(emit);
     } catch (e) {
-      print('InvitationBloc: accept ${event.invitationId} failed: $e');
+      alphaLog('invitation.accept.failed', id: event.invitationId, error: e);
       emit(state.copyWith(error: () => InvitationUiError.generic));
     }
   }
@@ -269,7 +269,7 @@ class InvitationBloc extends Bloc<InvitationEvent, InvitationState> {
       }
       await _refreshLists(emit);
     } catch (e) {
-      print('InvitationBloc: decline ${event.invitationId} failed: $e');
+      alphaLog('invitation.decline.failed', id: event.invitationId, error: e);
       emit(state.copyWith(error: () => InvitationUiError.generic));
     }
   }
@@ -341,7 +341,7 @@ class InvitationBloc extends Bloc<InvitationEvent, InvitationState> {
       ));
       await _refreshLists(emit);
     } catch (e) {
-      print('InvitationBloc: create domain invitation failed: $e');
+      alphaLog('invitation.create_domain.failed', error: e);
       emit(state.copyWith(error: () => InvitationUiError.generic));
     }
   }
@@ -356,7 +356,7 @@ class InvitationBloc extends Bloc<InvitationEvent, InvitationState> {
       final proposals = await _invitationService.readDomainProposals(event.domainId);
       emit(state.copyWith(domainProposals: () => proposals));
     } catch (e) {
-      print('InvitationBloc: read domain proposals failed: $e');
+      alphaLog('invitation.read_proposals.failed', id: event.domainId, error: e);
     }
   }
 
@@ -385,7 +385,7 @@ class InvitationBloc extends Bloc<InvitationEvent, InvitationState> {
         emit,
       );
     } catch (e) {
-      print('InvitationBloc: vote on domain proposal failed: $e');
+      alphaLog('invitation.vote.failed', id: event.domain.id, error: e);
       emit(state.copyWith(error: () => InvitationUiError.generic));
     }
   }
@@ -407,7 +407,7 @@ class InvitationBloc extends Bloc<InvitationEvent, InvitationState> {
       await _invitationService.refreshOutgoingInvitations();
       await _refreshLists(emit);
     } catch (e) {
-      print('InvitationBloc: withdraw domain invitation failed: $e');
+      alphaLog('invitation.withdraw.failed', error: e);
       emit(state.copyWith(error: () => InvitationUiError.generic));
     }
   }

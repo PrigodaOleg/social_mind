@@ -234,7 +234,7 @@ class SummaryBloc extends Bloc<SummaryEvent, SummaryState> {
         () => storage.connection.listen(
           (_) => _onTransportSignal(),
           onError: (Object error) =>
-              print('Connection stream of ${storage.runtimeType} failed: $error'),
+              alphaLog('summary.connection_stream.failed', status: storage.runtimeType.toString(), error: error),
         ),
       );
     }
@@ -252,7 +252,7 @@ class SummaryBloc extends Bloc<SummaryEvent, SummaryState> {
       final incoming = await _invitationService.readIncomingInvitations();
       emit(state.copyWithIncoming(incomingCount: incoming.length));
     } catch (e) {
-      print('SummaryBloc: incoming read failed: $e');
+      alphaLog('summary.incoming_read.failed', error: e);
     }
   }
 
@@ -360,7 +360,7 @@ class SummaryBloc extends Bloc<SummaryEvent, SummaryState> {
     try {
       await _repo.saveModel(task, _subscriberId);
     } catch (e) {
-      print('SummaryBloc._onComplete: save failed: $e');
+      alphaLog('summary.task_complete.failed', id: task.id, error: e);
     }
     _collect(emit);
   }

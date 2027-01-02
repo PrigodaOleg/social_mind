@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_rustore_push/flutter_rustore_push.dart';
 
 import 'package:kinnee/notifications/push_provider.dart';
+import 'package:kinnee/repository/alpha_log.dart';
 
 /// Провайдер пушей через RuStore Push Kit - канал доставки для Android-устройств
 /// без GMS (Google Play Services).
@@ -30,7 +31,7 @@ class RuStorePushProvider implements PushProvider {
       // пользователь авторизован, приложению разрешена работа в фоне.
       return await RustorePushClient.available();
     } catch (e) {
-      print('RuStore push available() failed: $e');
+      alphaLog('push.rustore_available.failed', error: e);
       return false;
     }
   }

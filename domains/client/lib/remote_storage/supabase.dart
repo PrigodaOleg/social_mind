@@ -144,7 +144,7 @@ class SupabaseStorage extends RemoteStorage {
     // Валидация instance: только https, без credentials в URL, host не пуст.
     // Защита от подключения к враждебному серверу по данным из QR.
     if (instance.isEmpty || instance.length > 256) {
-      print('SupabaseStorage: invalid instance: $instance');
+      alphaLog('supabase.instance.invalid');
       return false;
     }
     final uri = Uri.tryParse(instance);
@@ -153,7 +153,7 @@ class SupabaseStorage extends RemoteStorage {
         uri.scheme != 'https' ||
         uri.userInfo.isNotEmpty ||
         uri.host.isEmpty) {
-      print('SupabaseStorage: instance must be a valid https URL: $instance');
+      alphaLog('supabase.instance.not_https');
       return false;
     }
     // Ключ anon берется из явного аргумента или из окружения (--dart-define).
@@ -161,9 +161,7 @@ class SupabaseStorage extends RemoteStorage {
         ? anonKey
         : const String.fromEnvironment('SUPABASE_ANON_KEY', defaultValue: '');
     if (key.isEmpty) {
-      print(
-        'SupabaseStorage: anon key is not configured (SUPABASE_ANON_KEY or remote_storages.Supabase.anon_key)',
-      );
+      alphaLog('supabase.anon_key.missing');
       // Нет конфигурации сборки (не ошибка сети/кредов): tryLogin пропустит
       // такое хранилище, не валив логин (см. RemoteStorage.initUnconfigured).
       initUnconfigured = true;
@@ -245,14 +243,14 @@ class SupabaseStorage extends RemoteStorage {
       }
       throw RemoteStorageWriteCollision(text, 0);
     }
-    print('Unknown Supabase Error: $error');
+    alphaLog('supabase.unknown_error', error: error);
     throw RemoteStorageUnavailable('unknown', text);
   }
 
   @override
   Future<bool> createUserAndAuth(String login, String password) async {
     if (!_ready) {
-      print('SupabaseStorage: not initialized, createUserAndAuth skipped');
+      alphaLog('supabase.not_initialized');
       return false;
     }
     try {
@@ -284,7 +282,7 @@ class SupabaseStorage extends RemoteStorage {
   @override
   Future<bool> auth(String login, String password) async {
     if (!_ready) {
-      print('SupabaseStorage: not initialized, auth skipped');
+      alphaLog('supabase.not_initialized');
       return false;
     }
     try {
@@ -319,7 +317,7 @@ class SupabaseStorage extends RemoteStorage {
     String newPassword,
   ) async {
     if (!_ready) {
-      print('SupabaseStorage: not initialized, updateUserPassword skipped');
+      alphaLog('supabase.not_initialized');
       return false;
     }
     // Переавторизуемся со старым паролем и меняем его на новый; ошибки
@@ -369,7 +367,7 @@ class SupabaseStorage extends RemoteStorage {
     } catch (e) {
       // Выход не должен падать: сессия без аккаунта (уже удалена, нет сети)
       // - локального состояния это не меняет.
-      print('SupabaseStorage: signOut failed: $e');
+      alphaLog('supabase.sign_out.failed', error: e);
     }
   }
 
@@ -397,7 +395,7 @@ class SupabaseStorage extends RemoteStorage {
     // FirebaseStorage): не читаем, а не падаем на ограничениях PostgREST.
     if (id.isEmpty) return null;
     if (!_ready) {
-      print('SupabaseStorage: not initialized, getItem($id) skipped');
+      alphaLog('supabase.not_initialized', id: id);
       return null;
     }
     try {
@@ -427,7 +425,7 @@ class SupabaseStorage extends RemoteStorage {
   Future<Map<String, Model>> getItems(List ids) async {
     final items = <String, Model>{};
     if (!_ready) {
-      print('SupabaseStorage: not initialized, getItems(${ids.length}) skipped');
+      alphaLog('supabase.not_initialized', count: ids.length);
       return items;
     }
     // Пустые id - мусор из list-полей с дефолтом '': один такой в фильтре
@@ -673,7 +671,7 @@ class SupabaseStorage extends RemoteStorage {
         // Классификация коллизий переживает отказ одного реестра
         // (неконклюзивное чтение); сверка реестров читает адресно через
         // readRegistry и отменяется по ошибке.
-        print('readRegistry($id) error: $e');
+        alphaLog('supabase.read_registry.failed', id: id, error: e);
       }
     }
     return registries;
@@ -683,7 +681,7 @@ class SupabaseStorage extends RemoteStorage {
   Stream<RegistryChangeEvent> watchRegistries(List<String> ids) {
     final controller = StreamController<RegistryChangeEvent>();
     if (!_ready) {
-      print('SupabaseStorage: not initialized, watchRegistries skipped');
+      alphaLog('supabase.not_initialized');
       // Закрытый stream: подписчики не повиснут в ожидании событий.
       controller.close();
       return controller.stream;
@@ -740,7 +738,7 @@ class SupabaseStorage extends RemoteStorage {
     unawaited(
       // ignore: invalid_use_of_internal_member
       client.realtime.connect().catchError((Object e) {
-        print('SupabaseStorage: realtime kick failed: $e');
+        alphaLog('supabase.realtime_kick.failed', error: e);
         return null;
       }),
     );
@@ -752,7 +750,7 @@ class SupabaseStorage extends RemoteStorage {
           .then(
             (_) {},
             onError: (Object e) {
-              print('SupabaseStorage: reconnect probe failed: $e');
+              alphaLog('supabase.reconnect_probe.failed', error: e);
             },
           ),
     );
@@ -768,7 +766,7 @@ class SupabaseStorage extends RemoteStorage {
     // (push_tokens, приглашения) очереди с повтором нет, поэтому без
     // доказанной личности не пишем вовсе - запрос был бы отвергнут RLS.
     if (!_ready || !isAuthenticated || _authLogin == null) {
-      print('SupabaseStorage: raw write deferred (not-authenticated)');
+      alphaLog('supabase.raw_write.deferred', status: 'not-authenticated');
       return false;
     }
     try {
@@ -789,13 +787,13 @@ class SupabaseStorage extends RemoteStorage {
       );
       return true;
     } on PostgrestException catch (e) {
-      print('SupabaseStorage: raw write rejected (${e.code})');
+      alphaLog('supabase.raw_write.rejected', status: e.code);
       return false;
     } on RemoteStorageUnavailable catch (e) {
-      print('SupabaseStorage: raw write deferred (${e.code})');
+      alphaLog('supabase.raw_write.deferred', status: e.code);
       return false;
     } catch (e) {
-      print('SupabaseStorage: saveRaw error: $e');
+      alphaLog('supabase.save_raw.failed', error: e);
       return false;
     }
   }
@@ -826,7 +824,7 @@ class SupabaseStorage extends RemoteStorage {
   @override
   Future<bool> saveRawChild(String path, Object? value) async {
     if (!_ready || !isAuthenticated || _authLogin == null) {
-      print('SupabaseStorage: raw write deferred (not-authenticated)');
+      alphaLog('supabase.raw_write.deferred', status: 'not-authenticated');
       return false;
     }
     try {
@@ -855,7 +853,7 @@ class SupabaseStorage extends RemoteStorage {
       final parentPath = segments.sublist(0, segments.length - 1).join('/');
       return await saveRaw(parentPath, {segments.last: value});
     } catch (e) {
-      print('SupabaseStorage: saveRawChild error: $e');
+      alphaLog('supabase.save_raw_child.failed', error: e);
       return false;
     }
   }
@@ -863,13 +861,13 @@ class SupabaseStorage extends RemoteStorage {
   @override
   Future<Map<String, dynamic>?> readRaw(String path) async {
     if (!_ready) {
-      print('SupabaseStorage: not initialized, readRaw($path) skipped');
+      alphaLog('supabase.not_initialized', status: 'readRaw');
       return null;
     }
     try {
       return await _readRawRecord(path);
     } catch (e) {
-      print('SupabaseStorage: readRaw error: $e');
+      alphaLog('supabase.read_raw.failed', error: e);
     }
     return null;
   }
@@ -877,7 +875,7 @@ class SupabaseStorage extends RemoteStorage {
   @override
   Future<List<Map<String, dynamic>>> readRawPrefix(String pathPrefix) async {
     if (!_ready) {
-      print('SupabaseStorage: not initialized, readRawPrefix($pathPrefix) skipped');
+      alphaLog('supabase.not_initialized', status: 'readRawPrefix');
       return const [];
     }
     final result = <Map<String, dynamic>>[];
@@ -901,7 +899,7 @@ class SupabaseStorage extends RemoteStorage {
         if (data is Map) result.add(Map<String, dynamic>.from(data));
       }
     } catch (e) {
-      print('SupabaseStorage: readRawPrefix error: $e');
+      alphaLog('supabase.read_raw_prefix.failed', error: e);
     }
     return result;
   }

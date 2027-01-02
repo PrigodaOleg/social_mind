@@ -35,7 +35,7 @@ class ThoughtRecovery {
     } catch (error) {
       // Восстановление не роняет старт: сырые строки останутся «Прервано»
       // в UI до следующего запуска (производный признак по возрасту).
-      print('ThoughtRecovery: failed: $error');
+      alphaLog('capture.recovery.failed', error: error);
     }
   }
 

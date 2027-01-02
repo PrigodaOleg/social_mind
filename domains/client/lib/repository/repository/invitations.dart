@@ -378,7 +378,7 @@ class InvitationService {
           );
           await _putInvitationAtPath('by-user/${invitation.originatorId}/${joinInvitation.id}', joinInvitation);
         } catch (e) {
-          print('Failed to send domain join invitation to ${invitation.originatorId}: $e');
+          alphaLog('invitation.send_join.failed', id: invitation.originatorId, error: e);
         }
       }
       return domain;
@@ -832,7 +832,7 @@ class InvitationService {
         entries = await storageEntry.value
             .readRawPrefix('invitations/by-domain/$domainId');
       } catch (e) {
-        print('Failed to read invitation index from ${storageEntry.key}: $e');
+        alphaLog('invitation.index_read.failed', status: storageEntry.key, error: e);
         continue;
       }
       for (final entry in entries) {
@@ -966,7 +966,7 @@ class InvitationService {
       try {
         await storage.saveRaw('invitations/$path', json, merge: true);
       } catch (e) {
-        print('Failed to deliver invitation via ${key}: $e');
+        alphaLog('invitation.deliver.failed', id: invitation.id, status: key, error: e);
       }
     }
   }
@@ -994,7 +994,7 @@ class InvitationService {
           'originatorId': invitation.originatorId,
         });
       } catch (e) {
-        print('Failed to put invitation index to ${key}: $e');
+        alphaLog('invitation.index_put.failed', id: invitation.id, status: key, error: e);
       }
     }
   }
@@ -1012,7 +1012,7 @@ class InvitationService {
       try {
         await storageEntry.value.saveRawChild('invitations/$path', null);
       } catch (e) {
-        print('Failed to delete invitation index from ${storageEntry.key}: $e');
+        alphaLog('invitation.index_delete.failed', status: storageEntry.key, error: e);
       }
     }
   }
@@ -1041,7 +1041,7 @@ class InvitationService {
         entries = await storageEntry.value
             .readRawPrefix('invitations/by-domain/$domainId');
       } catch (e) {
-        print('Failed to read invitation index from ${storageEntry.key}: $e');
+        alphaLog('invitation.index_read.failed', status: storageEntry.key, error: e);
         continue;
       }
       for (final entry in entries) {
@@ -1128,7 +1128,7 @@ class InvitationService {
     if (canonical.storageKey.isEmpty) {
       final primary = _primaryStorageKey();
       if (primary.isEmpty) {
-        print('joinApprovedDomain: no connected remote storage to resolve empty storageKey');
+        alphaLog('invitation.no_connected_storage');
         return null;
       }
       canonical.storageKey = primary;
@@ -1204,7 +1204,7 @@ class InvitationService {
     if (invitation.storageKey.isEmpty) {
       final primary = _primaryStorageKey();
       if (primary.isEmpty) {
-        print('acceptDomainInvitation: no connected remote storage to resolve empty storageKey');
+        alphaLog('invitation.accept.no_connected_storage');
         return null;
       }
       invitation.storageKey = primary;
@@ -1226,7 +1226,7 @@ class InvitationService {
     } catch (error) {
       // Транспорт по контракту бросает ошибку чтения вместо «объекта нет»:
       // трактуем как «домен еще не дочитан» - опрос повторит попытку.
-      print('Invitation ${invitation.id}: domain read failed: $error');
+      alphaLog('invitation.domain_read.failed', id: invitation.id, error: error);
     }
     // Домен может быть еще не записан создателем в remote (запись домена -
     // debounced, а приглашение кладется в инбокс сразу): НЕ отмечаем
@@ -1318,7 +1318,7 @@ class InvitationService {
     // Валидация: storageKey попадает в пути настроек и БД. Валидация instance
     // выполняется самими реализациями удаленных хранилищ (storage.init).
     if (!isSafeRemotePathId(storageKey)) {
-      print('Rejected unsafe storage key: $storageKey');
+      alphaLog('invitation.unsafe_storage_key');
       return false;
     }
     final storageFactory = _repo.knownRemoteStorages[storageKey];
@@ -1351,7 +1351,7 @@ class InvitationService {
   /// как того требуют правила (см. database.rules.json).
   Future<void> _putInvitationChild(String path, Object? value) async {
     if (!path.split('/').every(isSafeRemotePathId)) {
-      print('Rejected unsafe invitation path: $path');
+      alphaLog('invitation.unsafe_path');
       return;
     }
     for (var storageEntry in _repo.connectedStorages.entries) {
@@ -1361,7 +1361,7 @@ class InvitationService {
       try {
         await storageEntry.value.saveRawChild('invitations/$path', value);
       } catch (e) {
-        print('Failed to put invitation child to ${storageEntry.key}: $e');
+        alphaLog('invitation.child_put.failed', status: storageEntry.key, error: e);
       }
     }
   }
@@ -1378,7 +1378,7 @@ class InvitationService {
     final confirmed = <String>{};
     // Защита от path injection: все сегменты пути должны быть безопасными ID
     if (!path.split('/').every(isSafeRemotePathId)) {
-      print('Rejected unsafe invitation path: $path');
+      alphaLog('invitation.unsafe_path');
       return confirmed;
     }
     // Приглашения храним в выделенном пути remote storage (не в models/, чтобы
@@ -1407,7 +1407,7 @@ class InvitationService {
           await storageEntry.value.saveRawChild('invitations/$path/approvals/$myId', ownVote);
         }
       } catch (e) {
-        print('Failed to put invitation to ${storageEntry.key}: $e');
+        alphaLog('invitation.put.failed', status: storageEntry.key, error: e);
       }
     }
     return confirmed;
@@ -1415,7 +1415,7 @@ class InvitationService {
   /// Прочитать одно приглашение по пути.
   Future<Invitation?> _readInvitationAtPath(String path) async {
     if (!path.split('/').every(isSafeRemotePathId)) {
-      print('Rejected unsafe invitation path: $path');
+      alphaLog('invitation.unsafe_path');
       return null;
     }
     for (var storageEntry in _repo.connectedStorages.entries) {
@@ -1427,7 +1427,7 @@ class InvitationService {
           return Invitation.fromJson(withRemoteChildId(json, path.split('/').last));
         }
       } catch (e) {
-        print('Failed to read invitation from ${storageEntry.key}: $e');
+        alphaLog('invitation.read.failed', status: storageEntry.key, error: e);
       }
     }
     return null;
@@ -1437,7 +1437,7 @@ class InvitationService {
   Future<List<Invitation>> _readInvitationsAtPath(String pathPrefix) async {
     final result = <Invitation>[];
     if (!pathPrefix.split('/').every(isSafeRemotePathId)) {
-      print('Rejected unsafe invitation path prefix: $pathPrefix');
+      alphaLog('invitation.unsafe_path_prefix');
       return result;
     }
     for (var storageEntry in _repo.connectedStorages.entries) {
@@ -1448,7 +1448,7 @@ class InvitationService {
           if (invitation.inviteeId == _repo.myId) result.add(invitation);
         }
       } catch (e) {
-        print('Failed to read invitations from ${storageEntry.key}: $e');
+        alphaLog('invitation.list_read.failed', status: storageEntry.key, error: e);
       }
     }
     return result;
@@ -1507,7 +1507,7 @@ class InvitationService {
         await _repo.localStorage.storeItems({contact.id: contact});
       }
     } catch (e) {
-      print('Failed to fetch contact user $contactId: $e');
+      alphaLog('invitation.contact_fetch.failed', id: contactId, error: e);
     }
   }
 }

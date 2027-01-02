@@ -89,7 +89,7 @@ class _MeshPageState extends State<MeshPage> {
       final offer = await mesh.beginPairing(addressHost: host);
       return jsonEncode(offer.toJson());
     } on Object catch (e) {
-      print('Mesh beginPairing failed: $e');
+      alphaLog('mesh.begin_pairing.failed', error: e);
       return null;
     }
   }

@@ -94,7 +94,7 @@ class PushIntentPublisher {
         // Слушатели исходящего синка вызываются в общем цикле репозитория:
         // исключение здесь оборвало бы очистку очереди и входящий синк. Пуш -
         // UX, не путь данных: логируем и идем дальше.
-        print('PushIntentPublisher: interpreter for ${model.runtimeType} failed: $e');
+        alphaLog('push.interpreter.failed', status: model.runtimeType.toString(), error: e);
       }
     }
   }

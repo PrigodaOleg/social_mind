@@ -34,8 +34,7 @@ extension PersonalDomainRepository on Repository {
       }
     }
     if (extra > 0) {
-      print('PersonalDomain: $extra extra personal domain(s) found; '
-          'using ${first!.id}');
+      alphaLog('personal_domain.extra', id: first!.id, count: extra);
     }
     return first;
   }

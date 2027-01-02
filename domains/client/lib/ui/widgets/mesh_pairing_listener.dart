@@ -120,7 +120,7 @@ class _MeshPairingListenerState extends State<MeshPairingListener> {
     } on Object catch (e) {
       // Пир ушёл/сессия умерла: запрос уже закрыт движком, пользователю
       // нечего сообщить сверх диалога.
-      print('Mesh pairing decision failed: $e');
+      alphaLog('mesh.pairing_decision.failed', error: e);
     }
     unawaited(_showNext());
   }

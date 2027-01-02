@@ -160,7 +160,7 @@ class TimelineBloc extends Bloc<TimelineCommand, TimelineState> {
     } catch (e) {
       // Нет залогиненного пользователя (свежая установка до входа) —
       // пустой граф, экран покажет empty-state.
-      print('TimelineBloc._onInit: $e');
+      alphaLog('timeline.init.failed', error: e);
     }
     emit(TimelineState(
       modelsById: models,
@@ -178,7 +178,7 @@ class TimelineBloc extends Bloc<TimelineCommand, TimelineState> {
       await repository.saveModels([model], _subscriberId);
     } catch (e) {
       // Local-first: мутация уже применена в стейте, экран не ждёт сеть.
-      print('TimelineBloc._onEventRescheduled: save failed: $e');
+      alphaLog('timeline.reschedule.save_failed', id: model.id, error: e);
     }
     // Пересборка: объект в map может отличаться от сохранённого.
     add(const TimelineInit());
@@ -204,7 +204,7 @@ class TimelineBloc extends Bloc<TimelineCommand, TimelineState> {
     try {
       await repository.saveModels(models, _subscriberId);
     } catch (e) {
-      print('TimelineBloc._onSharedTaskCreated: save failed: $e');
+      alphaLog('timeline.shared_task.save_failed', error: e);
     }
     add(const TimelineInit());
   }

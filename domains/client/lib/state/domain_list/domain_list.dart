@@ -47,7 +47,7 @@ class DomainListBloc extends Bloc<DomainListEvent, DomainListState> {
       },
       (localChanges, remoteChanges) {
         if (!isClosed) {
-          print('DomainListBloc: localChanges=$localChanges, remoteChanges=$remoteChanges');
+          alphaLog('domain_list.sync_counts', count: localChanges.length);
         }
       }
     );
@@ -73,7 +73,7 @@ class DomainListBloc extends Bloc<DomainListEvent, DomainListState> {
       // Подписываемся на реестр нового домена для реалтайм-обновлений
       unawaited(_repo.updateRegistryWatches());
     } catch (error) {
-      print('Domain creation persist failed (kept local-only): $error');
+      alphaLog('domain.create.persist_failed', id: newDomain.id, error: error);
     }
   }
 

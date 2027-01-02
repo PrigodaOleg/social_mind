@@ -15,6 +15,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:kinnee/local_storage/local_storage.dart';
+import 'package:kinnee/repository/alpha_log.dart';
 
 /// Ключ журнала в OperationalBox.
 const String kDataMigrationsJournalKey = 'schema.data_migrations';
@@ -203,15 +204,6 @@ _JournalRead _readJournal(LocalStorage storage) {
   );
 }
 
-/// Усечённое начало raw-строки для лога: в журнале только номера версий
-/// и ISO-даты, пользовательских данных нет.
-String _journalHead(String? raw) {
-  if (raw == null) return '<null>';
-  final oneLine = raw.replaceAll('\n', ' ');
-  const max = 120;
-  return oneLine.length <= max ? oneLine : '${oneLine.substring(0, max)}…';
-}
-
 /// Пишет журнал и читает обратно. false — запись не удалась или не
 /// читается (хранилище не открылось: у IsarStorage все записи молча нет).
 Future<bool> _writeJournal(LocalStorage storage, _Journal journal) async {
@@ -283,11 +275,9 @@ Future<MigrationReport> _run(
   if (read.kind == _JournalReadKind.unreadable ||
       read.kind == _JournalReadKind.foreign) {
     final foreign = read.kind == _JournalReadKind.foreign;
-    final action = foreign
-        ? 'treating as downgrade'
-        : 'not running migrations, journal left untouched';
-    print('Data migrations: journal ${read.kind.name} '
-        '(head: ${_journalHead(read.raw)}), $action');
+    alphaLog(
+      foreign ? 'data.migrations.journal_foreign' : 'data.migrations.journal_unreadable',
+    );
     lastMigrationReport = MigrationReport(
       outcome: foreign
           ? MigrationOutcome.downgrade
@@ -303,8 +293,7 @@ Future<MigrationReport> _run(
   // (2) Один раз проверить список: ошибка программиста — ничего не выполнять.
   for (var i = 0; i < migrations.length; i++) {
     if (migrations[i].version != i + 1) {
-      print('Data migrations: invalid list (version '
-          '${migrations[i].version} at index $i), skipping');
+      alphaLog('data.migrations.invalid_list', id: '${migrations[i].version}', count: i);
       lastMigrationReport = MigrationReport(
         outcome: MigrationOutcome.invalidList,
         fromVersion: 0,
@@ -318,8 +307,8 @@ Future<MigrationReport> _run(
   if (identical(migrations, kDataMigrations) &&
       migrations.isNotEmpty &&
       kCurrentDataVersion != migrations.last.version) {
-    print('Data migrations: invalid list (kCurrentDataVersion '
-        '$kCurrentDataVersion != last ${migrations.last.version}), skipping');
+    alphaLog('data.migrations.invalid_current_version',
+        id: '$kCurrentDataVersion', count: migrations.last.version);
     lastMigrationReport = MigrationReport(
       outcome: MigrationOutcome.invalidList,
       fromVersion: 0,
@@ -333,8 +322,7 @@ Future<MigrationReport> _run(
   final codeVersion =
       migrations.isEmpty ? kCurrentDataVersion : migrations.last.version;
   if (currentVersion > codeVersion) {
-    print('Data migrations: journal at $currentVersion is ahead of code '
-        '($codeVersion), skipping');
+    alphaLog('data.migrations.journal_ahead', id: '$currentVersion', count: codeVersion);
     lastMigrationReport = MigrationReport(
       outcome: MigrationOutcome.downgrade,
       fromVersion: currentVersion,
@@ -348,7 +336,7 @@ Future<MigrationReport> _run(
   final effective = journal ?? const _Journal(current: 0, applied: {});
   final writable = await _writeJournal(storage, effective);
   if (!writable) {
-    print('Data migrations: journal unwritable, skipping');
+    alphaLog('data.migrations.journal_unwritable');
     lastMigrationReport = MigrationReport(
       outcome: MigrationOutcome.journalUnwritable,
       fromVersion: currentVersion,
@@ -374,14 +362,12 @@ Future<MigrationReport> _run(
     unawaited(applyFuture.then<void>(
       (_) {
         if (timedOut) {
-          print('Data migration ${migration.version} (${migration.name}) '
-              'finished after apply timeout');
+          alphaLog('data.migration.finished_after_timeout', id: '${migration.version}');
         }
       },
       onError: (Object error) {
         if (timedOut) {
-          print('Data migration ${migration.version} (${migration.name}) '
-              'failed after apply timeout: $error');
+          alphaLog('data.migration.failed_after_timeout', id: '${migration.version}', error: error);
         }
       },
     ));
@@ -389,9 +375,8 @@ Future<MigrationReport> _run(
       await applyFuture.timeout(kMigrationApplyTimeout);
     } on TimeoutException catch (error) {
       timedOut = true;
-      print('Data migration ${migration.version} (${migration.name}) '
-          'timed out (${kMigrationApplyTimeout.inSeconds}s), reporting '
-          'failed; the apply future keeps running in the background');
+      alphaLog('data.migration.timed_out', id: '${migration.version}',
+          count: kMigrationApplyTimeout.inSeconds);
       lastMigrationReport = MigrationReport(
         outcome: MigrationOutcome.failed,
         fromVersion: currentVersion,
@@ -402,8 +387,7 @@ Future<MigrationReport> _run(
       );
       return lastMigrationReport!;
     } catch (error) {
-      print('Data migration ${migration.version} (${migration.name}) '
-          'failed: $error');
+      alphaLog('data.migration.failed', id: '${migration.version}', error: error);
       lastMigrationReport = MigrationReport(
         outcome: MigrationOutcome.failed,
         fromVersion: currentVersion,
@@ -423,8 +407,7 @@ Future<MigrationReport> _run(
       },
     );
     if (!await _writeJournal(storage, next)) {
-      print('Data migrations: journal unwritable after migration '
-          '${migration.version}, stopping');
+      alphaLog('data.migrations.journal_unwritable', id: '${migration.version}');
       lastMigrationReport = MigrationReport(
         outcome: MigrationOutcome.journalUnwritable,
         fromVersion: currentVersion,
