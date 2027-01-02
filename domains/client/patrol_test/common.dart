@@ -81,6 +81,8 @@ Future<String> registerNewUser(
   await $(UiKeys.createUserNameField).enterText(name);
   await $(UiKeys.createUserSecretField).enterText(secret);
   await $(UiKeys.createUserFinishButton).tap();
+  // Блокирующее подтверждение сохранения кредов (PR-C, RFC #010).
+  await $(UiKeys.saveCredentialsConfirmCheckbox).tap();
   await $(UiKeys.saveCredentialsContinueButton).tap();
 
   // Local-first: «Сводка» появляется сразу, учетки хранилищ — в фоне.

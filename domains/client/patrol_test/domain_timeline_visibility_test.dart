@@ -545,6 +545,8 @@ void main() {
       // задача, назначенная себе (как в кейсе #190: «Попробовать» →
       // назначил себе → вошёл существующим). Ссылки — как у продукта.
       await $(UiKeys.loginBlankUserButton).tap();
+      // Блокирующее подтверждение сохранения кредов (PR-C, RFC #010).
+      await $(UiKeys.saveCredentialsConfirmCheckbox).tap();
       await $(UiKeys.saveCredentialsContinueButton).tap();
       await $(HomePage.groupsSectionKey)
           .waitUntilVisible(timeout: const Duration(seconds: 60));

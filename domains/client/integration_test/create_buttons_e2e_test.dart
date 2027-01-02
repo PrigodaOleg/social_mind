@@ -31,6 +31,7 @@ import 'package:path_provider/path_provider.dart' as pp;
 import 'package:kinnee/local_storage/local_storage.dart';
 import 'package:kinnee/repository/repository.dart';
 import 'package:kinnee/ui/l10n/app_localizations.dart';
+import 'package:kinnee/ui/keys.dart';
 import 'package:kinnee/ui/navigation.dart';
 import 'package:kinnee/ui/pages/home.dart';
 import 'package:kinnee/ui/pages/login.dart';
@@ -247,6 +248,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.arrow_forward), findsOneWidget);
 
+    // Блокирующее подтверждение сохранения кредов (PR-C, RFC #010).
+    await tester.tap(find.byKey(UiKeys.saveCredentialsConfirmCheckbox));
+    await tester.pump();
     await tester.tap(find.byIcon(Icons.arrow_forward));
     await tester.pumpAndSettle();
 
