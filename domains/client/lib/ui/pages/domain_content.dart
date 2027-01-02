@@ -213,7 +213,7 @@ class DomainContentView extends StatelessWidget {
                       key: UiKeys.domainConnectStorageMenu,
                       value: 'connectStorage',
                       child: Text(l.domainConnectStorageAction),
-                    ), (feat: QR-подключение домена к хранилищу — storageJoin клиентская часть (шаг 11 PR 3))
+                    ),
                   PopupMenuItem(
                       value: 'rename', child: Text(l.renameDomain)),
                 ],
