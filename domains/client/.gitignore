@@ -53,3 +53,4 @@ google-services.json
 # (см. документацию Patrol) — в репозиторий не попадают.
 patrol_test/test_bundle.dart
 .patrol.env
+packages/stt/android/.cxx/
