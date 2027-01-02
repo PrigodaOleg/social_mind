@@ -76,7 +76,7 @@
 
 - Команда: `flutter test`, используется в CI с `working-directory: ./domains/client` — `.github/workflows/dart.yml:54-56`.
 - Файлы тестов: `test/repository_test.dart`, `test/models_test.dart`, `test/local_database_test.dart`.
-- `test/local_database_test.dart` требует нативный бинарник Isar рядом с тестами: `test/isar_windows_x64.dll` (Windows), `test/libisar_linux_x64.so` (Linux), инициализируется через `Isar.initialize(...)` в `setUpAll` — `test/local_database_test.dart:29-31`.
+- `test/local_database_test.dart` требует нативный бинарник Isar рядом с тестами: `test/isar_windows_x64.dll` (Windows), `test/libisar_linux_x64.so` (Linux), инициализируется через `Isar.initialize(...)` в `setUpAll` — `test/local_database_test.dart:29-31`; БД закрывают в `tearDownAll` — `test/local_database_test.dart:16-38`.
 - Отдельной команды покрытия (`flutter test --coverage`) в CI и `pubspec.yaml` не найдено, при этом в репозитории присутствует файл `coverage/lcov.info` — команда его генерации не найдена.
 
 ## Patrol-тесты (шаг 38)
@@ -91,6 +91,13 @@ UI-тесты пользовательских сценариев с натив�
 - Запуск: `tool/run_patrol_smoke.sh` (сам грузит эмулятор `closers-patrol`, android-34 google_apis x86_64, либо `-s <serial>` на устройство фермы; CLOSERS_* dart-defines обязательны — прод). Makefile: `make patrol-smoke`, `make patrol-smoke-debug`. Иной сценарий: `PATROL_TARGET=patrol_test/<file>.dart tool/run_patrol_smoke.sh -s <serial>`. CI: джоба `patrol-test` в `dart.yml` (прекоммит, эмулятор, тот же Gradle-кеш, что у e2e-android).
 - Селекторы — только `Key` из `lib/ui/keys.dart` (единый источник имён, D5); текст используется только для содержимого, которое придумывает сам тест (имена/заголовки с UUID-суффиксом) и для системного UI (текст уведомления). `$$` в Patrol 4.x нет; списки — `$(...).at(i)`.
 - Грабли: `pumpAndSettle` не завершается на сплэше (Lottie) и на пульсе подсветки — использовать `$.pump(...)` и `waitUntilVisible`; таймауты сетевых ожиданий — большие (синк ~5 с цикл, регистрация аккаунтов до минуты); `--tags`/`--exclude-tags` с выражениями (`patrol test --tags smoke`), теги объявляются параметром `tags:` у `patrolTest`. Параллельные Gradle-сборки запрещены — patrol test сам зовёт Gradle.
+- Ещё грабли Patrol (переехало из AGENTS.md §3): `enterText` по умолчанию снимает фокус
+  (`hideKeyboard: true`) — для полей с сабмитом по IME action вводить с
+  `hideKeyboard: false`, иначе `receiveAction` молча отбрасывается (PatrolBinding
+  не регистрирует testTextInput); задачи списка — в карте `TaskList.tasks` (не
+  children); чип исполнителя в шторке строится из MemberProfile партнёра — она
+  появляется только после его входа в домен; карточка ниже первого экрана ListView
+  не hit-testable — `scrollTo()` перед тапом.
 - **Клин SwiftShader на кадре таймлайна** (30.12.2026, visibility #195, шаг 128 — тап вкладки таймлайна после relogin): Impeller (OpenGLES) поверх SwiftShader-эмулятора клинит qemu-процесс ХОСТА — logcat гостя замолкает целиком (системные процессы тоже), dart-результат теряется («Successful: 0 / Failed: 0» + финализатор `AdbTimeout: package service not ready`), при kill — segfault эмулятора. История: ~50% попыток с появления сценария (#202, 28.12), с вечера 29.12 — почти 100%; краснели и докс-PR, на том же дереве бывали зелёные прогоны, ферма (AYYA/A15) стабильно зелёная — среда рендер-стека CI, не код. Фикс — `android/app/src/debug/AndroidManifest.xml`: `io.flutter.embedding.android.EnableImpeller=false` — тестовые сборки (patrol-test, e2e-android, локальный `flutter run`) рендерят через Skia/GLES (доимпеллерный путь); release/profile не затронуты. Диагностика красного patrol-test: сначала грепать логкат артефакта — если тишина ТОТАЛЬНАЯ (обрыв в момент шага, без Fatal signal), это клин среды, rerun оправдан, свою ветку не винить.
 - На arm64-хостах (macOS Apple Silicon) дефолтный образ `x86_64` QEMU отвергает (`Avd's CPU Architecture 'x86_64' is not supported ... on aarch64 host`) — задавать `ANDROID_SYSTEM_IMAGE=system-images;android-34;google_apis;arm64-v8a`; скрипт не пересоздаёт существующий AVD под другой образ — перед сменой удалить `~/.android/avd/closers-patrol*`.
 - iOS (таргет `RunnerUITests`, `--release`, подпись) — ОТЛОЖЕН отдельным шагом (решение №1: Android сначала).
@@ -161,9 +168,41 @@ RawThought) начинается только после мержа шага 22:
 - Интеграционные тесты против эмуляторов лежат в `test/integration/` (`firebase_emulator_test.dart`, `collaboration_emulator_test.dart`); запускаются только на web-платформе и пропускаются без `--dart-define=RUN_EMULATOR_TESTS=true`.
 - Полный запуск (сsanitize правил RTDB, старт эмуляторов, заливка правил, тесты): `make test-emulator` или `tool/run_firebase_emulator_tests.sh`.
 - Тесты подключаются к эмулятору через `useAuthEmulator(emulatorHost, authPort)` и `useDatabaseEmulator(emulatorHost, dbPort)` — константы из dart-define `EMULATOR_*` (умолчания — порты по умолчанию харнесса).
-- Порты и проект эмуляторов настраиваются окружением через `tool/emulator_env.sh` (его source'ят харнесс-скрипты): `EMULATOR_PROJECT`, `EMULATOR_AUTH_PORT`, `EMULATOR_DB_PORT`, `EMULATOR_HUB_PORT`, `EMULATOR_FUNCTIONS_PORT`, `EMULATOR_LOGGING_PORT` (порт logging-эмулятора CLI — без него два одновременных CLI крашатся на bind захардкоженного 4500), `EMULATOR_HOST` (хост из тестов), `EMULATOR_REST_HOST` (хост для curl/REST); `EMULATOR_PORT_OFFSET=N` прибавляется ко всем портам — так расходятся параллельные сеансы на одной машине (каталог харнесса `EMULATOR_DIR` при этом получает суффикс `-N`, чтобы сеансы не переписывали firebase.json друг друга).
+- Порты и проект эмуляторов настраиваются окружением через `tool/emulator_env.sh` (его source'ят харнесс-скрипты): `EMULATOR_PROJECT`, `EMULATOR_AUTH_PORT`, `EMULATOR_DB_PORT`, `EMULATOR_HUB_PORT`, `EMULATOR_FUNCTIONS_PORT`, `EMULATOR_LOGGING_PORT` (порт logging-эмулятора CLI — без него два одновременных CLI крашатся на bind захардкоженного 4500), `EMULATOR_HOST` (хост из тестов), `EMULATOR_REST_HOST` (хост для curl/REST). Умолчания харнесса: проект `closers-test`, Auth 9099, DB 9000, Hub 4400, Functions 5001; `EMULATOR_PORT_OFFSET=N` прибавляется ко всем портам — так расходятся параллельные сеансы на одной машине (каталог харнесса `EMULATOR_DIR` при этом получает суффикс `-N` (например, `firebase_emulator-20`), чтобы сеансы не переписывали firebase.json друг друга).
 - Скрипты ждут СВОЙ эмулятор (`wait_for_own_emulator` в `tool/emulator_env.sh`): если процесс эмулятора умер или не ответил за таймаут, прогон падает сразу — без заливки правил, чистки базы и запуска тестов (иначе при занятых портах правила уезжали в чужой эмулятор, а его база стиралась). Перед стартом своего firebase порты проверяются на занятость (`assert_emulator_ports_free`): занятые порты — падение сразу с подсказкой про `EMULATOR_PORT_OFFSET`.
 - Эмуляторы для тестов гасятся только по PID своего процесса (trap `kill`); `pkill -f` запрещён — он убивает эмуляторы других сеансов.
+
+### Грабли харнесса эмулятора
+
+- Грабли эмулятора: в REST `Authorization: Bearer <любой>` = владелец и
+  обходит правила (токены актёров — только через `?auth=`); в single-project
+  mode правила из `firebase.json` достаются `<project>-default-rtdb`, поэтому
+  правила в эмулятор пушатся REST'ом (`/.settings/rules.json`); firebase-tools
+  в CI пиннится (`FIREBASE_TOOLS_VERSION=15.40.0` в `.github/workflows/dart.yml`):
+  16.x требует JDK 25 и Node 22+, пара локальной разработки — 15.34.2/15.40.0
+  и JDK 21 (`JAVA_HOME=/opt/homebrew/opt/openjdk@21`; на JDK 25 эмулятор не
+  проверялся, на 17 не стартует).
+- Грабли харнесса: клиентские тесты не могут чистить базу записью в корень —
+  `tool/run_emulator_tests.sh` чистит её через REST с токеном владельца и
+  гоняет файлы по одному; тест, пишущий User-модель, обязан войти под её id
+  (`signInAs`); два «устройства» в тесте — два Firebase-приложения с отдельной
+  авторизацией (в одном приложении авторизация одна: последний вошедший), и
+  перед действиями актёра `Repository.instance` указывает на его репозиторий
+  (`Model.linkTo` сохраняет через синглтон).
+- Web-раннеры
+  (`run_emulator_tests.sh`/`run_firebase_emulator_tests.sh`) не верят rc=0:
+  без маркера «…tests passed» (VM: «All tests passed!», chrome: «🎉 N tests
+  passed.») сьют считается непрогнанным (гонка общей
+  `build/native_assets` параллельных flutter test «глотает» сьют молча).
+  Тесты читают
+  проект/порты/хост из dart-define `EMULATOR_*` с теми же
+  умолчаниями (старый `E2E_EMULATOR_HOST` → `EMULATOR_HOST`).
+- REST-GET к RTDB-эмулятору из chrome-тестов (`dart:html` `HttpRequest`,
+  образец — `test/integration/schema_lock_emulator_test.dart`) кешируется
+  браузером: эмулятор не отдаёт cache-заголовков, и повторный GET того же
+  узла после записи возвращает СТАРЫЙ ответ (assert видел «null» при
+  живых данных). Cache-buster (уникальный `_b=N`, счётчик страницы)
+  обязателен на каждом GET.
 
 ### Supabase (локальный стек)
 
@@ -172,9 +211,9 @@ RawThought) начинается только после мержа шага 22:
 
 ### Правила удаленных хранилищ
 
-- Правила RTDB: `database/database.rules.json` (Firebase-конвенция для RTDB rules). Модель доступа (какой путь кому открыт) — AGENTS.md, раздел «Правила доступа RTDB».
+- Правила RTDB: `database/database.rules.json` (Firebase-конвенция для RTDB rules). Модель доступа (какой путь кому открыт) — `docs/ai/17-rtdb-rules.md`, «Правила доступа RTDB».
 - Проверка перед мержем/деплоем:
-  - `python3 tool/check_rules_backward_compatibility.py --base origin/main` — матрица доступа на эмуляторе (нужны `firebase-tools` 15.x и `JAVA_HOME` с JDK 21+; в CI версия пиннится — `FIREBASE_TOOLS_VERSION` в `.github/workflows/dart.yml`, 16.x требует JDK 25): операции с актёрами u1/u2/u4/u5/u3/bad/anon, ожидания `allow`/`deny` (намеренные ужесточения), плюс цепочка реальных записей клиента без ожиданий (обратная совместимость: разрешённое старыми правилами не должно сломаться); джоба CI `firebase-rules-compat` — матрица и эмуляторные сьюты.
+  - `python3 tool/check_rules_backward_compatibility.py --base origin/main` — матрица доступа на эмуляторе (нужны `firebase-tools` 15.x и `JAVA_HOME` с JDK 21+; в CI версия пиннится — `FIREBASE_TOOLS_VERSION` в `.github/workflows/dart.yml`, 16.x требует JDK 25): операции с актёрами u1/u2/u4/u5/u3/bad/anon, ожидания `allow`/`deny` (`expect='deny'` — намеренное ужесточение, `expect='allow'` — явное разрешение), плюс цепочка реальных записей клиента без ожиданий (обратная совместимость: разрешённое старыми правилами не должно сломаться); джоба CI `firebase-rules-compat` — матрица и эмуляторные сьюты.
   - `bash tool/run_emulator_tests.sh` — интеграционные сьюты живым SDK (web/chrome): транспорт, два пользователя, `test/integration/rules_access_emulator_test.dart`; базу между сьютами чистит харнесс (REST с токеном владельца).
   - `flutter test test/firebase_rules_test.dart` — статические инварианты файла правил.
 - Деплой RTDB: автоматически при push в `main` (джоба `deploy-rules` после `firebase-rules-compat`, `tool/deploy_firebase_rules.py` с сервис-аккаунтом из секретов); вручную — тот же скрипт с `CLOSERS_FIREBASE_SERVICE_ACCOUNT_JSON`. Откат — revert мержа в `main`.
@@ -184,6 +223,18 @@ RawThought) начинается только после мержа шага 22:
 
 - `make test-emulator` — стартует эмуляторы в фоне (если не запущены) и запускает `flutter test --platform chrome test/integration --dart-define=RUN_EMULATOR_TESTS=true`.
 - Обычные юнит-тесты (`flutter test`) интеграционные тесты на эмуляторах не запускают.
+
+### Web-e2e вручную (playwright-core)
+
+Сборка: `flutter build web --release --base-href /social_mind/ --dart-define ...` (флаги —
+в memory «Прод-Firebase e2e рецепт»). Локальная раздача с base href: каталог
+`build/webroot/social_mind` — симлинк на `build/web`, сервер из `build/webroot`.
+Драйвер: playwright-core (`npm i playwright-core --no-save` в `/tmp/web-e2e`),
+`chromium.launch({channel: 'chrome'})`, клики по координатам bounding box
+семантических узлов (`flt-semantics`, включаются кликом по `flt-semantics-placeholder`;
+CanvasKit-текст в DOM не попадает). IconButton в семантике без подписи — искать по
+позиции/размеру. Крашдерево: `[pageerror] DartError: ...` в консоли playwright.
+Так же работает и против прод-Pages (URL `https://prigodaoleg.github.io/social_mind/`).
 
 ## CI/мерж и пуш-инфраструктура: детали
 
@@ -202,6 +253,23 @@ RawThought) начинается только после мержа шага 22:
 - Зависший e2e-шаг — не таймаутить джобой: e2e-android дважды висел в шаге «Run android emulator e2e tests» по ~50 мин (PR #100/#101, 12.12), джоба убивалась общим `timeout-minutes: 60` с conclusion=cancelled, шаг upload логов (`if: failure()`) не срабатывал — диагностировать нечего, rerun вслепую. Здоровый прогон шага 5–6 мин, поэтому у самого шага свой `timeout-minutes: 20`: висяк превращается в фейл с залитыми артефактами. Общее правило: у тяжёлого шага свой таймаут меньше джобного — upload логов тогда доживает.
 - Корень того висяка (диагноз 12.12 по залитым логам): ТЕСТЫ ПРОХОДЯТ («✅ Passing tests» на 2-й минуте), но `flutter test integration_test` не выходит — teardown харнесса зависает недетерминированно (у #100 та же джоба выходила чисто за 5м16с). Лечится watchdog'ом в `run_auth_e2e_tests.sh` (run_android_tests): `timeout 900` вокруг flutter test, лог в tee; если процесс убит, но тесты напечатали результаты — успех только при отсутствии провалов (`Some tests failed`, `+N -M:`, «N tests passed, M failed»). Раньше условие «Passing tests» маскировало и реальные падения: create_buttons падал на main с 6dc2de7 (устаревший `Icons.add_circle`), а джоба оставалась зелёной.
 - Зависание запуска (PR #111, 15.12: четыре прогона подряд «0 tests passed» — APK установился, 14 минут тишины, exit 124; локально тот же скрипт на том же коммите проходит): в артефакте был только лог QEMU. Теперь `run_android_tests` чистит logcat на попытку и держит watchdog старта (`E2E_STARTUP_TIMEOUT`, 240 с): нет строк «NN:NN +K» — собирает диагностику «в моменте» (logcat, фокус окна, пакет приложения, скриншот → `.dart_tool/android_e2e_startup_hang_attemptN_*`), убивает прогон и делает вторую попытку. После каждой попытки те же файлы сохраняются как `.dart_tool/android_e2e_attemptN_*`; шаг «Upload e2e logs» в dart.yml заливает их всегда (`if: always()`) — диагностика нужна и при зелёном ретрае.
+
+### Гонка POST_NOTIFICATIONS в e2e-android (диагностика 16.12)
+
+- Гонка POST_NOTIFICATIONS в e2e-android (диагностика 16.12, зависание без единой
+  строки тестов, 2 красных прогона #116): свежеустановленный пакет без granted
+  права на первом `requestNotificationsPermission()` (после логина в create_buttons-сьюте)
+  получает системный диалог, PermissionController обновляет права uid и Android
+  ПЕРЕСОЗДАЁТ `MainActivity` (`wm_relaunch_activity`) — FlutterEngine с тестовым
+  изолятом погибает, ни у одной стороны нет таймаута. Фиксы: в тесте логин без
+  `onLoggedIn` (пуш-инициализация не запускается), в `run_auth_e2e_tests.sh` прогрев
+  install + `pm grant POST_NOTIFICATIONS` + sleep 15 до первого прогона, force-stop
+  перед ретраем. В CI репортер `github` буферизует print до конца теста: строки
+  `NN:NN +N` не печатаются вовсе — watchdog харнесса по ним в CI не сработает
+  (`--reporter expanded` исправляет); `--timeout` не действует на
+  LiveTestWidgetsFlutterBinding (`defaultTestTimeout = Timeout.none`). Диагностику
+  из скрытого `.dart_tool/` не выгрузить без `include-hidden-files: true` в
+  upload-artifact@v4.
 
 ### Мерж и ветки
 - CI зелёный ≠ «мержится»: branch protection может требовать approving review (автор сам себе апрув оставить не может). Мерж с `--admin` или ожидание ревью — согласуется с пользователем.
