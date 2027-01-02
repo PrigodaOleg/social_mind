@@ -78,6 +78,7 @@ dependencies:
   connectivity_plus: ^6.1.4
   uuid: ^4.4.0
   hashlib: ^2.3.4
+  archive: ^4.7.1
 
   # capture (шаг 16): запись голоса (WAV PCM 16кГц/mono), амплитуда волны,
   # события прерываний, wakelock на время записи, минимальный плеер.

@@ -19,6 +19,8 @@ part 'invitation.dart';
 part 'member_profile.dart';
 part 'thought_inbox.dart';
 part 'raw_thought.dart';
+part 'cloud_account.dart';
+part 'cold_storage.dart';
 part 'hierarchy.dart';
 // part 'models.g.dart';
 enum Location {

@@ -2,6 +2,7 @@
 // и e2e-сценариях. Прод-код этот файл не импортирует.
 library;
 
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:kinnee/local_storage/local_storage.dart';
@@ -173,5 +174,44 @@ class MemoryLocalStorage extends LocalStorage {
     if (registry != null && registry.parentId != parentId) return;
     registriesMap.removeWhere((_, r) => r.parentId == parentId);
     if (registry != null) registriesMap[registry.id!] = registry;
+  }
+
+  // # Зеркала read-примитивов холодного контура (RFC #211, дизайн 4.2) -
+  // обязательны: рассинхрон маскирует баги пакера (грабли знакомства).
+
+  @override
+  void forEachCurrentModel(void Function(String id, String modelData) visit) {
+    // Зеркало IsarStorage: modelData-строка как хранится (jsonEncode) -
+    // байт-стабильность для дедупа корзин (D6).
+    for (final model in modelsMap.values) {
+      visit(model.id, jsonEncode(model.toJson()));
+    }
+  }
+
+  @override
+  ColdRegistryTail readRegistryTail(Map<String, int> packedTo) {
+    final heads = <String, int>{};
+    final parentIds = <String, String>{};
+    final tail = <String, List<Transaction>>{};
+    for (final registry in registriesMap.values) {
+      final rid = registry.id!;
+      parentIds[rid] = registry.parentId ?? '';
+      final indexes = registry.transactions.keys.toList()..sort();
+      if (indexes.isNotEmpty) heads[rid] = indexes.last;
+      final cursor = packedTo[rid];
+      if (cursor == null) continue; // реестра нет в курсорах - только голова
+      tail[rid] = [
+        for (final idx in indexes)
+          if (idx > cursor) registry.transactions[idx]!,
+      ];
+    }
+    return ColdRegistryTail(heads: heads, tail: tail, parentIds: parentIds);
+  }
+
+  @override
+  Set<String> historyWindowIds() {
+    // Зеркало IsarStorage: у стаба очередь истории сама и есть окно (H/H+1)
+    // - id моделей head-пакета.
+    return historyQueue.keys.toSet();
   }
 }
