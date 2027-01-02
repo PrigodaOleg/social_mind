@@ -176,7 +176,7 @@ class ThoughtCaptureController {
     } catch (error) {
       _take = null;
       await _dropThought(thought, inboxId: null);
-      print('ThoughtCapture: commit failed: $error');
+      alphaLog('capture.commit.failed', id: thought.id, error: error);
       return const VoiceResult(outcome: VoiceOutcome.failed);
     }
     try {
@@ -193,7 +193,7 @@ class ThoughtCaptureController {
       _take = null;
       _stopAmplitude();
       await _dropThought(thought, inboxId: take.inboxId);
-      print('ThoughtCapture: start failed: $error');
+      alphaLog('capture.start.failed', id: take.thought.id, error: error);
       return const VoiceResult(outcome: VoiceOutcome.startFailed);
     }
     // Волна от реальной амплитуды (D12): подписка живёт до финализации.
@@ -233,7 +233,7 @@ class ThoughtCaptureController {
     } catch (error) {
       // Исключение рекордера на остановке (5.3): данных нет - failed с
       // причиной (карточка «Не записалось» в «Мастерской»), файл вон.
-      print('ThoughtCapture: stop failed: $error');
+      alphaLog('capture.stop.failed', error: error);
       await _repo.saveModel(thought.copyWith(
         status: RawThought.statusFailed,
         endReason: RawThought.endReasonError,
@@ -278,7 +278,7 @@ class ThoughtCaptureController {
     } catch (error) {
       // Файл не лег - строка остаётся raw_audio с пустым исходником;
       // карточка покажет «Исходник недоступен», шаг 17 переведёт в failed.
-      print('ThoughtCapture: audio save failed: $error');
+      alphaLog('capture.audio_save.failed', id: thought.audioPath, error: error);
     }
     metrics.record('release', take.stopwatch.elapsedMilliseconds);
     return VoiceResult(
@@ -338,7 +338,7 @@ class ThoughtCaptureController {
     try {
       await _audioStore.save(thought.audioPath, fixed);
     } catch (error) {
-      print('ThoughtCapture: audio save (interrupt) failed: $error');
+      alphaLog('capture.audio_save_interrupt.failed', id: thought.audioPath, error: error);
     }
     metrics.record('interrupt', take.stopwatch.elapsedMilliseconds);
     return VoiceResult(

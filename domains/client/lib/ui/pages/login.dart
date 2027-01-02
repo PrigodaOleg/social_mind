@@ -233,7 +233,7 @@ class LoginPage extends StatelessWidget {
       await setup();
       await Repository.instance.updateRegistryWatches();
     } catch (error) {
-      print('Background login setup failed: $error');
+      alphaLog('login.background_setup.failed', error: error);
     }
     // Пуши после входа: раньше провайдеры инициализировались только при
     // старте приложения (App.locateUser), и токен push_tokens/<uid> появлялся
@@ -243,7 +243,7 @@ class LoginPage extends StatelessWidget {
       (onLoggedIn ?? PushNotificationService.instance.initOnLogin)(repository)
           .catchError(
         (Object error) {
-          print('Push notifications init failed: $error');
+          alphaLog('push.init.failed', error: error);
         },
       ),
     );

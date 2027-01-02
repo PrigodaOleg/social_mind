@@ -13,6 +13,10 @@ import 'package:hashlib/hashlib.dart';
 
 import '../models/models.dart';
 import '../mesh/mesh.dart';
+import '../alpha_log.dart';
+
+export '../alpha_log.dart';
+
 import 'exposition.dart';
 import 'mesh_sync.dart';
 import 'storage_schema.dart';
@@ -348,9 +352,9 @@ class Repository {
     if (!storage.isStarted) {
       try {
         await storage.start(userId);
-        print('Mesh started for user ${_shortId(userId)}');
+        alphaLog('mesh.started', id: _shortId(userId));
       } on Object catch (e) {
-        print('Mesh start failed: $e');
+        alphaLog('mesh.start.failed', error: e);
       }
     }
     // Объявить пирам свои головы после старта: у включившего настройку
@@ -371,7 +375,7 @@ class Repository {
       meUser.settings = settings;
       await _localStorage.setUserSettings(userId, settings);
     } on Object catch (e) {
-      print('Mesh setting persist failed: $e');
+      alphaLog('mesh.setting_persist.failed', error: e);
       return;
     }
     await applyMeshSettings();
@@ -393,7 +397,7 @@ class Repository {
       // web (нет dart:io) - mesh не существует, посадка no-op (D10): шум
       // «не доступно» на каждый логин/тумблер не печатается (ревью PR 3) -
       // на web это штатный путь, а не сбой. Не-web платформа - сбой в лог.
-      if (!kIsWeb) print('Mesh is not available on this platform: $e');
+      if (!kIsWeb) alphaLog('mesh.platform.unsupported', error: e);
       return null;
     }
   }
@@ -402,14 +406,14 @@ class Repository {
     try {
       await _meshSync?.dispose();
     } on Object catch (e) {
-      print('Mesh sync dispose failed: $e');
+      alphaLog('mesh.sync_dispose.failed', error: e);
     }
     _meshSync = null;
     try {
       // Резолвер (инъекция или лениво созданный прод-инстанс).
       await mesh?.stop();
     } on Object catch (e) {
-      print('Mesh stop failed: $e');
+      alphaLog('mesh.stop.failed', error: e);
     }
   }
 
@@ -434,7 +438,7 @@ class Repository {
       (request) {
         if (!_meshPairingEvents.isClosed) _meshPairingEvents.add(request);
       },
-      onError: (Object error) => print('Mesh pairing stream failed: $error'),
+      onError: (Object error) => alphaLog('mesh.pairing_stream.failed', error: error),
     );
   }
 
@@ -579,7 +583,7 @@ class Repository {
         listener(code);
       } catch (e) {
         // Слушатель - это UI: его ошибка не должна ронять цикл синхронизации.
-        print('Sync blocked listener failed: $e');
+        alphaLog('sync.blocked_listener.failed', error: e);
       }
     }
   }
@@ -835,10 +839,10 @@ class Repository {
       if (!written) {
         // Чужие правила без узла schema (или отказ): хранилище остаётся
         // «без замка», повтор - после реконнекта.
-        print('Schema marker at $key not written - will retry on reconnect');
+        alphaLog('schema.marker_not_written', status: key);
       }
     } catch (e) {
-      print('Schema marker write at $key failed: $e');
+      alphaLog('schema.marker_write.failed', status: key, error: e);
     }
   }
 
@@ -855,16 +859,19 @@ class Repository {
       _schemaLockedSeen.remove(key);
     }
     if (!wasLocked && state.isLocked) {
-      print(
-        'Schema lock: storage $key is too new '
-        '(marker ${state.version} > $kStorageProtocolVersion) - reads, writes and watches are paused',
+      alphaLog(
+        'schema.lock.held',
+        status: key,
+        count: state.version,
       );
       final storage = _remoteStorages[key];
       if (storage != null) _dropRegistryWatch(storage);
       _setSyncBlocked(kSyncBlockedSchemaTooNew);
     } else if (wasLocked && !state.isLocked) {
-      print(
-        'Schema lock released at $key (marker ${state.version <= 0 ? 'legacy/unread' : state.version})',
+      alphaLog(
+        'schema.lock.released',
+        status: key,
+        count: state.version <= 0 ? -1 : state.version,
       );
       _setSyncBlocked(null);
     }
@@ -914,7 +921,7 @@ class Repository {
         listener(activity);
       } catch (e) {
         // Слушатель - это UI: его ошибка не должна ронять цикл синхронизации.
-        print('Sync activity listener failed: $e');
+        alphaLog('sync.activity_listener.failed', error: e);
       }
     }
   }
@@ -973,7 +980,7 @@ class Repository {
       try {
         listener(count);
       } catch (e) {
-        print('Pending changes listener failed: $e');
+        alphaLog('sync.pending_listener.failed', error: e);
       }
     }
   }
@@ -1055,7 +1062,7 @@ class Repository {
         await initRemoteStorages();
         await authRemoteStorages();
       } catch (error) {
-        print('Remote storages init failed (continue offline): $error');
+        alphaLog('remote.init.failed', error: error);
       }
       // Локальные реестры могли быть «подтверждены» без ответа сервера
       // (предыдущая сессия офлайн): первый цикл сверяет их с удаленными.
@@ -1159,15 +1166,12 @@ class Repository {
       }
       await _localStorage.setOperational(kRefetchLastAppVersionKey, _appVersion);
       if (queued > 0) {
-        print(
-          'Refetch skipped models: $queued id(s) queued '
-          '($lastSeen -> $_appVersion)',
-        );
+        alphaLog('refetch_skipped.queued', count: queued);
       }
     } catch (error) {
       // Проход не должен валить init(): версия не запомнится - повтор при
       // следующем старте.
-      print('Refetch skipped models failed: $error');
+      alphaLog('refetch_skipped.failed', error: error);
     }
   }
 
@@ -1176,7 +1180,7 @@ class Repository {
     if (injected != null) {
       return injected.listen(
         (_) => wakeRemoteStorages(),
-        onError: (Object error) => print('System wake stream failed: $error'),
+        onError: (Object error) => alphaLog('system_wake.stream.failed', error: error),
         cancelOnError: false,
       );
     }
@@ -1184,15 +1188,15 @@ class Repository {
       return runZonedGuarded(
         () => systemConnectivityChanges().listen(
           (_) => wakeRemoteStorages(),
-          onError: (Object error) => print('System wake stream failed: $error'),
+          onError: (Object error) => alphaLog('system_wake.stream.failed', error: error),
           cancelOnError: false,
         ),
         (error, stack) {
-          print('System wake unhandled: $error');
+          alphaLog('system_wake.unhandled', error: error);
         },
       );
     } catch (error) {
-      print('System wake source failed: $error');
+      alphaLog('system_wake.source.failed', error: error);
       return null;
     }
   }
@@ -1294,12 +1298,12 @@ class Repository {
     Map<String, Model> localItems,
     Map<String, Model> remoteItems,
   ) {
-    print('Merge conflict detected for items: $localItems');
-    print('Remote items: $remoteItems');
+    alphaLogIds('merge.conflict', localItems.keys);
+    alphaLogIds('merge.conflict.remote', remoteItems.keys.cast<String>());
   }
 
   void _defaultAccessDeniedListener(Map<String, dynamic> items) {
-    print('Access denied for items: $items');
+    alphaLogIds('access.denied', items.keys.cast<String>());
   }
 
   void subscribeToSync(String modelId, int? subscriberId) {
@@ -1370,7 +1374,7 @@ class Repository {
     // стали бы необработанными и убили бы зону.
     unawaited(
       cycle.catchError((Object e) {
-        print('Sync: stale cycle finished with error: $e');
+        alphaLog('sync.stale_cycle.error', error: e);
       }),
     );
     try {
@@ -1381,7 +1385,7 @@ class Repository {
         },
       );
     } on RemoteStorageUnavailable catch (e) {
-      print('Sync failed: $e');
+      alphaLog('sync.failed', status: e.code, error: e);
       if (myRun == _syncRunId) {
         // Watchdog - это таймаут, а не deferred: цикл прерван принудительно
         // и его исход неизвестен. Прочие коды отсюда (например
@@ -1401,7 +1405,7 @@ class Repository {
       // до конца сессии и локальные изменения больше никогда не уедут в
       // удаленное хранилище. Логируем и продолжаем: незасинхронизированные
       // изменения остаются в очередях и будут отправлены в следующем цикле.
-      print('Sync failed: $e');
+      alphaLog('sync.failed', error: e);
       if (myRun == _syncRunId) {
         _setSyncActivity(const SyncActivity.error('error'));
       }
@@ -1519,14 +1523,14 @@ class Repository {
         // Зомби-цикл (пережил watchdog): сверкой и очередью владеет уже
         // новый цикл - выходим, не сбрасывая _reconcilePending.
         if (runId != _syncRunId) {
-          print('Sync: stale cycle aborted after registry reconcile');
+          alphaLog('sync.stale_cycle.aborted_reconcile');
           return;
         }
         _reconcilePending = false;
       } catch (error) {
         // Пользователь ещё не читается из хранилища (гонка первого старта) -
         // сверка дождётся следующего цикла.
-        print('Registry reconcile deferred: $error');
+        alphaLog('registry.reconcile.deferred', error: error);
       }
     }
 
@@ -1575,10 +1579,10 @@ class Repository {
         deletableSnapshot.length -
         schemaHeldDeletions;
     if (schemaHeldDeletions > 0) {
-      print('Schema lock: $schemaHeldDeletions deletions routed to a too-new storage - holding');
+      alphaLog('schema.lock.held_deletions', count: schemaHeldDeletions);
     }
     if (homeHeldDeletions > 0) {
-      print('Sync deferred (home-unavailable): $homeHeldDeletions deletions routed to a disconnected storage - holding');
+      alphaLog('sync.deferred_home_unavailable', count: homeHeldDeletions);
     }
     final deletesById = Map.fromEntries(deletableSnapshot.map((item) => MapEntry(item.id as String, item)));
     if (deletableSnapshot.isEmpty && deletesSnapshot.isNotEmpty) {
@@ -1592,7 +1596,7 @@ class Repository {
       // Транспорт не подтвердил запись сервером (нет сети / аккаунта):
       // удаление и правки ждут следующего цикла - его будит событие
       // соединения (см. [_onRemoteConnected]) или новое изменение.
-      print('Sync deferred (${e.code}): ${deletesSnapshot.length} deletions stay queued');
+      alphaLog('sync.deferred_deletions', status: e.code, count: deletesSnapshot.length);
       // Пересылка (D4): отложенные удаления и правки уходят пирам по mesh.
       _meshSync?.forwardPendingEdits();
       if (runId == _syncRunId) {
@@ -1619,7 +1623,7 @@ class Repository {
     // блокировка) владеет новый цикл; повторного _accessDeniedCallback
     // за зомби не допускаем.
     if (runId != _syncRunId) {
-      print('Sync: stale cycle aborted after deletions');
+      alphaLog('sync.stale_cycle.aborted_after_deletions');
       return false;
     }
     // Если все прошло успешно, то вызываем событие, по которому произойдет удаление такого объекта.
@@ -1671,7 +1675,7 @@ class Repository {
     // 'Full sync scenario' в test/repository_test.dart).
     // Зомби-цикл: не строим пачку записи - очередью владеет новый цикл.
     if (runId != _syncRunId) {
-      print('Sync: stale cycle aborted before write');
+      alphaLog('sync.stale_cycle.aborted_before_write');
       return false;
     }
     final outgoingSnapshot = outgoingChanges.toList().cast<Model>();
@@ -1704,15 +1708,17 @@ class Repository {
         // Ничего маршрутизируемого нет (шаг 40): запись пропускается с print
         // - очередь и история на месте, ретрай не нужен - изменится с
         // подключением «дома» (событие соединения будит цикл).
-        print(
-          'Sync deferred (home-unavailable): ${plan.heldByHome.length} outgoing models routed to a disconnected storage - holding',
+        alphaLog(
+          'sync.deferred_home_unavailable',
+          count: plan.heldByHome.length,
         );
       case SyncWindowKind.holdReference:
         // Hold из-за кросс-ссылки на залоченный непросинканный домен (шаг 57,
         // R5): тихо - индикатор не крутится, ретрай не нужен - изменится со
         // снятием замка или записью карты хранилищ.
-        print(
-          'Schema lock: ${plan.blockedByRef.length} outgoing models held (reference a not-yet-synced domain on the locked storage): ${plan.blockedByRef.map((m) => m.id).join(', ')}',
+        alphaLog(
+          'sync.hold_reference',
+          count: plan.blockedByRef.length,
         );
         // Тот же принцип follow-up 2 #199: у тихого hold исхода нет - stale
         // deferred(offline) прежнего цикла гасится до idle (как в S1-ветке).
@@ -1726,8 +1732,9 @@ class Repository {
         // с обновлением приложения или маркера). Пустой outgoingSnapshot
         // (wake/удаления-циклы) сюда не попадает: lockedPending false - цикл
         // уходит в штатный no-op без «Schema lock» в логе.
-        print(
-          'Schema lock: ${plan.outgoing.length} outgoing models held (locked cluster pending)',
+        alphaLog(
+          'schema.lock.held',
+          count: plan.outgoing.length,
         );
         // Ревью #199 (follow-up 2): stale deferred(offline) от прежнего цикла
         // живёт «до исхода следующего цикла», а у hold исхода нет - при живой
@@ -1748,8 +1755,9 @@ class Repository {
           // залоченные остаются в очереди. Окно закрывается только для
           // отправленной пачки (confirmHistoryQueueHead) - база ребейза
           // удержанных правок остаётся свежей (инварианты I1-I11 дизайна 57).
-          print(
-            'Schema lock: ${plan.heldLockedIds.length} models held, ${plan.sendable.length} sent (partial window)',
+          alphaLog(
+            'schema.lock.partial_window',
+            count: plan.heldLockedIds.length,
           );
         } else if (plan.kind == SyncWindowKind.partialHome) {
           // Изоляция home-unavailable (шаг 57 follow-up Q4): маршрутируемые
@@ -1758,8 +1766,9 @@ class Repository {
           // состоянию сессии, см. [_setSyncBlocked]); окно закрывается только
           // для отправленной пачки ([confirmHistoryQueueHead], инварианты
           // I1-I11 дизайна 57).
-          print(
-            'Sync deferred (home-unavailable): ${plan.heldByHome.length} models held, ${plan.sendable.length} sent (partial window)',
+          alphaLog(
+            'sync.deferred_home_unavailable_partial',
+            count: plan.heldByHome.length,
           );
         }
         try {
@@ -1774,7 +1783,7 @@ class Repository {
           // соединения после повторной авторизации (см. [_onRemoteConnected])
           // или новое изменение. Раньше транспорт «проглатывал» сетевые ошибки
           // и возвращал число, пачка считалась залитой и терялась.
-          print('Sync deferred (${e.code}): ${plan.outgoing.length} models stay queued');
+          alphaLog('sync.deferred', status: e.code, count: plan.outgoing.length);
           // Пересылка (D4): отложенная пачка уходит пирам по mesh напрямую;
           // облако подтвердит её позже как обычно.
           _meshSync?.forwardPendingEdits();
@@ -1788,7 +1797,7 @@ class Repository {
         // Зомби-цикл: подтверждением пачки (очередь, голова истории, слушатели)
         // владеет новый цикл.
         if (runId != _syncRunId) {
-          print('Sync: stale cycle aborted after write');
+          alphaLog('sync.stale_cycle.aborted_after_write');
           return false;
         }
         // 0 - отказ по правам или неразрешимый конфликт: правки уже откачены
@@ -1805,7 +1814,7 @@ class Repository {
           postponeSync(5);
         }
         if (confirmed) {
-          print('Sync completed: ${sendableSnapshot.length} models confirmed by the server');
+          alphaLog('sync.completed', count: sendableSnapshot.length);
           // Запись подтверждена сервером: блокировка синхронизации снята,
           // офлайн-бэкофф отработал - счётчик с начала.
           _setSyncBlocked(null);
@@ -2081,7 +2090,7 @@ class Repository {
               remoteLastIdx: event.lastIndex,
             ),
             onError: (Object error) {
-              print('Registry watch of ${storageEntry.key} failed: $error');
+              alphaLog('registry.watch.failed', status: storageEntry.key, error: error);
               _dropRegistryWatch(storage);
             },
             onDone: () => _dropRegistryWatch(storage),
@@ -2226,7 +2235,7 @@ class Repository {
         if (remoteRegistry == null) {
           // Хвост не прошёл валидацию (расхождение prevHash, чужая форма):
           // остаётся облако (D8).
-          print('Mesh tail of $registryId rejected: chain mismatch');
+          alphaLog('mesh.tail.chain_mismatch', id: registryId);
           return;
         }
         remoteRegistries = {registryId: remoteRegistry};
@@ -2291,7 +2300,7 @@ class Repository {
         }
       }
     } catch (e) {
-      print('Error on remote registry change ($registryId): $e');
+      alphaLog('registry.change.failed', id: registryId, error: e);
     }
   }
 
@@ -2367,7 +2376,7 @@ class Repository {
       } on Object catch (e) {
         // Пир не ответил: недостающие остаются запрошенными - дочитаются
         // следующим циклом (из облака или пира).
-        print('Mesh pullModels failed: $e');
+        alphaLog('mesh.pull_models.failed', error: e);
       }
     }
     return (items: items, answered: answered, failed: <String>{});
@@ -2582,8 +2591,9 @@ class Repository {
     var circles = 0;
     do {
       if (++circles > maxCollisionCircles) {
-        print(
-          'Sync collision: no convergence in $circles circles, deferring to registry reconcile',
+        alphaLog(
+          'sync.collision.no_convergence',
+          count: circles,
         );
         requestRegistryReconcile();
         throw const RemoteStorageUnavailable('stale-local-registry');
@@ -2591,7 +2601,7 @@ class Repository {
       if (myRun != null && myRun != _syncRunId) {
         // Зомби-цикл: перечитывать удалённые головы и строить транзакции
         // вправе только владеющий мьютексом цикл.
-        print('Sync: stale cycle aborted in collision pipeline');
+        alphaLog('sync.stale_cycle.aborted_collision_pipeline');
         return 0;
       }
       if (isRemoteRegistriesActual == false) {
@@ -2599,7 +2609,7 @@ class Repository {
         // Зомби-цикл: rollback-пути ниже (denied/mergeConflict) чистят голову
         // истории - вправе делать это только владеющий мьютексом цикл.
         if (myRun != null && myRun != _syncRunId) {
-          print('Sync: stale cycle aborted after collision re-read');
+          alphaLog('sync.stale_cycle.aborted_collision_reread');
           return 0;
         }
         final verdict = _classifyCollision(remoteRegistries, latestRemoteRegistries);
@@ -2615,7 +2625,7 @@ class Repository {
         }
         if (verdict == CollisionVerdict.denied) {
           // Головы равны: удалённый не продвинулся - гонки не было, значит нет прав на запись.
-          print('Sync collision denied: heads equal, no write permission (registries: ${localRegistries.keys.toList()})');
+          alphaLog('sync.collision.denied', count: localRegistries.keys.length);
           _rollbackLastTransaction(oldItems, localRegistries);
           // Окно закрывается только для пачки (I7): в частичном - строки
           // удержанных моделей и индекс головы не трогаются (шаг 57).
@@ -2684,7 +2694,7 @@ class Repository {
           // Зомби-цикл: запись могла уйти на сервер, но очередью, головой
           // истории и кешем владеет новый цикл - локальные подтверждающие
           // мутации за зомби не делаем (новый цикл решит по своим головам).
-          print('Sync: stale cycle aborted after transport write');
+          alphaLog('sync.stale_cycle.aborted_transport_write');
           return 0;
         }
         // Залилось
@@ -3145,14 +3155,14 @@ class Repository {
         in me.settings.getDeep('remote_storages', defaultValue: {}).entries) {
       final storageFactory = knownRemoteStorages[storage.key];
       if (storageFactory == null) {
-        print('Unknown remote storage ${storage.key} is skipped');
+        alphaLog('remote.unknown_storage.skipped', status: storage.key);
         continue;
       }
       // Отключенное пользователем хранилище (enabled == false) не
       // подключается вообще: приложение работает с ним только локально,
       // креды записи не затрагиваются.
       if (!isRemoteStorageEnabled(me.settings, storage.key as String)) {
-        print('Remote storage ${storage.key} is disabled - skipped');
+        alphaLog('remote.disabled_storage.skipped', status: storage.key);
         continue;
       }
       // Заменяемый инстанс освобождаем сразу: его подписки (.info/connected,
@@ -3183,19 +3193,22 @@ class Repository {
             // сборке (см. RemoteStorage.initUnconfigured), авторизация и
             // синк через него не идут.
             if (storage.value.initUnconfigured) {
-              print(
-                'Remote storage ${storage.key} is not configured in this build - skipped',
+              alphaLog(
+                'remote.unconfigured.skipped',
+                status: storage.key,
               );
               _remoteStorages.remove(storage.key);
               storage.value.dispose();
             }
           }
         } catch (e) {
-          print('Remote storage ${storage.key} init failed: $e');
+          alphaLog('remote.init.failed', status: storage.key, error: e);
         }
       } else {
-        print(
-          'No parameter $instanceFieldName is specified for ${storage.key}',
+        alphaLog(
+          'remote.missing_parameter',
+          status: storage.key,
+          id: instanceFieldName,
         );
       }
     }
@@ -3214,8 +3227,10 @@ class Repository {
         if (password != null) {
           await _authenticateStorage(storage.key, storage.value, password);
         } else {
-          print(
-            'No parameter $passwordFieldName is specified for ${storage.key}',
+          alphaLog(
+            'remote.missing_parameter',
+            status: storage.key,
+            id: passwordFieldName,
           );
         }
       }
@@ -3262,7 +3277,7 @@ class Repository {
           message.contains('invalid-credential')) {
         await _createAccountLate(storageKey, storage, password);
       } else {
-        print('Remote storage $storageKey auth failed: $e');
+        alphaLog('remote.auth.failed', status: storageKey, error: e);
       }
     }
   }
@@ -3286,8 +3301,10 @@ class Repository {
         try {
           await saveModel(me);
         } catch (saveError) {
-          print(
-            'Remote storage $storageKey: account created late, but re-queueing the user model failed: $saveError',
+          alphaLog(
+            'remote.user_requeue.failed',
+            status: storageKey,
+            error: saveError,
           );
         }
       }
@@ -3306,18 +3323,24 @@ class Repository {
       //   (uid и ключ хранилища; секреты не печатаются).
       try {
         await storage.auth(me.id, password);
-        print(
-          'Remote storage $storageKey: account ${me.id} already exists (created by the parallel login) - signed in',
+        alphaLog(
+          'remote.account_already_exists',
+          status: storageKey,
+          id: me.id,
         );
       } catch (retryError) {
-        print(
-          'Remote storage $storageKey: account ${me.id} already exists, but sign-in failed ($retryError) - '
-          'the stored password may differ; nothing was changed',
+        alphaLog(
+          'remote.account_signin.failed',
+          status: storageKey,
+          id: me.id,
+          error: retryError,
         );
       }
     } catch (createError) {
-      print(
-        'Remote storage $storageKey create user failed: $createError',
+      alphaLog(
+        'remote.create_user.failed',
+        status: storageKey,
+        error: createError,
       );
     }
   }
@@ -3346,7 +3369,7 @@ class Repository {
         storage,
         () => storage.connection.listen(
           _onRemoteConnected,
-          onError: (Object error) => print('Connection stream of ${storage.runtimeType} failed: $error'),
+          onError: (Object error) => alphaLog('remote.connection_stream.failed', status: storage.runtimeType.toString(), error: error),
         ),
       );
     }
@@ -3416,7 +3439,7 @@ class Repository {
         }
       } while (_reconnectRequested);
     } catch (error) {
-      print('Reconnect handling failed: $error');
+      alphaLog('remote.reconnect.failed', error: error);
     } finally {
       _reconnectInProgress = false;
     }
@@ -3526,7 +3549,7 @@ class Repository {
         if (storage == null ||
             !storage.canReadRegistries ||
             _isStorageSchemaPaused(storage)) {
-          print('Registry reconcile of ${container.id} skipped: transport not ready for registry reads');
+          alphaLog('registry.reconcile.skipped_not_ready', id: container.id);
           continue;
         }
         // Локальные строки реестра - то, на чём _buildTransactions строит
@@ -3551,13 +3574,13 @@ class Repository {
         // Зомби-цикл: сбрасывать локальные строки и ставить кластер в
         // очередь вправе только владеющий мьютексом цикл.
         if (runId != null && runId != _syncRunId) {
-          print('Sync: stale cycle aborted during registry reconcile');
+          alphaLog('sync.stale_cycle.aborted_reconcile');
           return;
         }
         if (remote == null) {
           // Реестра на сервере нет: локальная голова (если есть)
           // «подтверждена» без ответа сервера. Сброс и новая genesis.
-          print('Registry of ${container.id} is missing on the server (local ${localIndex ?? -1}): resetting and re-queueing the cluster');
+          alphaLog('registry.missing_on_server', id: container.id, count: localIndex ?? -1);
           _registriesMissingOnServer.add(reconcileId);
           await _localStorage.replaceRegistry(parentId: container.id, registry: null);
           await _requeueCluster(container.id);
@@ -3570,14 +3593,14 @@ class Repository {
         // просто пропускаем: рабочий реестр у строк, батч получит id из них.
         if (remote.metadata.parentId != container.id ||
             (local != null && remote.id != local.id)) {
-          print('Registry of ${container.id} mismatch: checked $reconcileId, local rows ${local?.id}, remote ${remote.id} (parent ${remote.metadata.parentId}) - skipped');
+          alphaLog('registry.mismatch', id: container.id, status: reconcileId);
           continue;
         }
         if (remote.transactions.isEmpty) {
           // lastIdx на сервере есть, а транзакции не прочитались
           // (неконклюзивное чтение): голова неизвестна - и сброс, и
           // «принятие» опирались бы на выдуманную голову.
-          print('Registry of ${container.id} has no readable transactions on the server - skipped');
+          alphaLog('registry.no_readable_transactions', id: container.id);
           continue;
         }
         if (localIndex == null) {
@@ -3591,16 +3614,16 @@ class Repository {
         if (remoteIndex >= localIndex) continue;
         // Локальная копия впереди: новые транзакции строились бы поверх
         // несуществующей на сервере головы - сброс на голову сервера.
-        print('Registry of ${container.id} is ahead of the server (local $localIndex, remote $remoteIndex): resetting and re-queueing the cluster');
+        alphaLog('registry.ahead_of_server', id: container.id, count: localIndex);
         await _localStorage.replaceRegistry(parentId: container.id, registry: remote);
         await _requeueCluster(container.id);
       } on RemoteStorageUnavailable catch (error) {
         // Ошибка чтения = отмена сверки, не «реестра нет» (canReadRegistries):
         // пробрасываем - цикл повторит сверку после реконнекта/авторизации.
-        print('Registry reconcile interrupted for ${container.id}: $error');
+        alphaLog('registry.reconcile.interrupted', id: container.id, error: error);
         rethrow;
       } catch (error) {
-        print('Registry reconcile for ${container.id} skipped: $error');
+        alphaLog('registry.reconcile.skipped', id: container.id, error: error);
       }
     }
   }
@@ -3700,10 +3723,10 @@ class Repository {
     } on UserAlreadyExistException {
       // Учетка уже есть с другим паролем (секрет не подошел) - пароль
       // молча не подменяем, предлагаем пользователю проверить секрет.
-      print('Account already exists in remote storage $storageKey');
+      alphaLog('remote.account_already_exists', status: storageKey);
       return false;
     } on Exception catch (e) {
-      print('User creation for storage $storageKey error: $e');
+      alphaLog('remote.create_user.failed', status: storageKey, error: e);
       return false;
     }
   }
@@ -3842,7 +3865,7 @@ class Repository {
     if (myId == null) return false;
     final from = _localStorage.getItem(id: fromUserId);
     if (from is! User || from.id == myId) {
-      print('Merge: previous user $fromUserId is not a mergeable User model');
+      alphaLog('merge.not_user_model', id: fromUserId);
       return false;
     }
     final current = me;
@@ -3890,7 +3913,7 @@ class Repository {
       mergedModels.addAll(inside.clusterCopies);
     }
     if (mergedModels.isEmpty) {
-      print('Merge: previous user $fromUserId has no own clusters - nothing to merge');
+      alphaLog('merge.no_clusters', id: fromUserId);
       return false;
     }
     // Текущий пользователь принимает новые кластеры: домены - в domainsIds
@@ -3915,8 +3938,10 @@ class Repository {
     // Перерегистрация карты домен->хранилище (шаг 11 ред. 2): подписки
     // реестров пересобираются по актуальным domainsIds текущего.
     await updateRegistryWatches();
-    print(
-      'Merge: ${mergedModels.length} models of $fromUserId re-parented to ${current.id}',
+    alphaLog(
+      'merge.done',
+      count: mergedModels.length,
+      id: current.id,
     );
     return true;
   }
@@ -4030,7 +4055,7 @@ class Repository {
   }) async {
     final factory = knownRemoteStorages[storageType];
     if (factory == null) {
-      print('Unknown remote storage $storageType is rejected');
+      alphaLog('remote.unknown_storage.rejected', status: storageType);
       return false;
     }
     if (userId != _loginSettingsUserId || _loginSettings == null) {
@@ -4083,7 +4108,7 @@ class Repository {
   }) async {
     final factory = knownRemoteStorages[storageType];
     if (factory == null) {
-      print('Unknown remote storage $storageType is rejected');
+      alphaLog('remote.unknown_storage.rejected', status: storageType);
       return false;
     }
     if (userId != _loginSettingsUserId || _loginSettings == null) {
@@ -4093,9 +4118,7 @@ class Repository {
       'remote_storages.$storageType',
     );
     if (storageSettings is! Map) {
-      print(
-        'Remote storage $storageType is not configured - nothing to toggle',
-      );
+      alphaLog('remote.not_configured_toggle', status: storageType);
       return false;
     }
     _loginSettings!.setDeep(
@@ -4127,7 +4150,7 @@ class Repository {
   Future<bool> selectLoginHomeStorage(String userId, String homeType) async {
     final factory = knownRemoteStorages[homeType];
     if (factory == null) {
-      print('Unknown remote storage $homeType is rejected');
+      alphaLog('remote.unknown_home.rejected', status: homeType);
       return false;
     }
     if (userId != _loginSettingsUserId || _loginSettings == null) {
@@ -4185,7 +4208,7 @@ class Repository {
       User? user = _localStorage.getItem(id: userId) as User?;
       user ??= await getModelNow<User>(userId);
       if (user == null) {
-        print('login $userId: user model could not be read after auth');
+        alphaLog('login.user_model_unreadable', id: userId);
         return (outcome: LoginOutcome.storageUnavailable, user: null);
       }
       return (outcome: LoginOutcome.success, user: user);
@@ -4234,14 +4257,14 @@ class Repository {
           // Раньше success = false валил весь логин: е2е «blank user» падало
           // на дефолтных настройках с Appwrite/Supabase, которых харнесс
           // не регистрирует, хотя Firebase-хранилище авторизовалось успешно.
-          print('Unknown remote storage $storageKey is skipped');
+          alphaLog('remote.unknown_storage.skipped', status: storageKey);
           continue;
         }
         // Отключенное хранилище не подключается и не аутентифицируется:
         // логин выполняется полностью локально (учетные записи удаленных
         // хранилищ не создаются).
         if (!isRemoteStorageEnabled(loginSettings, storageKey)) {
-          print('Remote storage $storageKey is disabled - skipped');
+          alphaLog('remote.disabled_storage.skipped', status: storageKey);
           continue;
         }
         _remoteStorages[storageKey] = storageFactory();
@@ -4271,8 +4294,9 @@ class Repository {
             // существующего пользователя валился молча). Настоящий отказ
             // (поврежденные настройки) - как раньше: success = false.
             if (storage.value.initUnconfigured) {
-              print(
-                'Remote storage ${storage.key} is not configured in this build - skipped',
+              alphaLog(
+                'remote.unconfigured.skipped',
+                status: storage.key,
               );
               failures[storage.key] = _LoginStorageFailure.notConfigured;
               _remoteStorages.remove(storage.key);
@@ -4286,7 +4310,7 @@ class Repository {
           // Неавторизованное исключение здесь не давало модальному окну логина
           // закрыться (переход на /home не происходил). Неинициализированное
           // хранилище аутентифицировать нельзя - пропускаем.
-          print('Remote storage ${storage.key} init failed during login: $e');
+          alphaLog('remote.init.failed_login', status: storage.key, error: e);
           failures[storage.key] = _LoginStorageFailure.unavailable;
           success = false;
           continue;
@@ -4356,8 +4380,10 @@ class Repository {
       } else {
         success = false;
         failures[storage.key] = _LoginStorageFailure.missingInstance;
-        print(
-          'No parameter $instanceFieldName is specified for ${storage.key}',
+        alphaLog(
+          'remote.missing_parameter',
+          status: storage.key,
+          id: instanceFieldName,
         );
       }
     }
@@ -4419,7 +4445,7 @@ class Repository {
       // UI-удобство поверх local-first: отказ транспорта по контракту
       // (RemoteStorageUnavailable) не роняет вызывающий флоу - повтор будет
       // при следующем запросе. Firebase и раньше отвечал null на ошибку.
-      print('getModelNow($modelId) remote read failed: $error');
+      alphaLog('remote.get_model.failed', id: modelId, error: error);
       return null;
     }
   }
@@ -4489,7 +4515,7 @@ class Repository {
       try {
         await _exposition.onModelsSaved(models);
       } catch (e) {
-        print('Exposition: onModelsSaved failed: $e');
+        alphaLog('exposition.on_models_saved.failed', error: e);
       }
     }));
   }
@@ -4502,7 +4528,7 @@ class Repository {
       try {
         await _exposition.reconcile();
       } catch (e) {
-        print('Exposition: reconcile failed: $e');
+        alphaLog('exposition.reconcile.failed', error: e);
       }
     }));
   }
@@ -4513,7 +4539,7 @@ class Repository {
       try {
         await _exposition.onModelDeleted(model);
       } catch (e) {
-        print('Exposition: onModelDeleted failed: $e');
+        alphaLog('exposition.on_model_deleted.failed', error: e);
       }
     }));
   }
@@ -4685,7 +4711,7 @@ class Repository {
       try {
         await storage.signOut();
       } catch (e) {
-        print('Sign out of ${storage.runtimeType} failed: $e');
+        alphaLog('remote.sign_out.failed', status: storage.runtimeType.toString(), error: e);
       }
     }
   }
@@ -4753,7 +4779,7 @@ class Repository {
       } catch (error) {
         // Отказ одного хранилища: его объекты остаются запрошенными и будут
         // перечитаны следующим циклом, чтение остальных продолжается.
-        print('GetItems from remote storage failed: $error');
+        alphaLog('remote.get_items.failed', error: error);
         failed.addAll(entry.value);
       }
     }
@@ -4851,9 +4877,11 @@ class Repository {
       // переброса на другое нет (шаг 40).
       storage ??= homeStorage();
       if (storage == null) {
-        print(
-          'No remote storage configured for ${parent.runtimeType} ${parent.id}',
-        ); // todo: показывать ошибку пользователю
+      alphaLog(
+        'remote.no_storage_for_container',
+        id: parent.id,
+        status: parent.runtimeType.toString(),
+      ); // todo: показывать ошибку пользователю
         continue;
       }
       final bucket = updatesByStorage.putIfAbsent(
@@ -4898,8 +4926,9 @@ class Repository {
       if (storage != null) {
         count += await storage.saveItems(orphanRegistries);
       } else {
-        print(
-          'Home storage is not connected - ${orphanRegistries.length} orphan registries stay queued',
+        alphaLog(
+          'sync.home_not_connected',
+          count: orphanRegistries.length,
         );
       }
     }
@@ -5116,8 +5145,10 @@ class Repository {
           () => <String, dynamic>{},
         )[entry.key] = entry.value;
       } else {
-        print(
-          'No domain found for ${entry.value.runtimeType} ${entry.key}',
+        alphaLog(
+          'sync.no_domain_for_model',
+          id: entry.key,
+          status: entry.value.runtimeType.toString(),
         ); // todo: handle users
       }
     }

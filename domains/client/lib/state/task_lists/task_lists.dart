@@ -47,7 +47,7 @@ class TaskListsBloc extends Bloc<TaskListsEvent, TaskListsState> {
       },
       (localChanges, remoteChanges) {
         if (!isClosed) {
-          print('TaskListsBloc: localChanges=$localChanges, remoteChanges=$remoteChanges');
+          alphaLog('task_lists.sync_counts', count: localChanges.length);
         }
       }
     );
@@ -76,7 +76,7 @@ class TaskListsBloc extends Bloc<TaskListsEvent, TaskListsState> {
       await me.linkTo(newList, listenerId);
       unawaited(_repo.updateRegistryWatches());
     } catch (error) {
-      print('Task list creation persist failed (kept local-only): $error');
+      alphaLog('task_list.create.persist_failed', id: newList.id, error: error);
     }
   }
 

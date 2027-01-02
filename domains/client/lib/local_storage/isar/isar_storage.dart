@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:kinnee/repository/alpha_log.dart';
 import 'package:kinnee/repository/navigation/navigation_stack.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 
@@ -149,7 +150,7 @@ class IsarStorage extends LocalStorage {
       // пересоздать - данные дорастут синком с remote. На нативе удалять
       // файлы документа вслепую опасно, оставляем как было (guard'ы _ready
       // деградируют до офлайн-режима).
-      print('IsarStorage: open failed: $error');
+      alphaLog('isar.open.failed', error: error);
       if (!kIsWeb) return;
       // deleteDatabase блокируется открытыми соединениями, а упавший
       // Isar.open оставляет свой коннект жить в этой сессии - удалить БД
@@ -158,11 +159,11 @@ class IsarStorage extends LocalStorage {
       // проходит. Флаг в sessionStorage защищает от цикла перезагрузок:
       // если и после пересоздания open падает - деградируем в офлайн.
       if (webRecreateAttempted()) {
-        print('IsarStorage: recreate already attempted, continue offline');
+        alphaLog('isar.recreate.already_attempted');
         return;
       }
       markWebRecreateAttempted();
-      print('IsarStorage: recreating web database ($_webIdbName), reloading...');
+      alphaLog('isar.recreate_web_database', id: _webIdbName);
       await _deleteWebDatabase();
       reloadWebPage();
       // Страница перезагружается; сюда не доходим.
@@ -693,8 +694,10 @@ class IsarStorage extends LocalStorage {
     // (расхождение id или parentId после ложного 'ahead' сверки) удалил бы
     // подтверждённые строки контейнера (прод-инцидент 17.12.2026, POCO).
     if (registry != null && registry.parentId != parentId) {
-      print(
-        'IsarStorage: replaceRegistry($parentId) skipped: replacement ${registry.id} belongs to ${registry.parentId}',
+      alphaLog(
+        'isar.replace_registry.skipped',
+        id: parentId,
+        status: 'replacement_of_other_container',
       );
       return;
     }

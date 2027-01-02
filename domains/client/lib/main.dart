@@ -7,6 +7,7 @@ import 'firebase_options.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
 
 import 'notifications/push_notification_service.dart';
+import 'repository/alpha_log.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -17,7 +18,7 @@ Future<void> main() async {
   // standalone-APK не доходит (урок фермы mesh).
   final startupWatch = Stopwatch()..start();
   void startupMark(String stage) {
-    print('Startup: $stage at ${startupWatch.elapsedMilliseconds} ms');
+    alphaLog('startup.mark', status: stage, count: startupWatch.elapsedMilliseconds);
   }
 
   startupMark('bindings');
@@ -27,7 +28,7 @@ Future<void> main() async {
     // PathUrlStrategy требует <base href> в index.html. Без него (например,
     // при локальной раздаче файлов без сборки с --base-href) работаем
     // с hash-стратегией вместо белого экрана.
-    print(error);
+    alphaLog('startup.url_strategy.failed', error: error);
   }
   startupMark('url strategy');
   try {
@@ -51,7 +52,7 @@ Future<void> main() async {
     // Не прерываем запуск: приложение способно работать без удалённого
     // хранилища, иначе при ошибке инициализации Firebase пользователь
     // видит пустую страницу без какого-либо UI.
-    print('Startup: main init FAILED: $error');
+    alphaLog('startup.init.failed', error: error);
   }
   startupMark('runApp');
   runApp(const App());

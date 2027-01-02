@@ -416,7 +416,7 @@ AppRouterDelegate({
         args.map((key, value) => MapEntry(Symbol(key), value)),
       ) as Widget;
     } on NoSuchMethodError catch (error) {
-      print('Page $path rejected stale args, rebuilding without them: $error');
+      alphaLog('page.stale_args', id: path, error: error);
       return Function.apply(constructor, [repository]) as Widget;
     }
   }

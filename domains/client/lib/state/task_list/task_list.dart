@@ -101,7 +101,7 @@ class TaskListBloc extends Bloc<TaskEvent, TaskListState> {
       try {
         list = await repository.getModelNow<TaskList>(parentId);
       } catch (e) {
-        print('TaskListBloc._onAdd: failed to load list $parentId: $e');
+        alphaLog('task_list.load.failed', id: parentId, error: e);
       }
     }
     if (list == null) return;
@@ -112,7 +112,7 @@ class TaskListBloc extends Bloc<TaskEvent, TaskListState> {
     } catch (e) {
       // Local-first: показываем задачу сразу, даже если сохранение (или
       // его синхронизация) упало - иначе нажатие кнопки выглядит как no-op.
-      print('TaskListBloc._onAdd: save failed: $e');
+      alphaLog('task_list.save.failed', id: task.id, error: e);
     }
     final updated = Map<String, Task>.from(state.tasks)..[task.id] = task;
     emit(state.copyWith(list: list, tasks: updated));
@@ -127,7 +127,7 @@ class TaskListBloc extends Bloc<TaskEvent, TaskListState> {
       await repository.saveModel(list, _subscriberId);
       repository.deleteModel(event.task, _subscriberId);
     } catch (e) {
-      print('TaskListBloc._onDelete: save failed: $e');
+      alphaLog('task_list.delete.failed', id: event.task.id, error: e);
     }
     final updated = Map<String, Task>.from(state.tasks)..remove(event.task.id);
     emit(state.copyWith(list: list, tasks: updated));
@@ -146,7 +146,7 @@ class TaskListBloc extends Bloc<TaskEvent, TaskListState> {
     try {
       await repository.saveModel(task, _subscriberId);
     } catch (e) {
-      print('TaskListBloc._onComplete: save failed: $e');
+      alphaLog('task.complete.failed', id: task.id, error: e);
     }
     final updated = Map<String, Task>.from(state.tasks)..[task.id] = task;
     emit(state.copyWith(tasks: updated));
@@ -160,7 +160,7 @@ class TaskListBloc extends Bloc<TaskEvent, TaskListState> {
     try {
       await repository.saveModel(task, _subscriberId);
     } catch (e) {
-      print('TaskListBloc._onSubmit: save failed: $e');
+      alphaLog('task.submit.failed', id: task.id, error: e);
     }
     final updated = Map<String, Task>.from(state.tasks)..[task.id] = task;
     emit(state.copyWith(list: list, tasks: updated));
@@ -183,7 +183,7 @@ class TaskListBloc extends Bloc<TaskEvent, TaskListState> {
     try {
       await repository.saveModel(task, _subscriberId);
     } catch (e) {
-      print('TaskListBloc._onDetailsSaved: save failed: $e');
+      alphaLog('task.details_save.failed', id: task.id, error: e);
     }
     final updated = Map<String, Task>.from(state.tasks)..[task.id] = task;
     emit(state.copyWith(tasks: updated));

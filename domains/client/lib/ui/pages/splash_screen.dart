@@ -77,7 +77,7 @@ class SplashScreen extends StatelessWidget {
         },
       );
     } catch (error) {
-      print('Splash background task failed: $error');
+      alphaLog('splash.background.failed', error: error);
       startFailed = true;
     }
     lastNavStack = stackAfterStart(

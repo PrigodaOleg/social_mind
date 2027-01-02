@@ -98,7 +98,7 @@ class Exposition {
         }
       } catch (e) {
         _lastFingerprint = null;
-        print('Exposition: ${model.type} ${model.id} not exposed: $e');
+        alphaLog('exposition.failed', id: model.id, status: model.type, error: e);
       }
     }
   }
@@ -318,7 +318,7 @@ class Exposition {
       }
     } catch (e) {
       _lastFingerprint = null;
-      print('Exposition: reconcile failed: $e');
+      alphaLog('exposition.reconcile.failed', error: e);
     }
   }
 

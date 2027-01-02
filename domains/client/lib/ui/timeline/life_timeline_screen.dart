@@ -6206,7 +6206,7 @@ class _LifeTimelineViewState extends State<LifeTimelineView>
       if (!mounted) return;
       _bloc.add(const TimelineInit());
     }).catchError((Object e) {
-      print('TimelineScreen: state save failed: $e');
+      alphaLog('timeline.state_save.failed', error: e);
     }));
   }
 

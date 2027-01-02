@@ -146,7 +146,7 @@ class CloudFirestoreStorage extends RemoteStorage {
     if (instance.isEmpty ||
         instance.length > 64 ||
         !_projectIdRegExp.hasMatch(instance)) {
-      print('CloudFirestoreStorage: invalid instance (project id): $instance');
+      alphaLog('firestore.instance.invalid');
       return false;
     }
     _firestore = FirebaseFirestore.instanceFor(app: Firebase.app(instance));
@@ -201,14 +201,14 @@ class CloudFirestoreStorage extends RemoteStorage {
       }
       throw RemoteStorageUnavailable(error.code, error.message);
     }
-    print('Unknown Firestore Error: $error');
+    alphaLog('firestore.unknown_error', error: error);
     throw RemoteStorageUnavailable('unknown', error.toString());
   }
 
   @override
   Future<bool> createUserAndAuth(String login, String password) async {
     if (!_ready) {
-      print('CloudFirestoreStorage: not initialized, createUserAndAuth skipped');
+      alphaLog('firestore.not_initialized');
       return false;
     }
     try {
@@ -238,7 +238,7 @@ class CloudFirestoreStorage extends RemoteStorage {
   @override
   Future<bool> auth(String login, String password) async {
     if (!_ready) {
-      print('CloudFirestoreStorage: not initialized, auth skipped');
+      alphaLog('firestore.not_initialized');
       return false;
     }
     try {
@@ -273,7 +273,7 @@ class CloudFirestoreStorage extends RemoteStorage {
     String newPassword,
   ) async {
     if (!_ready) {
-      print('CloudFirestoreStorage: not initialized, updateUserPassword skipped');
+      alphaLog('firestore.not_initialized');
       return false;
     }
     try {
@@ -321,7 +321,7 @@ class CloudFirestoreStorage extends RemoteStorage {
     } catch (e) {
       // Выход не должен падать: сессия без аккаунта (уже удалена, нет сети)
       // - локального состояния это не меняет.
-      print('CloudFirestoreStorage: signOut failed: $e');
+      alphaLog('firestore.sign_out.failed', error: e);
     }
   }
 
@@ -338,7 +338,7 @@ class CloudFirestoreStorage extends RemoteStorage {
     // FirebaseStorage): не читаем, а не падаем на ограничениях пути.
     if (id.isEmpty) return null;
     if (!_ready) {
-      print('CloudFirestoreStorage: not initialized, getItem($id) skipped');
+      alphaLog('firestore.not_initialized', id: id);
       return null;
     }
     try {
@@ -368,8 +368,9 @@ class CloudFirestoreStorage extends RemoteStorage {
   Future<Map<String, Model>> getItems(List ids) async {
     final items = <String, Model>{};
     if (!_ready) {
-      print(
-        'CloudFirestoreStorage: not initialized, getItems(${ids.length}) skipped',
+      alphaLog(
+        'firestore.not_initialized',
+        count: ids.length,
       );
       return items;
     }
@@ -623,7 +624,7 @@ class CloudFirestoreStorage extends RemoteStorage {
         // Классификация коллизий переживает отказ одного реестра
         // (неконклюзивное чтение); сверка реестров читает адресно через
         // readRegistry и отменяется по ошибке.
-        print('readRegistry($id) error: $e');
+        alphaLog('firestore.read_registry.failed', id: id, error: e);
       }
     }
     return registries;
@@ -633,7 +634,7 @@ class CloudFirestoreStorage extends RemoteStorage {
   Stream<RegistryChangeEvent> watchRegistries(List<String> ids) {
     final controller = StreamController<RegistryChangeEvent>();
     if (!_ready) {
-      print('CloudFirestoreStorage: not initialized, watchRegistries skipped');
+      alphaLog('firestore.not_initialized');
       // Закрытый stream: подписчики не повиснут в ожидании событий.
       controller.close();
       return controller.stream;
@@ -681,7 +682,7 @@ class CloudFirestoreStorage extends RemoteStorage {
           .then(
             (_) {},
             onError: (Object e) {
-              print('CloudFirestoreStorage: enableNetwork failed: $e');
+              alphaLog('firestore.enable_network.failed', error: e);
             },
           ),
     );
@@ -693,7 +694,7 @@ class CloudFirestoreStorage extends RemoteStorage {
           .then(
             (_) {},
             onError: (Object e) {
-              print('CloudFirestoreStorage: reconnect probe failed: $e');
+              alphaLog('firestore.reconnect_probe.failed', error: e);
             },
           ),
     );
@@ -724,7 +725,7 @@ class CloudFirestoreStorage extends RemoteStorage {
     // доказанной личности не пишем вовсе - запрос был бы отвергнут
     // правилами.
     if (!_ready || !isAuthenticated || _authLogin == null) {
-      print('CloudFirestoreStorage: raw write deferred (not-authenticated)');
+      alphaLog('firestore.raw_write.deferred', status: 'not-authenticated');
       return false;
     }
     try {
@@ -750,13 +751,13 @@ class CloudFirestoreStorage extends RemoteStorage {
       );
       return true;
     } on FirebaseException catch (e) {
-      print('CloudFirestoreStorage: raw write rejected (${e.code})');
+      alphaLog('firestore.raw_write.rejected', status: e.code);
       return false;
     } on RemoteStorageUnavailable catch (e) {
-      print('CloudFirestoreStorage: raw write deferred (${e.code})');
+      alphaLog('firestore.raw_write.deferred', status: e.code);
       return false;
     } catch (e) {
-      print('CloudFirestoreStorage: saveRaw error: $e');
+      alphaLog('firestore.save_raw.failed', error: e);
       return false;
     }
   }
@@ -786,7 +787,7 @@ class CloudFirestoreStorage extends RemoteStorage {
   @override
   Future<bool> saveRawChild(String path, Object? value) async {
     if (!_ready || !isAuthenticated || _authLogin == null) {
-      print('CloudFirestoreStorage: raw write deferred (not-authenticated)');
+      alphaLog('firestore.raw_write.deferred', status: 'not-authenticated');
       return false;
     }
     try {
@@ -815,7 +816,7 @@ class CloudFirestoreStorage extends RemoteStorage {
       final parentPath = segments.sublist(0, segments.length - 1).join('/');
       return await saveRaw(parentPath, {segments.last: value});
     } catch (e) {
-      print('CloudFirestoreStorage: saveRawChild error: $e');
+      alphaLog('firestore.save_raw_child.failed', error: e);
       return false;
     }
   }
@@ -823,13 +824,13 @@ class CloudFirestoreStorage extends RemoteStorage {
   @override
   Future<Map<String, dynamic>?> readRaw(String path) async {
     if (!_ready) {
-      print('CloudFirestoreStorage: not initialized, readRaw($path) skipped');
+      alphaLog('firestore.not_initialized', status: 'readRaw');
       return null;
     }
     try {
       return await _readRawRecord(path);
     } catch (e) {
-      print('CloudFirestoreStorage: readRaw error: $e');
+      alphaLog('firestore.read_raw.failed', error: e);
     }
     return null;
   }
@@ -837,8 +838,9 @@ class CloudFirestoreStorage extends RemoteStorage {
   @override
   Future<List<Map<String, dynamic>>> readRawPrefix(String pathPrefix) async {
     if (!_ready) {
-      print(
-        'CloudFirestoreStorage: not initialized, readRawPrefix($pathPrefix) skipped',
+      alphaLog(
+        'firestore.not_initialized',
+        status: 'readRawPrefix',
       );
       return const [];
     }
@@ -864,7 +866,7 @@ class CloudFirestoreStorage extends RemoteStorage {
         result.add(doc.data());
       }
     } catch (e) {
-      print('CloudFirestoreStorage: readRawPrefix error: $e');
+      alphaLog('firestore.read_raw_prefix.failed', error: e);
     }
     return result;
   }

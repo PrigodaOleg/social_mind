@@ -1,6 +1,7 @@
 import 'package:equatable/equatable.dart';
 import 'package:flutter/foundation.dart';
 
+import 'package:kinnee/repository/alpha_log.dart';
 import 'package:kinnee/repository/models/models.dart';
 
 /// Контракт стадий конвейера мысли (шаг 16, дизайн 5.5): каркас для шагов
@@ -104,7 +105,7 @@ class ThoughtPipeline {
       } catch (error) {
         // Стадия не роняет конвейер: мысль остаётся в статусе-источнике,
         // повтор - на следующем прогоне (триггеры шага 17).
-        print('ThoughtPipeline: stage ${stage.name} failed: $error');
+        alphaLog('capture.pipeline_stage.failed', status: stage.name, error: error);
       }
     }
     stateNotifier.value = const PipelineState();

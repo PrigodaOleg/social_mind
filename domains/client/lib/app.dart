@@ -88,14 +88,14 @@ class _AppState extends State<App> {
     // без меток не видно, какой шаг висит; print (logcat standalone APK).
     final splashWatch = Stopwatch()..start();
     void splashMark(String stage) {
-      print('Startup: splash $stage at ${splashWatch.elapsedMilliseconds} ms');
+      alphaLog('startup.splash_mark', status: stage, count: splashWatch.elapsedMilliseconds);
     }
 
     splashMark('task begin');
     try {
       await repository.init();
     } catch (error) {
-      print('Repository init failed: $error');
+      alphaLog('repository.init.failed', error: error);
     }
     splashMark('repository.init done');
     // Персональные настройки устройства (тема, язык, шаг 43): OperationalBox
@@ -104,7 +104,7 @@ class _AppState extends State<App> {
     try {
       await AppPreferences.load(repository.localStorage);
     } catch (error) {
-      print('App preferences load failed: $error');
+      alphaLog('app.preferences_load.failed', error: error);
     }
     splashMark('preferences loaded');
     // Нет локального пользователя - на дефолтный маршрут логина; сохраненный
@@ -121,7 +121,7 @@ class _AppState extends State<App> {
     unawaited(
       PushNotificationService.instance.initOnLogin(repository).catchError(
         (Object error) {
-          print('Push notifications init failed: $error');
+          alphaLog('push.init.failed', error: error);
         },
       ),
     );

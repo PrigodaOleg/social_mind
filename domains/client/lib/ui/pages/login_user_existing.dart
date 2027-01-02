@@ -149,7 +149,7 @@ class _LoginUserExistingPageState extends State<LoginUserExistingPage> {
       case LoginOutcome.storageNotConfigured:
         loginError = l.loginErrorStorageNotConfigured;
     }
-    print('login $userId failed: ${attempt.outcome}');
+    alphaLog('login.failed', id: userId, status: attempt.outcome.name);
     setState(() {});
   }
 

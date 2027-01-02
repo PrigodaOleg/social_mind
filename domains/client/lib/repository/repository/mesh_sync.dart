@@ -100,7 +100,7 @@ class MeshSync {
     _mesh.serve(_MeshRepositoryProvider(this));
     _announcesSub = _mesh.announces.listen(
       _onAnnouncement,
-      onError: (Object error) => print('Mesh announces failed: $error'),
+      onError: (Object error) => alphaLog('mesh.announces.failed', error: error),
     );
   }
 
@@ -220,7 +220,7 @@ class MeshSync {
             meshDeviceId: announcement.deviceId,
           );
         } on Object catch (e) {
-          print('Mesh registry change failed (${head.registryId}): $e');
+          alphaLog('mesh.registry_change.failed', id: head.registryId, error: e);
         }
       }
     });

@@ -175,7 +175,7 @@ class AppwriteStorage extends RemoteStorage {
     // Валидация instance: только https, без credentials в URL, host не пуст.
     // Защита от подключения к враждебному серверу по данным из QR.
     if (instance.isEmpty || instance.length > 256) {
-      print('AppwriteStorage: invalid instance: $instance');
+      alphaLog('appwrite.instance.invalid');
       return false;
     }
     final uri = Uri.tryParse(instance);
@@ -184,7 +184,7 @@ class AppwriteStorage extends RemoteStorage {
         uri.scheme != 'https' ||
         uri.userInfo.isNotEmpty ||
         uri.host.isEmpty) {
-      print('AppwriteStorage: instance must be a valid https URL: $instance');
+      alphaLog('appwrite.instance.not_https');
       return false;
     }
     // ID проекта берется из явного аргумента или из окружения (--dart-define).
@@ -192,9 +192,7 @@ class AppwriteStorage extends RemoteStorage {
         ? anonKey
         : const String.fromEnvironment('APPWRITE_PROJECT_ID', defaultValue: '');
     if (projectId.isEmpty) {
-      print(
-        'AppwriteStorage: project id is not configured (APPWRITE_PROJECT_ID or remote_storages.Appwrite.anon_key)',
-      );
+      alphaLog('appwrite.project_id.missing');
       // Нет конфигурации сборки (не ошибка сети/кредов): tryLogin пропустит
       // такое хранилище, не валив логин (см. RemoteStorage.initUnconfigured).
       initUnconfigured = true;
@@ -241,7 +239,7 @@ class AppwriteStorage extends RemoteStorage {
         final decoded = jsonDecode(value);
         if (decoded is Map) return Map<String, dynamic>.from(decoded);
       } catch (e) {
-        print('AppwriteStorage: failed to decode json field: $e');
+        alphaLog('appwrite.json_field_decode.failed', error: e);
       }
     }
     return null;
@@ -301,14 +299,14 @@ class AppwriteStorage extends RemoteStorage {
       }
       throw RemoteStorageUnavailable(_codeOf(error), error.message);
     }
-    print('Unknown Appwrite Error: $error');
+    alphaLog('appwrite.unknown_error', error: error);
     throw RemoteStorageUnavailable('unknown', error.toString());
   }
 
   @override
   Future<bool> createUserAndAuth(String login, String password) async {
     if (!_ready) {
-      print('AppwriteStorage: not initialized, createUserAndAuth skipped');
+      alphaLog('appwrite.not_initialized');
       return false;
     }
     final email = '$login$_emailSuffix';
@@ -333,7 +331,7 @@ class AppwriteStorage extends RemoteStorage {
   @override
   Future<bool> auth(String login, String password) async {
     if (!_ready) {
-      print('AppwriteStorage: not initialized, auth skipped');
+      alphaLog('appwrite.not_initialized');
       return false;
     }
     return _startSession(login, '$login$_emailSuffix', password, 'auth');
@@ -407,7 +405,7 @@ class AppwriteStorage extends RemoteStorage {
     String newPassword,
   ) async {
     if (!_ready) {
-      print('AppwriteStorage: not initialized, updateUserPassword skipped');
+      alphaLog('appwrite.not_initialized');
       return false;
     }
     // Переавторизуемся со старым паролем и меняем его на новый; ошибки
@@ -462,7 +460,7 @@ class AppwriteStorage extends RemoteStorage {
     } catch (e) {
       // Выход не должен падать: сессия без аккаунта (уже удалена, нет сети)
       // - локального состояния это не меняет.
-      print('AppwriteStorage: signOut failed: $e');
+      alphaLog('appwrite.sign_out.failed', error: e);
     }
   }
 
@@ -480,7 +478,7 @@ class AppwriteStorage extends RemoteStorage {
     // FirebaseStorage): не читаем, а не падаем на ограничениях rowId.
     if (id.isEmpty) return null;
     if (!_ready) {
-      print('AppwriteStorage: not initialized, getItem($id) skipped');
+      alphaLog('appwrite.not_initialized', id: id);
       return null;
     }
     try {
@@ -512,7 +510,7 @@ class AppwriteStorage extends RemoteStorage {
   Future<Map<String, Model>> getItems(List ids) async {
     Map<String, Model> items = {};
     if (!_ready) {
-      print('AppwriteStorage: not initialized, getItems(${ids.length}) skipped');
+      alphaLog('appwrite.not_initialized', count: ids.length);
       return items;
     }
     for (final id in ids) {
@@ -764,7 +762,7 @@ class AppwriteStorage extends RemoteStorage {
         // Классификация коллизий переживает отказ одного реестра
         // (неконклюзивное чтение); сверка реестров читает адресно через
         // readRegistry и отменяется по ошибке.
-        print('readRegistry($id) error: $e');
+        alphaLog('appwrite.read_registry.failed', id: id, error: e);
       }
     }
     return registries;
@@ -774,7 +772,7 @@ class AppwriteStorage extends RemoteStorage {
   Stream<RegistryChangeEvent> watchRegistries(List<String> ids) {
     final controller = StreamController<RegistryChangeEvent>();
     if (!_ready) {
-      print('AppwriteStorage: not initialized, watchRegistries skipped');
+      alphaLog('appwrite.not_initialized');
       // Закрытый stream: подписчики не повиснут в ожидании событий.
       controller.close();
       return controller.stream;
@@ -822,7 +820,7 @@ class AppwriteStorage extends RemoteStorage {
     // (push_tokens, приглашения) очереди с повтором нет, поэтому без
     // доказанной личности не пишем вовсе - запрос был бы отвергнут.
     if (!_ready || !isAuthenticated || _authLogin == null) {
-      print('AppwriteStorage: raw write deferred (not-authenticated)');
+      alphaLog('appwrite.raw_write.deferred', status: 'not-authenticated');
       return false;
     }
     try {
@@ -848,13 +846,13 @@ class AppwriteStorage extends RemoteStorage {
       );
       return true;
     } on AppwriteException catch (e) {
-      print('AppwriteStorage: raw write rejected (${_codeOf(e)})');
+      alphaLog('appwrite.raw_write.rejected', status: _codeOf(e));
       return false;
     } on RemoteStorageUnavailable catch (e) {
-      print('AppwriteStorage: raw write deferred (${e.code})');
+      alphaLog('appwrite.raw_write.deferred', status: e.code);
       return false;
     } catch (e) {
-      print('AppwriteStorage: saveRaw error: $e');
+      alphaLog('appwrite.save_raw.failed', error: e);
       return false;
     }
   }
@@ -878,7 +876,7 @@ class AppwriteStorage extends RemoteStorage {
   @override
   Future<bool> saveRawChild(String path, Object? value) async {
     if (!_ready || !isAuthenticated || _authLogin == null) {
-      print('AppwriteStorage: raw write deferred (not-authenticated)');
+      alphaLog('appwrite.raw_write.deferred', status: 'not-authenticated');
       return false;
     }
     try {
@@ -915,7 +913,7 @@ class AppwriteStorage extends RemoteStorage {
       final parentPath = segments.sublist(0, segments.length - 1).join('/');
       return await saveRaw(parentPath, {segments.last: value});
     } catch (e) {
-      print('AppwriteStorage: saveRawChild error: $e');
+      alphaLog('appwrite.save_raw_child.failed', error: e);
       return false;
     }
   }
@@ -923,7 +921,7 @@ class AppwriteStorage extends RemoteStorage {
   @override
   Future<Map<String, dynamic>?> readRaw(String path) async {
     if (!_ready) {
-      print('AppwriteStorage: not initialized, readRaw($path) skipped');
+      alphaLog('appwrite.not_initialized', status: 'readRaw');
       return null;
     }
     try {
@@ -939,7 +937,7 @@ class AppwriteStorage extends RemoteStorage {
         return _decodeJsonField(rows.rows.first.data['json']);
       }
     } catch (e) {
-      print('AppwriteStorage: readRaw error: $e');
+      alphaLog('appwrite.read_raw.failed', error: e);
     }
     return null;
   }
@@ -947,7 +945,7 @@ class AppwriteStorage extends RemoteStorage {
   @override
   Future<List<Map<String, dynamic>>> readRawPrefix(String pathPrefix) async {
     if (!_ready) {
-      print('AppwriteStorage: not initialized, readRawPrefix($pathPrefix) skipped');
+      alphaLog('appwrite.not_initialized', status: 'readRawPrefix');
       return const [];
     }
     final result = <Map<String, dynamic>>[];
@@ -965,7 +963,7 @@ class AppwriteStorage extends RemoteStorage {
         if (json != null) result.add(json);
       }
     } catch (e) {
-      print('AppwriteStorage: readRawPrefix error: $e');
+      alphaLog('appwrite.read_raw_prefix.failed', error: e);
     }
     return result;
   }

@@ -130,7 +130,7 @@ class NotificationRules {
       try {
         await storageEntry.value.saveRaw('notification_rules/${repo.myId}', json);
       } catch (e) {
-        print('Failed to publish notification rules to ${storageEntry.key}: $e');
+        alphaLog('notification_rules.publish.failed', status: storageEntry.key, error: e);
       }
     }
   }
